@@ -95,14 +95,14 @@ func replaySelfTest() throws {
     try check(panel(0..<8, flat: false).bad == 5, "逐行不同的错位内容仍算错行")
     try check(panel(0..<13, flat: true).bad == 5, "超过半幅的平色仍算错行")
     try check(panel(0..<8, flat: true, rows: 2).bad == 2 && panel(0..<8, flat: true, rows: 3).bad == 3, "两三像素粗的横线不算拉伸底色")
+    func raster(_ rows: Int, _ value: (Int, Int) -> UInt8) -> Raster {
+        var px = [UInt8](repeating: 0, count: w * 4 * rows)
+        for y in 0..<rows { for x in 0..<w { px[(y * w + x) * 4] = value(x, y); px[(y * w + x) * 4 + 3] = 255 } }
+        return Raster(w: w, h: rows, px: px)
+    }
     // 固定元素重复：视口 20 行，overlay 是盖在视口上的固定内容，pasted 是长图里贴了这块视口的位置
     func duplicated(page: (Int, Int) -> UInt8, overlay: (Int, Int) -> UInt8?, pasted: [Int], step: Int) -> Int {
         let vh = 20, offsets = Array(stride(from: 0, through: 40, by: step))
-        func raster(_ rows: Int, _ value: (Int, Int) -> UInt8) -> Raster {
-            var px = [UInt8](repeating: 0, count: w * 4 * rows)
-            for y in 0..<rows { for x in 0..<w { px[(y * w + x) * 4] = value(x, y); px[(y * w + x) * 4 + 3] = 255 } }
-            return Raster(w: w, h: rows, px: px)
-        }
         let output = raster(40 + vh) { x, y in pasted.first { (0..<vh).contains(y - $0) }.flatMap { overlay(x, y - $0) } ?? page(x, y) }
         var copies = ReplayFixedCopies(output: output, pageTop: 0)
         for o in offsets { copies.observe(raster(vh) { x, y in overlay(x, y) ?? page(x, o + y) }, offset: o, region: 0..<vh) }
@@ -117,6 +117,25 @@ func replaySelfTest() throws {
     let ruledEdge = { (x: Int, y: Int) in x < 4 ? UInt8(x % 2 == 0 ? 0 : 200) : distinct(x, y) }
     try check(duplicated(page: ruledEdge, overlay: { x, y in y < 3 ? UInt8(x % 2 == 0 ? 30 : 230 - y * 20) : nil }, pasted: [0], step: 4) == 0,
               "吸顶页头盖住一侧时，竖线仍按另一侧认出跟着正文走")
+    // 吸顶副本：左边 8 个分区是侧栏，页面滚到 6 时吸顶，夹在 0 和 10 两帧之间。长图在第 top 行贴一屏吸顶后的侧栏，
+    // 首帧以下补底色。滚到 10 以后的帧都不在 6，侧栏第 20–25 行在任何一帧的同一页面位置都没出现过
+    func stuck(at top: Int, sticks: Bool) -> ReplayPixels.Result {
+        let vh = 20, side = { (x: Int, y: Int) in UInt8(x % 2 == 0 ? 0 : 100 + y * 2) }
+        let output = raster(40 + vh) { x, y in
+            x >= 16 ? distinct(x, y) : (top..<(top + vh)).contains(y) ? side(x, y - top + 6) : y < vh ? side(x, y) : 250
+        }
+        var pixels = ReplayPixels(output: output, pageTop: 0), copies = ReplayFixedCopies(output: output, pageTop: 0)
+        for o in stride(from: 0, through: 40, by: 10) {
+            let frame = raster(vh) { x, y in x >= 16 ? distinct(x, o + y) : side(x, y + (sticks ? min(o, 6) : o)) }
+            pixels.observe(frame, offset: o, region: 0..<vh, movingFeed: 0..<vh)
+            copies.observe(frame, offset: o, region: 0..<vh)
+        }
+        _ = copies.finish()
+        return pixels.result(pinned: { copies.pinned($0, band: $1) })
+    }
+    try check(stuck(at: 6, sticks: true).bad == 0 && stuck(at: 6, sticks: true).pinned == 6, "吸顶侧栏放在吸顶处，首帧没拍到的那截不算错行")
+    try check(stuck(at: 25, sticks: true).bad > 0, "吸顶侧栏放在吸顶区间以外仍算错行")
+    try check(stuck(at: 12, sticks: false).bad > 0, "跟着正文走的侧栏错位仍算错行")
     let original = Raster(w: w, h: h, px: black), damaged = Raster(w: w, h: h, px: speck)
     var agreement = SourceAgreement(expected: 0..<h)
     agreement.observe(original, offset: 0, region: 0..<h)

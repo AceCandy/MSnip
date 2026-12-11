@@ -50,8 +50,8 @@ struct ReplayPixels {
 
     /// 对不上的分区处在至少 4 行逐字节相同的一段里（拉伸铺开的底色；两三像素粗的横线不算），并从左缘或右缘连成一片（边上最多先有两个对得上的留白分区），
     /// 两侧合计不超过半幅，才算侧栏补色。错位的正文不会逐行相同，也不会只落在边上
-    private func fillBands(_ r: Int, matched: UInt32, missing: UInt32) -> UInt32 {
-        var flat: UInt32 = 0
+    private func fillBands(_ r: Int, matched: UInt32, missing: UInt32, pinned: UInt32 = 0) -> UInt32 {
+        var flat = pinned
         let pitch = output.w * 4
         output.px.withUnsafeBytes { out in
             for b in 0..<Self.bands where missing & (1 << b) != 0 {
@@ -79,31 +79,38 @@ struct ReplayPixels {
     }
 
     struct Result: Encodable {
-        let rows, unanimous, coherent, mosaic, narrow, bad, fill, noSource, differingExposure: Int
-        let badRuns, fillRuns, narrowRuns, mosaicRuns: String
+        let rows, unanimous, coherent, mosaic, narrow, bad, fill, pinned, noSource, differingExposure: Int
+        let badRuns, fillRuns, pinnedRuns, narrowRuns, mosaicRuns: String
         let strictRowCheck: String
     }
-    var result: Result {
-        var bad = [Int](), fill = [Int](), narrow = [Int](), mosaic = [Int](), unanimous = 0
+    var result: Result { result(pinned: { _, _ in false }) }
+
+    /// pinned(r, b)：第 r 行第 b 个分区是吸顶内容，放在它吸顶那一刻的页面位置。
+    /// 补色之外，贴边的分区也可以是这样的吸顶副本，同样不超过半幅、其余照旧按原规则判
+    func result(pinned: (Int, Int) -> Bool) -> Result {
+        var bad = [Int](), fill = [Int](), held = [Int](), narrow = [Int](), mosaic = [Int](), unanimous = 0
         for r in masks.indices {
             if coherent[r] {
                 if !differs[r] { unanimous += 1 }
             } else {
-                let missing = Self.bands - masks[r].nonzeroBitCount
+                let missing = Self.bands - masks[r].nonzeroBitCount, unmatched = Self.all & ~masks[r]
                 if missing > Self.bands / 4 {
-                    let side = fillBands(r, matched: masks[r], missing: Self.all & ~masks[r])
-                    if side != 0 && missing - side.nonzeroBitCount <= Self.bands / 4 { fill.append(r) } else { bad.append(r) }
+                    let side = fillBands(r, matched: masks[r], missing: unmatched)
+                    if side != 0 && missing - side.nonzeroBitCount <= Self.bands / 4 { fill.append(r); continue }
+                    let pins = (0..<Self.bands).reduce(UInt32(0)) { unmatched & (1 << $1) != 0 && pinned(r, $1) ? $0 | 1 << $1 : $0 }
+                    let both = pins == 0 ? 0 : fillBands(r, matched: masks[r], missing: unmatched, pinned: pins)
+                    if both != 0 && missing - both.nonzeroBitCount <= Self.bands / 4 { held.append(r) } else { bad.append(r) }
                 }
                 else if missing > 0 { narrow.append(r) }
                 else { mosaic.append(r) }
             }
         }
-        let coherentRows = output.h - bad.count - fill.count - narrow.count - mosaic.count
+        let coherentRows = output.h - bad.count - fill.count - held.count - narrow.count - mosaic.count
         let strict = !bad.isEmpty ? "bad-rows" : coherentRows == output.h ? "witnessed" : "unverified-composite"
         return Result(rows: output.h, unanimous: unanimous, coherent: coherentRows, mosaic: mosaic.count,
-                      narrow: narrow.count, bad: bad.count, fill: fill.count, noSource: observed.filter { !$0 }.count,
-                      differingExposure: differs.filter { $0 }.count, badRuns: runs(bad), fillRuns: runs(fill), narrowRuns: runs(narrow),
-                      mosaicRuns: runs(mosaic), strictRowCheck: strict)
+                      narrow: narrow.count, bad: bad.count, fill: fill.count, pinned: held.count, noSource: observed.filter { !$0 }.count,
+                      differingExposure: differs.filter { $0 }.count, badRuns: runs(bad), fillRuns: runs(fill), pinnedRuns: runs(held),
+                      narrowRuns: runs(narrow), mosaicRuns: runs(mosaic), strictRowCheck: strict)
     }
 }
 

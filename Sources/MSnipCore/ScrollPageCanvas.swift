@@ -112,7 +112,7 @@ final class ScrollPageCanvas {
             _ = mask.panels.observe(anchor: a.digest, current: b.digest, first: first.digest, dy: step, workTop: work.lowerBound,
                                     workBottom: work.upperBound, anchorTop: a.top, bottomFixed: mask.bottom, visibleTop: margins.stickyTop, visibleBottom: visibleBottom)
         } else {
-            mask.panels.widen(anchor: a.digest, current: b.digest, dy: step, workTop: work.lowerBound, workBottom: work.upperBound,
+            mask.panels.widen(anchor: a.digest, current: b.digest, first: first.digest, dy: step, workTop: work.lowerBound, workBottom: work.upperBound,
                               anchorTop: a.top, bottomFixed: mask.bottom, visibleTop: margins.stickyTop, visibleBottom: visibleBottom)
         }
         notePanelCoverage(from: other, to: new, above: above, rows: work)

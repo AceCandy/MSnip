@@ -43,6 +43,7 @@ struct CaseReport: Encodable {
         if let p = pixels {
             parts.append("错行 \(p.bad) [\(p.badRuns)]")
             if p.fill > 0 { parts.append("侧栏补色 \(p.fill) [\(p.fillRuns)]") }
+            if p.pinned > 0 { parts.append("吸顶副本 \(p.pinned) [\(p.pinnedRuns)]") }
             if let c = fixedCopies, c.rows > 0 { parts.append("固定元素重复 \(c.rows) [\(c.runs)]") }
             parts.append("严格列 \(p.strictRowCheck) 原帧整行 \(p.coherent)/\(p.rows) 各帧一致 \(p.unanimous) 少数分区未匹配 \(p.narrow) [\(p.narrowRuns)] 跨帧拼行 \(p.mosaic) [\(p.mosaicRuns)]")
         }
@@ -98,9 +99,9 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
             fixedCopies.observe(frame, offset: f.offsetPx, region: crop.region)
         }
     }
-    let p = pixels.result
-    report.pixels = p; report.ruler = ruler?.result; report.source = agreement.compare(output, pageTop: pageTop)
     report.fixedCopies = fixedCopies.finish()
+    let p = pixels.result(pinned: { fixedCopies.pinned($0, band: $1) })
+    report.pixels = p; report.ruler = ruler?.result; report.source = agreement.compare(output, pageTop: pageTop)
     // 在完全相同的输入和输出上再算一次改动前的门槛，便于区分采集几何变化和判定变化。
     let anchor = g.components.first { $0.contains(meta.frames[0].offsetPx) }!
     let oldExact = p.bad == 0 && g.top == g.components.first!.lowerBound && g.end == g.components.last!.upperBound

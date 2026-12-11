@@ -74,6 +74,7 @@ func testScrollPanelCoverage() {
     }
     testLateBannerAcrossPanels()
     testLateSecondPanel()
+    testLateSecondPanel(button: true)
     testLatePanelHighlight()
     testPageFollowingPanelTexture()
     testPageFollowingPanelTexture(.animated)
@@ -81,8 +82,9 @@ func testScrollPanelCoverage() {
 }
 
 /// 左栏一开始就固定；右侧目录在页头下面跟着正文走，滚过页头才吸顶。首次确认只有左栏，
-/// 右栏吸顶后再确认时补上：之后接上的行里右栏只补底色，不再一截截照搬目录
-private func testLateSecondPanel() {
+/// 右栏吸顶后再确认时补上：之后接上的行里右栏只补底色，不再一截截照搬目录。
+/// button 时视口右下角另有一个悬浮按钮盖在右栏上，首帧已拍到它，目录挪到吸顶处时不能把它一起挪过去
+private func testLateSecondPanel(button: Bool = false) {
     let width = 320, height = 220, pageHeight = 1290, left = 69, right = 244, header = 113
     let paper = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.12, alpha: 1)
     let page = EffectRaster(width: width, height: pageHeight, background: paper) { ctx in
@@ -107,6 +109,7 @@ private func testLateSecondPanel() {
             copy(menu, row: y, to: &r, at: y, columns: 0..<left)
             if (0..<height).contains(offset + y - tocTop) { copy(menu, row: offset + y - tocTop, to: &r, at: y, columns: right..<width) }
         }
+        if button { r.fill(266, 172, 30, 26, 60, 60, 64); r.fill(278, 180, 6, 10, 236, 236, 236) }
         return r
     }
     let s = BidirectionalScrollStitcher()
@@ -118,7 +121,17 @@ private func testLateSecondPanel() {
     }
     check(same(result, page, rows: 0..<pageHeight, columns: 83..<230), "补上右栏不能改动正文列")
     check(same(result, blank, rows: height..<pageHeight, columns: 0..<left), "一开始就固定的左栏只出现一次")
-    check(same(result, blank, rows: (header + 2 * height)..<pageHeight, columns: right..<(width - 12)), "右栏吸顶确认后不再重复")
+    let first = frame(0), covered = button ? 172..<198 : 0..<0
+    check((0..<height).allSatisfy { y in
+        let source = covered.contains(header + y) ? first : menu, row = covered.contains(header + y) ? header + y : y
+        return covered.contains(y) || result.px[result.i(right, header + y)..<result.i(width - 12, header + y)]
+            == source.px[source.i(right, row)..<source.i(width - 12, row)]
+    }, "右栏留在吸顶前的页面位置")
+    check(same(result, blank, rows: (header + height)..<pageHeight, columns: right..<(width - 12)), "右栏吸顶后不再重复")
+    if button {
+        check(same(result, blank, rows: (header + covered.lowerBound)..<(header + covered.upperBound), columns: 266..<296),
+              "悬浮按钮不随右栏挪到吸顶处")
+    }
 }
 
 /// 从中段快滚到顶时，每对帧的正文重叠不足以连续两步确认侧栏。折返后才确认，旧端帧也已撤出缓存。

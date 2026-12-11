@@ -290,7 +290,7 @@ struct ScrollPanelCoverage {
         let fill = PixelSampler(cgImage: panel.paint(row, atY: panel.anchorTop + panel.anchorRows))
         topInset = rows.lowerBound
         guard topInset < panel.anchorRows else { return nil }
-        let anchor = (panel.anchorTop + topInset)..<(panel.anchorTop + panel.anchorRows)
+        let anchor = (panel.anchorTop + topInset)..<(panel.confirmedTop + panel.anchorRows)
         left = Side(columns: 0..<panel.left, fill: fill, page: anchor)
         right = Side(columns: panel.rightStart..<w, fill: fill, page: anchor)
     }

@@ -11,18 +11,57 @@ struct ReplayFixedCopies {
     private var held: (frame: Raster, offset: Int, region: Range<Int>, fixed: [UInt32])?
     /// 键由视口行、分区和这一段像素算出，值为输出图里逐字节等于它的行
     private var copies: [Int: [Int]] = [:]
+    /// 键由分区和这一段像素算出，值为它原地不动时的视口行，以及它吸顶那一刻的滚动位置所在的区间：
+    /// 第一次认出它不动的那对帧里前一帧的位置，到再往前一帧的位置
+    private var pins: [Int: [(row: Int, offsets: ClosedRange<Int>)]] = [:]
+    private var pinnedTiles = Set<Int>()
+    private var prior: Int?, region = 0..<0
 
     init(output: Raster, pageTop: Int) { self.output = output; self.pageTop = pageTop }
 
     mutating func observe(_ frame: Raster, offset: Int, region: Range<Int>) {
         precondition(output.w == frame.w)
+        self.region = region
         var fixed = [UInt32](repeating: 0, count: frame.h)
         if var h = held {
             let shift = offset - h.offset
-            if abs(shift) >= 4 { Self.mark(h.frame, frame, shift: shift, rows: region, earlier: &h.fixed, later: &fixed) }
+            if abs(shift) >= 4 {
+                Self.mark(h.frame, frame, shift: shift, rows: region, earlier: &h.fixed, later: &fixed)
+                let since = prior ?? h.offset
+                notePins(frame, fixed: fixed, offsets: min(since, h.offset)...max(since, h.offset))
+            }
             record(h.frame, offset: h.offset, region: h.region, fixed: h.fixed)
+            if offset != h.offset { prior = h.offset }
         }
         held = (frame, offset, region, fixed)
+    }
+
+    private mutating func notePins(_ frame: Raster, fixed: [UInt32], offsets: ClosedRange<Int>) {
+        let pitch = frame.w * 4
+        frame.px.withUnsafeBytes { raw in
+            for y in fixed.indices where fixed[y] != 0 {
+                for band in 0..<Self.bands where fixed[y] & (1 << band) != 0 {
+                    let x = Self.span(band, width: frame.w)
+                    var key = Hasher()
+                    key.combine(band); key.combine(bytes: UnsafeRawBufferPointer(start: raw.baseAddress! + y * pitch + x.lowerBound, count: x.count))
+                    var tile = key
+                    tile.combine(y)
+                    guard pinnedTiles.insert(tile.finalize()).inserted else { continue }
+                    pins[key.finalize(), default: []].append((y, offsets))
+                }
+            }
+        }
+    }
+
+    /// 长图第 r 行第 band 个分区是某帧里原地不动的一块，放在它吸顶那一刻的页面位置。
+    /// 吸顶的侧栏每一帧都显示在不同的页面行，没有唯一的出处，放在吸顶处和整页截图一致
+    func pinned(_ r: Int, band: Int) -> Bool {
+        let x = Self.span(band, width: output.w)
+        var key = Hasher()
+        key.combine(band)
+        output.px.withUnsafeBytes { key.combine(bytes: UnsafeRawBufferPointer(start: $0.baseAddress! + r * output.w * 4 + x.lowerBound, count: x.count)) }
+        // 刚吸顶的那一帧，侧栏可能还停在半像素位置，和下一帧差一点点，认不出它已经不动
+        return pins[key.finalize()]?.contains { ($0.offsets.lowerBound - 4...$0.offsets.upperBound + 4).contains(r - $0.row + region.lowerBound + pageTop) } == true
     }
 
     private static func span(_ b: Int, width w: Int) -> Range<Int> { (b * w / bands * 4)..<((b + 1) * w / bands * 4) }
