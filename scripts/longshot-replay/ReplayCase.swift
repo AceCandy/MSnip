@@ -41,6 +41,7 @@ struct CaseReport: Encodable {
         }
         if let p = pixels {
             parts.append("错行 \(p.bad) [\(p.badRuns)]")
+            if p.fill > 0 { parts.append("侧栏补色 \(p.fill) [\(p.fillRuns)]") }
             parts.append("严格列 \(p.strictRowCheck) 原帧整行 \(p.coherent)/\(p.rows) 各帧一致 \(p.unanimous) 少数分区未匹配 \(p.narrow) [\(p.narrowRuns)] 跨帧拼行 \(p.mosaic) [\(p.mosaicRuns)]")
         }
         if let ruler { parts.append("刻度错 \(ruler.wrong) 不可读 \(ruler.unreadable) 端部遮挡 \(ruler.edgeOccluded)（其中像素待核 \(ruler.edgeUnverified)）") }

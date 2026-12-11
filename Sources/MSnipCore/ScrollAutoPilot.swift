@@ -2,6 +2,7 @@
 /// 只做决定、不发事件：`AutoScroller` 每 1/60 s 调一次 `next`，按返回的指令发合成滚轮，
 /// 会话把拼接结果用 `note` 告诉它。不同应用一个滚轮单位滚动的距离差别很大（滚轮工具放大、终端按整行跳），
 /// 所以按每一步实际接上的像素估计换算比例，下一步据此定配额，始终让相邻两帧有足够的重叠。
+/// 滚动途中一时对不上（随滚动出场的动画、懒加载）很常见：先停止推进、等画面停稳，停稳后仍没对齐才往回找。
 public struct ScrollAutoPilot: Sendable {
     public enum Command: Equatable, Sendable {
         /// 发一次滚轮：正数向前（长图变长的方向），负数往回。单位是滚轮的像素单位
@@ -38,6 +39,8 @@ public struct ScrollAutoPilot: Sendable {
     static let idleSteps = 2, idleTime = 1.5
     /// 跟丢后往回滚本步已发送量的 70%，每次最多等 1.5 s 对齐，两次不成就放弃
     static let backRatio = 0.7, recoverWait = 1.5, maxRetries = 2
+    /// 滚动途中跟丢后先等 0.8 s：出场动画一般 0.5–1 s 演完，停稳的帧往往能自己对齐
+    static let lostSettle = 0.8
 
     private enum Phase: Sendable {
         case moving(sent: Int, quota: Int)
@@ -54,6 +57,7 @@ public struct ScrollAutoPilot: Sendable {
     private var stepSent = 0, backAmount = 0
     private var lastMotion = -Double.infinity
     private var progressed = false, everMoved = false
+    private var lostAt: Double?
     private var idle = 0, retries = 0
 
     /// - Parameters:
@@ -87,10 +91,10 @@ public struct ScrollAutoPilot: Sendable {
             lastMotion = now; progressed = true; everMoved = true
         case .lost:
             guard !recovering else { return }
-            backAmount = max(chunk, Int(Double(stepSent) * Self.backRatio))
-            phase = .backing(left: backAmount)
+            if lostAt == nil { lostAt = now }
+            if case .moving = phase { phase = .settling(since: now) }
         case .realigned:
-            lastMotion = now; everMoved = true
+            lastMotion = now; everMoved = true; lostAt = nil
             guard recovering else { progressed = true; return }
             quota = max(1, quota / 2)
             retries = 0
@@ -118,7 +122,14 @@ public struct ScrollAutoPilot: Sendable {
             return .scroll(c)
         case .settling(let since):
             let settled = now - since >= Self.minSettle && now - lastMotion >= Self.minQuiet
+                && lostAt.map({ now - $0 >= Self.lostSettle }) ?? true
             guard settled || now - since >= Self.maxSettle else { return .wait }
+            if lostAt != nil {
+                lostAt = nil
+                backAmount = max(chunk, Int(Double(stepSent) * Self.backRatio))
+                phase = .backing(left: backAmount)
+                return .wait
+            }
             if progressed {
                 idle = 0
                 let grown = totalPx - (stepStartTotal ?? totalPx)

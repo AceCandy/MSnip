@@ -73,6 +73,28 @@ func replaySelfTest() throws {
     }
     try check(changedBands(6).strictRowCheck == "unverified-composite" && judged(changedBands(6)).verdict == "✅", "六个分区允许合成")
     try check(changedBands(7).bad == 1 && judged(changedBands(7)).verdict == "❌", "七个分区沿用错行门槛")
+    // 侧栏补色：原帧在若干分区里是逐行不同的字，长图里是逐行相同的底色
+    func panel(_ bands: Range<Int>, flat: Bool, rows h: Int = 5) -> ReplayPixels.Result {
+        let pitch = w * 4, black = [UInt8](repeating: 0, count: pitch * h)
+        var frame = black, out = black
+        for y in 0..<h {
+            for b in bands {
+                for x in (b * w / 24)..<((b + 1) * w / 24) {
+                    frame[y * pitch + x * 4] = UInt8(40 + y * 30)
+                    out[y * pitch + x * 4] = flat ? 250 : UInt8(41 + y * 30)
+                }
+            }
+        }
+        var a = ReplayPixels(output: Raster(w: w, h: h, px: out), pageTop: 40)
+        a.observe(Raster(w: w, h: h, px: frame), offset: 40, region: 0..<h, movingFeed: 0..<h)
+        return a.result
+    }
+    try check(panel(0..<8, flat: true).fill == 5 && panel(0..<8, flat: true).bad == 0, "左缘连成一片的补色单独统计")
+    try check(panel(16..<24, flat: true).fill == 5, "右缘的补色同样单独统计")
+    try check(panel(8..<16, flat: true).bad == 5 && panel(8..<16, flat: true).fill == 0, "不贴边的整块平色仍算错行")
+    try check(panel(0..<8, flat: false).bad == 5, "逐行不同的错位内容仍算错行")
+    try check(panel(0..<13, flat: true).bad == 5, "超过半幅的平色仍算错行")
+    try check(panel(0..<8, flat: true, rows: 2).bad == 2 && panel(0..<8, flat: true, rows: 3).bad == 3, "两三像素粗的横线不算拉伸底色")
     let original = Raster(w: w, h: h, px: black), damaged = Raster(w: w, h: h, px: speck)
     var agreement = SourceAgreement(expected: 0..<h)
     agreement.observe(original, offset: 0, region: 0..<h)

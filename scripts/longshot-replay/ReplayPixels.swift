@@ -1,6 +1,7 @@
 import Foundation
 
 /// 按 CDP 偏移逐字节比对原帧，一行有超过 6 个分区对不上才计入错行。同帧整行见证和局部合成另计。
+/// 固定侧栏补底色单独统计为「侧栏补色」：长图只保留一份侧栏，其余位置把一行底色拉伸铺满，原帧里那里是侧栏的字。
 struct ReplayPixels {
     private static let bands = 24
     private static let all = UInt32(1 << bands) - 1
@@ -47,28 +48,61 @@ struct ReplayPixels {
         }
     }
 
+    /// 对不上的分区处在至少 4 行逐字节相同的一段里（拉伸铺开的底色；两三像素粗的横线不算），并从左缘或右缘连成一片（边上最多先有两个对得上的留白分区），
+    /// 两侧合计不超过半幅，才算侧栏补色。错位的正文不会逐行相同，也不会只落在边上
+    private func fillBands(_ r: Int, matched: UInt32, missing: UInt32) -> UInt32 {
+        var flat: UInt32 = 0
+        let pitch = output.w * 4
+        output.px.withUnsafeBytes { out in
+            for b in 0..<Self.bands where missing & (1 << b) != 0 {
+                let x0 = b * output.w / Self.bands * 4, x1 = (b + 1) * output.w / Self.bands * 4
+                let row = out.baseAddress! + r * pitch + x0
+                func same(_ y: Int) -> Bool { y >= 0 && y < output.h && memcmp(row, out.baseAddress! + y * pitch + x0, x1 - x0) == 0 }
+                var up = 0, down = 0
+                while up < 3, same(r - up - 1) { up += 1 }
+                while down < 3, up + down < 3, same(r + down + 1) { down += 1 }
+                if up + down >= 3 { flat |= 1 << b }
+            }
+        }
+        func run(_ order: [Int]) -> UInt32 {
+            var got: UInt32 = 0, margin = 0
+            for b in order {
+                let bit = UInt32(1) << b
+                if flat & bit != 0 { got |= bit }
+                else if got == 0 && matched & bit != 0 && margin < 2 { margin += 1 }
+                else { break }
+            }
+            return got
+        }
+        let side = run(Array(0..<Self.bands)) | run(Array((0..<Self.bands).reversed()))
+        return side.nonzeroBitCount <= Self.bands / 2 ? side : 0
+    }
+
     struct Result: Encodable {
-        let rows, unanimous, coherent, mosaic, narrow, bad, noSource, differingExposure: Int
-        let badRuns, narrowRuns, mosaicRuns: String
+        let rows, unanimous, coherent, mosaic, narrow, bad, fill, noSource, differingExposure: Int
+        let badRuns, fillRuns, narrowRuns, mosaicRuns: String
         let strictRowCheck: String
     }
     var result: Result {
-        var bad = [Int](), narrow = [Int](), mosaic = [Int](), unanimous = 0
+        var bad = [Int](), fill = [Int](), narrow = [Int](), mosaic = [Int](), unanimous = 0
         for r in masks.indices {
             if coherent[r] {
                 if !differs[r] { unanimous += 1 }
             } else {
                 let missing = Self.bands - masks[r].nonzeroBitCount
-                if missing > Self.bands / 4 { bad.append(r) }
+                if missing > Self.bands / 4 {
+                    let side = fillBands(r, matched: masks[r], missing: Self.all & ~masks[r])
+                    if side != 0 && missing - side.nonzeroBitCount <= Self.bands / 4 { fill.append(r) } else { bad.append(r) }
+                }
                 else if missing > 0 { narrow.append(r) }
                 else { mosaic.append(r) }
             }
         }
-        let coherentRows = output.h - bad.count - narrow.count - mosaic.count
+        let coherentRows = output.h - bad.count - fill.count - narrow.count - mosaic.count
         let strict = !bad.isEmpty ? "bad-rows" : coherentRows == output.h ? "witnessed" : "unverified-composite"
         return Result(rows: output.h, unanimous: unanimous, coherent: coherentRows, mosaic: mosaic.count,
-                      narrow: narrow.count, bad: bad.count, noSource: observed.filter { !$0 }.count,
-                      differingExposure: differs.filter { $0 }.count, badRuns: runs(bad), narrowRuns: runs(narrow),
+                      narrow: narrow.count, bad: bad.count, fill: fill.count, noSource: observed.filter { !$0 }.count,
+                      differingExposure: differs.filter { $0 }.count, badRuns: runs(bad), fillRuns: runs(fill), narrowRuns: runs(narrow),
                       mosaicRuns: runs(mosaic), strictRowCheck: strict)
     }
 }

@@ -14,6 +14,13 @@ public struct ScrollStitchPreview: @unchecked Sendable {
     public let windowLengthPx: Int
     public let viewStartPx: Int?
     public let viewLengthPx: Int
+
+    public init(image: CGImage, axis: ScrollStitchAxis, scale: CGFloat, totalLengthPx: Int, windowStartPx: Int,
+                windowLengthPx: Int, viewStartPx: Int?, viewLengthPx: Int) {
+        self.image = image; self.axis = axis; self.scale = scale
+        self.totalLengthPx = totalLengthPx; self.windowStartPx = windowStartPx; self.windowLengthPx = windowLengthPx
+        self.viewStartPx = viewStartPx; self.viewLengthPx = viewLengthPx
+    }
 }
 
 /// 纵向的两个方向共用页面坐标，首帧顶为 0。只在已采集区间的外端写入新正文。

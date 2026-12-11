@@ -1238,8 +1238,11 @@
 "横向长截图 · 在框内左右滚动 (%@ × %@)" = "Horizontal capture · Scroll left or right inside the frame (%@ × %@)";
 "正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成" = "Stitching · %@ × %@ px · ⌘Z undo · ⌘↩ finish";
 "拼接已暂停 · 如有弹窗先关闭，再往回滚" = "Stitching paused · Close any pop-up, then scroll back to resume";
-"已对齐 · 可继续滚动" = "Aligned · Continue scrolling";
-"已对齐 · 继续自动滚动" = "Aligned · Auto-scroll continues";
+"已接上 · 可继续滚动" = "Back on track · Continue scrolling";
+"已接上 · 继续自动滚动" = "Back on track · Auto-scroll continues";
+"已接上 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成" = "Back on track · %@ × %@ px · ⌘Z undo · ⌘↩ finish";
+"往回滚一点" = "Scroll back a little";
+"停在这里" = "Paused here";
 "自动滚动 · 往回对齐" = "Auto-scroll · Realigning";
 "已达最大拼接长度 (%@ × %@ px)，请点击完成" = "Reached the maximum length (%@ × %@ px). Click Done";
 "✓ 已滚动到底部 · %@ × %@ px" = "✓ Reached the bottom · %@ × %@ px";

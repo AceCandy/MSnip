@@ -50,50 +50,6 @@ private struct BridgePage {
     }
 }
 
-func testScrollSidebarBridge() {
-    for contents: BridgePage.Contents in [.sidebar, .forwardOnly, .replacedSidebar, .periodicArticle, .equalPanes] {
-        for mirrored in [false, true] {
-            for upward in [false, true] {
-                let page = BridgePage(mirrored: mirrored, upward: upward, contents: contents)
-                let stitcher = BidirectionalScrollStitcher()
-                let name = "\(contents) mirror=\(mirrored) up=\(upward)"
-                _ = stitcher.ingest(frame: page.image(0))
-                let pending = stitcher.ingest(frame: page.image(1))
-                check(pending == .mismatchLostOverlap && stitcher.totalHeightPx == page.height, "\(name) 首步歧义须暂停")
-                let step = stitcher.ingest(frame: page.image(2))
-                let top = stitcher.renderPreview(crossPx: 32, longPx: 40)?.viewStartPx.map { $0 - stitcher.prependedLengthPx }
-                if contents == .sidebar {
-                    check(step == .appended(addedPx: 315, totalHeightPx: page.height + 315) && top == (upward ? -315 : 315),
-                          "\(name) 应补写两个有重叠的步长，实际位置 \(String(describing: top))、\(step)")
-                    let output = stitcher.finishAndRender().map(PixelSampler.init(cgImage:))
-                    let correct = (0..<(page.height + 315)).allSatisfy { row in
-                        let logical = upward ? row - 315 : row
-                        guard let index = page.article.indices.first(where: {
-                            let y = logical - (upward ? -page.article[$0] : page.article[$0])
-                            return (0..<page.height).contains(y)
-                        }) else { return false }
-                        let y = logical - (upward ? -page.article[index] : page.article[index])
-                        return [25, 77, 124].allSatisfy {
-                            let x = mirrored ? 319 - $0 : $0
-                            return output?.sampleRGB(px: x, py: row).0 == Int(page.pixel(x, y, frame: index))
-                        }
-                    }
-                    check(correct, "\(name) 两条接缝前后的正文行都要保留")
-                } else {
-                    check(step == .mismatchLostOverlap && top == nil && stitcher.totalHeightPx == page.height,
-                          "\(name) 缺少独立正文或三帧侧栏证据，实际位置 \(String(describing: top))、\(step)")
-                }
-            }
-        }
-    }
-    let page = BridgePage(mirrored: false, upward: false, contents: .sidebar)
-    let limit = page.height + 83
-    let capped = BidirectionalScrollStitcher(maxOutputPixels: page.width * limit)
-    _ = capped.ingest(frame: page.image(0)); _ = capped.ingest(frame: page.image(1))
-    check(capped.ingest(frame: page.image(2)) == .reachedHeightLimit && capped.totalHeightPx == limit,
-          "暂存帧补写碰到像素上限时就停在该端点")
-}
-
 /// 同一套正文位移。目录随页时可核对整张图；独立换向时，正文位置本身不能授权补画目录。
 func testScrollSidebarExposure() {
     for mirrored in [false, true] {

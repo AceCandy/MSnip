@@ -95,7 +95,45 @@ private func testFarMotionFallback() {
     }
 }
 
+/// 两侧侧栏随页面走到一半就吸顶（维基百科的目录与外观栏）：正文走 18 px，侧栏只走 12 px。
+/// 这一帧两种位移说不清，先停下；后来正文继续滚、侧栏仍停在 12 px，说明侧栏吸住了，按正文接上。
+private func testStuckSidePanels() {
+    let vp = MotionViewport(), rows = 0..<vp.height, columns = 0..<vp.width
+    // 右缘 12 px 是滚动条区，不取样；两侧各占两组采样列，侧栏才算成片
+    func side(_ x: Int) -> Bool { x < 53 || x >= 159 }
+    for sign in [1, -1] {
+        let mirror = sign < 0
+        // 侧栏的字与正文用不同的行号，避免两者在某个位移上碰巧相同
+        func page(body: Int, panel: Int) -> PixelSampler {
+            vp.frame(mirrored: mirror) { x, y in side(x) ? vp.ink(x: x, row: y + panel + 5000) : vp.ink(x: x, row: y + body) }
+        }
+        let edge = page(body: 0, panel: 0)
+        func reader() -> (PixelSampler, Int) -> Int? {
+            var evidence = ScrollMotionEvidence()
+            return { next, dy in evidence.checkedDisplacement(from: edge, to: next, dy: sign * dy, rows: rows, columns: columns) }
+        }
+        let read = reader()
+        check(read(page(body: 18, panel: 12), 18) == nil, "侧栏与正文走了不同距离的那一帧先停下（方向 \(sign)）")
+        check(read(page(body: 26, panel: 12), 26) == nil, "页面只多滚了 8 px，还不能断定侧栏吸住了（方向 \(sign)）")
+        check(read(page(body: 40, panel: 12), 40) == sign * 40, "正文继续滚、侧栏仍停在原位移：侧栏已吸顶，按正文接上（方向 \(sign)）")
+        let moving = reader()
+        check(moving(page(body: 18, panel: 12), 18) == nil && moving(page(body: 40, panel: 30), 40) == nil,
+              "另一片也跟着继续走，不是吸顶栏，仍停下（方向 \(sign)）")
+    }
+    // 另一片比候选走得多时（随滚动出场的动画、横幅），不按吸顶处理，仍要争议区以外的证据
+    var faster = ScrollMotionEvidence()
+    func fast(body: Int, panel: Int) -> PixelSampler {
+        vp.frame { x, y in side(x) ? vp.ink(x: x, row: y + panel + 5000) : vp.ink(x: x, row: y + body) }
+    }
+    let start = fast(body: 0, panel: 0)
+    check(faster.checkedDisplacement(from: start, to: fast(body: 18, panel: 26), dy: 18, rows: rows, columns: columns) == nil,
+          "另一片走得更多的那一帧停下")
+    check(faster.checkedDisplacement(from: start, to: fast(body: 40, panel: 26), dy: 40, rows: rows, columns: columns) == nil,
+          "走得更多的那片后来不动，不能当作吸顶栏放行")
+}
+
 func testScrollMotionEvidence() {
+    testStuckSidePanels()
     testRemoteRelock()
     testRemoteBackground()
     testRemoteWriteMasks()

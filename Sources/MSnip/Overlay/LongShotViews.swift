@@ -34,6 +34,9 @@ final class LongShotBorderView: NSView {
         case finishedBottom
     }
 
+    /// 跟丢暂停时，箭头指向已截的内容：用户在往下接就提示往上滚回去，依此类推
+    enum PauseArrow { case up, down, left, right }
+
     static let sidePad: CGFloat = 6
     static let topBadgeSpace: CGFloat = 32
 
@@ -43,6 +46,7 @@ final class LongShotBorderView: NSView {
     var countdownProgress: CGFloat = 1.0 { didSet { needsDisplay = true } }
     var countdownFormatBadge: String = "GIF"
     var pinPillInsideTop: Bool = false { didSet { needsDisplay = true } }
+    var pauseArrow: PauseArrow? { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
 
@@ -127,7 +131,10 @@ final class LongShotBorderView: NSView {
         )
         ctx.restoreGState()
 
-        // 3) 录屏开始前 3-2-1 居中商业级毛玻璃进度圆环倒计时徽章
+        // 3) 跟丢暂停：取景框中央提示往哪边滚回已截的内容（采集流排除 MSnip 自己的窗口，不会截进长图）
+        if let arrow = pauseArrow, countdownNumber == nil { drawPauseHint(arrow, in: captureRect, accent: accent, ctx: ctx) }
+
+        // 4) 录屏开始前 3-2-1 居中商业级毛玻璃进度圆环倒计时徽章
         if let n = countdownNumber {
             let rawSide = min(94, max(54, min(captureRect.width, captureRect.height) * 0.45))
             let side = floor(rawSide / 2.0) * 2.0
@@ -190,6 +197,41 @@ final class LongShotBorderView: NSView {
             ctx.restoreGState()
         }
     }
+
+    /// 放得下时画「箭头 + 往回滚一点」，矮或窄的取景框只画箭头，再小就只靠顶部胶囊
+    private func drawPauseHint(_ arrow: PauseArrow, in area: CGRect, accent: NSColor, ctx: CGContext) {
+        let text = L("往回滚一点"), font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let h: CGFloat = 34, icon: CGFloat = 16
+        let full = ceil(GeekTheme.measureTextWidth(text, font: font)) + icon + 34
+        let w: CGFloat
+        if area.width >= full + 16 && area.height >= h + 12 { w = full }
+        else if area.width >= h + 12 && area.height >= h + 12 { w = h }
+        else { return }
+        let badge = CGRect(x: round(area.midX - w / 2), y: round(area.midY - h / 2), width: w, height: h)
+        let path = CGPath(roundedRect: badge, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 8, color: NSColor.black.withAlphaComponent(0.22).cgColor)
+        ctx.setFillColor(MSnipUITheme.cardBg.withAlphaComponent(0.95).cgColor)
+        ctx.addPath(path); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.setStrokeColor(accent.cgColor); ctx.setLineWidth(1.5)
+        ctx.addPath(path); ctx.strokePath()
+
+        // 箭头先按「向上」画，再绕图标中心转到目标方向
+        let c = CGPoint(x: w == h ? badge.midX : badge.minX + 13 + icon / 2, y: badge.midY)
+        let angle: CGFloat = switch arrow { case .up: 0; case .down: .pi; case .left: -.pi / 2; case .right: .pi / 2 }
+        ctx.translateBy(x: c.x, y: c.y); ctx.rotate(by: angle)
+        ctx.setStrokeColor(accent.cgColor); ctx.setLineWidth(2.4); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        ctx.move(to: CGPoint(x: 0, y: icon / 2)); ctx.addLine(to: CGPoint(x: 0, y: -icon / 2))
+        ctx.move(to: CGPoint(x: -icon * 0.38, y: -icon * 0.1)); ctx.addLine(to: CGPoint(x: 0, y: -icon / 2))
+        ctx.addLine(to: CGPoint(x: icon * 0.38, y: -icon * 0.1))
+        ctx.strokePath()
+        ctx.restoreGState()
+        guard w > h else { return }
+        GeekTheme.drawText(text, in: CGRect(x: badge.minX + 13 + icon + 8, y: badge.minY, width: w - icon - 34, height: h),
+                           font: font, color: MSnipUITheme.inkPrimary)
+    }
 }
 
 /// 预览面板尺寸在主线程决定，采集线程按它渲染预览窗口
@@ -210,6 +252,9 @@ final class LongShotPreviewView: NSView {
     var accent: NSColor = MSnipUITheme.accent { didSet { needsDisplay = true } }
     var axis: ScrollStitchAxis = .vertical { didSet { needsDisplay = true } }
     var pixelSize: (width: Int, height: Int) = (0, 0) { didSet { needsDisplay = true } }
+    /// 跟丢暂停时停在长图的哪一端：开头（往上、往左接时）或末尾
+    enum PausedEdge { case start, end }
+    var pausedEdge: PausedEdge? { didSet { needsDisplay = true } }
 
     static let headerH: CGFloat = 27
     static let footerH: CGFloat = 22
@@ -285,6 +330,7 @@ final class LongShotPreviewView: NSView {
                 ctx.strokePath()
             }
         }
+        if let edge = pausedEdge { drawPausedEdge(edge, p, in: dst, ptPerPx: ptPerPx, ctx: ctx) }
         // 长图超出预览时，侧边细条显示所见部分（与当前画面）在整张长图中的位置
         guard p.totalLengthPx > p.windowLengthPx else { return }
         let total = CGFloat(p.totalLengthPx)
@@ -307,6 +353,44 @@ final class LongShotPreviewView: NSView {
         }
     }
 
+    /// 暂停的那一端画一条与取景框同色的线，旁边标「停在这里」：往回滚到线附近就能接上
+    private func drawPausedEdge(_ edge: PausedEdge, _ p: ScrollStitchPreview, in dst: CGRect, ptPerPx: CGFloat, ctx: CGContext) {
+        let vertical = p.axis == .vertical
+        let length = vertical ? dst.height : dst.width
+        let at = CGFloat((edge == .start ? 0 : p.totalLengthPx) - p.windowStartPx) * ptPerPx
+        guard at >= -1, at <= length + 1 else { return }
+        let pos = min(max(at, 1), length - 1)
+        ctx.saveGState()
+        ctx.setStrokeColor(accent.cgColor); ctx.setLineWidth(2)
+        ctx.setLineDash(phase: 0, lengths: [5, 3])
+        if vertical {
+            ctx.move(to: CGPoint(x: dst.minX, y: dst.minY + pos)); ctx.addLine(to: CGPoint(x: dst.maxX, y: dst.minY + pos))
+        } else {
+            ctx.move(to: CGPoint(x: dst.minX + pos, y: dst.minY)); ctx.addLine(to: CGPoint(x: dst.minX + pos, y: dst.maxY))
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        let text = L("停在这里"), font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        let w = ceil(GeekTheme.measureTextWidth(text, font: font)) + 12, h: CGFloat = 16
+        // 标签放在线朝已截内容的一侧，不盖住还没截到的方向
+        var tag: CGRect
+        if vertical {
+            let y = edge == .end ? dst.minY + pos - h - 3 : dst.minY + pos + 3
+            tag = CGRect(x: dst.minX + 6, y: min(max(y, dst.minY + 2), dst.maxY - h - 2), width: w, height: h)
+        } else {
+            let x = edge == .end ? dst.minX + pos - w - 3 : dst.minX + pos + 3
+            tag = CGRect(x: min(max(x, dst.minX + 2), dst.maxX - w - 2), y: dst.minY + 6, width: w, height: h)
+        }
+        guard tag.width <= dst.width - 4 else { return }
+        tag = tag.integral
+        ctx.saveGState()
+        ctx.setFillColor(accent.cgColor)
+        ctx.addPath(CGPath(roundedRect: tag, cornerWidth: 4, cornerHeight: 4, transform: nil)); ctx.fillPath()
+        GeekTheme.drawText(text, in: tag.insetBy(dx: 6, dy: 0), font: font, color: .white)
+        ctx.restoreGState()
+    }
+
     private func drawPlaceholder(_ img: CGImage, in area: CGRect) {
         guard img.width > 0, img.height > 0 else { return }
         let s = min(area.width / CGFloat(img.width), area.height / CGFloat(img.height))
@@ -314,6 +398,30 @@ final class LongShotPreviewView: NSView {
         let dst = CGRect(x: area.minX + (area.width - w) * 0.5, y: area.minY, width: w, height: h)
         NSImage(cgImage: img, size: dst.size).draw(in: dst, from: .zero, operation: .copy, fraction: 1.0, respectFlipped: true, hints: nil)
     }
+
+    #if DEBUG
+    /// 跟丢暂停、停在长图末端时的预览，页面内容用合成的灰色文字行代替
+    static func debugMakePaused() -> LongShotPreviewView {
+        let pv = LongShotPreviewView(frame: NSRect(x: 0, y: 0, width: 200, height: 260))
+        let area = pv.imageArea, w = Int(area.width * 2), h = Int(area.height * 2)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return pv }
+        ctx.setFillColor(gray: 1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setFillColor(gray: 0.72, alpha: 1)
+        for (i, y) in stride(from: 16, to: h - 10, by: 14).enumerated() {
+            ctx.fill(CGRect(x: 18, y: y, width: i % 5 == 4 ? w / 3 : w - 44, height: 6))
+        }
+        guard let image = ctx.makeImage() else { return pv }
+        let total = 5200, scale = CGFloat(w) / 1440, shown = Int((CGFloat(h) / scale).rounded())
+        pv.pixelSize = (1440, total)
+        pv.accent = LongShotBorderView.accent(for: .warning)
+        pv.preview = ScrollStitchPreview(image: image, axis: .vertical, scale: scale, totalLengthPx: total,
+                                         windowStartPx: total - shown, windowLengthPx: shown, viewStartPx: nil, viewLengthPx: 1600)
+        pv.pausedEdge = .end
+        return pv
+    }
+    #endif
 }
 
 // MARK: - 长截图底部悬浮控制栏

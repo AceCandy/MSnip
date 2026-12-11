@@ -43,6 +43,8 @@ struct Meta: Decodable {
     /// 采集脚本每帧之前调用一次 scrollTo，目标不变即这一帧没有输入。每帧约 150–200 ms，
     /// App 里 1 秒的操作窗口约合 5 帧：本帧或前 4 帧滚动过就算正在操作。
     func userScrolling(at index: Int) -> Bool {
+        // 自动滚动期间 App 一律视为正在操作（LongShotInputGate.setAutoScrolling）
+        if traj == "auto" { return true }
         let window = ScrollInputActivity.window, framesPerSecond = 5.0
         let span = max(1, Int((window * framesPerSecond).rounded()))
         guard index > 0 else { return true }

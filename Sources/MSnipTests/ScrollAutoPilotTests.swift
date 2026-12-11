@@ -105,7 +105,40 @@ private func testAutoPilotEnds() {
     check((finishedAt ?? 0) >= 1.5, "到底后至少等 1.5 s 没有新内容才结束，实际 \(finishedAt ?? -1) s")
 }
 
+private func testAutoPilotTransientLoss() {
+    // 滚动途中一时对不上、停稳后又对齐（出场动画）：不往回滚，接着向前
+    var pilot = ScrollAutoPilot(windowPx: 1600, pxPerUnit: 2)
+    var sent: [Int] = [], tick = 0, total = 1600
+    var lostAt: Int?
+    while tick < 600 {
+        let now = Double(tick) / 60
+        switch pilot.next(now: now, totalPx: total) {
+        case .scroll(let u): sent.append(u)
+        case .wait: break
+        case .finish: tick = 600; continue
+        }
+        if tick == 10 { pilot.note(.moved, now: now); total += 40 }
+        if tick == 14 { pilot.note(.lost, now: now); lostAt = sent.count }
+        if tick == 40 { pilot.note(.realigned, now: now); total += 200 }
+        if tick > 60, tick % 20 == 0 { pilot.note(.moved, now: now); total += 100 }
+        tick += 1
+    }
+    check(!sent.contains(where: { $0 < 0 }), "停稳前已重新对齐：不应往回滚")
+    check(sent.count > (lostAt ?? 0) + 10, "重新对齐后应继续向前滚")
+    // 停稳后仍对不上才往回找
+    var stuck = ScrollAutoPilot(windowPx: 1600, pxPerUnit: 2)
+    var backAt: Int?
+    for t in 0..<300 where backAt == nil {
+        let now = Double(t) / 60
+        if case .scroll(let u) = stuck.next(now: now, totalPx: 1600), u < 0 { backAt = t }
+        if t == 5 { stuck.note(.lost, now: now) }
+    }
+    // 第 5 帧跟丢，至少等 0.8 s（48 帧）才往回滚
+    check((backAt ?? 0) >= 5 + 48, "停稳后仍对不上才往回找，实际第 \(backAt ?? -1) 帧")
+}
+
 func testScrollAutoPilot() {
+    testAutoPilotTransientLoss()
     testAutoPilotOrdinaryPage()
     testAutoPilotAmplifiedWheel()
     testAutoPilotLineJumps()

@@ -38,6 +38,11 @@ final class LongShotSession {
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
     private var waitingForOverlap = false
+    /// 最近一次接上的是长图开头一端（往上、往左滚）还是末尾；跟丢时据此提示往哪边滚回去
+    private var extendingStart = false
+    private var lastPrependPx = 0
+    /// 跟丢后重新接上，「已接上」在状态里保留一会儿再换回进度
+    private var reconnectedUntil: TimeInterval = 0
     /// 采集帧高（像素）与按拼接结果缓存的长图长度：自动滚动每 1/60 s 读一次，不在主线程等拼接器的锁
     private var captureHeightPx = 0
     private var latestTotalPx = 0
@@ -189,6 +194,7 @@ final class LongShotSession {
             return
         }
         latestTotalPx = stitcher.totalHeightPx
+        lastPrependPx = stitcher.prependedLengthPx
         let sz = stitcher.outputSizePx, dims = previewSpec.dims
         previewView?.preview = stitcher.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
         previewView?.pixelSize = (sz.width, sz.height)
@@ -196,11 +202,18 @@ final class LongShotSession {
         setStatus(.ready, L("已撤回上一段 · %@ × %@ px · 可继续滚动", sz.width, sz.height))
     }
 
-    /// 取景框状态与预览里的当前画面框同色，一眼能对上
-    private func setStatus(_ style: LongShotBorderView.StatusStyle, _ text: String) {
+    /// 取景框状态与预览里的当前画面框同色，一眼能对上。`paused` 时取景框中央提示往哪边滚回去，预览标出停在哪一端
+    private func setStatus(_ style: LongShotBorderView.StatusStyle, _ text: String, paused: Bool = false) {
         borderView?.statusStyle = style
         borderView?.statusText = text
         previewView?.accent = LongShotBorderView.accent(for: style)
+        let vertical = stitcher.axis == .vertical
+        borderView?.pauseArrow = !paused ? nil : vertical ? (extendingStart ? .down : .up) : (extendingStart ? .right : .left)
+        previewView?.pausedEdge = paused ? (extendingStart ? .start : .end) : nil
+    }
+
+    private func showPaused() {
+        setStatus(.warning, L("拼接已暂停 · 如有弹窗先关闭，再往回滚"), paused: true)
     }
 
     private func applyStitchResult(_ step: ScrollStitcher.StepResult, preview: ScrollStitchPreview?) {
@@ -213,25 +226,33 @@ final class LongShotSession {
         switch step {
         case .initialized(let w, let h):
             waitingForOverlap = false
+            extendingStart = false; lastPrependPx = stitcher.prependedLengthPx
             latestTotalPx = stitcher.axis == .horizontal ? w : h
             setStatus(.ready, stitcher.axis == .horizontal
                 ? L("横向长截图 · 在框内左右滚动 (%@ × %@)", w, h)
                 : L("长截图 · 在框内上下滚动 (%@ × %@)", w, h))
         case .appended(_, let total):
             latestTotalPx = total
+            let prepend = stitcher.prependedLengthPx
+            if prepend != lastPrependPx { extendingStart = prepend > lastPrependPx; lastPrependPx = prepend }
+            else { extendingStart = false }
             autoScroller.note(waitingForOverlap ? .realigned : .moved)
+            let now = ProcessInfo.processInfo.systemUptime
+            if waitingForOverlap { reconnectedUntil = now + 1.5 }
             waitingForOverlap = false
             correctAutoScrollDirectionIfNeeded()
-            setStatus(.stitching, L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height))
+            setStatus(.stitching, now < reconnectedUntil
+                ? L("已接上 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height)
+                : L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height))
         case .mismatchLostOverlap, .lostWhileScrollingBack:
             waitingForOverlap = true
             if autoScroller.isRunning {
-                // 自动滚动先自己往回找，两次找不回才交给用户（见 autoScrollFinished）
+                // 自动滚动先停下等画面稳定（出场动画演完常能自己对齐），仍对不上再往回找，两次找不回才交给用户（见 autoScrollFinished）
                 autoScroller.note(.lost)
-                MSnipLog.info(.capture, "Auto-scroll lost overlap, scrolling back to realign")
+                MSnipLog.info(.capture, "Auto-scroll lost overlap, waiting to realign")
                 setStatus(.warning, L("自动滚动 · 往回对齐"))
             } else {
-                setStatus(.warning, L("拼接已暂停 · 如有弹窗先关闭，再往回滚"))
+                showPaused()
             }
         case .reachedHeightLimit:
             if autoScroller.isRunning { MSnipLog.info(.capture, "Auto-scroll finished: heightLimit") }
@@ -241,7 +262,7 @@ final class LongShotSession {
             autoScroller.note(waitingForOverlap ? .realigned : .moved)
             if waitingForOverlap {
                 waitingForOverlap = false
-                setStatus(.ready, autoScroller.isRunning ? L("已对齐 · 继续自动滚动") : L("已对齐 · 可继续滚动"))
+                setStatus(.ready, autoScroller.isRunning ? L("已接上 · 继续自动滚动") : L("已接上 · 可继续滚动"))
             }
         case .unchanged:
             break
@@ -268,7 +289,7 @@ final class LongShotSession {
         case .notScrolling:
             setStatus(.warning, L("⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮"))
         case .lost:
-            setStatus(.warning, L("拼接已暂停 · 如有弹窗先关闭，再往回滚"))
+            showPaused()
         }
     }
 

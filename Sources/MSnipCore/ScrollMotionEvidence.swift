@@ -6,13 +6,17 @@ package struct ScrollMotionEvidence {
     private struct Conflict {
         weak var edge: PixelSampler?
         let cells: UInt64
+        /// 另一片比候选走得少、方向相同时，记下两者相对争议端的位移。
+        /// 后来页面多滚了一段，那片却仍停在原位移，说明它滚到位就吸住了（侧栏、顶栏）。
+        var stuck: (step: Int, rival: Int)? = nil
     }
     // 当前边缘和即将交给画布的新边缘各最多一项。后者即使没写成，也不会清除当前的争议位置。
     private var upperConflicts: [Conflict] = [], lowerConflicts: [Conflict] = []
 
-    private mutating func remember(_ cells: UInt64, on frame: PixelSampler, keeping edge: PixelSampler, down: Bool) {
+    private mutating func remember(_ cells: UInt64, on frame: PixelSampler, keeping edge: PixelSampler, down: Bool,
+                                   stuck: (step: Int, rival: Int)? = nil) {
         var kept = (down ? lowerConflicts : upperConflicts).filter { $0.edge === edge && $0.edge !== frame }
-        kept.append(Conflict(edge: frame, cells: cells))
+        kept.append(Conflict(edge: frame, cells: cells, stuck: stuck))
         if down { lowerConflicts = kept } else { upperConflicts = kept }
     }
 
@@ -252,7 +256,8 @@ package struct ScrollMotionEvidence {
         let w = edge.width, h = edge.height
         guard next.width == w, next.height == h, dy != 0, dy > -h, dy < h else { return nil }
         let down = dy > 0, step = abs(dy)
-        let disputed = (down ? lowerConflicts : upperConflicts).first { $0.edge === edge }?.cells
+        let conflict = (down ? lowerConflicts : upperConflicts).first { $0.edge === edge }
+        let disputed = conflict?.cells
         // 两个方向同用 later[y] == earlier[y+step]。记录争议位置时必须映回 edge 的视口坐标。
         let earlier = down ? edge : next, later = down ? next : edge
         let xs = columns.clamped(to: 0..<max(0, w - ScrollFrameDigest.scrollerZoneWidth(forWidth: w)))
@@ -298,6 +303,18 @@ package struct ScrollMotionEvidence {
         }
 
         let original = independent(outside, of: matched) ? dy : nil
+        // 页面比争议那帧至少多滚了 16 px，没对上的笔画却大多仍按当初较小的位移对上，并且成片：
+        // 那片滚到位就吸住了，是侧栏或顶栏，不是另一处正文。原位移本身也成片对上，才按它接上。
+        if original == nil, let stuck = conflict?.stuck, step >= stuck.step + 16,
+           Coverage(aligned, totals: totals).broad {
+            var hits = empty, held = 0
+            for p in misses {
+                let y = p.y + stuck.rival
+                guard y >= low, y < high, visible(p.column, y), p.stroke.matches(earlier, x: centers[p.column], y: y) else { continue }
+                Self.addHit(to: &hits, at: p.tile); held += 1
+            }
+            if 2 * held >= misses.count, Coverage(hits, totals: totals).broad { return dy }
+        }
         // 旧浮层框跨帧合并后可能遮掉全部笔画。逐行独立搜索有不同落点时，以这两帧重测遮挡，
         // 再在两种位置预期颜色不同的地方核准。正文仍被挡住或两个位置都说得通，就暂停写入。
         if disputed == nil, matched == 0, misses.isEmpty, !overlays.isEmpty, let recheckOcclusion,
@@ -371,7 +388,9 @@ package struct ScrollMotionEvidence {
         for i in edgeMatches.indices where edgeMatches[i] >= 2 && edgeMatches[i] * 2 >= edgeTotals[i] {
             cells |= UInt64(1) << i
         }
-        remember(cells, on: edge, keeping: edge, down: down)
+        // 同一片再次停在同一位移时，沿用它最早停住时的页面位移
+        let held = conflict?.stuck.flatMap { $0.rival == bestStep ? min($0.step, step) : nil } ?? step
+        remember(cells, on: edge, keeping: edge, down: down, stuck: bestStep < step ? (held, bestStep) : nil)
         return nil
     }
 }
