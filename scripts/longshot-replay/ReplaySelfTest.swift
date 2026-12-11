@@ -95,6 +95,28 @@ func replaySelfTest() throws {
     try check(panel(0..<8, flat: false).bad == 5, "逐行不同的错位内容仍算错行")
     try check(panel(0..<13, flat: true).bad == 5, "超过半幅的平色仍算错行")
     try check(panel(0..<8, flat: true, rows: 2).bad == 2 && panel(0..<8, flat: true, rows: 3).bad == 3, "两三像素粗的横线不算拉伸底色")
+    // 固定元素重复：视口 20 行，overlay 是盖在视口上的固定内容，pasted 是长图里贴了这块视口的位置
+    func duplicated(page: (Int, Int) -> UInt8, overlay: (Int, Int) -> UInt8?, pasted: [Int], step: Int) -> Int {
+        let vh = 20, offsets = Array(stride(from: 0, through: 40, by: step))
+        func raster(_ rows: Int, _ value: (Int, Int) -> UInt8) -> Raster {
+            var px = [UInt8](repeating: 0, count: w * 4 * rows)
+            for y in 0..<rows { for x in 0..<w { px[(y * w + x) * 4] = value(x, y); px[(y * w + x) * 4 + 3] = 255 } }
+            return Raster(w: w, h: rows, px: px)
+        }
+        let output = raster(40 + vh) { x, y in pasted.first { (0..<vh).contains(y - $0) }.flatMap { overlay(x, y - $0) } ?? page(x, y) }
+        var copies = ReplayFixedCopies(output: output, pageTop: 0)
+        for o in offsets { copies.observe(raster(vh) { x, y in overlay(x, y) ?? page(x, o + y) }, offset: o, region: 0..<vh) }
+        return copies.finish().rows
+    }
+    let distinct = { (x: Int, y: Int) in UInt8((y * 37 + x * 101) % 256) }
+    let button = { (x: Int, y: Int) -> UInt8? in (4..<10).contains(y) && x >= 40 ? UInt8(x % 2 == 0 ? 0 : 200 - y * 10) : nil }
+    try check(duplicated(page: distinct, overlay: button, pasted: [0], step: 10) == 0, "固定块只出现一次")
+    try check(duplicated(page: distinct, overlay: button, pasted: [0, 30], step: 10) == 6, "固定块被贴进长图两次")
+    try check(duplicated(page: { x, y in UInt8(((y % 10) * 23 + x * 101) % 256) }, overlay: { _, _ in nil }, pasted: [], step: 10) == 0,
+              "按滚动步长周期重复的正文不算固定")
+    let ruledEdge = { (x: Int, y: Int) in x < 4 ? UInt8(x % 2 == 0 ? 0 : 200) : distinct(x, y) }
+    try check(duplicated(page: ruledEdge, overlay: { x, y in y < 3 ? UInt8(x % 2 == 0 ? 30 : 230 - y * 20) : nil }, pasted: [0], step: 4) == 0,
+              "吸顶页头盖住一侧时，竖线仍按另一侧认出跟着正文走")
     let original = Raster(w: w, h: h, px: black), damaged = Raster(w: w, h: h, px: speck)
     var agreement = SourceAgreement(expected: 0..<h)
     agreement.observe(original, offset: 0, region: 0..<h)

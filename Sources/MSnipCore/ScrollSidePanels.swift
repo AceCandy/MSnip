@@ -6,8 +6,8 @@ import Foundation
 /// 认出侧栏后，长图里只保留发现它时那一帧里的样子，再往下按这几列各自最多的颜色（侧栏底色、分隔线）补齐
 struct ScrollSidePanels {
     /// 左侧栏占 `0..<left`；右侧栏占 `rightStart..<width`（含右缘滚动条区），没有时为 width
-    let left: Int
-    let rightStart: Int
+    private(set) var left: Int
+    private(set) var rightStart: Int
     let width: Int
     /// 发现侧栏时的锚点帧：它的第 0 行对应长图第 anchorTop 行，前 anchorRows 行（不含底栏）沿用原样。
     /// 长图从 paintTop 起按侧栏规则绘制；再往上的行在侧栏出现前就接好了（那时它可能还跟着正文走），不动。
@@ -21,9 +21,9 @@ struct ScrollSidePanels {
     var endY = Int.max
     /// 行特征里落在侧栏上的分区。之后对齐位移只看正文分区：侧栏被页脚顶走、或自己滚动跟随当前章节时，
     /// 它的位移和正文不同，混在一起会对出错误的位移
-    let bandMask: UInt16
+    private(set) var bandMask: UInt16
     private var leftImage: CGImage?, rightImage: CGImage?
-    private let leftFill: CGImage?, rightFill: CGImage?
+    private var leftFill: CGImage?, rightFill: CGImage?
 
     /// 用锚点帧建出侧栏：截下两侧原样，再按每列最多的颜色做一行补齐用的颜色
     init?(left: Int, rightStart: Int, anchor: ScrollFrameDigest, anchorTop: Int, topFixed: Int, bottomFixed: Int, beforeSticking: ScrollFrameDigest? = nil, firstBottom: Int? = nil) {
@@ -109,6 +109,16 @@ struct ScrollSidePanels {
         moved.leftImage = left > 0 ? img.cropping(to: CGRect(x: 0, y: 0, width: left, height: h)) : nil
         moved.rightImage = rightStart < width ? img.cropping(to: CGRect(x: rightStart, y: 0, width: width - rightStart, height: h)) : nil
         return moved
+    }
+
+    /// 只留左侧或右侧的副本，没有这一侧时为 nil
+    func only(left keepLeft: Bool) -> ScrollSidePanels? {
+        guard keepLeft ? left > 0 : rightStart < width else { return nil }
+        var side = self
+        if keepLeft { side.rightStart = width; side.rightImage = nil; side.rightFill = nil }
+        else { side.left = 0; side.leftImage = nil; side.leftFill = nil }
+        side.bandMask = ScrollStaticMask.sampledBands(width: width, in: 0..<side.left) | ScrollStaticMask.sampledBands(width: width, in: side.rightStart..<width)
+        return side
     }
 
     /// 只在渲染副本上裁固定侧栏。选区外跟着正文走的行仍能用于跨帧定位。
@@ -322,8 +332,15 @@ struct ScrollSidePanels {
 /// 候选只记留白和那一帧，确认时才截图、算补齐颜色，检测结果来回变时不做重活
 struct ScrollSidePanelTracker {
     private(set) var locked: ScrollSidePanels?
-    private var candidate: (gaps: ScrollSidePanels.Gaps, phase: PhaseEvidence, anchor: ScrollFrameDigest,
-                            anchorTop: Int, topFixed: Int, bottomFixed: Int, visibleBottom: Int)?
+    /// 页面画布按侧使用的侧栏，每个只有一侧，按确认先后排列，后确认的画在上面。首次确认时可能只认出一侧
+    /// （另一侧的目录还在页头下面，或高亮正在换行），也可能把右缘的悬浮按钮认成一条窄侧栏。
+    /// 之后确认到新的一侧、或同侧更宽的侧栏，追加一个用它自己锚点帧的侧栏；先前的照旧补画已经核实的行
+    private(set) var sides: [ScrollSidePanels] = []
+    /// 各侧确认时侧栏与正文之间的留白。边界取留白中线，同一侧栏随可见正文的行宽会落在留白内不同位置
+    private var sideGaps = ScrollSidePanels.Gaps()
+    private typealias Candidate = (gaps: ScrollSidePanels.Gaps, phase: PhaseEvidence, anchor: ScrollFrameDigest,
+                                   anchorTop: Int, topFixed: Int, bottomFixed: Int, visibleBottom: Int)
+    private var candidate: Candidate?
 
     /// 目录旁的点线可能在连续几个偶数步长里既原地对齐，也按正文位移对齐。即使只有一列，
     /// 把它按列众数覆盖也会抹掉正文。逐列保留这种歧义，和已明确跟着正文走的列分开。
@@ -360,7 +377,7 @@ struct ScrollSidePanelTracker {
         }
     }
 
-    mutating func reset() { locked = nil; candidate = nil }
+    mutating func reset() { locked = nil; sides = []; sideGaps = .init(); candidate = nil }
 
     /// 已确认侧栏后，侧栏几列明显跟着正文走时，从长图第 y 行起不再补画
     mutating func noteFollowing(anchor: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, workTop: Int, workBottom: Int, at y: Int) {
@@ -376,9 +393,12 @@ struct ScrollSidePanelTracker {
 
     /// 两帧侧栏几列在这些行里原地没动：有笔画的像素八成五以上在同一位置不变。
     private static func panelUnchanged(_ a: ScrollFrameDigest, _ b: ScrollFrameDigest, left: Int, rightStart: Int, rows: Range<Int>, visibleTop: Int = 0) -> Bool {
+        inkStaysPut(a, b, columns: panelColumns(width: a.sampler.width, left: left, rightStart: rightStart, step: 2), rows: rows, visibleTop: visibleTop)
+    }
+
+    private static func inkStaysPut(_ a: ScrollFrameDigest, _ b: ScrollFrameDigest, columns: [Int], rows: Range<Int>, visibleTop: Int = 0, minimumInk: Int = 12) -> Bool {
         let w = a.sampler.width, h = a.sampler.height
         guard b.sampler.width == w, b.sampler.height == h, rows.count >= 16 else { return false }
-        let columns = panelColumns(width: w, left: left, rightStart: rightStart, step: 2)
         var textured = 0, same = 0, bodySame = 0
         for y in stride(from: rows.lowerBound, to: min(rows.upperBound, h - 1), by: 2) {
             for x in columns {
@@ -392,7 +412,7 @@ struct ScrollSidePanelTracker {
                 }
             }
         }
-        return textured >= 12 && same * 100 >= textured * 85 && (visibleTop <= rows.lowerBound || bodySame >= 12)
+        return textured >= minimumInk && same * 100 >= textured * 85 && (visibleTop <= rows.lowerBound || bodySame >= 12)
     }
 
     /// 每个置位对应一处有垂直边缘的采样点。首帧的同一行会和很多候选位置相比，只需判断一次纹理。
@@ -451,13 +471,69 @@ struct ScrollSidePanelTracker {
     mutating func rewind(to y: Int) {
         candidate = nil
         guard let p = locked else { return }
-        if y <= p.anchorTop { locked = nil } else if p.endY > y { locked?.endY = .max }
+        if y <= p.anchorTop { locked = nil; sides = [] } else if p.endY > y { locked?.endY = .max }
     }
 
     /// 返回新确认的侧栏（只在确认的那一次返回）。`first` 是开始截图的那一帧，在长图里从第 0 行起
     mutating func observe(anchor: ScrollFrameDigest, current: ScrollFrameDigest, first: ScrollFrameDigest?, dy: Int,
                           workTop: Int, workBottom: Int, anchorTop: Int, bottomFixed: Int, visibleTop: Int = 0, visibleBottom: Int? = nil) -> ScrollSidePanels? {
-        guard locked == nil else { return nil }
+        guard locked == nil,
+              let (b, gaps, c) = confirm(anchor: anchor, current: current, dy: dy, workTop: workTop, workBottom: workBottom, anchorTop: anchorTop,
+                                         bottomFixed: bottomFixed, visibleTop: visibleTop, visibleBottom: visibleBottom) else { return nil }
+        // 侧栏从开始截图起就没动过时，直接用首帧，从长图开头补画：否则首帧那一段和锚点帧之间会重复一截侧栏。
+        // 侧栏在页头下面、滚过页头才吸顶时，按它在首帧里的位置对齐锚点帧，和开头已接好的那截侧栏无缝接上
+        // 锚点帧可能比首帧多出贴底的提示条。分别裁两帧的可见行，避免把提示条贴到侧栏中段。
+        let h = c.anchor.sampler.height
+        let rows = c.topFixed..<max(c.topFixed, h - c.visibleBottom)
+        // 向上扩展时锚点可以在第 0 行之前。仍在原位的目录取首帧的样子（包括当时高亮的章节）。
+        // 只有向下越过页头才搜索正向偏移；负坐标的目录若与首帧不同，就留在它真正出现的位置。
+        let shift = c.anchorTop != 0 ? first.flatMap {
+            Self.firstFrameShift(first: $0, anchor: c.anchor, left: b.left, rightStart: b.rightStart, rows: rows, firstEnd: h - c.bottomFixed, maxShift: max(0, c.anchorTop))
+        } : nil
+        if shift == 0, let first {
+            locked = ScrollSidePanels(left: b.left, rightStart: b.rightStart, anchor: first, anchorTop: 0,
+                                      topFixed: c.topFixed, bottomFixed: c.bottomFixed)
+        } else {
+            locked = ScrollSidePanels(left: b.left, rightStart: b.rightStart, anchor: c.anchor, anchorTop: shift ?? c.anchorTop,
+                                      topFixed: c.topFixed, bottomFixed: c.visibleBottom, beforeSticking: shift == nil ? nil : first, firstBottom: c.bottomFixed)
+        }
+        sides = [true, false].compactMap { locked?.only(left: $0) }
+        sideGaps = gaps
+        return locked
+    }
+
+    /// 已确认侧栏后继续检测，确认到新的一侧或同侧更宽的侧栏时追加。新的一侧从这次的锚点帧起补画，
+    /// 不再往回找它在首帧里的位置：那时它多半还跟着正文走
+    mutating func widen(anchor: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, workTop: Int, workBottom: Int,
+                        anchorTop: Int, bottomFixed: Int, visibleTop: Int = 0, visibleBottom: Int? = nil) {
+        guard locked != nil,
+              let (b, gaps, c) = confirm(anchor: anchor, current: current, dy: dy, workTop: workTop, workBottom: workBottom, anchorTop: anchorTop,
+                                         bottomFixed: bottomFixed, visibleTop: visibleTop, visibleBottom: visibleBottom) else { return }
+        // 新的留白要整段落在原留白靠正文一侧，多出来的列里还要有原地不动的笔画：
+        // 留白随可见正文的行宽变化，只是估到了正文和侧栏之间空白的另一头，不算更宽
+        let w = c.anchor.sampler.width, end = w - ScrollFrameDigest.scrollerZoneWidth(forWidth: w)
+        let left = sides.map(\.left).max() ?? 0, rightStart = min(end, sides.map(\.rightStart).min() ?? w)
+        // 中途出现的通栏底部横幅也原地不动，不能给侧栏作证
+        let rows = workTop..<min(workBottom, anchor.sampler.height - (visibleBottom ?? 0))
+        func gained(_ columns: Range<Int>) -> Bool {
+            !columns.isEmpty && Self.inkStaysPut(anchor, current, columns: Array(stride(from: columns.lowerBound, to: columns.upperBound, by: 2)),
+                                                 rows: rows, visibleTop: visibleTop, minimumInk: 96)
+        }
+        let wider = (left: b.left > 0 && gaps.left.map { new in sideGaps.left.map { new.lowerBound > $0.upperBound } ?? true } == true
+                        && gained(left..<b.left),
+                     right: b.rightStart < w && gaps.right.map { new in sideGaps.right.map { new.upperBound < $0.lowerBound } ?? true } == true
+                        && gained(b.rightStart..<rightStart))
+        guard wider.left || wider.right,
+              let panel = ScrollSidePanels(left: wider.left ? b.left : 0, rightStart: wider.right ? b.rightStart : w, anchor: c.anchor,
+                                           anchorTop: c.anchorTop, topFixed: c.topFixed, bottomFixed: c.visibleBottom) else { return }
+        sides += [true, false].compactMap { panel.only(left: $0) }
+        if wider.left { sideGaps.left = gaps.left }
+        if wider.right { sideGaps.right = gaps.right }
+    }
+
+    /// 侧栏要连续两次检测到同一位置才确认，返回确认的边界、两次共同的留白与第一次的那一帧
+    private mutating func confirm(anchor: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, workTop: Int, workBottom: Int, anchorTop: Int,
+                                  bottomFixed: Int, visibleTop: Int, visibleBottom: Int?) -> ((left: Int, rightStart: Int), ScrollSidePanels.Gaps, Candidate)? {
         let w = anchor.sampler.width
         // 侧栏那几列还得在两帧里原地不动：刚滚到吸顶位置、或目录自己滚了一下的那一步，侧栏既不跟正文走也不是固定的，
         // 这时认出的边界和锚点帧里侧栏的位置都不可靠，跳过这一步
@@ -473,24 +549,7 @@ struct ScrollSidePanelTracker {
         if let c = candidate, let both = c.gaps.intersect(found),
            let b = both.boundaries(width: w, protecting: c.phase.protectedColumns(with: phase)) {
             candidate = nil
-            // 侧栏从开始截图起就没动过时，直接用首帧，从长图开头补画：否则首帧那一段和锚点帧之间会重复一截侧栏。
-            // 侧栏在页头下面、滚过页头才吸顶时，按它在首帧里的位置对齐锚点帧，和开头已接好的那截侧栏无缝接上
-            // 锚点帧可能比首帧多出贴底的提示条。分别裁两帧的可见行，避免把提示条贴到侧栏中段。
-            let h = c.anchor.sampler.height
-            let rows = c.topFixed..<max(c.topFixed, h - c.visibleBottom)
-            // 向上扩展时锚点可以在第 0 行之前。仍在原位的目录取首帧的样子（包括当时高亮的章节）。
-            // 只有向下越过页头才搜索正向偏移；负坐标的目录若与首帧不同，就留在它真正出现的位置。
-            let shift = c.anchorTop != 0 ? first.flatMap {
-                Self.firstFrameShift(first: $0, anchor: c.anchor, left: b.left, rightStart: b.rightStart, rows: rows, firstEnd: h - c.bottomFixed, maxShift: max(0, c.anchorTop))
-            } : nil
-            if shift == 0, let first {
-                locked = ScrollSidePanels(left: b.left, rightStart: b.rightStart, anchor: first, anchorTop: 0,
-                                          topFixed: c.topFixed, bottomFixed: c.bottomFixed)
-            } else {
-                locked = ScrollSidePanels(left: b.left, rightStart: b.rightStart, anchor: c.anchor, anchorTop: shift ?? c.anchorTop,
-                                          topFixed: c.topFixed, bottomFixed: c.visibleBottom, beforeSticking: shift == nil ? nil : first, firstBottom: c.bottomFixed)
-            }
-            return locked
+            return (b, both, c)
         }
         let observed = max(bottomFixed, visibleBottom ?? bottomFixed)
         candidate = (found, phase, anchor, anchorTop, workTop, bottomFixed, observed)

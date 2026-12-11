@@ -13,6 +13,7 @@ struct CaseReport: Encodable {
     var frames: Int?, width: Int?, outputHeight: Int?, feed: Range<Int>?, selection: Range<Int>?, contextRows: Range<Int>?
     var source: SourceAgreement.Result?
     var geometry: ReplayGeometry.Result?, pixels: ReplayPixels.Result?, ruler: RulerAudit.Result?, golden: GoldenComparison?
+    var fixedCopies: ReplayFixedCopies.Result?
 
     mutating func evaluate(renderHeight: Int) {
         guard let g = geometry, let p = pixels else { return }
@@ -42,6 +43,7 @@ struct CaseReport: Encodable {
         if let p = pixels {
             parts.append("错行 \(p.bad) [\(p.badRuns)]")
             if p.fill > 0 { parts.append("侧栏补色 \(p.fill) [\(p.fillRuns)]") }
+            if let c = fixedCopies, c.rows > 0 { parts.append("固定元素重复 \(c.rows) [\(c.runs)]") }
             parts.append("严格列 \(p.strictRowCheck) 原帧整行 \(p.coherent)/\(p.rows) 各帧一致 \(p.unanimous) 少数分区未匹配 \(p.narrow) [\(p.narrowRuns)] 跨帧拼行 \(p.mosaic) [\(p.mosaicRuns)]")
         }
         if let ruler { parts.append("刻度错 \(ruler.wrong) 不可读 \(ruler.unreadable) 端部遮挡 \(ruler.edgeOccluded)（其中像素待核 \(ruler.edgeUnverified)）") }
@@ -83,6 +85,7 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
     let expectedTop = g.components.first!.lowerBound + crop.selection.lowerBound - crop.region.lowerBound
     var agreement = SourceAgreement(expected: expectedTop..<(expectedTop + g.expectedHeight))
     var pixels = ReplayPixels(output: output, pageTop: pageTop), ruler: RulerAudit?
+    var fixedCopies = ReplayFixedCopies(output: output, pageTop: pageTop)
     for (i, f) in meta.frames.enumerated() {
         try autoreleasepool {
             let frame = try Raster(meta.image(f, in: dir))
@@ -92,10 +95,12 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
             try ruler?.observe(frame, offset: f.offsetPx, top: g.top, end: g.end, output: output)
             agreement.observe(frame, offset: f.offsetPx, region: crop.region)
             pixels.observe(frame, offset: f.offsetPx, region: crop.region, movingFeed: crop.movingFeed)
+            fixedCopies.observe(frame, offset: f.offsetPx, region: crop.region)
         }
     }
     let p = pixels.result
     report.pixels = p; report.ruler = ruler?.result; report.source = agreement.compare(output, pageTop: pageTop)
+    report.fixedCopies = fixedCopies.finish()
     // 在完全相同的输入和输出上再算一次改动前的门槛，便于区分采集几何变化和判定变化。
     let anchor = g.components.first { $0.contains(meta.frames[0].offsetPx) }!
     let oldExact = p.bad == 0 && g.top == g.components.first!.lowerBound && g.end == g.components.last!.upperBound

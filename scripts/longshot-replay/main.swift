@@ -91,6 +91,8 @@ func run(_ options: Options) throws -> Int32 {
     let flagged = reports.compactMap(\.pixels).filter { $0.narrow + $0.mosaic > 0 }
     let allowed = reports.filter { $0.verdict != "❌" && $0.pixels?.strictRowCheck == "unverified-composite" }.count
     print("严格列有待核合成 \(flagged.count) 例，其中主判定通过或诚实缺失 \(allowed) 例；少数分区未匹配 \(flagged.reduce(0) { $0 + $1.narrow }) 行，跨帧拼行 \(flagged.reduce(0) { $0 + $1.mosaic }) 行")
+    let copied = reports.compactMap(\.fixedCopies).filter { $0.rows > 0 }
+    print("固定元素重复 \(copied.count) 例 \(copied.reduce(0) { $0 + $1.rows }) 行")
     if options.compare {
         let same = reports.filter { $0.golden?.status == "identical" }.count
         let changed = reports.filter { ["pixels", "size"].contains($0.golden?.status ?? "") }.count

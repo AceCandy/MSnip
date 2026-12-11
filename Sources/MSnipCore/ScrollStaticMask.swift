@@ -7,9 +7,11 @@ struct ScrollStaticMask {
     var headDecoration = 0
     var panels = ScrollSidePanelTracker()
     var overlays: [ScrollPixelRect] = []
-    var ignoredBands: UInt16 { panels.locked?.bandMask ?? 0 }
+    var ignoredBands: UInt16 { panels.sides.reduce(0) { $0 | $1.bandMask } }
 
-    func columns(width: Int) -> Range<Int> { panels.locked.map { $0.left..<$0.rightStart } ?? 0..<width }
+    func columns(width: Int) -> Range<Int> {
+        (panels.sides.map(\.left).max() ?? 0)..<(panels.sides.map(\.rightStart).min() ?? width)
+    }
 
     /// 找出视口顶部横跨正文的固定分隔线，供接缝和悬浮物补画选择干净的原帧行。
     /// 毛玻璃标题下仍能透出滚动的正文，两帧原位都有的底边比整行平均颜色可靠。

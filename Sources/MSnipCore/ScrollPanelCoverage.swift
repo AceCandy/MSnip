@@ -376,20 +376,26 @@ struct ScrollPanelCoverage {
 
 extension ScrollPageCanvas {
     func notePanelCoverage(from old: Frame, to new: Frame, above: Bool, rows: Range<Int>) {
-        guard let panel = mask.panels.locked else {
+        guard mask.panels.locked != nil else {
             var prefix = above ? low.panelPrefix : high.panelPrefix
             prefix.observe(old, new, rows: rows)
             if let selectedRows { prefix.observeContextGap(old, new, selection: selectedRows, body: rows) }
             if above { low.panelPrefix = prefix } else { high.panelPrefix = prefix }
             return
         }
-        var coverage = (above ? low.panelCoverage : high.panelCoverage) ?? (above ? high.panelCoverage : low.panelCoverage)
-        if coverage == nil {
-            coverage = ScrollPanelCoverage(panel: panel, frame: old, rows: rows)
-            coverage?.includePrefix(low.panelPrefix, panel: panel, first: first)
-            coverage?.includePrefix(high.panelPrefix, panel: panel, first: first)
+        let sides = mask.panels.sides
+        var edge = above ? low : high
+        edge.panelCoverage += Array(repeating: nil, count: max(0, sides.count - edge.panelCoverage.count))
+        for (i, panel) in sides.enumerated() {
+            var coverage = edge.panelCoverage[i] ?? panelCoverage(above ? high : low, i)
+            if coverage == nil {
+                coverage = ScrollPanelCoverage(panel: panel, frame: old, rows: rows)
+                coverage?.includePrefix(low.panelPrefix, panel: panel, first: first)
+                coverage?.includePrefix(high.panelPrefix, panel: panel, first: first)
+            }
+            coverage?.observe(old, new, rows: rows)
+            edge.panelCoverage[i] = coverage
         }
-        coverage?.observe(old, new, rows: rows)
-        if above { low.panelCoverage = coverage } else { high.panelCoverage = coverage }
+        if above { low.panelCoverage = edge.panelCoverage } else { high.panelCoverage = edge.panelCoverage }
     }
 }

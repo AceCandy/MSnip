@@ -73,10 +73,52 @@ func testScrollPanelCoverage() {
         }
     }
     testLateBannerAcrossPanels()
+    testLateSecondPanel()
     testLatePanelHighlight()
     testPageFollowingPanelTexture()
     testPageFollowingPanelTexture(.animated)
     testPageFollowingPanelTexture(.fixedInk)
+}
+
+/// 左栏一开始就固定；右侧目录在页头下面跟着正文走，滚过页头才吸顶。首次确认只有左栏，
+/// 右栏吸顶后再确认时补上：之后接上的行里右栏只补底色，不再一截截照搬目录
+private func testLateSecondPanel() {
+    let width = 320, height = 220, pageHeight = 1290, left = 69, right = 244, header = 113
+    let paper = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.12, alpha: 1)
+    let page = EffectRaster(width: width, height: pageHeight, background: paper) { ctx in
+        for (i, y) in stride(from: 4, to: pageHeight, by: 17).enumerated() {
+            effectTextLine(ctx, x: 83 + i % 4, y: y, chars: 12 + i % 5, seed: 1301 + i, color: ink)
+        }
+    }
+    let menu = EffectRaster(width: width, height: height, background: paper) { ctx in
+        for (i, y) in stride(from: 10, to: height - 10, by: 19).enumerated() {
+            effectTextLine(ctx, x: 3, y: y, chars: 6 + i % 2, seed: 50 + i, color: ink)
+            effectTextLine(ctx, x: right + 4, y: y + 2, chars: 6 + i % 2, seed: 301 + i, color: ink)
+        }
+    }
+    func copy(_ src: EffectRaster, row: Int, to dst: inout EffectRaster, at y: Int, columns: Range<Int>) {
+        let from = src.i(columns.lowerBound, row), to = dst.i(columns.lowerBound, y), bytes = columns.count * 4
+        dst.px.replaceSubrange(to..<(to + bytes), with: src.px[from..<(from + bytes)])
+    }
+    func frame(_ offset: Int) -> EffectRaster {
+        var r = page.slice(offset, height)
+        let tocTop = max(header, offset)
+        for y in 0..<height {
+            copy(menu, row: y, to: &r, at: y, columns: 0..<left)
+            if (0..<height).contains(offset + y - tocTop) { copy(menu, row: offset + y - tocTop, to: &r, at: y, columns: right..<width) }
+        }
+        return r
+    }
+    let s = BidirectionalScrollStitcher()
+    for offset in stride(from: 0, through: pageHeight - height, by: 41) + [pageHeight - height] { _ = s.ingest(frame: frame(offset).image()) }
+    guard let output = s.finishAndRender(), output.height == pageHeight else { check(false, "右栏后吸顶的页面应截全页"); return }
+    let result = EffectRaster(output), blank = EffectRaster(width: width, height: pageHeight, background: paper)
+    func same(_ a: EffectRaster, _ b: EffectRaster, rows: Range<Int>, columns: Range<Int>) -> Bool {
+        rows.allSatisfy { y in a.px[a.i(columns.lowerBound, y)..<a.i(columns.upperBound, y)] == b.px[b.i(columns.lowerBound, y)..<b.i(columns.upperBound, y)] }
+    }
+    check(same(result, page, rows: 0..<pageHeight, columns: 83..<230), "补上右栏不能改动正文列")
+    check(same(result, blank, rows: height..<pageHeight, columns: 0..<left), "一开始就固定的左栏只出现一次")
+    check(same(result, blank, rows: (header + 2 * height)..<pageHeight, columns: right..<(width - 12)), "右栏吸顶确认后不再重复")
 }
 
 /// 从中段快滚到顶时，每对帧的正文重叠不足以连续两步确认侧栏。折返后才确认，旧端帧也已撤出缓存。

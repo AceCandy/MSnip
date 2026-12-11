@@ -12,7 +12,8 @@ final class ScrollPageCanvas {
         // 此端最后一对曝光核准的迟到底栏高度，只随端点保存和撤回。
         var panelFooter = 0
         var panelPrefix = ScrollPanelCoverage.Prefix()
-        var panelCoverage: ScrollPanelCoverage?
+        /// 与 mask.panels.sides 一一对应，各自从自己的锚点帧起量
+        var panelCoverage: [ScrollPanelCoverage?] = []
     }
     struct Change {
         let above: Bool
@@ -106,9 +107,13 @@ final class ScrollPageCanvas {
         if changes.count > undoCapacity { changes.removeFirst() }
         let a = earlier, b = later
         let work = mask.top..<bodyEnd
+        let visibleBottom = max(margins.stickyBottom, footer)
         if mask.panels.locked == nil {
             _ = mask.panels.observe(anchor: a.digest, current: b.digest, first: first.digest, dy: step, workTop: work.lowerBound,
-                                    workBottom: work.upperBound, anchorTop: a.top, bottomFixed: mask.bottom, visibleTop: margins.stickyTop, visibleBottom: max(margins.stickyBottom, footer))
+                                    workBottom: work.upperBound, anchorTop: a.top, bottomFixed: mask.bottom, visibleTop: margins.stickyTop, visibleBottom: visibleBottom)
+        } else {
+            mask.panels.widen(anchor: a.digest, current: b.digest, dy: step, workTop: work.lowerBound, workBottom: work.upperBound,
+                              anchorTop: a.top, bottomFixed: mask.bottom, visibleTop: margins.stickyTop, visibleBottom: visibleBottom)
         }
         notePanelCoverage(from: other, to: new, above: above, rows: work)
         if middle.strips.count > oldCount, other.top != key.top {
@@ -220,13 +225,16 @@ final class ScrollPageCanvas {
     /// 往上滚过发现侧栏的那一帧后，固定侧栏放在长图最上面一屏，取最上面一帧的样子：从页面中间开始截、
     /// 先滚到页顶再往下，和从页顶开始截得到同一张图。两侧都要从这一帧的工作区顶部起就实测为原地侧栏：
     /// 页顶的侧栏若被不固定的页头往下推，最上面一帧只拍到它的上半截，挪过去侧栏会被截短，这时仍留在原处
-    private func shownPanel() -> ScrollSidePanels? {
-        guard let p = mask.panels.locked else { return nil }
-        let top = low.view.top
-        guard top < min(0, p.anchorTop),
-              ScrollPanelCoverage.covers(fromTopOf: top, low: low.panelCoverage, high: high.panelCoverage, slack: height / 10),
-              let moved = p.relocated(to: low.view.digest, anchorTop: top, topFixed: mask.top) else { return p }
-        return moved
+    private func shownSides() -> [ScrollSidePanels] {
+        let sides = mask.panels.sides, top = low.view.top
+        guard !sides.isEmpty, sides.indices.allSatisfy({ i in
+            top < min(0, sides[i].anchorTop) && ScrollPanelCoverage.covers(fromTopOf: top, low: panelCoverage(low, i), high: panelCoverage(high, i), slack: height / 10)
+        }) else { return sides }
+        return sides.map { $0.relocated(to: low.view.digest, anchorTop: top, topFixed: mask.top) ?? $0 }
+    }
+
+    func panelCoverage(_ edge: Edge, _ side: Int) -> ScrollPanelCoverage? {
+        side < edge.panelCoverage.count ? edge.panelCoverage[side] : nil
     }
 
     /// 保留端帽、条带的页面坐标；输出与预览共用裁剪。预览只画可见片段。
@@ -239,15 +247,16 @@ final class ScrollPageCanvas {
         if horizontal { ctx.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(h), ty: 0)) }
         ctx.interpolationQuality = preview ? .medium : .none
         let footer = max(mask.bottom, high.panelFooter)
-        let panel = shownPanel()
+        let sides = shownSides()
         @inline(never) func draw(_ image: CGImage, preview tex: CGImage?, at y: Int, count: Int) {
             guard y < rows.upperBound, y + count > rows.lowerBound else { return }
             let dest = CGRect(x: 0, y: CGFloat(rows.upperBound - y - count) * scale, width: CGFloat(w), height: CGFloat(count) * scale)
             ctx.draw(preview ? tex ?? image : image, in: dest)
-            if var p = panel {
+            for (i, side) in sides.enumerated() {
+                var p = side
                 if let selectedRows { p.limitToSelection(selectedRows) }
                 ScrollPanelCoverage.paint(p, image: image, at: y, body: (low.view.top + max(mask.top, mask.headDecoration))..<(high.view.top + height - footer),
-                                          topFixed: mask.top, low: low.panelCoverage, high: high.panelCoverage, in: ctx, destination: dest)
+                                          topFixed: mask.top, low: panelCoverage(low, i), high: panelCoverage(high, i), in: ctx, destination: dest)
             }
         }
         if !started { draw(first.digest.image, preview: nil, at: 0, count: height) }
