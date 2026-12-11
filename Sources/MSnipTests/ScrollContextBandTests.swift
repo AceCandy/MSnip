@@ -487,12 +487,15 @@ private func testContextGeometry() {
     let p = ScrollContextGeometry.plan(selection: s, within: bounds, scale: 2)
     check(p.captureRect == CGRect(x: 120, y: 83.5, width: 320, height: 690.5) && p.selectionRows == 589..<792,
           "Retina 常规取景外留半个选区，奇数物理行按 SCStream 取整")
-    for (y, rows) in [(30.0, 0..<120), (711.0, 580..<700)] {
+    for (y, rows) in [(30.0, 0..<120), (711.0, 681..<801)] {
         let edge = CGRect(x: 120, y: y, width: 60, height: 120)
         let p = ScrollContextGeometry.plan(selection: edge, within: CGRect(x: 100, y: 30, width: 600, height: 801), scale: 1)
-        check(p.captureRect.height == 700 && p.selectionRows == rows && p.captureRect.minX == edge.minX,
-              "选区贴边时从另一侧补足上下文，行起点 \(y)")
+        check(p.captureRect.height == 801 && p.selectionRows == rows && p.captureRect.minX == edge.minX,
+              "选区贴边时另一侧一直截到窗口边，行起点 \(y)")
     }
+    let near = ScrollContextGeometry.plan(selection: CGRect(x: 120, y: 120, width: 60, height: 120),
+                                          within: CGRect(x: 100, y: 30, width: 600, height: 801), scale: 1)
+    check(near.captureRect.height == 700, "离窗口边超过一成时照常取景")
     let tall = CGRect(x: 0, y: 0, width: 700, height: 1800)
     check(ScrollContextGeometry.plan(selection: s, within: tall, scale: 2).captureRect.height == 1000, "大窗口上下文最多 1000 点")
     for sel in [CGRect(x: 120, y: 40, width: 50, height: 400), CGRect(x: 90, y: 80, width: 50, height: 80),
@@ -500,6 +503,14 @@ private func testContextGeometry() {
         let p = ScrollContextGeometry.plan(selection: sel, within: bounds, scale: 2)
         check(p.captureRect == sel && p.selectionRows == nil, "整块、跨窗或不足 32 像素时沿用原选区 \(sel)")
     }
+    // 窗口左边 7 点在屏幕外，选区从屏幕左缘拖起；另一种是从窗口顶边往上多拖了几点
+    let chrome = CGRect(x: 7, y: 30, width: 1913, height: 979)
+    let wide = ScrollContextGeometry.plan(selection: CGRect(x: 0, y: 117, width: 1913, height: 301), within: chrome, scale: 1)
+    check(wide.captureRect == CGRect(x: 0, y: 30, width: 1913, height: 979) && wide.selectionRows == 87..<388,
+          "选区比窗口多出几点时仍取上下文")
+    let above = ScrollContextGeometry.plan(selection: CGRect(x: 40, y: 26, width: 600, height: 120), within: chrome, scale: 1)
+    check(above.captureRect.minY == 26 && above.selectionRows == 0..<120 && above.captureRect.height > 400,
+          "选区高出窗口顶边几点时只往下取上下文")
 }
 
 /// 用终端实测的 450/225px 跳行和刻度页快甩、折返轨迹切出窗口。

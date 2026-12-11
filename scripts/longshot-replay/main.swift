@@ -1,13 +1,13 @@
 // 离线运行，PNG 与 meta.json 均从素材目录读取。
 import Foundation
 
-let usage = "Replay <素材目录> [--filter 子串] [--mode full,short] [--traj gentle,fast,updown,auto] [--compare | --save-golden] [--dump 名称/轨迹/模式] [--dump-to PNG] [--report 新建的JSON文件] [--expect-cases 数量] | --self-test | --desktop-1x <实机用例> <导出PNG>"
+let usage = "Replay <素材目录> [--filter 子串] [--mode full,short] [--traj gentle,fast,updown,auto,tail] [--compare | --save-golden] [--dump 名称/轨迹/模式] [--dump-to PNG] [--report 新建的JSON文件] [--expect-cases 数量] | --self-test | --desktop-1x <实机用例> <导出PNG>"
 
 struct Options {
     var root = URL(fileURLWithPath: ".")
     var filter: String?, dump: String?, reportURL: URL?, dumpTo: URL?, expect: Int?
     var modes = ["full", "short"]
-    /// 默认只跑三种手动滚法，素材库固定 126 例；auto 是模仿自动滚动的轨迹，另行指定
+    /// 默认只跑三种手动滚法，素材库固定 126 例；auto 是模仿自动滚动的轨迹，tail 是自动滚到真正的页底，另行指定
     var trajectories = ["gentle", "fast", "updown"]
     var compare = false, saveGolden = false
     var dumpURL: URL { dumpTo ?? root.appendingPathComponent("dump.png") }
@@ -37,7 +37,7 @@ struct Options {
             }
         }
         guard modes.allSatisfy({ ["full", "short"].contains($0) }), Set(modes).count == modes.count,
-              trajectories.allSatisfy({ ["gentle", "fast", "updown", "auto"].contains($0) }), Set(trajectories).count == trajectories.count,
+              trajectories.allSatisfy({ ["gentle", "fast", "updown", "auto", "tail"].contains($0) }), Set(trajectories).count == trajectories.count,
               !(compare && saveGolden), dump != nil || dumpTo == nil else { throw ReplayError(usage) }
     }
 

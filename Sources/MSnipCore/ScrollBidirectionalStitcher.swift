@@ -33,6 +33,8 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
     private var direction: ScrollStitchAxis
     private let maxHeight: Int, maxPixels: Int, undoBudget: Int
     private var trim = (top: 0, bottom: 0), lastStart = 0
+    /// 已滚到页顶 / 页底的一端：这一端不裁上下文，保留框外核准过随正文移动的行
+    private var reached = (top: false, bottom: false)
     private var ended = false, limited = false
     private var animationBands: UInt16 = 0
     private var motionEvidence = ScrollMotionEvidence()
@@ -45,9 +47,9 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
     }
 
     private func activeRows(_ c: ScrollPageCanvas) -> Range<Int> {
-        let r = c.range
-        guard r.count > trim.top + trim.bottom else { return r }
-        return (r.lowerBound + trim.top)..<(r.upperBound - trim.bottom)
+        let r = c.range, top = reached.top ? 0 : trim.top, bottom = reached.bottom ? 0 : trim.bottom
+        guard r.count > top + bottom else { return r }
+        return (r.lowerBound + top)..<(r.upperBound - bottom)
     }
     public var axis: ScrollStitchAxis { lock.withLock { direction } }
     public var totalHeightPx: Int { lock.withLock { canvas.map { activeRows($0).count } ?? 0 } }
@@ -65,12 +67,45 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
     var confirmedViewTop: Int? { lock.withLock { tracker.state == .locked ? tracker.last?.top : nil } }
 
     func setContextTrim(top: Int, bottom: Int) { lock.withLock { trim = (max(0, top), max(0, bottom)) } }
+
+    /// 画面锁定在长图这一端时，这一端的页面坐标（atEnd：下端）
+    func edgeExtent(atEnd: Bool) -> Int? {
+        lock.withLock {
+            guard let c = canvas, !limited, tracker.state == .locked,
+                  tracker.last?.top == (atEnd ? c.high.view.top : c.low.view.top) else { return nil }
+            return atEnd ? c.range.upperBound : c.range.lowerBound
+        }
+    }
+
+    /// 往外滚过之后，这一端仍停在 extent 没再变长：页面到头了。补上框外的行后仍须在像素上限内
+    func markReached(atEnd: Bool, extent: Int) -> Bool {
+        lock.withLock {
+            guard let c = canvas, !limited, tracker.state == .locked,
+                  tracker.last?.top == (atEnd ? c.high.view.top : c.low.view.top),
+                  extent == (atEnd ? c.range.upperBound : c.range.lowerBound) else { return false }
+            let extra = atEnd ? (reached.bottom ? 0 : trim.bottom) : (reached.top ? 0 : trim.top)
+            guard activeRows(c).count + extra <= max(c.height, min(maxHeight, maxPixels / c.width)) else { return false }
+            if atEnd { reached.bottom = true } else { reached.top = true }
+            return true
+        }
+    }
+
+    /// 两端各补了多少行框外的上下文
+    var reachedRows: (top: Int, bottom: Int) { lock.withLock { (reached.top ? trim.top : 0, reached.bottom ? trim.bottom : 0) } }
+
+    /// 改用上下文从起点重拼时，沿用旧拼接器已经认出的页顶 / 页底
+    func inheritReached(from other: BidirectionalScrollStitcher) {
+        let flags = other.lock.withLock { other.reached }
+        lock.withLock { reached = flags }
+    }
+
     public func reset(axis: ScrollStitchAxis) {
-        lock.withLock { direction = axis; canvas = nil; tracker = ScrollViewTracker(); ended = false; limited = false; animationBands = 0; motionEvidence = ScrollMotionEvidence(); missedFrames = 0; disputedGap = false; lastStart = 0; trim = (0, 0) }
+        lock.withLock { direction = axis; canvas = nil; tracker = ScrollViewTracker(); ended = false; limited = false; animationBands = 0; motionEvidence = ScrollMotionEvidence(); missedFrames = 0; disputedGap = false; lastStart = 0; trim = (0, 0); reached = (false, false) }
     }
     @discardableResult public func undoLastAppend() -> Bool {
         lock.withLock {
             guard let edge = canvas?.undo(), let c = canvas else { return false }
+            reached = (false, false)
             tracker = ScrollViewTracker()
             for f in [c.first, c.low.view, c.high.view, edge] {
                 tracker.lock(f.digest, marks: f.marks, at: f.top, body: c.mask.top..<(c.height - c.mask.bottom), ignoring: c.mask.ignoredBands)
@@ -258,6 +293,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
             let margins = ScrollFrameDigest.refineStaticMargins(ScrollFrameDigest.detectStaticMargins(a: a.rows, b: b.rows, height: d.image.height),
                                                                  a: a, b: b, height: d.image.height)
             guard canvas!.extend(to: Frame(top: top, digest: d, marks: marks), above: above, margins: margins) else { return false }
+            if above { reached.top = false } else { reached.bottom = false }
             animationBands = 0
             let limit = max(d.image.height - trim.top - trim.bottom, min(maxHeight, maxPixels / d.image.width))
             let excess = activeRows(canvas!).count - limit
@@ -286,7 +322,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
         let r = activeRows(c), scale = CGFloat(crossPx) / CGFloat(c.width)
         let shown = min(r.count, max(1, Int(CGFloat(longPx) / scale)))
         let n = c.height - trim.top - trim.bottom
-        let view = tracker.state == .locked ? tracker.last.map { min(max(0, $0.top - c.range.lowerBound), r.count - n) } : nil
+        let view = tracker.state == .locked ? tracker.last.map { min(max(0, $0.top + trim.top - r.lowerBound), r.count - n) } : nil
         let start = min(max(0, view.map { $0 + (n - shown) / 2 } ?? lastStart), r.count - shown)
         lastStart = start
         let rows = (r.lowerBound + start)..<(r.lowerBound + start + shown)

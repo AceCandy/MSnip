@@ -7,15 +7,20 @@ public enum ScrollContextGeometry {
     public static func plan(selection: CGRect, within bounds: CGRect, scale: CGFloat)
         -> (captureRect: CGRect, selectionRows: Range<Int>?) {
         let unchanged: (CGRect, Range<Int>?) = (selection, nil)
-        guard scale.isFinite, scale > 0, !selection.isEmpty, selection.height < 400,
-              !bounds.isInfinite, bounds.contains(selection) else { return unchanged }
+        guard scale.isFinite, scale > 0, !selection.isEmpty, selection.height < 400, !bounds.isInfinite else { return unchanged }
+        // 框选常从屏幕边缘拖起，窗口也可能有几点移出屏幕，选区会比窗口多出几点。上下文只沿纵向取，列与选区相同。
+        let slackX = min(16, selection.width / 10), slackY = min(16, selection.height / 10)
+        guard bounds.insetBy(dx: -slackX, dy: -slackY).contains(selection) else { return unchanged }
         // 和 SCStream 一样分别对原点、高度取整。窗口若卡在半个像素上，允许采集的边缘向内取整。
         let top = (selection.minY * scale).rounded(), height = (selection.height * scale).rounded()
-        let up = top - ceil(bounds.minY * scale), down = floor(bounds.maxY * scale) - (top + height)
-        guard height >= 32, up >= 0, down >= 0 else { return unchanged }
-        // 常规取景外至多再拍半个选区。外侧只有在滚动时核对过才会用于拼接。
+        let up = max(0, top - ceil(bounds.minY * scale)), down = max(0, floor(bounds.maxY * scale) - (top + height))
+        guard height >= 32 else { return unchanged }
+        // 常规取景外至多再拍半个选区，外侧只有在滚动时核对过才会用于拼接。选区贴着窗口一边时，另一边一直截到
+        // 窗口边，滚到页顶、页底时那几行才补得进长图。居中的选区不这样取：窗口边上常有滚动时收起的顶栏，
+        // 快甩的重叠区落到那里会截断上下文
         let regular = floor(max(400, 0.8 * bounds.height) * scale)
-        let target = min(floor(1000 * scale), regular + floor(height / 2))
+        var target = min(floor(1000 * scale), regular + floor(height / 2))
+        if min(up, down) < floor(bounds.height * scale / 10) { target = min(floor(1000 * scale), max(target, floor(bounds.height * scale))) }
         let extra = min(up + down, target - height)
         guard extra >= 8 * scale else { return unchanged }
         let before = min(up, max(floor(extra / 2), extra - down))
@@ -252,6 +257,13 @@ public final class ScrollContextStitcher: @unchecked Sendable {
     /// 还没滚动过时，闲置期间最近留下的一帧（拷贝）；见 ingest
     private var idleChange: ScrollFrameDigest?
     private var scrolled = false
+    /// 换了拼接器（重新开始、改用上下文重拼）就加一，旧拼接器的页面坐标不再可比
+    private var generation = 0
+
+    /// 画面停在长图某一端时记下的位置，见 `edgeMark(atEnd:)`
+    public struct EdgeMark: Equatable, Sendable {
+        fileprivate let generation: Int, extent: Int
+    }
 
     public init() {}
 
@@ -277,8 +289,26 @@ public final class ScrollContextStitcher: @unchecked Sendable {
         restart(axis: axis)
     }
 
+    /// 用户往长图一端外滚时调用（atEnd：往下）：画面锁定在这一端才返回位置。
+    /// 隔一会儿这一端还停在原处，就用 `confirmEdge` 认定页面到头，导出与预览在这一端补上框外随正文移动的行。
+    public func edgeMark(atEnd: Bool) -> EdgeMark? {
+        lock.withLock {
+            guard selection != nil, inner.axis == .vertical, let extent = inner.edgeExtent(atEnd: atEnd) else { return nil }
+            return EdgeMark(generation: generation, extent: extent)
+        }
+    }
+
+    @discardableResult
+    public func confirmEdge(_ mark: EdgeMark, atEnd: Bool) -> Bool {
+        lock.withLock { mark.generation == generation && inner.markReached(atEnd: atEnd, extent: mark.extent) }
+    }
+
+    /// 长图开头、末尾各补了多少行选区外的上下文；回放按它核对输出范围
+    public var edgeRows: (top: Int, bottom: Int) { current.reachedRows }
+
     private func restart(axis: ScrollStitchAxis) {
         inner = BidirectionalScrollStitcher(axis: axis)
+        generation += 1
         band = nil; settled = false; finished = false; captureSize = nil
         idleChange = nil; scrolled = false
         clearPending()
@@ -424,7 +454,8 @@ public final class ScrollContextStitcher: @unchecked Sendable {
         guard !expectGrowth || fresh.totalHeightPx > sel.count,
               fresh.prependedLengthPx >= inner.prependedLengthPx,
               fresh.totalHeightPx - fresh.prependedLengthPx >= inner.totalHeightPx - inner.prependedLengthPx else { return nil }
-        inner = fresh; band = rows; settle()
+        fresh.inheritReached(from: inner)
+        inner = fresh; band = rows; generation += 1; settle()
         MSnipLog.info(.capture, "Long screenshot context: \(rows.count) rows around a \(sel.count)-row selection")
         return result
     }

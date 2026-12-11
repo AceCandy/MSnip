@@ -37,6 +37,10 @@ final class LongShotSession {
 
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
+    private var wheelMonitor: Any?
+    /// 画面停在长图一端时用户继续往外滚（atEnd：往下），从第一下起累计的滚动量（点）
+    private var edgePush: (atEnd: Bool, mark: ScrollContextStitcher.EdgeMark, since: TimeInterval, amount: CGFloat)?
+    private var edgeCheckPending = false
     private var waitingForOverlap = false
     /// 最近一次接上的是长图开头一端（往上、往左滚）还是末尾；跟丢时据此提示往哪边滚回去
     private var extendingStart = false
@@ -94,10 +98,20 @@ final class LongShotSession {
             setStatus(.ready, L("长截图 · 在框内上下滚动 (%@ × %@)", initImg.width, initImg.height))
         }
 
-        // 选区很矮时多截一段上下文，只用来对齐，长图仍按选区裁剪
+        // 选区很矮时多截一段上下文用来对齐。长图按选区裁剪，只在滚到页顶或页底的一端补上框外随正文移动的行
         let capture = Self.contextRect(around: rounded, screen: screen)
         captureHeightPx = Int((capture.captureRect.height * scaleFactor).rounded())
         stitcher.setSelection(rows: capture.selectionRows)
+        if capture.selectionRows != nil, let window = capture.window {
+            let area = CGRect(x: screen.frame.minX + window.minX, y: screen.frame.maxY - window.maxY,
+                              width: window.width, height: window.height)
+            wheelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] ev in
+                // 逐格滚轮按每格约 40 点计
+                let dy = ev.scrollingDeltaY, amount = abs(dy) * (ev.hasPreciseScrollingDeltas ? 1 : 40)
+                guard amount > 0, area.contains(NSEvent.mouseLocation) else { return }
+                Task { @MainActor [weak self] in self?.noteEdgePush(atEnd: dy < 0, amount: amount) }
+            }
+        }
         let stitcherRef = self.stitcher, specRef = self.previewSpec, gateRef = self.inputGate
         inputGate.begin()
         let previewGate = PreviewThrottleGate(minInterval: 0.075)
@@ -284,6 +298,12 @@ final class LongShotSession {
         MSnipLog.info(.capture, "Auto-scroll finished: \(end)")
         switch end {
         case .bottom:
+            // 自动滚动已经停了 1.5 秒没有进展；滚动方向被别的工具翻转时，到头的是开头一端
+            let atEnd = stitcher.prependedLengthPx <= autoScrollStartPrependPx
+            if let mark = stitcher.edgeMark(atEnd: atEnd), stitcher.confirmEdge(mark, atEnd: atEnd) {
+                edgeReached(atEnd: atEnd)
+                return
+            }
             let size = stitcher.outputSizePx
             setStatus(.finishedBottom, L("✓ 已滚动到底部 · %@ × %@ px", size.width, size.height))
         case .notScrolling:
@@ -291,6 +311,45 @@ final class LongShotSession {
         case .lost:
             showPaused()
         }
+    }
+
+    // MARK: - 滚到页顶 / 页底
+
+    /// 页面到头时继续往外滚，画面不再移动。惯性滚动末尾只有零星小量，累计不到 24 点不算
+    private func noteEdgePush(atEnd: Bool, amount: CGFloat) {
+        guard phase == .capturing, let mark = stitcher.edgeMark(atEnd: atEnd) else { edgePush = nil; return }
+        if let p = edgePush, p.atEnd == atEnd, p.mark == mark { edgePush?.amount += amount }
+        else { edgePush = (atEnd, mark, ProcessInfo.processInfo.systemUptime, amount) }
+        scheduleEdgeCheck(after: 0.4)
+    }
+
+    private func scheduleEdgeCheck(after delay: TimeInterval) {
+        guard !edgeCheckPending else { return }
+        edgeCheckPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.edgeCheckPending = false
+            self.confirmEdgePush()
+        }
+    }
+
+    /// 第一下滚动之后 0.35 秒这一端仍没变长：采集帧要在这段时间里送到，页面在动的话拼接器早已接上新行
+    private func confirmEdgePush() {
+        guard phase == .capturing, let p = edgePush, p.amount >= 24 else { return }
+        let wait = 0.35 - (ProcessInfo.processInfo.systemUptime - p.since)
+        guard wait <= 0 else { scheduleEdgeCheck(after: wait + 0.05); return }
+        edgePush = nil
+        if stitcher.confirmEdge(p.mark, atEnd: p.atEnd) { edgeReached(atEnd: p.atEnd) }
+    }
+
+    private func edgeReached(atEnd: Bool) {
+        MSnipLog.info(.capture, "Long screenshot reached the page \(atEnd ? "bottom" : "top"), keeping context rows there")
+        let sz = stitcher.outputSizePx, dims = previewSpec.dims
+        previewView?.preview = stitcher.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
+        previewView?.pixelSize = (sz.width, sz.height)
+        setStatus(.finishedBottom, atEnd
+            ? L("✓ 已滚动到底部 · %@ × %@ px", sz.width, sz.height)
+            : L("✓ 已滚动到顶部 · %@ × %@ px", sz.width, sz.height))
     }
 
     private func setupKeyboardMonitors() {
@@ -318,6 +377,7 @@ final class LongShotSession {
 
     private func finishWithExport(mode: ExportMode) {
         guard phase == .capturing else { return }
+        confirmEdgePush()
         phase = .exporting
         autoScroller.stop()
         FloatingTooltipHUD.hideAll()
@@ -354,6 +414,8 @@ final class LongShotSession {
         sampler.stop()
         if let gm = globalKeyMonitor { NSEvent.removeMonitor(gm); globalKeyMonitor = nil }
         if let lm = localKeyMonitor { NSEvent.removeMonitor(lm); localKeyMonitor = nil }
+        if let wm = wheelMonitor { NSEvent.removeMonitor(wm); wheelMonitor = nil }
+        edgePush = nil
 
         borderPanel?.orderOut(nil); previewPanel?.orderOut(nil); controlPanel?.orderOut(nil)
         borderPanel = nil; previewPanel = nil; controlPanel = nil
@@ -366,11 +428,22 @@ final class LongShotSession {
 
     /// 采集范围限于同一屏幕、同一窗口。没有可靠窗口边界时只采选区。
     private static func contextRect(around selection: CGRect, screen: NSScreen)
-        -> (captureRect: CGRect, selectionRows: Range<Int>?) {
+        -> (captureRect: CGRect, selectionRows: Range<Int>?, window: CGRect?) {
         let visible = CGRect(origin: .zero, size: screen.frame.size), scale = screen.backingScaleFactor
-        guard ScrollContextGeometry.plan(selection: selection, within: visible, scale: scale).selectionRows != nil,
-              let window = windowFrame(containing: selection, screen: screen) else { return (selection, nil) }
-        return ScrollContextGeometry.plan(selection: selection, within: visible.intersection(window), scale: scale)
+        guard ScrollContextGeometry.plan(selection: selection, within: visible, scale: scale).selectionRows != nil else {
+            return (selection, nil, nil)
+        }
+        guard let window = windowFrame(containing: selection, screen: screen) else {
+            MSnipLog.info(.capture, "Long screenshot context skipped: no window under the selection")
+            return (selection, nil, nil)
+        }
+        let bounds = visible.intersection(window)
+        let plan = ScrollContextGeometry.plan(selection: selection, within: bounds, scale: scale)
+        if plan.selectionRows == nil {
+            func box(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))×\(Int(r.height))" }
+            MSnipLog.info(.capture, "Long screenshot context skipped: selection \(box(selection)) outside window \(box(bounds))")
+        }
+        return (plan.captureRect, plan.selectionRows, bounds)
     }
 
     /// 选区中心所在的普通窗口（不含 MSnip 自己），屏幕局部坐标

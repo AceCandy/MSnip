@@ -1246,6 +1246,7 @@
 "自动滚动 · 往回对齐" = "Auto-scroll · Realigning";
 "已达最大拼接长度 (%@ × %@ px)，请点击完成" = "Reached the maximum length (%@ × %@ px). Click Done";
 "✓ 已滚动到底部 · %@ × %@ px" = "✓ Reached the bottom · %@ × %@ px";
+"✓ 已滚动到顶部 · %@ × %@ px" = "✓ Reached the top · %@ × %@ px";
 "⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮" = "⚠ The page didn't scroll: check the window has focus, or scroll inside the frame";
 
 /* Overlay/LongShotViews.swift */

@@ -31,8 +31,19 @@ func replaySelfTest() throws {
 
     func meta(_ dpr: Int, _ top: Int, _ h: Int) -> Meta {
         Meta(name: "test", url: "fixture", traj: "fast", dpr: dpr, viewport: .init(w: 1200, h: 800),
-             region: .init(topPx: top, heightPx: h), frames: [.init(file: "f000.png", scrollY: 0, offsetPx: 0)])
+             region: .init(topPx: top, heightPx: h), frames: [.init(file: "f000.png", scrollY: 0, offsetPx: 0)], maxScrollY: nil)
     }
+    func pushes(_ offsets: [Int], max: Double?) -> [Bool?] {
+        let m = Meta(name: "test", url: "fixture", traj: "tail", dpr: 2, viewport: .init(w: 1200, h: 800),
+                     region: .init(topPx: 0, heightPx: 1600),
+                     frames: offsets.map { .init(file: "f.png", scrollY: Double($0) / 2, offsetPx: $0) }, maxScrollY: max)
+        return offsets.indices.map { m.pushesPastEdge(at: $0) }
+    }
+    try check(pushes([400, 900, 900, 900], max: 450.4) == [nil, nil, true, true], "停在页底继续往外滚")
+    try check(pushes([400, 0, 0], max: nil) == [nil, nil, false], "回到页顶继续往外滚")
+    try check(pushes([0, 0, 300], max: nil) == [nil, nil, nil], "从页顶起步时停顿不算到顶")
+    try check(pushes([400, 700, 700], max: 450) == [nil, nil, nil], "中途停顿不算到底")
+    try check(pushes([400, 900, 900], max: nil) == [nil, nil, nil], "没有记录页底位置时不判到底")
     let ret = try ReplayCrop(meta: meta(2, 0, 1600), mode: "short")
     let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
     let plan = ScrollContextGeometry.plan(selection: CGRect(x: 0, y: 340, width: 1200, height: 120), within: bounds, scale: 2)

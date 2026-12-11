@@ -17,6 +17,20 @@ struct Meta: Decodable {
     let viewport: Viewport
     let region: Region
     let frames: [Frame]
+    /// 页面最大滚动位置（CSS 像素）；旧素材没有记录
+    let maxScrollY: Double?
+
+    /// 第 index 帧和上一帧都停在页顶或页底，且之前从别处滚来：相当于用户还在往外滚、画面不再移动。
+    /// 返回停住的是哪一端（true 为页底）
+    func pushesPastEdge(at index: Int) -> Bool? {
+        guard index > 0, frames[index].offsetPx == frames[index - 1].offsetPx else { return nil }
+        let offset = frames[index].offsetPx
+        guard frames[..<index].contains(where: { $0.offsetPx != offset }) else { return nil }
+        if offset == 0 { return false }
+        // 版面有小数像素时，最大 scrollTop 可能比 scrollHeight - clientHeight 少不到 1 个 CSS 像素
+        if let maxScrollY, abs(offset - Int((maxScrollY * Double(dpr)).rounded())) <= dpr { return true }
+        return nil
+    }
 
     var rulerType: String? {
         guard let u = URL(string: url), u.isFileURL, u.lastPathComponent == "ruler.html",
@@ -44,7 +58,7 @@ struct Meta: Decodable {
     /// App 里 1 秒的操作窗口约合 5 帧：本帧或前 4 帧滚动过就算正在操作。
     func userScrolling(at index: Int) -> Bool {
         // 自动滚动期间 App 一律视为正在操作（LongShotInputGate.setAutoScrolling）
-        if traj == "auto" { return true }
+        if traj == "auto" || traj == "tail" { return true }
         let window = ScrollInputActivity.window, framesPerSecond = 5.0
         let span = max(1, Int((window * framesPerSecond).rounded()))
         guard index > 0 else { return true }

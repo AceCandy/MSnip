@@ -11,6 +11,8 @@ struct CaseReport: Encodable {
     var verdict = "❌", reasons: [String] = []
     var legacyVerdict: String?
     var frames: Int?, width: Int?, outputHeight: Int?, feed: Range<Int>?, selection: Range<Int>?, contextRows: Range<Int>?
+    /// 滚到页顶、页底时开头和末尾补上的框外行数
+    var edgeRows: [Int]?
     var source: SourceAgreement.Result?
     var geometry: ReplayGeometry.Result?, pixels: ReplayPixels.Result?, ruler: RulerAudit.Result?, golden: GoldenComparison?
     var fixedCopies: ReplayFixedCopies.Result?
@@ -38,6 +40,7 @@ struct CaseReport: Encodable {
         if let g = geometry, let outputHeight, let feed {
             parts.append("高度 \(outputHeight)/\(g.expectedHeight) 采集 \(feed.count) 最大步长 \(g.maxJump) 分量 \(g.components.count) 丢 \(g.lost)")
             parts.append("\(g.status) \(g.top)…\(g.end)")
+            if let edgeRows { parts.append("页端补行 \(edgeRows[0])/\(edgeRows[1])") }
             if let violation = g.firstViolation { parts.append(violation) }
         }
         if let p = pixels {
@@ -73,18 +76,23 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
             }
         }
         if lost { lostOffsets.insert(f.offsetPx) }
-        geometry.observe(index: index, offset: f.offsetPx, prepend: stitcher.prependedLengthPx, height: stitcher.totalHeightPx, lost: lost)
+        // 和 App 一样：停在页顶或页底还在往外滚，就在这一端补上框外随正文移动的行
+        if let atEnd = meta.pushesPastEdge(at: index), let mark = stitcher.edgeMark(atEnd: atEnd) { stitcher.confirmEdge(mark, atEnd: atEnd) }
+        let edges = stitcher.edgeRows
+        geometry.observe(index: index, offset: f.offsetPx, prepend: stitcher.prependedLengthPx,
+                         height: stitcher.totalHeightPx - edges.top - edges.bottom, lost: lost)
     }
-    let prepend = stitcher.prependedLengthPx, height = stitcher.totalHeightPx
+    let prepend = stitcher.prependedLengthPx, height = stitcher.totalHeightPx, edges = stitcher.edgeRows
     var report = CaseReport(key: test.key)
     report.frames = meta.frames.count; report.feed = crop.feed; report.selection = crop.selection; report.contextRows = stitcher.contextRows
+    report.edgeRows = edges.top + edges.bottom > 0 ? [edges.top, edges.bottom] : nil
     guard let image = stitcher.finishAndRender() else { throw ReplayError("没有输出图") }
     guard image.width == meta.viewport.w * meta.dpr else { throw ReplayError("输出宽度不符（\(image.width)）") }
-    let g = geometry.evaluate(prepend: prepend, outputHeight: image.height)
+    let g = geometry.evaluate(prepend: prepend, outputHeight: image.height - edges.top - edges.bottom)
     report.geometry = g; report.outputHeight = image.height; report.width = image.width
-    let output = try Raster(image), pageTop = g.top + crop.selection.lowerBound - crop.region.lowerBound
-    let expectedTop = g.components.first!.lowerBound + crop.selection.lowerBound - crop.region.lowerBound
-    var agreement = SourceAgreement(expected: expectedTop..<(expectedTop + g.expectedHeight))
+    let output = try Raster(image), pageTop = g.top + crop.selection.lowerBound - crop.region.lowerBound - edges.top
+    let expectedTop = g.components.first!.lowerBound + crop.selection.lowerBound - crop.region.lowerBound - edges.top
+    var agreement = SourceAgreement(expected: expectedTop..<(expectedTop + g.expectedHeight + edges.top + edges.bottom))
     var pixels = ReplayPixels(output: output, pageTop: pageTop), ruler: RulerAudit?
     var fixedCopies = ReplayFixedCopies(output: output, pageTop: pageTop)
     for (i, f) in meta.frames.enumerated() {
@@ -105,7 +113,7 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
     // 在完全相同的输入和输出上再算一次改动前的门槛，便于区分采集几何变化和判定变化。
     let anchor = g.components.first { $0.contains(meta.frames[0].offsetPx) }!
     let oldExact = p.bad == 0 && g.top == g.components.first!.lowerBound && g.end == g.components.last!.upperBound
-    let oldPartial = p.bad == 0 && image.height < g.expectedHeight && g.top == anchor.lowerBound && g.end == anchor.upperBound
+    let oldPartial = p.bad == 0 && image.height - edges.top - edges.bottom < g.expectedHeight && g.top == anchor.lowerBound && g.end == anchor.upperBound
         && lostOffsets.contains { $0 < g.top || $0 > g.end }
     report.legacyVerdict = oldExact ? "✅" : oldPartial ? "🟡" : "❌"
     report.evaluate(renderHeight: height)
