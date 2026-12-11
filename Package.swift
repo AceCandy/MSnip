@@ -14,6 +14,9 @@ let package = Package(
         .target(
             name: "MSnipCore",
             path: "Sources/MSnipCore",
+            // 调试构建也优化编译核心库：长截图拼接等像素算法不优化时慢约 40 倍，单测要两分多钟，优化后约 10 秒。
+            // 断言照常生效；不开整模块优化，改一个文件只重编这一个。应用与界面代码仍按调试编译，发布包由 bundle.sh 另指定 -Osize
+            swiftSettings: [.unsafeFlags(["-O", "-assert-config", "Debug", "-no-whole-module-optimization"], .when(configuration: .debug))],
             linkerSettings: [
                 .linkedFramework("Accelerate"),
                 .linkedFramework("AppKit"),

@@ -494,7 +494,7 @@ public final class PixelSampler: @unchecked Sendable {
     }
 
     /// 零分配安全读取物理像素 `(px, py)`（左上角为原点）的 RGB 分量 (0...255)
-    @inline(__always)
+    // 让优化器按调用点决定是否内联，避免在每个取色位置重复展开边界检查。
     public func sampleRGB(px: Int, py: Int) -> (Int, Int, Int) {
         guard let ptr, width > 0, height > 0 else { return (128, 128, 128) }
         let cx = min(max(0, px), width - 1)

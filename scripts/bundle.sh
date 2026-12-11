@@ -100,6 +100,9 @@ if [ "$TARGET_ARCH" = "x86_64" ]; then
         -Xswiftc -Xllvm -Xswiftc -outliner-benefit-threshold=20
         -Xswiftc -Xllvm -Xswiftc -emit-dwarf-unwind=no-compact-unwind
     )
+else
+    # arm64 共用保存与恢复寄存器的函数序言、尾声，减少重复机器码。
+    BUILD_FLAGS+=(-Xswiftc -Xllvm -Xswiftc -homogeneous-prolog-epilog)
 fi
 SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 15.0)"
 
