@@ -92,9 +92,22 @@ private func testFirstFlingBelowChangingHeader() {
     }
 }
 
+/// 选区上端压在不动的工具栏下，每步滚过半个选区以上，选区自己找到的位移要经整帧核准。工具栏那几行在整帧里不参与对齐，
+/// 不能当成对不上，否则每一步都被否决
+private func testLongStepsUnderToolbar(page: EffectRaster) {
+    let toolbar = edgeBar(height: 50, seed: 63), selection = 10..<150, offsets = Array(stride(from: 0, through: 432, by: 72))
+    let s = ScrollContextStitcher(); s.setSelection(rows: selection)
+    for o in offsets { _ = s.ingest(frame: edgeFrame(page, offset: o, top: toolbar, bottom: nil)) }
+    let out = s.finishAndRender(), bar = toolbar.height - selection.lowerBound
+    let body = out.flatMap { $0.cropping(to: CGRect(x: 0, y: bar, width: $0.width, height: $0.height - bar)) }
+    check(out?.height == selection.count + offsets.last! && edgeRows(body, equal: page, from: 0) == nil,
+          "选区压着工具栏时长步照样接上：高 \(out?.height ?? -1)，\(edgeRows(body, equal: page, from: 0) ?? "逐行一致")")
+}
+
 func testScrollContextEdges() {
     testFirstFlingBelowChangingHeader()
     let page = edgePage(height: 700), toolbar = edgeBar(height: 30, seed: 61), input = edgeBar(height: 40, seed: 62)
+    testLongStepsUnderToolbar(page: page)
     let down = Array(stride(from: 0, through: 440, by: 40)) + [470]
     func session(_ rows: Range<Int>, _ offsets: [Int], bottom: EffectRaster? = nil, strip: Int = 0) -> ScrollContextStitcher {
         let s = ScrollContextStitcher(); s.setSelection(rows: rows)

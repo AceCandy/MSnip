@@ -174,7 +174,8 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
 
     public func ingest(frame: CGImage) -> StepResult { ingest(frame: frame, acrossVerifiedGap: false) }
 
-    func ingest(frame: CGImage, acrossVerifiedGap: Bool, contextPanel: ScrollPixelRect? = nil) -> StepResult {
+    /// veto：用更大的取景核对这一帧相对最近一次锁定的位移，返回 true 时这一帧按跟丢处理
+    func ingest(frame: CGImage, acrossVerifiedGap: Bool, contextPanel: ScrollPixelRect? = nil, veto: ((Int) -> Bool)? = nil) -> StepResult {
         lock.lock(); defer { lock.unlock() }
         guard !ended else { return .unchanged }
         if limited { return .reachedHeightLimit }
@@ -217,6 +218,10 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
         let result = locate(digest, marks: marks)
         guard let top = result.top, let copy = digest.detachedCopy() else {
             tracker.miss(digest, marks: marks, ambiguous: result.ambiguous)
+            return .mismatchLostOverlap
+        }
+        if let veto, veto(top - last.top) {
+            tracker.miss(digest, marks: marks, ambiguous: false)
             return .mismatchLostOverlap
         }
         let previousLength = canvas!.length

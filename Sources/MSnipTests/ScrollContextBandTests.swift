@@ -192,6 +192,25 @@ private func testFirstFlingPastRepeatedRow() {
     }
 }
 
+/// 先轻滚一下，第二步才滚过整个选区，选区两次各拍到同一行按钮。选区自己的小重叠须经整帧核对
+private func testSecondFlingPastRepeatedRow() {
+    let selection = 96..<192, start = 30, jump = 112, repeatRows = 16
+    var page = EffectRaster(width: effectsWidth, height: 520, background: CGColor(gray: 1, alpha: 1))
+    let stride = page.width * 4
+    for y in 0..<page.height {
+        for x in 0..<page.width {
+            let i = y * stride + x * 4, ink = UInt8(truncatingIfNeeded: (x / 3 + y * 19) ^ (y * y >> 4))
+            for c in i..<(i + 3) { page.px[c] = ink }
+        }
+    }
+    let from = (start + selection.upperBound - repeatRows) * stride, to = (start + jump + selection.lowerBound) * stride
+    page.px.replaceSubrange(to..<(to + repeatRows * stride), with: Array(page.px[from..<(from + repeatRows * stride)]))
+    let scenario = ContextScenario(name: "第二步甩过整条选区后遇到同一行按钮", page: page,
+                                   offsets: [0, start, start + jump, start + jump + 30, start + jump + 60], selection: selection)
+    let problem = runContext(scenario)
+    check(problem == nil, "第二步的假重叠须经整帧核对：\(problem ?? "")")
+}
+
 /// 同一条轨迹先滚过选区，再甩过常规取景。只有随正文滚动的边缘能提供第二步的重叠。
 private func testFastContextReserve() {
     let w = effectsWidth, sel = 240..<360, core = 60..<540
@@ -403,6 +422,7 @@ func testScrollContextBand() {
     testInterruptedCaptureSize()
     testFastContextReserve()
     testFirstFlingPastRepeatedRow()
+    testSecondFlingPastRepeatedRow()
     testLateContextAfterFirstAppend()
     testOnlySelectedPanelRowsArePinned()
     testContextGeometry()

@@ -65,7 +65,8 @@ enum ScrollContextBand {
         case .found(0): return nil
         case .found(let dy):
             let masks = ScrollStaticMask.contextBands(previous: previous, current: current, dy: dy, moving: moving)
-            return classifyRows(a, b, selection: selection, masks: masks, displacement: dy)
+            guard let rows = scrolling(selection, masks: masks) else { return nil }
+            return classifyRows(a, b, selection: rows, masks: masks, displacement: dy)
         case .ambiguous, .unverified: return nil
         case .missing:
             // 小字号文字的地标有时太少，沿用逐行搜索。远处也能对上时仍然放弃。
@@ -103,6 +104,32 @@ enum ScrollContextBand {
             }
         }
         return Observation(kinds: kinds, landmarkDisplacement: inner.landmarkDisplacement, bridgedDisplacement: inner.bridgedDisplacement)
+    }
+
+    /// 整帧在选区自己提出的位移下，选区外紧挨着它是否有成段跟着走的有字行。假位移在选区边上就对不上。
+    /// 只看选区外较大的一侧：窗口边和选区之间常是吸顶栏，它从页面原位滑到吸顶处，可能碰巧走了这个位移
+    static func supports(previous: ScrollFrameDigest, current: ScrollFrameDigest, selection: Range<Int>, dy: Int) -> Bool {
+        let a = previous.rows, b = current.rows, h = b.count
+        guard h == a.count, previous.image.width == current.image.width, dy != 0, abs(dy) < h - 8 else { return false }
+        let moving = ScrollStaticMask.movingBands(a: a, b: b, rows: 0..<h)
+        guard moving != 0 else { return false }
+        // 整帧地标指向别处时不放行；周期排版里假位移旁边也能有几段碰巧对上
+        if case .found(let d) = ScrollLandmarks(current).displacement(from: ScrollLandmarks(previous), body: 0..<h, ignoring: ~moving),
+           abs(d - dy) > 2 { return false }
+        let masks = ScrollStaticMask.contextBands(previous: previous, current: current, dy: dy, moving: moving)
+        guard let core = scrolling(selection, masks: masks),
+              let observed = classifyRows(a, b, selection: core, masks: masks, displacement: dy) else { return false }
+        let rows = band(merging: [observed.kinds], selection: core).rows
+        let side = core.lowerBound > h - core.upperBound ? rows.lowerBound..<core.lowerBound : core.upperBound..<rows.upperBound
+        let follows = side.filter { observed.kinds[$0] == .follows }.count
+        let sideRows = max(core.lowerBound, h - core.upperBound)
+        return follows >= max(24, min(core.count, sideRows) / 2)
+    }
+
+    /// 选区一端可能压在吸顶栏下，这几行整帧里不参与对齐，只核对选区里跟着页面滚的那段
+    private static func scrolling(_ selection: Range<Int>, masks: [UInt16]) -> Range<Int>? {
+        guard let first = selection.first(where: { masks[$0] != 0 }), let last = selection.last(where: { masks[$0] != 0 }) else { return nil }
+        return first..<(last + 1)
     }
 
     private static func hasEnoughInk(_ rows: ArraySlice<Kind>) -> Bool {
@@ -259,6 +286,8 @@ public final class ScrollContextStitcher: @unchecked Sendable {
     private var buffered: [(image: CGImage, confirmedTop: Int?)] = []
     private var steps: [[ScrollContextBand.Kind]] = []
     private var lastFrame: ScrollFrameDigest?
+    /// 选区最近一次锁定的那一帧的整帧画面，核对选区自己提出的位移（含失步后重新定位）用
+    private var narrowRef: ScrollFrameDigest?
     /// 还没滚动过时，闲置期间最近留下的一帧（拷贝）；见 ingest
     private var idleChange: ScrollFrameDigest?
     private var scrolled = false
@@ -348,7 +377,7 @@ public final class ScrollContextStitcher: @unchecked Sendable {
     }
 
     private func clearPending() {
-        base = nil; buffered = []; steps = []; lastFrame = nil; idleChange = nil
+        base = nil; buffered = []; steps = []; lastFrame = nil; narrowRef = nil; idleChange = nil
     }
 
     @discardableResult
@@ -386,12 +415,12 @@ public final class ScrollContextStitcher: @unchecked Sendable {
         }
         if let idle = idleChange?.image, !scrolled {
             idleChange = nil
-            let saved = (inner, band, settled, captureSize, base, buffered, steps, lastFrame)
+            let saved = (inner, band, settled, captureSize, base, buffered, steps, lastFrame, narrowRef)
             restart(axis: inner.axis)
             _ = route(idle)
             let trial = route(frame)
             if case .appended = trial { scrolled = true; return trial }
-            (inner, band, settled, captureSize, base, buffered, steps, lastFrame) = saved
+            (inner, band, settled, captureSize, base, buffered, steps, lastFrame, narrowRef) = saved
         }
         let result = route(frame)
         switch result {
@@ -426,7 +455,7 @@ public final class ScrollContextStitcher: @unchecked Sendable {
         guard let previous = lastFrame else {
             let result = ingest(frame, rows: sel)
             guard let copy = live.detachedCopy() else { settle(); return result }
-            base = copy.image; lastFrame = copy
+            base = copy.image; lastFrame = copy; narrowRef = copy
             return result
         }
         let core = ScrollContextGeometry.coreRows(height: frame.height, selection: sel)
@@ -441,9 +470,17 @@ public final class ScrollContextStitcher: @unchecked Sendable {
         // 会给出较小的假位移。窄帧在此处失步，扩大取景后还须再次核对这个落点。
         let firstBridge = buffered.isEmpty && inner.totalHeightPx == sel.count ? observation?.bridgedDisplacement : nil
         let crossesSelection = firstBridge.map { abs($0) >= sel.count } ?? false
-        let result = ingest(frame, rows: sel, acrossVerifiedGap: crossesSelection)
+        // 选区里只剩不到一半重叠时，选区两端相似的行容易给出假位移，再用整帧核对
+        let reference = narrowRef ?? previous
+        let result = Self.feed(frame, rows: sel, into: inner, acrossVerifiedGap: crossesSelection) { dy in
+            abs(dy) * 2 > sel.count && !ScrollContextBand.supports(previous: reference, current: live, selection: sel, dy: dy)
+        } ?? .unchanged
         guard let copy = live.detachedCopy() else { settle(); return result }
         lastFrame = copy
+        switch result {
+        case .initialized, .appended, .scrolledBackward, .unchanged: narrowRef = copy
+        default: break
+        }
         if steps.isEmpty && buffered.isEmpty && observation == nil {
             // 光标闪烁或悬停：更新比较帧即可。重拼的首帧仍须代表开始截图的位置。
             if result == .unchanged && changed * 4 < core.count { return result }
@@ -492,10 +529,10 @@ public final class ScrollContextStitcher: @unchecked Sendable {
     }
 
     private static func feed(_ frame: CGImage, rows: Range<Int>, into target: BidirectionalScrollStitcher,
-                             acrossVerifiedGap: Bool = false) -> StepResult? {
+                             acrossVerifiedGap: Bool = false, veto: ((Int) -> Bool)? = nil) -> StepResult? {
         guard let cropped = crop(frame, rows: rows) else { return nil }
         let panel = rows.count < frame.height && target.axis == .vertical ? ScrollInsetPanel.projected(from: frame, into: rows) : nil
-        return target.ingest(frame: cropped, acrossVerifiedGap: acrossVerifiedGap, contextPanel: panel)
+        return target.ingest(frame: cropped, acrossVerifiedGap: acrossVerifiedGap, contextPanel: panel, veto: veto)
     }
 
     /// 裁出几行并拷贝成独立位图（裁剪出的子图和原图共用像素，按原图行宽读会错位）
