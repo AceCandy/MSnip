@@ -334,7 +334,7 @@
 "在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）" = "Select text in any app and press this shortcut to translate, or press with no selection to open the quick input window (click to change)";
 "选中文字后显示悬浮译标" = "Show floating button on text selection";
 "在其他应用中鼠标拖选或双击文字后，光标附近浮出轻巧译标，点击即翻；优先零剪贴板读取，终端与 Electron 自动无损兼容，右键译标可快速关闭（需「辅助功能」权限）" = "Show a compact translate button near the cursor after dragging or double-clicking text; uses zero-clipboard Accessibility first with lossless fallback for terminals and Electron (right-click to disable)";
-"自动划词取词与悬浮译标需要「辅助功能」权限" = "Accessibility permission is needed for selection capture and the floating button";
+"自动划词取词与悬浮译标需要「辅助功能」权限" = "Selection capture and the floating button need Accessibility access";
 "划词时自动合并断行" = "Auto-unwrap hard line breaks";
 "从 PDF、论文或终端划词取词时，自动将多行硬换行合并成连贯段落后再翻译（小窗内可随时点「合并断行」还原）" = "Join hard line breaks from PDFs, papers, or terminals before translating (toggle Unwrap in the popup to revert)";
 "查词自动显示系统词典" = "Show system dictionary for words";
