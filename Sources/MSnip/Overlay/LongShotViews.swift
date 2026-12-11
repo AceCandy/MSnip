@@ -6,13 +6,17 @@ import MSnipCore
 /// 采集线程轻量节流闸门：保证 60Hz 高帧率拼接不被缩略图重绘阻塞导致 SCStream 丢帧
 final class PreviewThrottleGate: @unchecked Sendable {
     private let minInterval: TimeInterval
-    private var lastRenderUptime: TimeInterval = 0
+    private var lastRenderUptime: TimeInterval = -.infinity
+    private var hadLostOverlap = false
 
     init(minInterval: TimeInterval) { self.minInterval = minInterval }
 
-    func shouldRender(force: Bool) -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        if force || (now - lastRenderUptime) >= minInterval {
+    func shouldRender(_ step: ScrollStitcher.StepResult, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        // 暂停那帧后可能再也没有新画面。马上隐藏旧定位框，恢复时也马上显示新位置。
+        let lost = step == .mismatchLostOverlap || step == .lostWhileScrollingBack
+        let changed = lost != hadLostOverlap
+        hadLostOverlap = lost
+        if changed || step == .reachedHeightLimit || now - lastRenderUptime >= minInterval {
             lastRenderUptime = now
             return true
         }
@@ -538,7 +542,7 @@ extension LongShotSession {
     }
 
     /// 纵向时预览放在选区左右两侧、与选区同高；横向时放在选区上方或下方、与选区同宽。
-    /// 预览面板不进入采集画面（会话只采集选区，且自己的窗口已排除在外），但仍尽量不压住选区和操作栏
+    /// 预览面板不进入采集画面（自己的窗口已排除在外），但仍尽量不压住选区和操作栏
     func layoutPreviewPanel(axis: ScrollStitchAxis) {
         guard let panel = previewPanel, let view = previewView, let screen = targetScreen else { return }
         let sel = NSRect(x: screen.frame.minX + captureLocalRect.minX, y: screen.frame.maxY - captureLocalRect.maxY,

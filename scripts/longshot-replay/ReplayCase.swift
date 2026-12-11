@@ -1,0 +1,110 @@
+import Foundation
+import MSnipCore
+
+struct ReplayCase {
+    let name, trajectory, mode: String
+    var key: String { "\(name)/\(trajectory)/\(mode)" }
+}
+
+struct CaseReport: Encodable {
+    let key: String
+    var verdict = "❌", reasons: [String] = []
+    var legacyVerdict: String?
+    var frames: Int?, width: Int?, outputHeight: Int?, feed: Range<Int>?, selection: Range<Int>?, contextRows: Range<Int>?
+    var source: SourceAgreement.Result?
+    var geometry: ReplayGeometry.Result?, pixels: ReplayPixels.Result?, ruler: RulerAudit.Result?, golden: GoldenComparison?
+
+    mutating func evaluate(renderHeight: Int) {
+        guard let g = geometry, let p = pixels else { return }
+        if !["complete", "reported-gap"].contains(g.status) { reasons.append(g.status) }
+        if renderHeight != outputHeight { reasons.append("render-height-mismatch") }
+        if p.bad > 0 { reasons.append("legacy-bad-rows") }
+        // 侧栏补色、去浮层允许局部合成。只有独立证据能把旧门槛放过的行判错。
+        if let r = ruler {
+            if r.wrong > 0 { reasons.append("wrong-ruler") }
+            if r.unreadable > 0 { reasons.append("missing-ruler") }
+            if r.kind == "plain", let source {
+                if source.varyingRows > 0 { reasons.append("static-source-conflict") }
+                if source.outputDiffersOnStableRows > 0 { reasons.append("static-pixel-mismatch") }
+            }
+        }
+        if reasons.isEmpty { verdict = g.status == "reported-gap" ? "🟡" : "✅" }
+    }
+
+    var line: String {
+        var parts = ["\(verdict) \(key)"]
+        if let legacyVerdict { parts.append("原门槛 \(legacyVerdict)") }
+        if let g = geometry, let outputHeight, let feed {
+            parts.append("高度 \(outputHeight)/\(g.expectedHeight) 采集 \(feed.count) 最大步长 \(g.maxJump) 分量 \(g.components.count) 丢 \(g.lost)")
+            parts.append("\(g.status) \(g.top)…\(g.end)")
+            if let violation = g.firstViolation { parts.append(violation) }
+        }
+        if let p = pixels {
+            parts.append("错行 \(p.bad) [\(p.badRuns)]")
+            parts.append("严格列 \(p.strictRowCheck) 原帧整行 \(p.coherent)/\(p.rows) 各帧一致 \(p.unanimous) 少数分区未匹配 \(p.narrow) [\(p.narrowRuns)] 跨帧拼行 \(p.mosaic) [\(p.mosaicRuns)]")
+        }
+        if let ruler { parts.append("刻度错 \(ruler.wrong) 不可读 \(ruler.unreadable) 端部遮挡 \(ruler.edgeOccluded)（其中像素待核 \(ruler.edgeUnverified)）") }
+        if !reasons.isEmpty { parts.append(reasons.joined(separator: ",")) }
+        if let golden { parts.append(golden.detail) }
+        return parts.joined(separator: "\t")
+    }
+}
+
+func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
+    let dir = options.root.appendingPathComponent("\(test.name)/\(test.trajectory)")
+    let meta = try JSONDecoder().decode(Meta.self, from: Data(contentsOf: dir.appendingPathComponent("meta.json")))
+    try meta.validate(name: test.name, trajectory: test.trajectory)
+    let crop = try ReplayCrop(meta: meta, mode: test.mode)
+    let stitcher = ScrollContextStitcher()
+    stitcher.setSelection(rows: crop.selectionInFeed)
+    var geometry = ReplayGeometry(first: meta.frames[0].offsetPx, feedHeight: crop.movingFeed.count, selectionHeight: crop.selection.count)
+    var lostOffsets = Set<Int>()
+    for (index, f) in meta.frames.enumerated() {
+        let lost = try autoreleasepool {
+            let frame = try copyRows(meta.image(f, in: dir), crop.feed)
+            switch stitcher.ingest(frame: frame, userScrolling: meta.userScrolling(at: index)) {
+            case .lostWhileScrollingBack, .mismatchLostOverlap: return true
+            case .initialized, .appended, .scrolledBackward, .unchanged, .reachedHeightLimit: return false
+            @unknown default: throw ReplayError("无法解释的拼接器状态")
+            }
+        }
+        if lost { lostOffsets.insert(f.offsetPx) }
+        geometry.observe(index: index, offset: f.offsetPx, prepend: stitcher.prependedLengthPx, height: stitcher.totalHeightPx, lost: lost)
+    }
+    let prepend = stitcher.prependedLengthPx, height = stitcher.totalHeightPx
+    var report = CaseReport(key: test.key)
+    report.frames = meta.frames.count; report.feed = crop.feed; report.selection = crop.selection; report.contextRows = stitcher.contextRows
+    guard let image = stitcher.finishAndRender() else { throw ReplayError("没有输出图") }
+    guard image.width == meta.viewport.w * meta.dpr else { throw ReplayError("输出宽度不符（\(image.width)）") }
+    let g = geometry.evaluate(prepend: prepend, outputHeight: image.height)
+    report.geometry = g; report.outputHeight = image.height; report.width = image.width
+    let output = try Raster(image), pageTop = g.top + crop.selection.lowerBound - crop.region.lowerBound
+    let expectedTop = g.components.first!.lowerBound + crop.selection.lowerBound - crop.region.lowerBound
+    var agreement = SourceAgreement(expected: expectedTop..<(expectedTop + g.expectedHeight))
+    var pixels = ReplayPixels(output: output, pageTop: pageTop), ruler: RulerAudit?
+    for (i, f) in meta.frames.enumerated() {
+        try autoreleasepool {
+            let frame = try Raster(meta.image(f, in: dir))
+            if i == 0, let kind = meta.rulerType {
+                ruler = RulerAudit(ruler: try .locate(in: frame, meta: meta), kind: kind, pageTop: pageTop, output: output)
+            }
+            try ruler?.observe(frame, offset: f.offsetPx, top: g.top, end: g.end, output: output)
+            agreement.observe(frame, offset: f.offsetPx, region: crop.region)
+            pixels.observe(frame, offset: f.offsetPx, region: crop.region, movingFeed: crop.movingFeed)
+        }
+    }
+    let p = pixels.result
+    report.pixels = p; report.ruler = ruler?.result; report.source = agreement.compare(output, pageTop: pageTop)
+    // 在完全相同的输入和输出上再算一次改动前的门槛，便于区分采集几何变化和判定变化。
+    let anchor = g.components.first { $0.contains(meta.frames[0].offsetPx) }!
+    let oldExact = p.bad == 0 && g.top == g.components.first!.lowerBound && g.end == g.components.last!.upperBound
+    let oldPartial = p.bad == 0 && image.height < g.expectedHeight && g.top == anchor.lowerBound && g.end == anchor.upperBound
+        && lostOffsets.contains { $0 < g.top || $0 > g.end }
+    report.legacyVerdict = oldExact ? "✅" : oldPartial ? "🟡" : "❌"
+    report.evaluate(renderHeight: height)
+    let golden = options.golden(test)
+    if options.compare { report.golden = GoldenComparison.compare(output, at: golden) }
+    if options.saveGolden { try savePNG(image, at: golden) }
+    if options.dump == test.key { try savePNG(image, at: options.dumpURL, replaceDump: options.dumpTo == nil) }
+    return report
+}

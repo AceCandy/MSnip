@@ -1,30 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// 单向拼接器结束时交出的条带（拼接坐标，从上到下，含尾段）
-struct ScrollStripBundle {
-    var strips: [CGImage]
-    let width: Int
-    let height: Int
-    let frameHeight: Int
-    let lockedTop: Int
-    let lockedBottom: Int
-    /// 还没滚动过，只有首帧
-    let initialOnly: Bool
-}
-
-/// 单向拼接器的实时预览素材：缩小后的条带（附原图高度）与当前画面位置
-struct ScrollPreviewLayout {
-    let slices: [(tex: CGImage, height: Int)]
-    let width: Int
-    let height: Int
-    let frameHeight: Int
-    let lockedTop: Int
-    let lockedBottom: Int
-    let viewTop: Int?
-    let isEmpty: Bool
-}
-
 /// 长截图实时预览：按固定宽度缩放的一段窗口（长图变长时不会越缩越窄），以及当前画面在长图里的位置
 public struct ScrollStitchPreview: @unchecked Sendable {
     /// 窗口内容，已按输出方向摆正（横向长截图时为横图）
@@ -40,241 +16,275 @@ public struct ScrollStitchPreview: @unchecked Sendable {
     public let viewLengthPx: Int
 }
 
-/// 双向长截图：开始位置往下的内容由正向拼接器接在末尾，往上的内容由反向拼接器（每帧上下翻转后拼接）接在开头。
-/// 两边共用同一套对齐、固定栏、浮层滚动条与回弹处理，结束时在开始那一帧处对接
+/// 纵向的两个方向共用页面坐标，首帧顶为 0。只在已采集区间的外端写入新正文。
 public final class BidirectionalScrollStitcher: @unchecked Sendable {
     public typealias StepResult = ScrollStitcher.StepResult
-    private enum Side { case main, head }
-
+    private typealias Frame = ScrollViewTracker.Frame
     private let lock = NSLock()
-    private let main: ScrollStitcher
-    private let head: ScrollStitcher
-    private let maxHeightPx: Int
-    private let maxOutputPixels: Int
-    /// 最近的追加发生在哪一边（相邻相同的合并为一项），撤回时先撤最近的一边
-    private var appendSides: [Side] = []
-    private var trackingSide: Side = .main
-    private var limitReached = false
-    private var lastWindowStart = 0
+    private var tracker = ScrollViewTracker()
+    private var canvas: ScrollPageCanvas?
+    private var direction: ScrollStitchAxis
+    private let maxHeight: Int, maxPixels: Int, undoBudget: Int
+    private var trim = (top: 0, bottom: 0), lastStart = 0
+    private var ended = false, limited = false
+    private var animationBands: UInt16 = 0
+    private var motionEvidence = ScrollMotionEvidence()
+    private var missedFrames = 0, disputedGap = false
 
     public init(maxHeightPx: Int = ScrollStitcher.defaultMaxHeightPx, axis: ScrollStitchAxis = .vertical,
                 undoByteBudget: Int = 64 * 1024 * 1024, maxOutputPixels: Int = 64 * 1024 * 1024) {
-        self.maxHeightPx = max(1200, maxHeightPx)
-        self.maxOutputPixels = max(1, maxOutputPixels)
-        main = ScrollStitcher(maxHeightPx: maxHeightPx, axis: axis, undoByteBudget: undoByteBudget, maxOutputPixels: maxOutputPixels)
-        // 往上截的内容通常较少，撤回快照预算减半
-        head = ScrollStitcher(maxHeightPx: maxHeightPx, axis: axis, undoByteBudget: undoByteBudget / 2,
-                              maxOutputPixels: maxOutputPixels, reversed: true)
+        maxHeight = max(1200, maxHeightPx); maxPixels = max(1, maxOutputPixels)
+        undoBudget = max(0, undoByteBudget); direction = axis
     }
 
-    public var axis: ScrollStitchAxis { lock.lock(); defer { lock.unlock() }; return main.axis }
-    public var totalHeightPx: Int { lock.lock(); defer { lock.unlock() }; return combinedLength }
+    private func activeRows(_ c: ScrollPageCanvas) -> Range<Int> {
+        let r = c.range
+        guard r.count > trim.top + trim.bottom else { return r }
+        return (r.lowerBound + trim.top)..<(r.upperBound - trim.bottom)
+    }
+    public var axis: ScrollStitchAxis { lock.withLock { direction } }
+    public var totalHeightPx: Int { lock.withLock { canvas.map { activeRows($0).count } ?? 0 } }
     public var outputSizePx: (width: Int, height: Int) {
-        lock.lock(); defer { lock.unlock() }
-        return main.axis == .horizontal ? (combinedLength, main.widthPx) : (main.widthPx, combinedLength)
-    }
-    public var canUndoAppend: Bool { lock.lock(); defer { lock.unlock() }; return main.canUndoAppend || head.canUndoAppend }
-    /// 接在开始那一帧上方的长度（往上滚截到的部分）
-    public var prependedLengthPx: Int { lock.lock(); defer { lock.unlock() }; return max(0, head.totalHeightPx - head.frameHeightPx) }
-
-    /// 合并后的长度：反向长图比首帧多出的部分接在正向长图前面
-    private var combinedLength: Int { max(0, head.totalHeightPx - head.frameHeightPx) + main.totalHeightPx }
-    private var lengthLimit: Int { max(main.frameHeightPx, min(maxHeightPx, maxOutputPixels / max(1, main.widthPx))) }
-
-    public func reset(axis: ScrollStitchAxis) {
-        lock.lock(); defer { lock.unlock() }
-        main.reset(axis: axis); head.reset(axis: axis); trackingSide = .main
-        appendSides.removeAll(); limitReached = false; lastWindowStart = 0
-    }
-
-    @discardableResult
-    public func undoLastAppend() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        while let side = appendSides.last {
-            if (side == .main ? main : head).undoLastAppend() { limitReached = false; return true }
-            appendSides.removeLast()
+        lock.withLock {
+            guard let c = canvas else { return (0, 0) }
+            let n = activeRows(c).count
+            return direction == .vertical ? (c.width, n) : (n, c.width)
         }
-        guard main.undoLastAppend() || head.undoLastAppend() else { return false }
-        limitReached = false
+    }
+    public var prependedLengthPx: Int { lock.withLock { -(canvas?.range.lowerBound ?? 0) } }
+    public var canUndoAppend: Bool { lock.withLock { canvas?.canUndo ?? false } }
+
+    /// 按选区或上下文重拼时，校验同一帧已经由选区认出的页面位置。
+    var confirmedViewTop: Int? { lock.withLock { tracker.state == .locked ? tracker.last?.top : nil } }
+
+    func setContextTrim(top: Int, bottom: Int) { lock.withLock { trim = (max(0, top), max(0, bottom)) } }
+    public func reset(axis: ScrollStitchAxis) {
+        lock.withLock { direction = axis; canvas = nil; tracker = ScrollViewTracker(); ended = false; limited = false; animationBands = 0; motionEvidence = ScrollMotionEvidence(); missedFrames = 0; disputedGap = false; lastStart = 0; trim = (0, 0) }
+    }
+    @discardableResult public func undoLastAppend() -> Bool {
+        lock.withLock {
+            guard let edge = canvas?.undo(), let c = canvas else { return false }
+            tracker = ScrollViewTracker()
+            for f in [c.first, c.low.view, c.high.view, edge] {
+                tracker.lock(f.digest, marks: f.marks, at: f.top, body: c.mask.top..<(c.height - c.mask.bottom), ignoring: c.mask.ignoredBands)
+            }
+            limited = false; animationBands = 0; motionEvidence = ScrollMotionEvidence(); missedFrames = 0; disputedGap = false
+            return true
+        }
+    }
+
+    func interruptedCapture() -> StepResult {
+        lock.withLock {
+            missedFrames = min(2, missedFrames + 1)
+            return tracker.interrupt()
+        }
+    }
+
+    public func ingest(frame: CGImage) -> StepResult { ingest(frame: frame, acrossVerifiedGap: false) }
+
+    func ingest(frame: CGImage, acrossVerifiedGap: Bool, contextPanel: ScrollPixelRect? = nil) -> StepResult {
+        lock.lock(); defer { lock.unlock() }
+        guard !ended else { return .unchanged }
+        if limited { return .reachedHeightLimit }
+        defer {
+            if tracker.state == .locked { missedFrames = 0; disputedGap = false }
+            else { missedFrames = min(2, missedFrames + 1) }
+        }
+        guard let input = direction == .horizontal ? ImageTransform.rotateClockwise90(frame) : frame,
+              input.width >= 24, input.height >= 32 else {
+            return tracker.last == nil ? .unchanged : tracker.interrupt()
+        }
+        if let last = tracker.last, input.width != last.digest.image.width || input.height != last.digest.image.height {
+            return tracker.interrupt()
+        }
+        let digest = ScrollFrameDigest.build(for: input, contextPanel: contextPanel)
+        guard let last = tracker.last else {
+            guard let copy = digest.detachedCopy() else { return .mismatchLostOverlap }
+            tracker.lock(copy, marks: ScrollLandmarks(digest), at: 0, body: 0..<input.height, ignoring: 0)
+            canvas = ScrollPageCanvas(first: tracker.last!, undoBudget: undoBudget)
+            if trim.top + trim.bottom > 0, trim.top + trim.bottom < input.height {
+                canvas!.selectedRows = trim.top..<(input.height - trim.bottom)
+            }
+            let n = activeRows(canvas!).count
+            limited = n >= min(maxHeight, maxPixels / input.width)
+            return direction == .vertical ? .initialized(widthPx: input.width, heightPx: n) : .initialized(widthPx: n, heightPx: input.width)
+        }
+        if acrossVerifiedGap {
+            tracker.miss(digest, marks: ScrollLandmarks(digest), ambiguous: false)
+            return .mismatchLostOverlap
+        }
+        let oldState = tracker.state
+        // 停住时的快路只供连续锁定的视口。失步后就算看上去与最后一帧相同，也得有正文地标才能重新锁定。
+        if oldState == .locked && zip(digest.rows, last.digest.rows).allSatisfy({ $0.bands == $1.bands && $0.chroma == $1.chroma && $0.energy == $1.energy }) {
+            if ScrollFrameDigest.scrollerZoneDiffers(digest, last.digest), let copy = digest.detachedCopy() {
+                canvas?.refresh(Frame(top: last.top, digest: copy, marks: last.marks))
+            }
+            return .unchanged
+        }
+        let marks = ScrollLandmarks(digest)
+        let result = locate(digest, marks: marks)
+        guard let top = result.top, let copy = digest.detachedCopy() else {
+            tracker.miss(digest, marks: marks, ambiguous: result.ambiguous)
+            return .mismatchLostOverlap
+        }
+        let previousLength = canvas!.length
+        guard accept(copy, marks: marks, at: top) else {
+            tracker.miss(digest, marks: marks, ambiguous: false)
+            return .mismatchLostOverlap
+        }
+        let acceptedTop = tracker.last!.top
+        if oldState != .locked {
+            // 逐帧从已定位置反查暂存帧，仅补有唯一地标且接得上边界的帧，最后视口仍指向当前帧。
+            let buffered = tracker.takeWaiting()
+            var ref = tracker.last!
+            for pending in buffered.reversed() {
+                let pm = ScrollLandmarks(pending)
+                let mask = canvas!.mask
+                guard case .found(let dy) = pm.displacement(from: ref.marks, body: mask.top..<(input.height - mask.bottom),
+                                                            ignoring: pm.excludedBands(outside: mask.columns(width: input.width))),
+                      abs(dy) < input.height, accept(pending, marks: pm, at: ref.top + dy) else { break }
+                ref = tracker.last!
+            }
+            tracker.lock(copy, marks: marks, at: acceptedTop, body: canvas!.mask.top..<(input.height - canvas!.mask.bottom), ignoring: canvas!.mask.ignoredBands)
+        }
+        if limited { return .reachedHeightLimit }
+        let added = canvas!.length - previousLength
+        if added > 0 { return .appended(addedPx: added, totalHeightPx: activeRows(canvas!).count) }
+        return oldState != .locked || acceptedTop != last.top ? .scrolledBackward : .unchanged
+    }
+
+    /// 先从有辨识度的地标取位移，再核对像素。上一次锁定的图已经滚远时，取页面索引里的绝对位置。
+    private func locate(_ d: ScrollFrameDigest, marks: ScrollLandmarks) -> (top: Int?, ambiguous: Bool) {
+        guard let last = tracker.last, let c = canvas else { return (nil, false) }
+        let body = c.mask.top..<(d.image.height - c.mask.bottom)
+        let mask = marks.excludedBands(outside: c.mask.columns(width: c.width)) | animationBands
+        let local = tracker.displacement(of: marks, from: last.marks, body: body, ignoring: mask)
+        var top: Int?
+        if case .found(let dy) = local {
+            top = last.top + dy
+            // 失步之后还能碰到与最后一帧相似的旧段落，要和可核验的历史位置一致。
+            if tracker.state == .locked { return (top, false) }
+        }
+        var tested: Set<Int> = [last.top]
+        for edge in [c.first, c.low.view, c.high.view] where tested.insert(edge.top).inserted {
+            if case .found(let dy) = tracker.displacement(of: marks, from: edge.marks, body: body, ignoring: mask) {
+                let pos = edge.top + dy
+                if let top, top != pos { return (nil, true) }
+                top = pos
+            }
+        }
+        let past = tracker.revisit(marks, body: body, ignoring: mask, within: c.low.view.top...c.high.view.top, skipping: tested)
+        if case .ambiguous = past { return (nil, true) }
+        if case .found(let pos) = past {
+            if let top, top != pos { return (nil, true) }
+            top = pos
+        }
+        // 旧帧可能只看得到卡片。要从最后一帧所在的端点向外写，端点也须核准同一位移。
+        if let position = top, local != .found(position - last.top) {
+            let extendsAbove = last.top == c.low.view.top && position < last.top
+            let extendsBelow = last.top == c.high.view.top && position > last.top
+            if extendsAbove || extendsBelow { top = nil }
+        }
+        // 演示区重绘会干扰文字地标。正文横线与分区文字可核准首步，或从已锁定的边缘继续向外拼。
+        let extending = c.low.view.top != c.high.view.top
+        let atEdge = last.top == c.low.view.top || last.top == c.high.view.top
+        if local == .unverified, top == nil, !extending || (tracker.state == .locked && atEdge),
+           let dy = ScrollLayoutGuides.displacement(from: last, to: d, marks: marks, mask: c.mask, extending: extending),
+           !extending || (dy < 0 ? last.top == c.low.view.top : last.top == c.high.view.top) {
+            return (last.top + dy, false)
+        }
+        if local == .unverified, top == nil, c.selectedRows != nil, extending, tracker.state == .locked, atEdge,
+           let dy = marks.colorDisplacement(from: last.marks, body: body, ignoring: mask),
+           dy < 0 ? last.top == c.low.view.top : last.top == c.high.view.top {
+            return (last.top + dy, false)
+        }
+        if top == nil, extending, atEdge, tracker.state == .locked, animationBands == 0,
+           local == .ambiguous || local == .unverified {
+            let down = last.top == c.high.view.top
+            if let step = ScrollForegroundLayout.displacement(earlier: down ? last.digest : d,
+                                                              later: down ? d : last.digest, mask: c.mask) {
+                return (last.top + (down ? step : -step), false)
+            }
+        }
+        return (top, local == .ambiguous || local == .unverified)
+    }
+
+    private func accept(_ d: ScrollFrameDigest, marks: ScrollLandmarks, at proposedTop: Int) -> Bool {
+        var top = proposedTop
+        guard let lo = canvas?.low.view, let hi = canvas?.high.view else { return false }
+        if top < lo.top || top > hi.top {
+            let above = top < lo.top, edge = above ? lo : hi
+            let proposed = top - edge.top
+            guard !limited, abs(proposed) < d.image.height else { return false }
+            let animation = canvas!.mask.animationLanes(edge.digest, d, dy: proposed)
+            if animation != 0 {
+                // 下帧从演示以外找正文笔画。演示刚好在中央时，滚动正文的地标也可能被它压过。
+                if animation.nonzeroBitCount < 14 { animationBands = animation }
+                return false
+            }
+            if tracker.last?.top != edge.top {
+                // 一次折返可能在内部旧帧中定位成功。新条带还得和实际写入端有共同的正文，页脚重排时两者未必相同。
+                let mask = canvas!.mask
+                guard marks.confirms(dy: proposed, against: edge.marks, body: mask.top..<(d.image.height - mask.bottom),
+                                     ignoring: marks.excludedBands(outside: mask.columns(width: d.image.width))) else { return false }
+            }
+            // 折返时另一个已知位置也核准了原坐标。写入端若给出不同位移，这一帧留待重新定位。
+            guard let dy = motionEvidence.checkedDisplacement(edge.digest, d, dy: proposed, mask: canvas!.mask),
+                  dy == proposed || tracker.last?.top == edge.top else { return false }
+            guard ScrollInsetPanel.permitsWrite(from: edge, to: d, marks: marks, dy: dy, mask: canvas!.mask) else { return false }
+            if tracker.state != .locked || disputedGap {
+                let mask = canvas!.mask, bottom = d.image.height - canvas!.mask.bottom
+                let rows = min(mask.top, bottom)..<bottom
+                // 刚跳过一帧，写入端只剩很薄的重叠时，也可能整段文字在局部重排。
+                let remote = missedFrames >= 2 ? abs(dy) * 3 >= rows.count : abs(dy) * 4 >= rows.count * 3
+                if remote,
+                   !ScrollMotionEvidence.permitsRemoteWrite(from: edge.digest.sampler, to: d.sampler, dy: dy,
+                                                           rows: rows, columns: mask.columns(width: d.image.width),
+                                                           overlays: mask.overlays.map { ($0.x, $0.y) }) {
+                    // 回到近处重新锁定后，同次补写的缓存帧仍要核对这段已经受过质疑的远移。
+                    disputedGap = true
+                    return false
+                }
+            }
+            top = edge.top + dy
+            let a = above ? d : edge.digest, b = above ? edge.digest : d
+            let margins = ScrollFrameDigest.refineStaticMargins(ScrollFrameDigest.detectStaticMargins(a: a.rows, b: b.rows, height: d.image.height),
+                                                                 a: a, b: b, height: d.image.height)
+            guard canvas!.extend(to: Frame(top: top, digest: d, marks: marks), above: above, margins: margins) else { return false }
+            animationBands = 0
+            let limit = max(d.image.height - trim.top - trim.bottom, min(maxHeight, maxPixels / d.image.width))
+            let excess = activeRows(canvas!).count - limit
+            if excess >= 0 {
+                canvas!.clipAtLimit(excess, above: above)
+                limited = true
+            }
+        }
+        let m = canvas!.mask
+        tracker.lock(d, marks: marks, at: top, body: m.top..<(d.image.height - m.bottom), ignoring: m.ignoredBands)
         return true
     }
 
-    public func ingest(frame: CGImage) -> StepResult {
-        lock.lock(); defer { lock.unlock() }
-        if limitReached { return .reachedHeightLimit }
-        let before = combinedLength
-        let primary = trackingSide == .main ? main : head
-        let other = trackingSide == .main ? head : main
-        var result = primary.ingest(frame: frame, bidirectional: true)
-        if case .initialized = result {
-            other.reset(axis: primary.axis)
-            _ = other.ingest(frame: frame, bidirectional: true)
-            appendSides.removeAll()
-            return result
-        }
-        // 起点把长图分成两个半区。已定位在当前这边时，只允许这边拼接；否则另一边可能把
-        // 相似的编号行认成反向滚动，把已经向下接好的帧又接到开头。折返越过起点时才换边。
-        let track = primary.viewTracking
-        let pastStart = track.top.map { $0 < 0 } ?? track.lostGoingBack
-        if pastStart || (track.top == nil && !primary.hasScrolled && !other.hasScrolled) {
-            if let top = track.top { other.observeOppositeView(at: top) }
-            let candidate = other.ingest(frame: frame, bidirectional: true)
-            if let top = other.viewTracking.top, top >= 0 {
-                trackingSide = trackingSide == .main ? .head : .main
-                result = candidate
-                primary.observeOppositeView(at: top)
-            }
-        } else if let top = track.top {
-            other.observeOppositeView(at: top)
-        }
-        let total = combinedLength
-        if case .appended = result { noteAppend(trackingSide) }
-        if result == .reachedHeightLimit || total >= lengthLimit {
-            limitReached = true
-            return .reachedHeightLimit
-        }
-        if case .appended = result { return .appended(addedPx: max(0, total - before), totalHeightPx: total) }
-        return result == .lostWhileScrollingBack ? .mismatchLostOverlap : result
-    }
-
-    private func noteAppend(_ side: Side) {
-        if appendSides.last != side { appendSides.append(side) }
-        if appendSides.count > 256 { appendSides.removeFirst(appendSides.count - 256) }
-    }
-
-    /// 结束采样并合成最终长图：反向长图翻正后去掉与开始那一帧重叠的部分，接在正向长图前面
     public func finishAndRender() -> CGImage? {
         lock.lock()
-        let axis = main.axis
-        let mainBundle = main.finishAndTakeStrips(), headBundle = head.finishAndTakeStrips()
-        appendSides.removeAll()
-        lock.unlock()
-
-        guard var mb = mainBundle else { return nil }
-        guard var hb = headBundle, !hb.initialOnly, hb.width == mb.width, hb.frameHeight == mb.frameHeight else {
-            if mb.initialOnly, let first = mb.strips.first {
-                return axis == .horizontal ? ImageTransform.rotateCounterClockwise90(first) : first
-            }
-            return ScrollStripCanvas.consumeStrips(&mb.strips, width: mb.width, height: mb.height, axis: axis)
-        }
-        // 开始那一帧在两边都有：正向长图从第 t 行起、翻正后的反向长图到开始帧第 t 行止。
-        // t 不小于两边认出的固定顶栏（反向拼接器里它是固定底栏），顶栏只留反向长图最上面那一份
-        let h = mb.frameHeight
-        let t = min(h - 1, max(hb.lockedBottom, mb.lockedTop))
-        let headKeep = hb.height - h + t, mainKeep = mb.height - t
-        Self.dropLeadingRows(&hb.strips, rows: h - t, width: hb.width)
-        Self.dropLeadingRows(&mb.strips, rows: t, width: mb.width)
-        var pieces: [(image: CGImage, flipped: Bool)] = hb.strips.reversed().map { ($0, true) } + mb.strips.map { ($0, false) }
-        hb.strips.removeAll(); mb.strips.removeAll()
-        return Self.consumePieces(&pieces, width: mb.width, height: headKeep + mainKeep, axis: axis)
+        guard !ended, let c = canvas else { lock.unlock(); return nil }
+        let r = activeRows(c), axis = direction
+        ended = true; canvas = nil; tracker = ScrollViewTracker(); lock.unlock()
+        c.releaseHistory()
+        return c.render(rows: r, scale: 1, axis: axis, preview: false)
     }
 
-    private static func dropLeadingRows(_ strips: inout [CGImage], rows: Int, width: Int) {
-        var remaining = rows
-        while remaining > 0, let first = strips.first {
-            if first.height <= remaining {
-                strips.removeFirst(); remaining -= first.height
-            } else {
-                if let cropped = first.cropping(to: CGRect(x: 0, y: remaining, width: width, height: first.height - remaining)) {
-                    strips[0] = cropped
-                } else {
-                    strips.removeFirst()
-                }
-                remaining = 0
-            }
-        }
-    }
-
-    /// 按从上到下的顺序把条带画进最终画布（自底向上取出，画完即释放）；翻转的条带上下颠倒着画
-    private static func consumePieces(_ pieces: inout [(image: CGImage, flipped: Bool)], width: Int, height: Int,
-                                      axis: ScrollStitchAxis) -> CGImage? {
-        guard !pieces.isEmpty, width > 0, height > 0 else { return nil }
-        let horizontal = axis == .horizontal
-        let space = pieces.first?.image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(data: nil, width: horizontal ? height : width, height: horizontal ? width : height,
-                                  bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .none
-        if horizontal { ctx.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(height), ty: 0)) }
-        var bottom = 0
-        while let piece = pieces.popLast() {
-            let ph = piece.image.height
-            if piece.flipped {
-                ctx.saveGState()
-                ctx.translateBy(x: 0, y: CGFloat(bottom + ph)); ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(piece.image, in: CGRect(x: 0, y: 0, width: width, height: ph))
-                ctx.restoreGState()
-            } else {
-                ctx.draw(piece.image, in: CGRect(x: 0, y: bottom, width: width, height: ph))
-            }
-            bottom += ph
-        }
-        return ctx.makeImage()
-    }
-
-    /// 实时预览：长图按 `crossPx` 宽度缩放（垂直于拼接方向），沿拼接方向只取 `longPx` 能放下的一段，
-    /// 让当前画面处在这段中间；长图放得下时整张显示
     public func renderPreview(crossPx: Int, longPx: Int) -> ScrollStitchPreview? {
         lock.lock(); defer { lock.unlock() }
-        guard crossPx > 8, longPx > 8, let ml = main.previewLayout() else { return nil }
-        let width = ml.width, h = ml.frameHeight
-        let hl = head.previewLayout().flatMap { !$0.isEmpty && $0.width == width && $0.frameHeight == h ? $0 : nil }
-        let prepend = hl.map { $0.height - h } ?? 0
-        let t = hl.map { min(h - 1, max($0.lockedBottom, ml.lockedTop)) } ?? 0
-        let total = prepend + ml.height
-
-        // 另一边可能停在很久以前的位置，定位框只跟随当前跟踪的一边。
-        var viewStart = trackingSide == .main ? ml.viewTop.map { prepend + $0 } : hl?.viewTop.map { prepend - $0 }
-        viewStart = viewStart.map { min(max(0, $0), max(0, total - h)) }
-
-        let scale = CGFloat(crossPx) / CGFloat(max(1, width))
-        let windowLen = max(1, Int(CGFloat(longPx) / scale))
-        var start = 0
-        if total > windowLen {
-            start = viewStart.map { $0 + h / 2 - windowLen / 2 } ?? lastWindowStart
-            start = min(max(0, start), total - windowLen)
-        }
-        lastWindowStart = start
-        let shown = min(windowLen, total)
-        let outH = max(1, Int((CGFloat(shown) * scale).rounded()))
-        let space = ml.slices.first?.tex.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(data: nil, width: crossPx, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .medium
-
-        // 合并坐标（从长图顶部往下）里的一段，换成画布矩形（左下角原点）
-        func rect(top: Int, length: Int) -> CGRect {
-            CGRect(x: 0, y: CGFloat(start + shown - top - length) * scale, width: CGFloat(crossPx), height: CGFloat(length) * scale)
-        }
-        func draw(_ tex: CGImage, top: Int, length: Int, flipped: Bool) {
-            guard top + length > start, top < start + shown else { return }
-            let r = rect(top: top, length: length)
-            if flipped {
-                ctx.saveGState()
-                ctx.translateBy(x: 0, y: r.maxY); ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(tex, in: CGRect(x: 0, y: 0, width: r.width, height: r.height))
-                ctx.restoreGState()
-            } else {
-                ctx.draw(tex, in: r)
-            }
-        }
-        // 正向部分从 prepend 开始；有反向内容时它的前 t 行（固定顶栏）由翻正后的反向长图提供
-        ctx.saveGState()
-        if hl != nil { ctx.clip(to: rect(top: prepend + t, length: total - prepend - t)) }
-        var cursor = prepend
-        for s in ml.slices { draw(s.tex, top: cursor, length: s.height, flipped: false); cursor += s.height }
-        ctx.restoreGState()
-        if let hl {
-            ctx.saveGState()
-            ctx.clip(to: rect(top: 0, length: prepend + t))
-            // 反向长图第 c 行起的条带，翻正后位于 Hh - c - 条带高 处
-            var c = 0
-            for s in hl.slices { draw(s.tex, top: hl.height - c - s.height, length: s.height, flipped: true); c += s.height }
-            ctx.restoreGState()
-        }
-        guard let rendered = ctx.makeImage() else { return nil }
-        let image = main.axis == .horizontal ? (ImageTransform.rotateCounterClockwise90(rendered) ?? rendered) : rendered
-        return ScrollStitchPreview(image: image, axis: main.axis, scale: scale, totalLengthPx: total, windowStartPx: start,
-                                   windowLengthPx: shown, viewStartPx: viewStart, viewLengthPx: h)
+        guard let c = canvas, crossPx > 8, longPx > 8 else { return nil }
+        let r = activeRows(c), scale = CGFloat(crossPx) / CGFloat(c.width)
+        let shown = min(r.count, max(1, Int(CGFloat(longPx) / scale)))
+        let n = c.height - trim.top - trim.bottom
+        let view = tracker.state == .locked ? tracker.last.map { min(max(0, $0.top - c.range.lowerBound), r.count - n) } : nil
+        let start = min(max(0, view.map { $0 + (n - shown) / 2 } ?? lastStart), r.count - shown)
+        lastStart = start
+        let rows = (r.lowerBound + start)..<(r.lowerBound + start + shown)
+        guard let image = c.render(rows: rows, scale: scale, axis: direction, preview: true) else { return nil }
+        return ScrollStitchPreview(image: image, axis: direction, scale: scale, totalLengthPx: r.count, windowStartPx: start,
+                                   windowLengthPx: shown, viewStartPx: view, viewLengthPx: n)
     }
 }

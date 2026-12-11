@@ -1237,7 +1237,10 @@
 "已撤回上一段 · %@ × %@ px · 可继续滚动" = "Undid the last segment · %@ × %@ px · Keep scrolling";
 "横向长截图 · 在框内左右滚动 (%@ × %@)" = "Horizontal capture · Scroll left or right inside the frame (%@ × %@)";
 "正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成" = "Stitching · %@ × %@ px · ⌘Z undo · ⌘↩ finish";
-"⚠ 跨屏略快：往回滚可对齐，继续滚动自动续接" = "⚠ Scrolled a bit fast: scroll back to realign, or keep going";
+"拼接已暂停 · 如有弹窗先关闭，再往回滚" = "Stitching paused · Close any pop-up, then scroll back to resume";
+"已对齐 · 可继续滚动" = "Aligned · Continue scrolling";
+"已对齐 · 继续自动滚动" = "Aligned · Auto-scroll continues";
+"自动滚动 · 往回对齐" = "Auto-scroll · Realigning";
 "已达最大拼接长度 (%@ × %@ px)，请点击完成" = "Reached the maximum length (%@ × %@ px). Click Done";
 "✓ 已滚动到底部 · %@ × %@ px" = "✓ Reached the bottom · %@ × %@ px";
 "⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮" = "⚠ The page didn't scroll: check the window has focus, or scroll inside the frame";

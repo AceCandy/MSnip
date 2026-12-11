@@ -107,7 +107,7 @@ func testScrollStitcherWithStickyChromeAndBackscroll() {
     testScrollStitcherDarkModeFloatingDownButtonAndMicroScroll()
 }
 
-private func equalPixels(_ lhs: CGImage?, _ rhs: CGImage?) -> Bool {
+func equalPixels(_ lhs: CGImage?, _ rhs: CGImage?) -> Bool {
     guard let lhs, let rhs, lhs.width == rhs.width, lhs.height == rhs.height,
           lhs.colorSpace?.name == rhs.colorSpace?.name else { return false }
     let a = PixelSampler(cgImage: lhs), b = PixelSampler(cgImage: rhs)

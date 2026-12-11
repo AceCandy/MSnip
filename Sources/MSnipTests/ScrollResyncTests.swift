@@ -38,7 +38,7 @@ private func renderSidebarScrollFrame(w: Int, h: Int, scrollY: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-func testScrollStitcherSidebarFastJumpAndSelfResync() {
+func testScrollStitcherSidebarFastJumpAndRecovery() {
     // 故意采用奇数宽高 (301 × 241)，验证 1:1 物理像素无损拼接
     let w = 301, h = 241
     let stitcher = ScrollStitcher()
@@ -56,21 +56,13 @@ func testScrollStitcherSidebarFastJumpAndSelfResync() {
     let jump = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: 900))
     check(jump == .mismatchLostOverlap, "跨整屏跳跃首次应温和提示 mismatchLostOverlap")
 
-    // 用户不回滚，而是继续向下正常滚到 948px (+48px)：应触发自动重锚自愈续接，彻底告别死锁报错！
-    let healed = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: 948))
-    if case .appended(let added, _) = healed {
-        check(added == h + 48, "跨屏后继续下滚应自动续接新视口与 +48px 增量，实际 added=\(added)")
-    } else {
-        check(false, "跨屏后继续下滚应自动自愈为 .appended，实际: \(healed)")
-    }
-
-    let newLength = stitcher.totalHeightPx
-    for offset in [0, 48] { _ = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: offset)) }
-    check(stitcher.totalHeightPx == newLength, "自动续接后回看之前的段落，应维持续接后的长度")
-    check(stitcher.undoLastAppend() && stitcher.totalHeightPx == h + 160, "回看不应占用撤回步骤，应撤掉刚刚续接的整段")
-    let freshJump = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: 900))
-    let freshAppend = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: 948))
-    check(freshJump == .mismatchLostOverlap && freshAppend == healed, "撤回的跨屏段落应能再次按新内容采集")
+    let before = stitcher.renderFinalImage()
+    let missed = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: 948))
+    check(missed == .mismatchLostOverlap && equalPixels(before, stitcher.renderFinalImage()),
+          "两张失步帧彼此有重叠时，仍应保留断点前的长图")
+    let back = stitcher.ingest(frame: renderSidebarScrollFrame(w: w, h: h, scrollY: 208))
+    check(back == .appended(addedPx: 48, totalHeightPx: h + 208), "回到有重叠的位置应按实测位移续接，实际 \(back)")
+    check(stitcher.undoLastAppend() && equalPixels(before, stitcher.renderFinalImage()), "撤回应回到恢复前最后一次确认的图像")
 
     checkDeepBackscrollThroughRepeatingRows("固定侧栏及段落留白", height: h) { offset in
         renderSidebarScrollFrame(w: w, h: h, scrollY: offset)

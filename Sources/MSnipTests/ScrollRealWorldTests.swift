@@ -60,6 +60,14 @@ private struct ScrollTestViewport {
     let height: Int
     var topBar: ScrollTestRaster?
     var bottomBar: ScrollTestRaster?
+    /// 固定在视口左侧（或右侧）、不随正文滚动的侧栏，只盖住正文区；可带随滚动下移的「当前章节」高亮（GitHub 目录栏）
+    var sidePanel: ScrollTestRaster?
+    var sidePanelOnRight = false
+    var sidePanelHighlight = false
+    /// 侧栏所在容器在页面里的底边：滚到侧栏底边碰到它之后，侧栏被下面全宽的页脚顶着往上走
+    var sidePanelEnd: Int?
+    /// 侧栏顶边在页面里的位置：上面是全宽的页头，滚过页头之前侧栏跟着正文走，之后才吸顶
+    var sidePanelStart: Int?
     var width: Int { page.width }
     var topH: Int { topBar?.height ?? 0 }
     var bottomH: Int { bottomBar?.height ?? 0 }
@@ -71,6 +79,11 @@ private struct ScrollTestViewport {
     func frame(_ offset: Int, scrollerVisible: Bool = false) -> CGImage {
         var buf = [UInt8](repeating: 0, count: width * height * 4)
         page.copyRows(offset..<(offset + contentH), into: &buf, at: topH)
+        let pushed = sidePanelEnd.map { max(0, offset - ($0 - contentH)) } ?? 0
+        let below = sidePanelStart.map { max(0, $0 - offset) } ?? 0
+        if pushed < contentH - below {
+            drawSidePanel(into: &buf, rowWidth: width, at: topH + below, rows: pushed..<(contentH - below), offset: offset)
+        }
         if let topBar { topBar.copyRows(0..<topH, into: &buf, at: 0) }
         if let bottomBar { bottomBar.copyRows(0..<bottomH, into: &buf, at: height - bottomH) }
         if scrollerVisible {
@@ -87,11 +100,33 @@ private struct ScrollTestViewport {
         return scrollTestImage(buf, width: width, height: height)
     }
 
-    /// 标准答案：顶栏 + 从开始位置往下滚到过的全部正文 + 底栏
-    func expected(from start: Int = 0, reachedOffset: Int) -> (pixels: [UInt8], height: Int) {
+    /// 侧栏盖在 buf 第 y 行起的这些行上（侧栏自己的第 rows 行），高亮按滚动位置下移
+    func drawSidePanel(into buf: inout [UInt8], rowWidth: Int, at y: Int, rows: Range<Int>, offset: Int) {
+        guard let panel = sidePanel else { return }
+        let x0 = sidePanelOnRight ? rowWidth - panel.width : 0, pw = panel.width * 4
+        let lit = sidePanelHighlight ? 20 + (offset / 150 % 8) * 18 : -100
+        for r in rows {
+            let dst = ((y + r - rows.lowerBound) * rowWidth + x0) * 4
+            buf.replaceSubrange(dst..<(dst + pw), with: panel.pixels[(r * pw)..<((r + 1) * pw)])
+            if r >= lit && r < lit + 12 {
+                for x in 2..<5 { let i = dst + x * 4; buf[i] = 30; buf[i + 1] = 110; buf[i + 2] = 230 }
+            }
+        }
+    }
+
+    /// 标准答案：顶栏 + 从开始位置往下滚到过的全部正文 + 底栏。有侧栏时，侧栏只在开始截图的那一屏（panelAt）出现，
+    /// 其余是侧栏每列原本的颜色（第 0 行是空白行，就是底色和分隔线），直到侧栏容器的底边
+    func expected(from start: Int = 0, reachedOffset: Int, panelAt: Int? = nil) -> (pixels: [UInt8], height: Int) {
         let bodyH = reachedOffset - start + contentH, h = topH + bodyH + bottomH
         var buf = [UInt8](repeating: 0, count: width * h * 4)
         page.copyRows(start..<(start + bodyH), into: &buf, at: topH)
+        if sidePanel != nil {
+            let shown = (panelAt ?? start) - start, fillEnd = sidePanelEnd.map { min(bodyH, $0 - start) } ?? bodyH
+            for r in 0..<fillEnd where r < shown || r >= shown + contentH {
+                drawSidePanel(into: &buf, rowWidth: width, at: topH + r, rows: 0..<1, offset: -1)
+            }
+            drawSidePanel(into: &buf, rowWidth: width, at: topH + shown, rows: 0..<contentH, offset: panelAt ?? start)
+        }
         if let topBar { topBar.copyRows(0..<topH, into: &buf, at: 0) }
         if let bottomBar { bottomBar.copyRows(0..<bottomH, into: &buf, at: h - bottomH) }
         return (buf, h)
@@ -125,7 +160,8 @@ private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroll
         _ = bidirectional ? both.ingest(frame: frame) : single.ingest(frame: frame)
     }
     let from = bidirectional ? (offsets.min() ?? 0) : (offsets.first ?? 0)
-    let expected = vp.expected(from: from, reachedOffset: offsets.max() ?? 0)
+    // 双向长截图往上滚过开始那一屏后，固定侧栏放在长图最上面一屏，取最上面那一帧的样子
+    let expected = vp.expected(from: from, reachedOffset: offsets.max() ?? 0, panelAt: from)
     let rendered = bidirectional ? both.finishAndRender() : single.finishAndRender()
     guard let out = rendered, out.width == vp.width, out.height == expected.height else { return (-1, -1) }
     let w = vp.width, rowBytes = w * 4, zoneBytes = (w - ScrollTestViewport.zoneWidth(w)) * 4
@@ -432,7 +468,308 @@ private func testNumberedTextSheet() {
     }
 }
 
+/// 侧栏：浅灰底、右缘一条分隔线、一列目录文字；第 0 行是空白行
+private func sidePanelRaster(height: Int, divider atRight: Bool) -> ScrollTestRaster {
+    ScrollTestRaster(width: 92, height: height, background: CGColor(gray: 0.93, alpha: 1)) { ctx in
+        ctx.setFillColor(CGColor(gray: 0.72, alpha: 1)); ctx.fill(CGRect(x: atRight ? 90 : 0, y: 0, width: 2, height: height))
+        for (i, y) in stride(from: 12, to: height - 14, by: 18).enumerated() {
+            drawTextLine(ctx, x: atRight ? 8 : 12, y: y, chars: 7 + i % 2, seed: 700 + i, color: CGColor(gray: 0.25, alpha: 1))
+        }
+    }
+}
+
+/// 网页一侧固定的目录栏（#38：GitHub Releases 页左侧的「On this page」）每一步都会被照搬进长图，错位叠字。
+/// 侧栏只保留开始那一屏的样子，往下用侧栏底色补齐；目录高亮随滚动移动时也一样，正文照常逐像素一致
+private func testFixedSidePanel() {
+    let leftPage = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 16, to: 1480, by: 21).enumerated() {
+            drawTextLine(ctx, x: 106, y: y, chars: 8 + i * 7 % 13, seed: 1200 + i, color: CGColor(gray: 0.15, alpha: 1))
+        }
+    }
+    for (name, highlight, bars) in [("固定左侧目录栏", false, false), ("目录高亮随滚动下移", true, false), ("带顶栏和底栏的左侧目录栏", true, true)] {
+        var vp = ScrollTestViewport(page: leftPage, height: 260, topBar: bars ? lightBar : nil, bottomBar: bars ? darkBar : nil)
+        vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true); vp.sidePanelHighlight = highlight
+        let r = stitchMismatchRows(vp, offsets: trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: [43, 57, 39], decay: 0.82))
+        check(r.body == 0 && r.zone == 0, "\(name)：侧栏只保留一份、正文逐像素一致：\(describe(r))")
+    }
+    // 文档站右侧的「本页目录」一直贴到窗口右缘
+    let rightPage = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 16, to: 1480, by: 21).enumerated() {
+            drawTextLine(ctx, x: 14, y: y, chars: 8 + i * 7 % 13, seed: 1400 + i, color: CGColor(gray: 0.15, alpha: 1))
+        }
+    }
+    var vp = ScrollTestViewport(page: rightPage, height: 260)
+    vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: false); vp.sidePanelOnRight = true
+    let r = stitchMismatchRows(vp, offsets: trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: [47, 61, 41], decay: 0.8))
+    check(r.body == 0 && r.zone == 0, "固定右侧目录栏：侧栏只保留一份、正文逐像素一致：\(describe(r))")
+
+    // 双向长截图：从页面中间开始、先滚到页顶再往下，侧栏只在长图最上面一屏出现（和从页顶开始截一样），其余补底色
+    var both = ScrollTestViewport(page: leftPage, height: 260, topBar: lightBar, bottomBar: darkBar)
+    both.sidePanel = sidePanelRaster(height: both.contentH, divider: true); both.sidePanelHighlight = true
+    let mid = both.maxOffset / 2
+    var offsets = [mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]
+    offsets += glide(from: 0, to: both.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [both.maxOffset, both.maxOffset]
+    let rb = stitchMismatchRows(both, offsets: offsets, bidirectional: true)
+    check(rb.body == 0 && rb.zone == 0, "双向长截图的左侧目录栏只保留最上面一屏：\(describe(rb))")
+
+    testSidePanelPushedByFooter()
+    testSidePanelStickingBelowHeader()
+}
+
+/// 侧栏吸顶到容器底边后被全宽页脚顶上去（GitHub 页尾）：侧栏几列重新跟着正文走后停止补画，页脚完整保留，
+/// 不能被侧栏底色盖住左半边，也不能因为侧栏和正文位移不同而对错位置。
+/// 停止补画后接上的是侧栏被顶到页尾时的样子（侧栏底部紧贴页脚，和滚到底时看到的一样），所以容器最后一屏里
+/// 侧栏几列是底色或侧栏原样都对；检测要看到一整步跟着走才停止补画，页脚开头最多一个滚动步长允许不一致
+private func testSidePanelPushedByFooter() {
+    let containerEnd = 1100
+    let page = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 16, to: containerEnd - 20, by: 21).enumerated() {
+            drawTextLine(ctx, x: 106, y: y, chars: 8 + i * 7 % 13, seed: 1600 + i, color: CGColor(gray: 0.15, alpha: 1))
+        }
+        ctx.setFillColor(CGColor(gray: 0.85, alpha: 1)); ctx.fill(CGRect(x: 0, y: containerEnd, width: 320, height: 1))
+        for (i, y) in stride(from: containerEnd + 14, to: 1480, by: 19).enumerated() {
+            drawTextLine(ctx, x: 10 + i * 17 % 40, y: y, chars: 14 + i * 5 % 16, seed: 1700 + i, color: CGColor(gray: 0.35, alpha: 1))
+        }
+    }
+    var vp = ScrollTestViewport(page: page, height: 260)
+    vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true); vp.sidePanelEnd = containerEnd
+    let offsets = trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: [43, 57, 39], decay: 0.82)
+    let maxStep = zip(offsets.dropFirst(), offsets).map { $0 - $1 }.max() ?? 0
+    let single = ScrollStitcher()
+    for o in offsets { _ = single.ingest(frame: vp.frame(o)) }
+    let expected = vp.expected(reachedOffset: offsets.max() ?? 0)
+    guard let out = single.finishAndRender(), out.height == expected.height else { check(false, "页脚顶走侧栏：长图高度与整页不同"); return }
+    var pushed = expected.pixels
+    let pushedFrom = containerEnd - vp.contentH
+    vp.drawSidePanel(into: &pushed, rowWidth: out.width, at: pushedFrom, rows: 0..<vp.contentH, offset: -1)
+    let actual = ScrollTestRaster(width: out.width, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
+        ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))
+        ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
+    }
+    let rowBytes = out.width * 4
+    let bad = (0..<out.height).filter { y in
+        let r = (y * rowBytes)..<((y + 1) * rowBytes)
+        if actual.pixels[r] == expected.pixels[r] { return false }
+        if y >= pushedFrom && y < containerEnd && actual.pixels[r] == pushed[r] { return false }
+        return y < containerEnd || y >= containerEnd + maxStep
+    }
+    check(bad.isEmpty, "页脚顶走侧栏：除页脚开头一步外应逐像素一致，不一致 \(bad.count) 行（首行 \(bad.first ?? -1)）")
+}
+
+/// 侧栏在全宽页头下面，滚过页头才吸顶（GitHub 的页头不固定）：开始截图时侧栏还在跟着正文走，过几步才认出它，
+/// 这时的锚点帧不是首帧。按侧栏在首帧里的位置对齐，长图里侧栏从页头底边起完整出现一次、不重复开头那几项，
+/// 往下补底色；锚点帧最上面的固定顶栏盖着的是早先接好的正文，不能被画进长图。页头与正文逐像素一致
+private func testSidePanelStickingBelowHeader() {
+    let header = 140
+    let page = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 12, to: header - 16, by: 23).enumerated() {
+            drawTextLine(ctx, x: 10, y: y, chars: 18 + i * 5 % 12, seed: 1800 + i, color: CGColor(gray: 0.2, alpha: 1))
+        }
+        for (i, y) in stride(from: header + 10, to: 1480, by: 21).enumerated() {
+            drawTextLine(ctx, x: 106, y: y, chars: 8 + i * 7 % 13, seed: 1900 + i, color: CGColor(gray: 0.15, alpha: 1))
+        }
+    }
+    for (name, speeds) in [("轻扫", [37.0, 53, 41]), ("快速甩动", [97.0, 83, 111])] {
+        var vp = ScrollTestViewport(page: page, height: 260, topBar: lightBar, bottomBar: darkBar)
+        vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true); vp.sidePanelStart = header
+        let offsets = trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: speeds, decay: 0.82)
+        let single = ScrollStitcher()
+        for o in offsets { _ = single.ingest(frame: vp.frame(o)) }
+        var plain = vp; plain.sidePanel = nil
+        var expected = plain.expected(reachedOffset: offsets.max() ?? 0)
+        let w = vp.width, bodyEnd = expected.height - vp.bottomH
+        vp.drawSidePanel(into: &expected.pixels, rowWidth: w, at: vp.topH + header, rows: 0..<vp.contentH, offset: -1)
+        for y in (vp.topH + header + vp.contentH)..<bodyEnd { vp.drawSidePanel(into: &expected.pixels, rowWidth: w, at: y, rows: 0..<1, offset: -1) }
+        guard let out = single.finishAndRender(), out.height == expected.height else {
+            check(false, "侧栏滚过页头才吸顶（\(name)）：长图高度与整页不同"); continue
+        }
+        let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
+            ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))
+            ctx.draw(out, in: CGRect(x: 0, y: 0, width: w, height: out.height))
+        }
+        let rowBytes = w * 4
+        let bad = (0..<out.height).filter { actual.pixels[($0 * rowBytes)..<(($0 + 1) * rowBytes)] != expected.pixels[($0 * rowBytes)..<(($0 + 1) * rowBytes)] }
+        check(bad.isEmpty, "侧栏滚过页头才吸顶（\(name)）：侧栏只完整出现一次、页头与正文逐像素一致，不一致 \(bad.count) 行（首行 \(bad.first ?? -1)）")
+    }
+}
+
+/// 侧栏吸顶的同时弹出横跨底部的提示条。固定目录只保留一份，提示条只出现在输出底部。
+private func testLateFooterOverStickyPanel() {
+    let w = 320, h = 260, header = 115, footerH = 42
+    let page = ScrollTestRaster(width: w, height: 880, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 3, to: 870, by: 17).enumerated() {
+            drawTextLine(ctx, x: 103, y: y, chars: 9 + i % 10, seed: 904 + i, color: CGColor(gray: 0.18, alpha: 1))
+        }
+    }
+    let footer = ScrollTestRaster(width: w, height: footerH, background: CGColor(srgbRed: 1, green: 0.1, blue: 0.1, alpha: 1)) { ctx in
+        drawTextLine(ctx, x: 22, y: 13, chars: 14, seed: 82, color: CGColor(gray: 0.1, alpha: 1))
+    }
+    let stitcher = ScrollContextStitcher()
+    var vp = ScrollTestViewport(page: page, height: h)
+    vp.sidePanel = sidePanelRaster(height: h, divider: true); vp.sidePanelStart = header
+    for top in [0, 47, 96, 139, 178, 224, 280, 339, 405, 461, 520] {
+        if top >= header { vp.bottomBar = footer }
+        _ = stitcher.ingest(frame: vp.frame(top))
+    }
+    guard let rendered = stitcher.finishAndRender() else { check(false, "侧栏吸顶后弹出底栏应能导出"); return }
+    let output = EffectRaster(rendered)
+    func isFooter(_ y: Int) -> Bool {
+        let i = (y * w + 8) * 4
+        return output.px[i] > 240 && output.px[i + 1] < 40
+    }
+    check(output.height == 780 && isFooter(output.height - 2) && !(header..<(output.height - footerH)).contains(where: isFooter),
+          "后出现的底部提示只留在图尾，不能画进侧栏中段")
+}
+
+/// 浏览器把目录换到吸顶图层时会重新栅格化，原先拍到的细分隔线要留在它真正出现的行。
+private func testStickyPanelFirstExposure() {
+    let w = 320, h = 260, header = 115, stripe = 13
+    let page = ScrollTestRaster(width: w, height: 920, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 3, to: 910, by: 17).enumerated() {
+            drawTextLine(ctx, x: 103, y: y, chars: 9 + i % 10, seed: 904 + i, color: CGColor(gray: 0.18, alpha: 1))
+        }
+    }
+    var vp = ScrollTestViewport(page: page, height: h, topBar: lightBar, bottomBar: darkBar)
+    let original = sidePanelRaster(height: vp.contentH, divider: true)
+    func withRule(at y: Int) -> ScrollTestRaster {
+        var panel = original
+        for x in 1..<(panel.width - 1) {
+            let i = (y * panel.width + x) * 4
+            for c in i..<(i + 3) { panel.pixels[c] = 220 }
+        }
+        return panel
+    }
+    let pre = withRule(at: stripe), post = withRule(at: stripe + 1)
+    vp.sidePanelStart = header; vp.sidePanel = pre
+    let first = vp.frame(0), st = ScrollContextStitcher()
+    for o in [0, 41, 89, 137, 176, 222, 280, 339, 405, 461, 520] {
+        vp.sidePanel = o <= header ? pre : post
+        _ = st.ingest(frame: vp.frame(o))
+    }
+    let boundary = CGRect(x: 0, y: vp.topH + header + stripe - 1, width: original.width, height: 4)
+    let result = st.finishAndRender()
+    check(result?.height == h + 520 && equalPixels(result?.cropping(to: boundary), first.cropping(to: boundary)),
+          "侧栏吸顶后细线偏移一像素，首帧已拍到的原始交界保持逐像素一致")
+}
+
+/// 终端每次跳 15 行。两次滚轮事件被同一帧采到时跳 450px，比 397px 的采集区多 53px。
+/// 后续帧彼此有重叠，但没一个能证明断点的位置；回到断点附近才能续接。
+private func testDisconnectedTerminal() {
+    let w = 172, h = 397, selection = 149..<249
+    let page = ScrollTestRaster(width: w, height: 2200, background: CGColor(gray: 0.12, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 1, to: 2190, by: 15).enumerated() {
+            drawTextLine(ctx, x: 3, y: y, chars: 5 + i * 11 % 13, seed: i + 67, color: CGColor(gray: 0.92, alpha: 1))
+        }
+    }
+    let vp = ScrollTestViewport(page: page, height: h)
+    for recover in [false, true] {
+        let st = ScrollContextStitcher()
+        st.setSelection(rows: selection)
+        var warned = false
+        for offset in [0, 225, 450, 900, 1125, 1350, 1350] {
+            let step = st.ingest(frame: vp.frame(offset))
+            if offset > 450 && (step == .mismatchLostOverlap || step == .lostWhileScrollingBack) { warned = true }
+        }
+        check(warned && st.totalHeightPx == 450 + selection.count, "终端跨屏后应提示，保留断点前的 550 行，实际 \(st.totalHeightPx)")
+        if recover { for offset in [600, 750, 900, 1125, 1350] { _ = st.ingest(frame: vp.frame(offset)) } }
+        let height = (recover ? 1350 : 450) + selection.count
+        let expected = scrollTestImage(page.pixels, width: w, height: page.height).cropping(to: CGRect(x: 0, y: selection.lowerBound, width: w, height: height))
+        check(equalPixels(st.finishAndRender(), expected), "终端断点\(recover ? "回滚重接" : "立即导出")时，长图应与对应的连续原文逐像素相同")
+    }
+}
+
+/// 短页面上的一次甩动就到了页底，之后只有重复帧。上下两处重叠都能证明位移，导出仍要包含这一段。
+private func testSingleJumpToPageEnd() {
+    let width = 180, height = 260, step = 168, selection = 108..<152
+    let page = ScrollTestRaster(width: width, height: height + step, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for (i, y) in stride(from: 1, to: height + step, by: 14).enumerated() {
+            drawTextLine(ctx, x: 8, y: y, chars: 9 + i % 8, seed: 270 + i, color: CGColor(gray: 0.1, alpha: 1))
+        }
+    }
+    let vp = ScrollTestViewport(page: page, height: height)
+    let finished = ScrollContextStitcher()
+    finished.setSelection(rows: selection)
+    _ = finished.ingest(frame: vp.frame(0))
+    check(finished.finishAndRender()?.height == selection.count, "首帧即可导出矮选区")
+    let late = [step, 100, 60, 0].map { finished.ingest(frame: vp.frame($0)) }
+    check(late.allSatisfy { $0 == .unchanged } && finished.finishAndRender() == nil && finished.totalHeightPx == 0,
+          "已经结束的选区收到迟到帧时保持结束状态，释放候选帧和画布")
+    for offsets in [[0, step, step], [step, 0, 0], [0, 92, 92], [92, 0, 0]] {
+        let st = ScrollContextStitcher()
+        st.setSelection(rows: selection)
+        for offset in offsets { _ = st.ingest(frame: vp.frame(offset)) }
+        let travel = offsets.max()! - offsets.min()!
+        let expected = scrollTestImage(page.pixels, width: width, height: page.height).cropping(to: CGRect(x: 0, y: selection.lowerBound, width: width, height: selection.count + travel))
+        check(equalPixels(st.finishAndRender(), expected), "一次滚到页端时用已核验的上下文拼完，两端和中间的正文均逐像素一致")
+    }
+}
+
+/// 缩小复现刻度网页从中间滚到页顶、停住再越过起点：左边是固定目录，顶底栏不随正文走。
+private func testWebReturnAcrossOrigin() {
+    let w = 320
+    let page = ScrollTestRaster(width: w, height: 1940, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        // 正文左缘的细刻度随页面走，目录文字固定。每帧跨过大半个正文区时仍有明确的重叠证据。
+        for y in 0..<1940 {
+            let marker = UInt8(truncatingIfNeeded: ((y ^ (y >> 5)) &* 179) >> 2)
+            ctx.setFillColor(CGColor(gray: CGFloat(marker) / 255, alpha: 1))
+            ctx.fill(CGRect(x: 97, y: y, width: 7, height: 1))
+        }
+        for (i, y) in stride(from: 5, to: 1930, by: 18).enumerated() {
+            drawTextLine(ctx, x: 107, y: y, chars: 5 + i * 7 % 16, seed: i / 4, color: CGColor(gray: 0.2, alpha: 1))
+        }
+    }
+    var vp = ScrollTestViewport(page: page, height: 240, topBar: lightBar, bottomBar: darkBar)
+    vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true)
+    vp.sidePanelHighlight = true
+    let offsets = [810, 810, 657, 521, 364, 222, 69, 0, 0, 0,
+                   151, 309, 440, 593, 744, 902, 1033, 1186, 1200]
+    let r = stitchMismatchRows(vp, offsets: offsets, bidirectional: true)
+    check(r.body == 0 && r.zone == 0, "刻度网页到顶折返越过起点时，侧栏只保留一份且正文逐像素连续：\(describe(r))")
+}
+
+/// 从两个方向跨过像素预算时，截到精确上限，固定栏保留，预览位置和导出的整页一致。
+private func testPageCanvasLimits() {
+    let w = 320, h = 240, limit = h + 73
+    let page = ScrollTestRaster(width: w, height: 1000, background: CGColor(gray: 1, alpha: 1)) { ctx in
+        for y in 0..<1000 {
+            ctx.setFillColor(CGColor(gray: CGFloat(y * 37 % 251) / 255, alpha: 1))
+            ctx.fill(CGRect(x: 8 + y * 29 % 61, y: y, width: 100 + y * 17 % 99, height: 1))
+        }
+    }
+    let vp = ScrollTestViewport(page: page, height: h, topBar: lightBar, bottomBar: darkBar)
+    for down in [true, false] {
+        for axis in [ScrollStitchAxis.vertical, .horizontal] {
+            let st = BidirectionalScrollStitcher(axis: axis, undoByteBudget: 1, maxOutputPixels: w * limit)
+            func oriented(_ image: CGImage) -> CGImage {
+                axis == .vertical ? image : ImageTransform.rotateCounterClockwise90(image)!
+            }
+            func move(_ offset: Int) -> ScrollStitcher.StepResult { st.ingest(frame: oriented(vp.frame(offset))) }
+            _ = move(200); _ = move(down ? 250 : 150)
+            let bound = down ? 300 : 100
+            check(move(bound) == .reachedHeightLimit && st.totalHeightPx == limit, "最后一步只接到像素上限（\(axis)）")
+            let expected = vp.expected(from: down ? 200 : 127, reachedOffset: down ? 273 : 200)
+            let expectedImage = oriented(scrollTestImage(expected.pixels, width: w, height: expected.height))
+            let preview = st.renderPreview(crossPx: w, longPx: 600)
+            check(equalPixels(preview?.image, expectedImage) && preview?.viewStartPx == (down ? 73 : 0),
+                  "上限处的预览、定位框与逐行标准答案一致（\(axis)）")
+            check(st.undoLastAppend() && !st.canUndoAppend && st.totalHeightPx == h + 50,
+                  "撤回最后一次跨界扩展后重新开放预算（\(axis)）")
+            check(move(bound) == .reachedHeightLimit && equalPixels(st.finishAndRender(), expectedImage),
+                  "预算收尾后重拼并导出固定栏和连续正文（\(axis)）")
+            check(st.finishAndRender() == nil && !st.canUndoAppend && move(200) == .unchanged,
+                  "消费式导出释放画布并忽略迟到帧（\(axis)）")
+        }
+    }
+}
+
 func testScrollStitcherRealWorldPages() {
+    testDisconnectedTerminal()
+    testSingleJumpToPageEnd()
+    testStickyPanelFirstExposure()
+    testLateFooterOverStickyPanel()
+    testPageCanvasLimits()
+    testWebReturnAcrossOrigin()
+    testFixedSidePanel()
     testNumberedTextSheet()
     testRepeatingSettingsList()
     testSparsePageWithBars()

@@ -21,10 +21,12 @@ final class LongShotSession {
 
     var onComplete: ((Outcome) -> Void)?
 
-    let stitcher = BidirectionalScrollStitcher()
+    let stitcher = ScrollContextStitcher()
     let previewSpec = LongShotPreviewSpec()
     let sampler = RegionStreamSampler()
     let autoScroller = AutoScroller()
+    /// 用户闲置时页面自己的变化（广告撑开、收到新消息）不写进长图
+    let inputGate = LongShotInputGate()
 
     var borderPanel: NSPanel?
     var previewPanel: NSPanel?
@@ -35,9 +37,10 @@ final class LongShotSession {
 
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
-    private var bottomWatchdog: Timer?
-    private var lastAppendTimestamp: TimeInterval = 0
-    private var autoScrollStartHeightPx: Int = 0
+    private var waitingForOverlap = false
+    /// 采集帧高（像素）与按拼接结果缓存的长图长度：自动滚动每 1/60 s 读一次，不在主线程等拼接器的锁
+    private var captureHeightPx = 0
+    private var latestTotalPx = 0
     private var autoScrollStartPrependPx: Int = 0
     private var autoScrollDirectionChecked = false
 
@@ -70,17 +73,14 @@ final class LongShotSession {
         autoScroller.onStateChanged = { [weak self] running in
             guard let self else { return }
             self.controlView?.isAutoScrolling = running
+            self.inputGate.setAutoScrolling(running)
             if running {
-                self.autoScrollStartHeightPx = self.stitcher.totalHeightPx
                 self.autoScrollStartPrependPx = self.stitcher.prependedLengthPx
                 self.autoScrollDirectionChecked = false
-                self.lastAppendTimestamp = ProcessInfo.processInfo.systemUptime
-                self.startBottomWatchdog()
-            } else {
-                self.bottomWatchdog?.invalidate()
-                self.bottomWatchdog = nil
             }
         }
+        autoScroller.progress = { [weak self] in self?.latestTotalPx ?? 0 }
+        autoScroller.onFinished = { [weak self] end in self?.autoScrollFinished(end) }
 
         self.fallbackInitialFrame = initialCroppedFrame
         if let initImg = initialCroppedFrame {
@@ -89,20 +89,24 @@ final class LongShotSession {
             setStatus(.ready, L("长截图 · 在框内上下滚动 (%@ × %@)", initImg.width, initImg.height))
         }
 
-        let stitcherRef = self.stitcher, specRef = self.previewSpec
+        // 选区很矮时多截一段上下文，只用来对齐，长图仍按选区裁剪
+        let capture = Self.contextRect(around: rounded, screen: screen)
+        captureHeightPx = Int((capture.captureRect.height * scaleFactor).rounded())
+        stitcher.setSelection(rows: capture.selectionRows)
+        let stitcherRef = self.stitcher, specRef = self.previewSpec, gateRef = self.inputGate
+        inputGate.begin()
         let previewGate = PreviewThrottleGate(minInterval: 0.075)
         sampler.start(
             screen: screen,
-            localTopLeftRect: rounded,
+            localTopLeftRect: capture.captureRect,
             fps: 36,
             losslessBGRA: true,
             onFrameBackground: { [weak self] frame in
-                let step = stitcherRef.ingest(frame: frame)
+                let step = stitcherRef.ingest(frame: frame, userScrolling: gateRef.userScrolling)
                 // 往回滚时画面位置也在变，预览框要跟着移动
                 guard step != .unchanged else { return }
-                let forcePreview = (step == .reachedHeightLimit)
                 let dims = specRef.dims
-                let preview = previewGate.shouldRender(force: forcePreview)
+                let preview = previewGate.shouldRender(step)
                     ? stitcherRef.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
                     : nil
                 Task { @MainActor [weak self] in
@@ -145,7 +149,7 @@ final class LongShotSession {
                 x: targetScreen.frame.minX + safeX,
                 y: quartzOriginY + captureLocalRect.height * 0.62
             )
-            autoScroller.toggle(targetQuartzPoint: targetQuartz) {
+            autoScroller.toggle(targetQuartzPoint: targetQuartz, windowPx: captureHeightPx, pxPerUnit: Double(scaleFactor)) {
                 // 只提示不调起系统授权框：系统框会和这条提示同时出现，还可能被拼进长图
                 ToastHUD.show(message: L("开启「辅助功能」后可用自动滚动，当前可直接手动滚轮"))
             }
@@ -184,6 +188,7 @@ final class LongShotSession {
             ToastHUD.show(message: L("暂无可撤回的上一段拼接"))
             return
         }
+        latestTotalPx = stitcher.totalHeightPx
         let sz = stitcher.outputSizePx, dims = previewSpec.dims
         previewView?.preview = stitcher.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
         previewView?.pixelSize = (sz.width, sz.height)
@@ -207,20 +212,38 @@ final class LongShotSession {
 
         switch step {
         case .initialized(let w, let h):
+            waitingForOverlap = false
+            latestTotalPx = stitcher.axis == .horizontal ? w : h
             setStatus(.ready, stitcher.axis == .horizontal
                 ? L("横向长截图 · 在框内左右滚动 (%@ × %@)", w, h)
                 : L("长截图 · 在框内上下滚动 (%@ × %@)", w, h))
-        case .appended:
-            lastAppendTimestamp = ProcessInfo.processInfo.systemUptime
+        case .appended(_, let total):
+            latestTotalPx = total
+            autoScroller.note(waitingForOverlap ? .realigned : .moved)
+            waitingForOverlap = false
             correctAutoScrollDirectionIfNeeded()
             setStatus(.stitching, L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height))
         case .mismatchLostOverlap, .lostWhileScrollingBack:
-            autoScroller.stop()
-            setStatus(.warning, L("⚠ 跨屏略快：往回滚可对齐，继续滚动自动续接"))
+            waitingForOverlap = true
+            if autoScroller.isRunning {
+                // 自动滚动先自己往回找，两次找不回才交给用户（见 autoScrollFinished）
+                autoScroller.note(.lost)
+                MSnipLog.info(.capture, "Auto-scroll lost overlap, scrolling back to realign")
+                setStatus(.warning, L("自动滚动 · 往回对齐"))
+            } else {
+                setStatus(.warning, L("拼接已暂停 · 如有弹窗先关闭，再往回滚"))
+            }
         case .reachedHeightLimit:
+            if autoScroller.isRunning { MSnipLog.info(.capture, "Auto-scroll finished: heightLimit") }
             autoScroller.stop()
             setStatus(.finishedBottom, L("已达最大拼接长度 (%@ × %@ px)，请点击完成", sz.width, sz.height))
-        case .unchanged, .scrolledBackward:
+        case .scrolledBackward:
+            autoScroller.note(waitingForOverlap ? .realigned : .moved)
+            if waitingForOverlap {
+                waitingForOverlap = false
+                setStatus(.ready, autoScroller.isRunning ? L("已对齐 · 继续自动滚动") : L("已对齐 · 可继续滚动"))
+            }
+        case .unchanged:
             break
         }
     }
@@ -234,25 +257,19 @@ final class LongShotSession {
         MSnipLog.info(.capture, "Auto-scroll moved up; another scroll tool flips synthetic wheel events, reversed direction")
     }
 
-    private func startBottomWatchdog() {
-        bottomWatchdog?.invalidate()
-        let t = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.autoScroller.isRunning else { return }
-                if ProcessInfo.processInfo.systemUptime - self.lastAppendTimestamp >= 1.35 {
-                    let moved = self.stitcher.totalHeightPx > self.autoScrollStartHeightPx
-                    self.autoScroller.stop()
-                    if moved {
-                        let size = self.stitcher.outputSizePx
-                        self.setStatus(.finishedBottom, L("✓ 已滚动到底部 · %@ × %@ px", size.width, size.height))
-                    } else {
-                        self.setStatus(.warning, L("⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮"))
-                    }
-                }
-            }
+    /// 节奏控制器结束自动滚动：连续两步没有进展（到底或页面没动），或跟丢后两次往回都没对齐
+    private func autoScrollFinished(_ end: ScrollAutoPilot.End) {
+        guard phase == .capturing else { return }
+        MSnipLog.info(.capture, "Auto-scroll finished: \(end)")
+        switch end {
+        case .bottom:
+            let size = stitcher.outputSizePx
+            setStatus(.finishedBottom, L("✓ 已滚动到底部 · %@ × %@ px", size.width, size.height))
+        case .notScrolling:
+            setStatus(.warning, L("⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮"))
+        case .lost:
+            setStatus(.warning, L("拼接已暂停 · 如有弹窗先关闭，再往回滚"))
         }
-        RunLoop.main.add(t, forMode: .common)
-        bottomWatchdog = t
     }
 
     private func setupKeyboardMonitors() {
@@ -314,8 +331,6 @@ final class LongShotSession {
         FloatingTooltipHUD.hideAll()
         autoScroller.stop()
         sampler.stop()
-        bottomWatchdog?.invalidate()
-        bottomWatchdog = nil
         if let gm = globalKeyMonitor { NSEvent.removeMonitor(gm); globalKeyMonitor = nil }
         if let lm = localKeyMonitor { NSEvent.removeMonitor(lm); localKeyMonitor = nil }
 
@@ -324,5 +339,34 @@ final class LongShotSession {
         borderView = nil; previewView = nil; controlView = nil; fallbackInitialFrame = nil
         MemoryRelief.schedule()
         onComplete?(outcome)
+    }
+
+    // MARK: - 矮选区的上下文
+
+    /// 采集范围限于同一屏幕、同一窗口。没有可靠窗口边界时只采选区。
+    private static func contextRect(around selection: CGRect, screen: NSScreen)
+        -> (captureRect: CGRect, selectionRows: Range<Int>?) {
+        let visible = CGRect(origin: .zero, size: screen.frame.size), scale = screen.backingScaleFactor
+        guard ScrollContextGeometry.plan(selection: selection, within: visible, scale: scale).selectionRows != nil,
+              let window = windowFrame(containing: selection, screen: screen) else { return (selection, nil) }
+        return ScrollContextGeometry.plan(selection: selection, within: visible.intersection(window), scale: scale)
+    }
+
+    /// 选区中心所在的普通窗口（不含 MSnip 自己），屏幕局部坐标
+    private static func windowFrame(containing sel: CGRect, screen: NSScreen) -> CGRect? {
+        let primaryH = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let originY = primaryH - screen.frame.maxY
+        let center = CGPoint(x: screen.frame.minX + sel.midX, y: originY + sel.midY)
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for entry in list {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != selfPID,
+                  entry[kCGWindowLayer as String] as? Int == 0,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let dict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(center) else { continue }
+            return CGRect(x: bounds.minX - screen.frame.minX, y: bounds.minY - originY, width: bounds.width, height: bounds.height)
+        }
+        return nil
     }
 }

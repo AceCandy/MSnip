@@ -26,8 +26,6 @@ public final class ScrollStitcher: @unchecked Sendable {
     public static let defaultMaxHeightPx = 24_000
     public let maxHeightPx: Int
     public private(set) var axis: ScrollStitchAxis
-    /// 反向拼接：每帧先上下翻转再拼，往上滚在它看来就是往下滚（双向长截图里负责开始位置之上的内容）
-    let reversed: Bool
     public private(set) var widthPx: Int = 0
     public private(set) var frameHeightPx: Int = 0
     public private(set) var lockedTopFixed: Int = 0
@@ -36,13 +34,16 @@ public final class ScrollStitcher: @unchecked Sendable {
     private let lock = NSLock()
     private var firstDigest: ScrollFrameDigest?
     private var firstFrame: CGImage? { firstDigest?.image }
-    private var firstFramePreview: CGImage?
     private var anchorDigest: ScrollFrameDigest?
     private var pendingDigest: ScrollFrameDigest?
     private var pendingDy: Int = 0
     private var canReboundPendingTail = false
     private var resyncDigest: ScrollFrameDigest?
     private var seamY: Int = 0
+    /// 最近几次接条带时锚点帧第 0 行在长图里的行号：悬浮物在这些帧里的位置都可能被接进了长图
+    private var floatingRecentTops: [Int] = []
+    /// 最近认出的悬浮物在帧里的位置（仍在原地就一直沿用，见 ScrollFloatingOverlays.stillInPlace）
+    private var floatingOverlays: [ScrollPixelRect] = []
     private var canvas = ScrollStripCanvas()
     private var undoStack: [ScrollUndoSnapshot] = []
     private let maxOutputPixels: Int
@@ -78,16 +79,10 @@ public final class ScrollStitcher: @unchecked Sendable {
         return axis == .horizontal ? (totalHeightPxUnlocked, widthPx) : (widthPx, totalHeightPxUnlocked)
     }
     public var hasScrolled: Bool { lock.lock(); defer { lock.unlock() }; return !canvas.isEmpty }
-    /// 当前画面顶边在长图里的位置（拼接坐标）；跟丢时为 nil。第二项：跟丢前在往回滚（越过开始位置时就是这样）
-    var viewTracking: (top: Int?, lostGoingBack: Bool) {
-        lock.lock(); defer { lock.unlock() }
-        return (view.lost ? nil : view.top, view.lost && view.lostSign < 0)
-    }
     public var canUndoAppend: Bool { lock.lock(); defer { lock.unlock() }; return !undoStack.isEmpty || pendingDy > 0 }
 
     public init(maxHeightPx: Int = ScrollStitcher.defaultMaxHeightPx, axis: ScrollStitchAxis = .vertical,
-                undoByteBudget: Int = 64 * 1024 * 1024, maxOutputPixels: Int = 64 * 1024 * 1024, reversed: Bool = false) {
-        self.reversed = reversed
+                undoByteBudget: Int = 64 * 1024 * 1024, maxOutputPixels: Int = 64 * 1024 * 1024) {
         self.maxOutputPixels = max(1, maxOutputPixels)
         self.maxHeightPx = max(1200, maxHeightPx)
         self.axis = axis
@@ -98,8 +93,8 @@ public final class ScrollStitcher: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         exportFinished = false
         axis = newAxis
-        widthPx = 0; frameHeightPx = 0; lockedTopFixed = 0; lockedBottomFixed = 0; seamY = 0
-        firstDigest = nil; firstFramePreview = nil; anchorDigest = nil; pendingDigest = nil; pendingDy = 0; resyncDigest = nil
+        widthPx = 0; frameHeightPx = 0; lockedTopFixed = 0; lockedBottomFixed = 0; seamY = 0; floatingRecentTops = []; floatingOverlays = []
+        firstDigest = nil; anchorDigest = nil; pendingDigest = nil; pendingDy = 0; resyncDigest = nil
         canReboundPendingTail = false
         view = ViewTrack()
         canvas.removeAll(); undoStack.removeAll()
@@ -132,9 +127,7 @@ public final class ScrollStitcher: @unchecked Sendable {
         return ok
     }
 
-    public func ingest(frame: CGImage) -> StepResult { ingest(frame: frame, bidirectional: false) }
-
-    func ingest(frame rawFrame: CGImage, bidirectional: Bool) -> StepResult {
+    public func ingest(frame rawFrame: CGImage) -> StepResult {
         lock.lock(); defer { lock.unlock() }
         guard !exportFinished else { return .unchanged }
         var frame = rawFrame
@@ -142,17 +135,13 @@ public final class ScrollStitcher: @unchecked Sendable {
             guard let rotated = ImageTransform.rotateClockwise90(rawFrame) else { return .unchanged }
             frame = rotated
         }
-        if reversed {
-            guard let flipped = Self.flippedVertically(frame) else { return .unchanged }
-            frame = flipped
-        }
         let w = frame.width, h = frame.height
         guard w >= 24, h >= 32 else { return .unchanged }
 
         if anchorDigest == nil || (canvas.isEmpty && (w != widthPx || h != frameHeightPx)) {
             widthPx = w; frameHeightPx = h
             let detached = ScrollFrameDigest.build(for: frame, detach: true)
-            firstDigest = detached; firstFramePreview = nil; anchorDigest = detached
+            firstDigest = detached; anchorDigest = detached
             pendingDigest = nil; pendingDy = 0; resyncDigest = nil
             view = ViewTrack(top: 0, moveSign: 1)  // 长截图从开头往下滚
             let sz = axis == .horizontal ? (totalHeightPxUnlocked, widthPx) : (widthPx, totalHeightPxUnlocked)
@@ -163,6 +152,7 @@ public final class ScrollStitcher: @unchecked Sendable {
 
         let digest = ScrollFrameDigest.build(for: frame, detach: false)
         let latest = pendingDigest ?? anchor
+        let sidePanelBands = canvas.sidePanels.locked?.bandMask ?? 0
         let frontierOffset = totalHeightPxUnlocked - h
         var exactSame = true
         for y in 0..<h where latest.rows[y].fullDiff(to: digest.rows[y]) > 2 { exactSame = false; break }
@@ -187,14 +177,15 @@ public final class ScrollStitcher: @unchecked Sendable {
             guard let predicted else { return true }
             return abs(top - predicted) <= h + abs(view.step)
         }
-        // 起点附近还得判断是否越界换边。首次快滚超过半屏时，不能因只搜索半屏反向位移而挑中错误的正向行。
-        let searchBothWays = bidirectional && anchorTop < h
+        // 按上一步的步长估计的落点，只在确实滚动过、没跟丢时才拿来帮对齐挑位移（刚开始滚动时上一步是 0，不说明什么）
+        let momentumTop = view.lost || view.step == 0 ? nil : predicted
         // 与锚点的局部位移只算一次，回看判断、尾段刷新与正向拼接共用
         var cachedMatch: ScrollOverlapVerifier.MatchResult??
         func localMatch() -> ScrollOverlapVerifier.MatchResult? {
             if let cached = cachedMatch { return cached }
             var m = ScrollOverlapVerifier.matchDisplacement(
-                anchor: anchor, curr: digest, width: w, height: h, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: searchBothWays
+                anchor: anchor, curr: digest, width: w, height: h, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: false,
+                ignoreBands: sidePanelBands, expectedDy: momentumTop.map { $0 - anchorTop }
             )
             if let found = m, !plausible(anchorTop + found.dy) { m = nil }
             cachedMatch = .some(m)
@@ -202,7 +193,8 @@ public final class ScrollStitcher: @unchecked Sendable {
         }
         func bridgeMatch(from pending: ScrollFrameDigest) -> ScrollOverlapVerifier.MatchResult? {
             guard let m = ScrollOverlapVerifier.matchDisplacement(
-                anchor: pending, curr: digest, width: w, height: h, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: searchBothWays
+                anchor: pending, curr: digest, width: w, height: h, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: false,
+                ignoreBands: sidePanelBands, expectedDy: momentumTop.map { $0 - frontierOffset }
             ), plausible(frontierOffset + m.dy) else { return nil }
             return m
         }
@@ -220,19 +212,6 @@ public final class ScrollStitcher: @unchecked Sendable {
             ScrollFrameDigest.detectStaticMargins(a: latest.rows, b: digest.rows, height: h), a: latest, b: digest, height: h
         )
         let revisitTop = max(lockedTopFixed, edges.matchTop), revisitBottom = max(lockedBottomFixed, edges.matchBottom)
-        // 一帧快滚横跨起点时，和当前末端可能已没有足够重叠，但仍盖住首帧的一大半。
-        // 只有末端无法精确对齐、首帧在反方向有更准确的纹理证据时，才按首帧的位置换边。
-        if bidirectional, anchorTop > 0, min(anchorTop, view.top ?? anchorTop) < h, let first = firstDigest {
-            let local = localMatch()
-            if local.map({ $0.exactError > 1.5 || $0.score > 3 }) ?? true,
-               let origin = ScrollOverlapVerifier.matchDisplacement(anchor: first, curr: digest, width: w, height: h,
-                           lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: true),
-               origin.dy < 0, origin.exactError <= 1.5, local.map({ origin.isMoreAccurate(than: $0) }) ?? true {
-                canReboundPendingTail = false; resyncDigest = nil
-                noteView(origin.dy)
-                return .scrolledBackward
-            }
-        }
         // 重复表格和聊天气泡有时也能与末端局部对齐。整屏匹配已截正文时，以已知位置为准；
         // 一帧之内视口移动有限，只在预测位置附近找，避免整屏相同的远处内容被误认成回看
         if let past = canvas.revisitIndex.previousOffset(
@@ -270,11 +249,11 @@ public final class ScrollStitcher: @unchecked Sendable {
             if pendingDy > 0, match.exactError > 0.5 || match.score > 3, let pending = pendingDigest,
                let bridge = bridgeMatch(from: pending), bridge.dy > 0, bridge.isMoreAccurate(than: match) {
                 commitPendingAsKeyframe()
-                let result = processForwardMatch(frame: frame, digest: digest, dy: bridge.dy, margins: bridge.margins)
+                let result = processForwardMatch(frame: frame, digest: digest, dy: bridge.dy, margins: bridge.margins, unfollowedTop: bridge.unfollowedTop)
                 noteView(totalHeightPxUnlocked - h)
                 return result
             }
-            let result = processForwardMatch(frame: frame, digest: digest, dy: match.dy, margins: match.margins)
+            let result = processForwardMatch(frame: frame, digest: digest, dy: match.dy, margins: match.margins, unfollowedTop: match.unfollowedTop)
             noteView(totalHeightPxUnlocked - h)
             return result
         }
@@ -283,7 +262,7 @@ public final class ScrollStitcher: @unchecked Sendable {
             if pendingDy + bridge.dy < 0 { canReboundPendingTail = false }
             if bridge.dy <= 0 { noteView(frontierOffset + bridge.dy); return bridge.dy == 0 ? .unchanged : .scrolledBackward }
             commitPendingAsKeyframe()
-            let result = processForwardMatch(frame: frame, digest: digest, dy: bridge.dy, margins: bridge.margins)
+            let result = processForwardMatch(frame: frame, digest: digest, dy: bridge.dy, margins: bridge.margins, unfollowedTop: bridge.unfollowedTop)
             noteView(totalHeightPxUnlocked - h)
             return result
         }
@@ -294,7 +273,8 @@ public final class ScrollStitcher: @unchecked Sendable {
             for y in 0..<h where resync.rows[y].fullDiff(to: digest.rows[y]) <= 4 { sameAsResync += 1 }
             if sameAsResync * 100 >= h * 97 { return .unchanged }
             if let rec = ScrollOverlapVerifier.matchDisplacement(
-                anchor: resync, curr: digest, width: w, height: h, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: searchBothWays
+                anchor: resync, curr: digest, width: w, height: h, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, searchBothWays: false,
+                ignoreBands: sidePanelBands
             ) {
                 if rec.dy == 0 { return .unchanged }
                 lostEstimate = nil
@@ -305,23 +285,18 @@ public final class ScrollStitcher: @unchecked Sendable {
                 var pastFrontier = false
                 if let at = view.lostAt, let travel = view.lostTravel { pastFrontier = at + travel > frontierOffset + h / 2 }
                 if rec.dy >= 24, view.lostSign >= 0 || pastFrontier {
-                    resyncDigest = nil
-                    // 跟丢那一帧和最新帧之间只隔着一片空白时，位移只能落在「重叠部分两边都没有文字」的范围里，
-                    // 按惯性估一个最接近的接上；找不到才当作一下滚过了整屏、首尾直接相接（空白会被拉长）
+                    // 两个失步帧彼此对得上，仍不能说明它们与长图相连。只能在已锁定末端找到重叠后提交。
                     let travelBefore = view.lostTravel.map { $0 - rec.dy }
-                    let result: StepResult
-                    if let travelBefore, let jump = inferredBlankJump(
-                        from: latest, to: resync, estimate: estimatedLostStep(after: rec.dy) + travelBefore
-                    ) {
-                        result = applyInferredJump(base: resync, jump: jump, currFrame: frame, currDigest: digest,
-                                                   currDy: rec.dy, margins: rec.margins)
-                    } else {
-                        result = applySelfResync(resyncBase: resync, currFrame: frame, currDigest: digest, dy: rec.dy)
+                    if let estimate = travelBefore.map({ estimatedLostStep(after: rec.dy) + $0 }),
+                       let jump = realignedJump(from: latest, to: resync, estimate: estimate, ignoreBands: sidePanelBands)
+                        ?? inferredBlankJump(from: latest, to: resync, estimate: estimate) {
+                        resyncDigest = nil
+                        let result = applyInferredJump(base: resync, jump: jump, currFrame: frame, currDigest: digest,
+                                                       currDy: rec.dy, margins: rec.margins)
+                        noteView(totalHeightPxUnlocked - h)
+                        view.step = max(-h, min(h, rec.dy)); view.moveSign = 1
+                        return result
                     }
-                    noteView(totalHeightPxUnlocked - h)
-                    // 刚接回时上一帧位置未知，速度却已量到：留给下一次跟丢时估计位移
-                    view.step = max(-h, min(h, rec.dy)); view.moveSign = 1
-                    return result
                 }
             } else {
                 lostEstimate = nil; view.lostTravel = nil
@@ -352,13 +327,6 @@ public final class ScrollStitcher: @unchecked Sendable {
         let from = (view.top, view.moveSign)
         noteView(past)
         if !plausible { view.jumpedFrom = from; view.step = 0 }
-    }
-
-    /// 另一边已认出视口时同步位置，但不提交条带。下次折返换边时，落点预测从上一帧而非上次离开这边的位置算起。
-    func observeOppositeView(at top: Int) {
-        lock.lock(); defer { lock.unlock() }
-        resyncDigest = nil
-        noteView(-top)
     }
 
     /// 记下本帧视口顶边在长图中的位置，并按与上一帧的差估计下一帧大致落点
@@ -393,7 +361,7 @@ public final class ScrollStitcher: @unchecked Sendable {
 
     private func processForwardMatch(
         frame: CGImage, digest: ScrollFrameDigest, dy: Int,
-        margins: (matchTop: Int, matchBottom: Int, stickyTop: Int, stickyBottom: Int)
+        margins: (matchTop: Int, matchBottom: Int, stickyTop: Int, stickyBottom: Int), unfollowedTop: Int = 0
     ) -> StepResult {
         guard let anchor = anchorDigest else { return .unchanged }
         let w = widthPx, h = frameHeightPx
@@ -410,10 +378,13 @@ public final class ScrollStitcher: @unchecked Sendable {
                 workTop: lockedTopFixed, workBottom: h - lockedBottomFixed
             )
             canvas.appendBodyStrip(from: anchor, y: 0, height: seamY, width: w, alternate: digest, alternateShift: -dy,
-                                   alternateBody: lockedTopFixed..<(h - lockedBottomFixed))
+                                   alternateBody: max(lockedTopFixed, unfollowedTop)..<(h - lockedBottomFixed))
         } else if margins.matchTop < lockedTopFixed {
             lockedTopFixed = min(lockedTopFixed, margins.stickyTop)
         }
+        // 固定的左右侧栏（目录栏）每步都照搬会被反复接上、错位叠字；认出后只保留一份
+        canvas.noteSidePanels(anchor: anchor, current: digest, first: firstDigest, dy: dy, workTop: lockedTopFixed,
+                              workBottom: h - lockedBottomFixed, seamY: seamY, bottomFixed: lockedBottomFixed)
 
         let workBottom = h - lockedBottomFixed
         let workH = max(32, workBottom - lockedTopFixed)
@@ -437,7 +408,9 @@ public final class ScrollStitcher: @unchecked Sendable {
         }
 
         pushUndoSnapshot(baseIsInitial: isFirstScroll)
-        commitInteriorDelta(anchor: anchor, current: digest, dy: dy, currentMatchTop: margins.matchTop)
+        commitInteriorDelta(anchor: anchor, current: digest, dy: dy, currentMatchTop: max(margins.matchTop, unfollowedTop),
+                            unfollowedTop: unfollowedTop)
+        patchFloatingOverlays(anchor: anchor, current: digest, dy: dy, unfollowedTop: unfollowedTop)
         if let det = digest.detachedCopy() { anchorDigest = det }
         pendingDy = 0; pendingDigest = nil
         canvas.updateLiveTail(from: frame, topY: seamY, width: w, frameHeight: h)
@@ -448,14 +421,17 @@ public final class ScrollStitcher: @unchecked Sendable {
         guard pendingDy > 0, let anchor = anchorDigest, let pending = pendingDigest else { return }
         pushUndoSnapshot(baseIsInitial: false)
         commitInteriorDelta(anchor: anchor, current: pending, dy: pendingDy, currentMatchTop: lockedTopFixed)
+        patchFloatingOverlays(anchor: anchor, current: pending, dy: pendingDy, unfollowedTop: 0)
         anchorDigest = pending; pendingDy = 0; pendingDigest = nil
         canvas.updateLiveTail(from: pending.image, topY: seamY, width: widthPx, frameHeight: frameHeightPx)
     }
 
-    private func commitInteriorDelta(anchor: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, currentMatchTop: Int) {
+    private func commitInteriorDelta(anchor: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, currentMatchTop: Int,
+                                     unfollowedTop: Int = 0) {
         let w = widthPx, workBottom = frameHeightPx - lockedBottomFixed
-        // 新正文在两帧里都有：当前帧第 y 行就是锚点第 y + dy 行。条带右缘被滚动条滑块盖住的行改取另一帧
-        let body = lockedTopFixed..<workBottom
+        // 新正文在两帧里都有：当前帧第 y 行就是锚点第 y + dy 行。条带右缘被滚动条滑块盖住的行改取另一帧，
+        // 但不取另一帧顶部没跟着正文走的行（还没锁定的顶栏、毛玻璃顶栏）
+        let body = max(lockedTopFixed, min(unfollowedTop, workBottom))..<workBottom
         let workH = max(32, workBottom - lockedTopFixed)
         let topFloor = max(lockedTopFixed, min(seamY - 24, currentMatchTop))
         let topPad = (workH >= 220) ? min(48, workH / 12) : 0
@@ -475,12 +451,48 @@ public final class ScrollStitcher: @unchecked Sendable {
         }
     }
 
+    /// 悬浮物（回到顶部按钮、翻译悬浮球）在接缝附近时会被一段段接进长图：认出它在两帧里的位置，把长图里它盖住的地方
+    /// 用两帧里干净的同一处补上；两帧都盖住的地方记下来，等那段正文滚到它上方后再补（见 ScrollFloatingOverlays.swift）
+    private func patchFloatingOverlays(anchor: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, unfollowedTop: Int) {
+        let bottom = max(lockedTopFixed, frameHeightPx - lockedBottomFixed)
+        let rows = min(max(lockedTopFixed, unfollowedTop), bottom)..<bottom
+        let columns = canvas.sidePanels.locked.map { $0.left..<$0.rightStart } ?? 0..<widthPx
+        let detected = ScrollFloatingOverlays.detect(anchor: anchor, current: current, dy: dy, rows: rows, columns: columns)
+        // 侧栏确认前它里面的几行字可能被当成悬浮物记下，确认后只留正文几列（侧栏由 ScrollSidePanels 统一绘制）
+        let kept = floatingOverlays.compactMap { r -> ScrollPixelRect? in
+            let x = r.x.clamped(to: columns)
+            return x.isEmpty ? nil : ScrollPixelRect(x: x, y: r.y)
+        }
+        let overlays = ScrollFloatingOverlays.merged(
+            detected + kept.filter { ScrollFloatingOverlays.stillInPlace($0, anchor: anchor, current: current) }
+        )
+        floatingOverlays = overlays
+        let currentTop = canvas.bodyHeightPx - seamY, anchorTop = currentTop - dy
+        // 悬浮物刚出现时步长小、只认出一部分，之后才认全：最近几帧里它所在的位置都要补
+        floatingRecentTops = Array((floatingRecentTops.filter { $0 < anchorTop } + [anchorTop]).suffix(8))
+        if !overlays.isEmpty { canvas.noteFloatingHoles(overlays, frameTops: floatingRecentTops + [currentTop]) }
+        canvas.patchFloatingHoles(from: anchor, top: anchorTop, other: current, otherShift: -dy, usableRows: rows, overlays: overlays, columns: columns)
+        canvas.patchFloatingHoles(from: current, top: currentTop, other: anchor, otherShift: dy, usableRows: rows, overlays: overlays, columns: columns)
+    }
+
     /// 跟丢那一下的位移估计：前后都在滚时取前后两帧位移的几何平均；跟丢那一帧才开始甩动时，
     /// 惯性逐帧减速，按下一帧位移的约 1.2 倍倒推
     private func estimatedLostStep(after post: Int) -> Int {
         let prior = view.lostStep
         if prior > 0, prior * 2 >= post { return Int((Double(prior) * Double(post)).squareRoot().rounded()) }
         return Int((Double(post) * 1.2).rounded())
+    }
+
+    /// 跟丢那一下多半不是真的滚过了整屏，而是那一帧碰巧没核对上（画面里有一块不跟着正文走的区域）。按惯性估计的位移仍在
+    /// 能重叠的范围里时，带着这个估计再对一次：离估计近的位移才算数，对上了就按实测位移接上，不必首尾相接
+    private func realignedJump(from latest: ScrollFrameDigest, to lost: ScrollFrameDigest, estimate: Int, ignoreBands: UInt16) -> Int? {
+        let workH = frameHeightPx - lockedTopFixed - lockedBottomFixed
+        guard estimate > 0, estimate <= workH - max(20, workH * 12 / 100),
+              let m = ScrollOverlapVerifier.matchDisplacement(
+                anchor: latest, curr: lost, width: widthPx, height: frameHeightPx, lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed,
+                searchBothWays: false, ignoreBands: ignoreBands, expectedDy: estimate
+              ), m.dy > 0, m.exactError <= 1.5, abs(m.dy - estimate) <= max(16, estimate / 4) else { return nil }
+        return m.dy
     }
 
     /// 两帧重叠部分一片空白时对不上，但位移并非任意：只能是让重叠部分在两边都没有文字和边缘的值。
@@ -509,24 +521,6 @@ public final class ScrollStitcher: @unchecked Sendable {
         let locked = (matchTop: lockedTopFixed, matchBottom: lockedBottomFixed, stickyTop: lockedTopFixed, stickyBottom: lockedBottomFixed)
         if processForwardMatch(frame: base.image, digest: base, dy: jump, margins: locked) == .reachedHeightLimit { return .reachedHeightLimit }
         _ = processForwardMatch(frame: currFrame, digest: currDigest, dy: pendingDy + currDy, margins: margins)
-        return finishAppend(previousHeight: previousHeight)
-    }
-
-    private func applySelfResync(resyncBase: ScrollFrameDigest, currFrame: CGImage, currDigest: ScrollFrameDigest, dy: Int) -> StepResult {
-        if pendingDy > 0 { commitPendingAsKeyframe() }
-        guard let oldAnchor = anchorDigest else { return .unchanged }
-        let w = widthPx, h = frameHeightPx, workBottom = h - lockedBottomFixed
-        let previousHeight = totalHeightPxUnlocked, isFirst = canvas.isEmpty
-        if isFirst {
-            seamY = max(lockedTopFixed + 16, lockedTopFixed + (workBottom - lockedTopFixed) * 43 / 100)
-            canvas.appendBodyStrip(from: oldAnchor, y: 0, height: seamY, width: w)
-        }
-        pushUndoSnapshot(baseIsInitial: isFirst)
-        canvas.appendBodyStrip(from: oldAnchor, y: seamY, height: workBottom - seamY, width: w)
-        canvas.appendBodyStrip(from: resyncBase, y: lockedTopFixed, height: seamY - lockedTopFixed, width: w)
-        commitInteriorDelta(anchor: resyncBase, current: currDigest, dy: dy, currentMatchTop: lockedTopFixed)
-        if let det = currDigest.detachedCopy() { anchorDigest = det }
-        canvas.updateLiveTail(from: currFrame, topY: seamY, width: w, frameHeight: h)
         return finishAppend(previousHeight: previousHeight)
     }
 
@@ -569,54 +563,6 @@ public final class ScrollStitcher: @unchecked Sendable {
 
         if let initial { return direction == .horizontal ? ImageTransform.rotateCounterClockwise90(initial) : initial }
         return ScrollStripCanvas.consumeStrips(&strips, width: width, height: height, axis: direction)
-    }
-
-    /// 结束采样并按从上到下交出条带（拼接坐标，含尾段；还没滚动时只有首帧），供双向长截图合并
-    func finishAndTakeStrips() -> ScrollStripBundle? {
-        lock.lock(); defer { lock.unlock() }
-        guard !exportFinished, widthPx > 0 else { return nil }
-        exportFinished = true
-        var strips: [CGImage] = []
-        let initialOnly = canvas.isEmpty, height = totalHeightPxUnlocked   // 取走条带前先记下长度
-        if initialOnly { if let first = firstFrame { strips = [first] } }
-        else { swap(&strips, &canvas.strips); if let tail = canvas.liveTailStrip { strips.append(tail) } }
-        let bundle = ScrollStripBundle(strips: strips, width: widthPx, height: height, frameHeight: frameHeightPx,
-                                       lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, initialOnly: initialOnly)
-        canvas.removeAll(); undoStack.removeAll()
-        firstDigest = nil; firstFramePreview = nil; anchorDigest = nil; pendingDigest = nil; resyncDigest = nil; pendingDy = 0
-        return strips.isEmpty ? nil : bundle
-    }
-
-    /// 实时预览用的缩小条带（从上到下，附原图高度）与布局信息
-    func previewLayout() -> ScrollPreviewLayout? {
-        lock.lock(); defer { lock.unlock() }
-        guard widthPx > 0, !exportFinished else { return nil }
-        var slices: [(tex: CGImage, height: Int)] = []
-        if canvas.isEmpty {
-            if firstFramePreview == nil, let first = firstFrame { firstFramePreview = ScrollStripCanvas.makePreviewSlice(first) }
-            if let tex = firstFramePreview { slices = [(tex, frameHeightPx)] }
-        } else {
-            for i in canvas.strips.indices {
-                slices.append((canvas.previewStrips.indices.contains(i) ? canvas.previewStrips[i] : canvas.strips[i], canvas.strips[i].height))
-            }
-            if let tail = canvas.liveTailStrip { slices.append((canvas.previewTailStrip ?? tail, tail.height)) }
-        }
-        return ScrollPreviewLayout(slices: slices, width: widthPx, height: totalHeightPxUnlocked, frameHeight: frameHeightPx,
-                                   lockedTop: lockedTopFixed, lockedBottom: lockedBottomFixed, viewTop: view.lost ? nil : view.top,
-                                   isEmpty: canvas.isEmpty)
-    }
-
-    static func flippedVertically(_ image: CGImage) -> CGImage? {
-        let w = image.width, h = image.height
-        guard w > 0, h > 0, let ctx = CGContext(
-            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-            space: image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .none
-        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return ctx.makeImage()
     }
 
     public func renderFinalImage() -> CGImage? { renderImage(previewMaxSide: nil) }

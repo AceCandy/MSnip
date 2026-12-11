@@ -24,13 +24,15 @@ struct ScrollRowSig {
     var chroma: SIMD16<Int16>  // 16 个水平分区的平滑色度差
     var energy: SIMD16<Int16>  // 16 个水平分区内部水平边缘能量
 
-    // 不内联：十几处冷路径调用各展开一份 16 路循环会多出好几 KB；匹配打分的热循环直接用 maskedDiff，仍会内联
+    // 冷路径共用整行比较，带掩码的核对直接走同一套分区循环。
     @inline(never)
     func fullDiff(to other: ScrollRowSig) -> Int32 {
         maskedDiff(to: other, activeMask: 0xFFFF, activeCount: 16, huberClamp: false)
     }
 
-    func maskedDiff(to other: ScrollRowSig, activeMask: UInt16, activeCount: Int32, huberClamp: Bool = true) -> Int32 {
+    /// `wholeRowGrad` 为 false 时不比整行边缘强度：它按整行算，屏蔽不掉不随正文滚动、但有字的分区（固定侧栏）
+    @inline(never) func maskedDiff(to other: ScrollRowSig, activeMask: UInt16, activeCount: Int32, huberClamp: Bool = true,
+                    wholeRowGrad: Bool = true) -> Int32 {
         var sum: Int32 = 0
         for i in 0..<16 where (activeMask & (1 << i)) != 0 {
             let db = Int32(abs(bands[i] - other.bands[i]))
@@ -39,8 +41,14 @@ struct ScrollRowSig {
             sum += huberClamp ? min(bandErr, 48) : bandErr
         }
         let denom = max(1, activeCount)
-        let dg = min(abs(grad - other.grad) >> 1, huberClamp ? 24 : 255)
+        let dg = wholeRowGrad ? min(abs(grad - other.grad) >> 1, huberClamp ? 24 : 255) : 0
         return (sum / denom) + dg
+    }
+
+    /// 这些分区里有没有字或边（分区内亮度起伏）
+    @inline(never) func hasTexture(in mask: UInt16) -> Bool {
+        for i in 0..<16 where (mask & (1 << i)) != 0 && energy[i] >= 8 { return true }
+        return false
     }
 
     func changedBandCount(to other: ScrollRowSig, threshold: Int32 = 10) -> Int {
@@ -54,17 +62,32 @@ struct ScrollRowSig {
     }
 }
 
-struct ScrollFrameDigest {
+/// 图像、采样器与行特征在构造后只读。视口、画布和暂存队列共享同一份摘要。
+final class ScrollFrameDigest {
     let image: CGImage
     let sampler: PixelSampler
     let rows: [ScrollRowSig]
+    let contextPanel: ScrollPixelRect?
+
+    init(image: CGImage, sampler: PixelSampler, rows: [ScrollRowSig], contextPanel: ScrollPixelRect? = nil) {
+        self.image = image
+        self.sampler = sampler
+        self.rows = rows
+        self.contextPanel = contextPanel
+    }
 
     /// 将当前未分离的帧拷贝为独立拥有的位图摘要（复用已算好的行特征，零重复计算）
     func detachedCopy() -> ScrollFrameDigest? {
         guard let det = ScrollStripCanvas.detachCopy(
             image, rect: CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ) else { return nil }
-        return ScrollFrameDigest(image: det, sampler: PixelSampler(cgImage: det), rows: rows)
+        return ScrollFrameDigest(image: det, sampler: PixelSampler(cgImage: det), rows: rows, contextPanel: contextPanel)
+    }
+
+    /// 等宽分区的中心像素。各路核对共用一套取整和采样位置。
+    @inline(never)
+    static func sampleCenters(in columns: Range<Int>, count: Int) -> [Int] {
+        (0..<count).map { columns.lowerBound + (2 * $0 + 1) * columns.count / (2 * count) }
     }
 
     /// 右缘滚动条区域宽度：行特征与像素核对都避开它，拼接时在这里去掉浮层滑块
@@ -83,7 +106,7 @@ struct ScrollFrameDigest {
         return false
     }
 
-    static func build(for image: CGImage, detach: Bool = false) -> ScrollFrameDigest {
+    static func build(for image: CGImage, detach: Bool = false, contextPanel: ScrollPixelRect? = nil) -> ScrollFrameDigest {
         let owned = detach
             ? (ScrollStripCanvas.detachCopy(image, rect: CGRect(x: 0, y: 0, width: image.width, height: image.height)) ?? image)
             : image
@@ -159,7 +182,7 @@ struct ScrollFrameDigest {
             let sg = (rawGrad[ym] + (rawGrad[y] << 1) + rawGrad[yp]) >> 2
             sigs.append(ScrollRowSig(luma: sl, grad: sg, bands: sb, chroma: sc, energy: se))
         }
-        return ScrollFrameDigest(image: owned, sampler: sampler, rows: sigs)
+        return ScrollFrameDigest(image: owned, sampler: sampler, rows: sigs, contextPanel: contextPanel)
     }
 
     /// 识别在两帧之间发生实际滚动变化的 16 水平分区掩码（自动排除左/右固定侧边栏、Minimap 与纯空白边栏）
@@ -197,7 +220,7 @@ struct ScrollFrameDigest {
     ) -> (matchTop: Int, matchBottom: Int, stickyTop: Int, stickyBottom: Int) {
         let limit = height * 30 / 100
 
-        func scanEdge(fromBottom: Bool) -> (span: Int, sticky: Int) {
+        @inline(never) func scanEdge(fromBottom: Bool) -> (span: Int, sticky: Int) {
             var strictSpan = 0
             var strictTextured = 0
             var totalTextured = 0
@@ -392,6 +415,10 @@ struct ScrollStripCanvas {
     var bodyHeightPx: Int = 0
     var liveTailStrip: CGImage?
     var previewTailStrip: CGImage?
+    /// 不随正文滚动的左右侧栏：确认后新接的条带两侧按侧栏规则绘制（见 ScrollSidePanels.swift）
+    var sidePanels = ScrollSidePanelTracker()
+    /// 长图里还被悬浮物盖着、等后面的帧补上的地方（见 ScrollFloatingOverlays.swift）
+    var floatingHoles: [ScrollPixelRect] = []
 
     var isEmpty: Bool { strips.isEmpty }
     var totalHeightPx: Int { bodyHeightPx + (liveTailStrip?.height ?? 0) }
@@ -405,6 +432,8 @@ struct ScrollStripCanvas {
         bodyHeightPx = 0
         liveTailStrip = nil
         previewTailStrip = nil
+        sidePanels.reset()
+        floatingHoles.removeAll()
     }
 
     /// `alternate` 是同一段正文在另一帧里的样子：本帧第 y 行对应它的第 `y + alternateShift` 行，只取 `alternateBody` 范围内的行。
@@ -415,7 +444,8 @@ struct ScrollStripCanvas {
                                                    shift: alternateShift, alternateBody: alternateBody,
                                                    polarity: &scrollerPolarity, thumbHeight: &scrollerThumbHeight) else { return }
         revisitIndex.append(frame.rows[y..<(y + s.height)])
-        strips.append(s)
+        let painted = sidePanels.locked?.paint(s, atY: bodyHeightPx) ?? s
+        strips.append(painted)
         previewStrips.append(Self.makePreviewSlice(s))
         bodyHeightPx += s.height
     }
@@ -423,7 +453,8 @@ struct ScrollStripCanvas {
     mutating func updateLiveTail(from frame: CGImage, topY: Int, width: Int, frameHeight: Int) {
         let clampedY = min(max(0, topY), frameHeight - 1)
         let tailH = frameHeight - clampedY
-        let tail = Self.detachCopy(frame, rect: CGRect(x: 0, y: clampedY, width: width, height: tailH))
+        var tail = Self.detachCopy(frame, rect: CGRect(x: 0, y: clampedY, width: width, height: tailH))
+        if let p = sidePanels.locked, let t = tail { tail = p.paint(t, atY: bodyHeightPx, rows: t.height - p.bottomFixed) }
         liveTailStrip = tail
         previewTailStrip = tail.map { Self.makePreviewSlice($0) }
     }
@@ -436,6 +467,8 @@ struct ScrollStripCanvas {
         }
         bodyHeightPx = snapshot.bodyHeightPx
         revisitIndex.truncate(to: bodyHeightPx)
+        sidePanels.rewind(to: bodyHeightPx)
+        floatingHoles.removeAll { $0.y.lowerBound >= bodyHeightPx }
         liveTailStrip = nil
         previewTailStrip = nil
         if stripCount > 0 {
@@ -566,7 +599,7 @@ struct ScrollStripCanvas {
         return ctx.makeImage()
     }
 
-    private static func resolvedColorSpace(for image: CGImage?) -> CGColorSpace {
+    static func resolvedColorSpace(for image: CGImage?) -> CGColorSpace {
         if let cs = image?.colorSpace, cs.model == .rgb { return cs }
         return ColorSpaces.sRGB
     }
