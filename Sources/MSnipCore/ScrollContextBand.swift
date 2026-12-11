@@ -204,10 +204,15 @@ enum ScrollContextBand {
         let kinds = (0..<h).map { kind($0, best.dy) }
         // 一次滚过整个选区就到页端时，位移须有唯一地标，上下两个重叠区都须有成片文字逐行对上。
         // 首尾行缺平滑邻居不能核对。超过半屏时只有两片重叠区之间还允许缺少对应行。
-        let shift = abs(best.dy), overlap = h - shift - 1
+        // 取景含窗口顶栏、页头时，按选区所在、连续跟着走的一段核对，和取景本来就没拍到它们一样；
+        // 这一段至少要有最小取景那么高
+        var lo = selection.lowerBound, hi = selection.upperBound
+        while lo > 0 && kinds[lo - 1] != .contrary { lo -= 1 }
+        while hi < h && kinds[hi] != .contrary { hi += 1 }
+        let span = hi - lo, shift = abs(best.dy), overlap = span - shift - 1
         var bridged = false
-        if displacement != nil, shift >= selection.count || shift > h / 2, overlap >= 24, !kinds.contains(.contrary) {
-            let first = kinds[1..<overlap], last = kinds[(shift + 1)..<(h - 1)]
+        if displacement != nil, span >= min(h, 400), shift >= selection.count || shift > span / 2, overlap >= 24 {
+            let first = kinds[(lo + 1)..<(lo + overlap)], last = kinds[(lo + shift + 1)..<(hi - 1)]
             bridged = [first, last].allSatisfy { part in
                 !part.contains(.unverified) && hasEnoughInk(part)
             }
@@ -260,9 +265,17 @@ public final class ScrollContextStitcher: @unchecked Sendable {
     /// 换了拼接器（重新开始、改用上下文重拼）就加一，旧拼接器的页面坐标不再可比
     private var generation = 0
 
-    /// 画面停在长图某一端时记下的位置，见 `edgeMark(atEnd:)`
+    /// 用户开始往长图一端外推时记下的画面，见 `edgeMark(atEnd:)`
     public struct EdgeMark: Equatable, Sendable {
-        fileprivate let generation: Int, extent: Int
+        fileprivate let generation: Int, serial: Int
+    }
+    public enum EdgeCheck: Equatable, Sendable {
+        /// 认定到头；new 为 false 表示这一端早已认定在同一位置
+        case reached(new: Bool)
+        /// 画面还在动或刚停下，过一会儿再查
+        case waiting
+        /// 页面确实滚动了、内容原地变了或拼接器换了，这一次推动作废
+        case stale
     }
 
     public init() {}
@@ -289,21 +302,35 @@ public final class ScrollContextStitcher: @unchecked Sendable {
         restart(axis: axis)
     }
 
-    /// 用户往长图一端外滚时调用（atEnd：往下）：画面锁定在这一端才返回位置。
-    /// 隔一会儿这一端还停在原处，就用 `confirmEdge` 认定页面到头，导出与预览在这一端补上框外随正文移动的行。
+    /// 用户开始往长图一端外推时调用（atEnd：往下），画面停在这一端附近才返回。之后隔一会儿用 `checkEdge` 核对，
+    /// 认定到头的一端按当时的画面截齐：补上框外随正文移动的行，去掉触控板回弹时多接的一截
     public func edgeMark(atEnd: Bool) -> EdgeMark? {
         lock.withLock {
-            guard selection != nil, inner.axis == .vertical, let extent = inner.edgeExtent(atEnd: atEnd) else { return nil }
-            return EdgeMark(generation: generation, extent: extent)
+            guard inner.axis == .vertical, let serial = inner.edgeProbe(atEnd: atEnd, viewport: captureSize?.height ?? 0) else { return nil }
+            return EdgeMark(generation: generation, serial: serial)
         }
     }
 
-    @discardableResult
-    public func confirmEdge(_ mark: EdgeMark, atEnd: Bool) -> Bool {
-        lock.withLock { mark.generation == generation && inner.markReached(atEnd: atEnd, extent: mark.extent) }
+    public func checkEdge(_ mark: EdgeMark) -> EdgeCheck {
+        lock.withLock {
+            guard mark.generation == generation else { return .stale }
+            switch inner.checkEdge(mark.serial, viewport: captureSize?.height ?? 0) {
+            case .reached(let new): return .reached(new: new)
+            case .waiting: return .waiting
+            case .stale: return .stale
+            }
+        }
     }
 
-    /// 长图开头、末尾各补了多少行选区外的上下文；回放按它核对输出范围
+    /// 画面已经停了一阵时（自动滚动停在底部）直接核对这一端
+    @discardableResult
+    public func confirmEdge(atEnd: Bool) -> EdgeCheck {
+        guard let mark = edgeMark(atEnd: atEnd) else { return .stale }
+        _ = checkEdge(mark)
+        return checkEdge(mark)
+    }
+
+    /// 长图开头、末尾各比只截选区多出（负数为少了）多少行；回放按它核对输出范围
     public var edgeRows: (top: Int, bottom: Int) { current.reachedRows }
 
     private func restart(axis: ScrollStitchAxis) {

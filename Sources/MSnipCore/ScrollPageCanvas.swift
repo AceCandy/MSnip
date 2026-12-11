@@ -215,11 +215,12 @@ final class ScrollPageCanvas {
         low.preview = nil; high.preview = nil
     }
 
-    func undo() -> Frame? {
+    /// 撤回最近一次扩展，返回撤回后这一端的画面，以及撤回的是不是开头一端
+    func undo() -> (Frame, above: Bool)? {
         guard let c = changes.popLast() else { return nil }
         clippedHead = 0; clippedTail = 0
         restore(c)
-        return c.edge.view
+        return (c.edge.view, c.above)
     }
 
     /// 往上滚过发现侧栏的那一帧后，固定侧栏放在长图最上面一屏，取最上面一帧的样子：从页面中间开始截、

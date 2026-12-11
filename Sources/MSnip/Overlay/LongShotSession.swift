@@ -38,9 +38,13 @@ final class LongShotSession {
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
     private var wheelMonitor: Any?
-    /// 画面停在长图一端时用户继续往外滚（atEnd：往下），从第一下起累计的滚动量（点）
-    private var edgePush: (atEnd: Bool, mark: ScrollContextStitcher.EdgeMark, since: TimeInterval, amount: CGFloat)?
+    /// 用户往长图一端外推的这一阵（atEnd：往下）：开头取的标记、开始与最近一次滚动的时间、累计滚动量（点）
+    private var edgePush: (atEnd: Bool, mark: ScrollContextStitcher.EdgeMark, since: TimeInterval, last: TimeInterval, amount: CGFloat)?
+    /// 最近一次没取到标记（画面不在这一端附近）的方向与时间
+    private var edgeMarkMissed: (atEnd: Bool, at: TimeInterval)?
     private var edgeCheckPending = false
+    /// 刚往外推过就要导出：等这次判定有了结果再导出
+    private var exportAfterEdge: (mode: ExportMode, deadline: TimeInterval)?
     private var waitingForOverlap = false
     /// 最近一次接上的是长图开头一端（往上、往左滚）还是末尾；跟丢时据此提示往哪边滚回去
     private var extendingStart = false
@@ -102,15 +106,14 @@ final class LongShotSession {
         let capture = Self.contextRect(around: rounded, screen: screen)
         captureHeightPx = Int((capture.captureRect.height * scaleFactor).rounded())
         stitcher.setSelection(rows: capture.selectionRows)
-        if capture.selectionRows != nil, let window = capture.window {
-            let area = CGRect(x: screen.frame.minX + window.minX, y: screen.frame.maxY - window.maxY,
-                              width: window.width, height: window.height)
-            wheelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] ev in
-                // 逐格滚轮按每格约 40 点计
-                let dy = ev.scrollingDeltaY, amount = abs(dy) * (ev.hasPreciseScrollingDeltas ? 1 : 40)
-                guard amount > 0, area.contains(NSEvent.mouseLocation) else { return }
-                Task { @MainActor [weak self] in self?.noteEdgePush(atEnd: dy < 0, amount: amount) }
-            }
+        // 监听滚轮看用户是否已推到页端：补上框外的行，也去掉触控板回弹时多接的一截
+        let local = capture.window ?? rounded
+        let area = CGRect(x: screen.frame.minX + local.minX, y: screen.frame.maxY - local.maxY, width: local.width, height: local.height)
+        wheelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] ev in
+            // 逐格滚轮按每格约 40 点计
+            let dy = ev.scrollingDeltaY, amount = abs(dy) * (ev.hasPreciseScrollingDeltas ? 1 : 40)
+            guard amount > 0, area.contains(NSEvent.mouseLocation) else { return }
+            Task { @MainActor [weak self] in self?.noteEdgePush(atEnd: dy < 0, amount: amount) }
         }
         let stitcherRef = self.stitcher, specRef = self.previewSpec, gateRef = self.inputGate
         inputGate.begin()
@@ -300,8 +303,8 @@ final class LongShotSession {
         case .bottom:
             // 自动滚动已经停了 1.5 秒没有进展；滚动方向被别的工具翻转时，到头的是开头一端
             let atEnd = stitcher.prependedLengthPx <= autoScrollStartPrependPx
-            if let mark = stitcher.edgeMark(atEnd: atEnd), stitcher.confirmEdge(mark, atEnd: atEnd) {
-                edgeReached(atEnd: atEnd)
+            if case .reached(let new) = stitcher.confirmEdge(atEnd: atEnd) {
+                edgeReached(atEnd: atEnd, new: new)
                 return
             }
             let size = stitcher.outputSizePx
@@ -315,11 +318,20 @@ final class LongShotSession {
 
     // MARK: - 滚到页顶 / 页底
 
-    /// 页面到头时继续往外滚，画面不再移动。惯性滚动末尾只有零星小量，累计不到 24 点不算
+    /// 页面到头时继续往外推，画面不再移动。每一阵滚动只在开头取一次标记：标记要等采集队列处理完手上那一帧，
+    /// 触控板每秒上百个事件都去取会卡住主线程
     private func noteEdgePush(atEnd: Bool, amount: CGFloat) {
-        guard phase == .capturing, let mark = stitcher.edgeMark(atEnd: atEnd) else { edgePush = nil; return }
-        if let p = edgePush, p.atEnd == atEnd, p.mark == mark { edgePush?.amount += amount }
-        else { edgePush = (atEnd, mark, ProcessInfo.processInfo.systemUptime, amount) }
+        guard phase == .capturing else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let p = edgePush, p.atEnd == atEnd, now - p.last < 0.6 {
+            edgePush?.amount += amount; edgePush?.last = now
+            return
+        }
+        edgePush = nil
+        if let miss = edgeMarkMissed, miss.atEnd == atEnd, now - miss.at < 0.2 { return }
+        guard let mark = stitcher.edgeMark(atEnd: atEnd) else { edgeMarkMissed = (atEnd, now); return }
+        edgeMarkMissed = nil
+        edgePush = (atEnd, mark, now, now, amount)
         scheduleEdgeCheck(after: 0.4)
     }
 
@@ -329,21 +341,43 @@ final class LongShotSession {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.edgeCheckPending = false
-            self.confirmEdgePush()
+            self.checkEdgePush()
         }
     }
 
-    /// 第一下滚动之后 0.35 秒这一端仍没变长：采集帧要在这段时间里送到，页面在动的话拼接器早已接上新行
-    private func confirmEdgePush() {
-        guard phase == .capturing, let p = edgePush, p.amount >= 24 else { return }
-        let wait = 0.35 - (ProcessInfo.processInfo.systemUptime - p.since)
-        guard wait <= 0 else { scheduleEdgeCheck(after: wait + 0.05); return }
-        edgePush = nil
-        if stitcher.confirmEdge(p.mark, atEnd: p.atEnd) { edgeReached(atEnd: p.atEnd) }
+    /// 惯性滚动末尾只有零星小量，累计不到 24 点不算。第一下之后至少等 0.35 秒，采集帧要在这段时间里送到；
+    /// 回弹的画面要等它弹回原处，最多等到最后一次滚动后 1.5 秒
+    private func checkEdgePush() {
+        guard phase == .capturing else { return }
+        guard let p = edgePush else { exportIfDeferred(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= min(exportAfterEdge?.deadline ?? .infinity, p.last + 1.5) { edgePush = nil; exportIfDeferred(); return }
+        guard p.amount >= 24 else {
+            if now - p.last >= 0.6 { edgePush = nil; exportIfDeferred() } else { scheduleEdgeCheck(after: 0.15) }
+            return
+        }
+        guard now - p.since >= 0.35 else { scheduleEdgeCheck(after: 0.37 - (now - p.since)); return }
+        switch stitcher.checkEdge(p.mark) {
+        case .waiting:
+            scheduleEdgeCheck(after: 0.15)
+            return
+        case .reached(let new):
+            edgePush = nil
+            if new { edgeReached(atEnd: p.atEnd, new: true) }
+        case .stale:
+            edgePush = nil
+        }
+        exportIfDeferred()
     }
 
-    private func edgeReached(atEnd: Bool) {
-        MSnipLog.info(.capture, "Long screenshot reached the page \(atEnd ? "bottom" : "top"), keeping context rows there")
+    private func exportIfDeferred() {
+        guard let pending = exportAfterEdge else { return }
+        exportAfterEdge = nil
+        finishWithExport(mode: pending.mode)
+    }
+
+    private func edgeReached(atEnd: Bool, new: Bool) {
+        if new { MSnipLog.info(.capture, "Long screenshot reached the page \(atEnd ? "bottom" : "top"), trimmed to that frame") }
         let sz = stitcher.outputSizePx, dims = previewSpec.dims
         previewView?.preview = stitcher.renderPreview(crossPx: dims.crossPx, longPx: dims.longPx)
         previewView?.pixelSize = (sz.width, sz.height)
@@ -376,8 +410,13 @@ final class LongShotSession {
     }
 
     private func finishWithExport(mode: ExportMode) {
-        guard phase == .capturing else { return }
-        confirmEdgePush()
+        guard phase == .capturing, exportAfterEdge == nil else { return }
+        if let p = edgePush, p.amount >= 24 {
+            // 至多再等 0.8 秒，否则刚推到页端就按完成，这一端来不及补上框外的行
+            exportAfterEdge = (mode, ProcessInfo.processInfo.systemUptime + 0.8)
+            scheduleEdgeCheck(after: 0.05)
+            return
+        }
         phase = .exporting
         autoScroller.stop()
         FloatingTooltipHUD.hideAll()
@@ -415,7 +454,7 @@ final class LongShotSession {
         if let gm = globalKeyMonitor { NSEvent.removeMonitor(gm); globalKeyMonitor = nil }
         if let lm = localKeyMonitor { NSEvent.removeMonitor(lm); localKeyMonitor = nil }
         if let wm = wheelMonitor { NSEvent.removeMonitor(wm); wheelMonitor = nil }
-        edgePush = nil
+        edgePush = nil; exportAfterEdge = nil
 
         borderPanel?.orderOut(nil); previewPanel?.orderOut(nil); controlPanel?.orderOut(nil)
         borderPanel = nil; previewPanel = nil; controlPanel = nil

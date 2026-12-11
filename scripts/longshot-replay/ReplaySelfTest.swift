@@ -52,6 +52,9 @@ func replaySelfTest() throws {
     let clipped = try ReplayCrop(meta: meta(1, 30, 140), mode: "short")
     try check(clipped.feed.lowerBound == 0 && clipped.selectionInFeed == 40..<160 && clipped.movingFeed == 30..<170,
               "含固定窗口内容的非零滚动区域")
+    let top = try ReplayCrop(meta: meta(2, 0, 1600), mode: "short-top"), bottom = try ReplayCrop(meta: meta(2, 0, 1600), mode: "short-bottom")
+    try check(top.selection == 144..<384 && bottom.selection == 1344..<1584 && top.feed == 0..<1600 && bottom.feed == 0..<1600
+              && top.selectionInFeed == 144..<384, "贴边矮选区取整个窗口")
 
     let w = 48, h = 3, pitch = w * 4
     let black = [UInt8](repeating: 0, count: pitch * h), white = [UInt8](repeating: 255, count: pitch * h)

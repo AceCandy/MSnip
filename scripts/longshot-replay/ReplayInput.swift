@@ -84,13 +84,16 @@ struct ReplayCrop {
     init(meta: Meta, mode: String) throws {
         let scale = CGFloat(meta.dpr), height = meta.region.heightPx
         region = meta.region.topPx..<(meta.region.topPx + height)
-        let selectedHeight: Int
+        // short-top / short-bottom 模仿贴着窗口上沿或下沿拖出的矮选区。上沿常有约 64 点高的吸顶导航栏，
+        // 用户会从它下面框起，离上沿 72 点；下沿离 8 点
+        let selectedHeight = mode == "full" ? height : min(height, 120 * meta.dpr), spare = height - selectedHeight
+        let selectedTop: Int
         switch mode {
-        case "full": selectedHeight = height
-        case "short": selectedHeight = min(height, 120 * meta.dpr)
+        case "full", "short": selectedTop = region.lowerBound + spare / 2
+        case "short-top": selectedTop = region.lowerBound + min(72 * meta.dpr, spare)
+        case "short-bottom": selectedTop = region.lowerBound + spare - min(8 * meta.dpr, spare)
         default: throw ReplayError("未知选区模式 \(mode)")
         }
-        let selectedTop = region.lowerBound + (height - selectedHeight) / 2
         selection = selectedTop..<(selectedTop + selectedHeight)
         // CDP 保存整个窗口视口的像素。和应用一样用窗口作扩展边界，容器外的固定行不提供滚动位置证据。
         let bounds = CGRect(x: 0, y: 0, width: meta.viewport.w, height: meta.viewport.h)

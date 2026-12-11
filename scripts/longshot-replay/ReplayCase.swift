@@ -77,7 +77,7 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
         }
         if lost { lostOffsets.insert(f.offsetPx) }
         // 和 App 一样：停在页顶或页底还在往外滚，就在这一端补上框外随正文移动的行
-        if let atEnd = meta.pushesPastEdge(at: index), let mark = stitcher.edgeMark(atEnd: atEnd) { stitcher.confirmEdge(mark, atEnd: atEnd) }
+        if let atEnd = meta.pushesPastEdge(at: index) { stitcher.confirmEdge(atEnd: atEnd) }
         let edges = stitcher.edgeRows
         geometry.observe(index: index, offset: f.offsetPx, prepend: stitcher.prependedLengthPx,
                          height: stitcher.totalHeightPx - edges.top - edges.bottom, lost: lost)

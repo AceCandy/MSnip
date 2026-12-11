@@ -1,7 +1,7 @@
 // 离线运行，PNG 与 meta.json 均从素材目录读取。
 import Foundation
 
-let usage = "Replay <素材目录> [--filter 子串] [--mode full,short] [--traj gentle,fast,updown,auto,tail] [--compare | --save-golden] [--dump 名称/轨迹/模式] [--dump-to PNG] [--report 新建的JSON文件] [--expect-cases 数量] | --self-test | --desktop-1x <实机用例> <导出PNG>"
+let usage = "Replay <素材目录> [--filter 子串] [--mode full,short,short-top,short-bottom] [--traj gentle,fast,updown,auto,tail] [--compare | --save-golden] [--dump 名称/轨迹/模式] [--dump-to PNG] [--report 新建的JSON文件] [--expect-cases 数量] | --self-test | --desktop-1x <实机用例> <导出PNG>"
 
 struct Options {
     var root = URL(fileURLWithPath: ".")
@@ -36,7 +36,7 @@ struct Options {
             default: throw ReplayError("未知参数 \(flag)\n\(usage)")
             }
         }
-        guard modes.allSatisfy({ ["full", "short"].contains($0) }), Set(modes).count == modes.count,
+        guard modes.allSatisfy({ ["full", "short", "short-top", "short-bottom"].contains($0) }), Set(modes).count == modes.count,
               trajectories.allSatisfy({ ["gentle", "fast", "updown", "auto", "tail"].contains($0) }), Set(trajectories).count == trajectories.count,
               !(compare && saveGolden), dump != nil || dumpTo == nil else { throw ReplayError(usage) }
     }

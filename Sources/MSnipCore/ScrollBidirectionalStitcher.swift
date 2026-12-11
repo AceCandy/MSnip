@@ -33,8 +33,12 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
     private var direction: ScrollStitchAxis
     private let maxHeight: Int, maxPixels: Int, undoBudget: Int
     private var trim = (top: 0, bottom: 0), lastStart = 0
-    /// 已滚到页顶 / 页底的一端：这一端不裁上下文，保留框外核准过随正文移动的行
-    private var reached = (top: false, bottom: false)
+    /// 已滚到页顶 / 页底的一端认定到头时画面所在的页面位置：这一端按这一帧截齐，不裁上下文，
+    /// 保留框外核准过随正文移动的行；回弹时多接的一截（页面被拉出页端露出的底色）也随之去掉
+    private var reachedAt: (top: Int?, bottom: Int?) = (nil, nil)
+    /// 用户往长图一端外推时记下的画面，见 `edgeProbe`
+    private var probe: (serial: Int, atEnd: Bool, start: Frame, seen: Int?)?
+    private var probeSerial = 0
     private var ended = false, limited = false
     private var animationBands: UInt16 = 0
     private var motionEvidence = ScrollMotionEvidence()
@@ -47,9 +51,11 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
     }
 
     private func activeRows(_ c: ScrollPageCanvas) -> Range<Int> {
-        let r = c.range, top = reached.top ? 0 : trim.top, bottom = reached.bottom ? 0 : trim.bottom
-        guard r.count > top + bottom else { return r }
-        return (r.lowerBound + top)..<(r.upperBound - bottom)
+        let r = c.range
+        let lower = reachedAt.top.map { min(max(r.lowerBound, $0), r.upperBound) } ?? r.lowerBound + trim.top
+        let upper = reachedAt.bottom.map { max(min(r.upperBound, $0 + c.height), r.lowerBound) } ?? r.upperBound - trim.bottom
+        guard lower < upper else { return r }
+        return lower..<upper
     }
     public var axis: ScrollStitchAxis { lock.withLock { direction } }
     public var totalHeightPx: Int { lock.withLock { canvas.map { activeRows($0).count } ?? 0 } }
@@ -68,44 +74,88 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
 
     func setContextTrim(top: Int, bottom: Int) { lock.withLock { trim = (max(0, top), max(0, bottom)) } }
 
-    /// 画面锁定在长图这一端时，这一端的页面坐标（atEnd：下端）
-    func edgeExtent(atEnd: Bool) -> Int? {
+    enum EdgeCheck: Equatable { case reached(new: Bool), waiting, stale }
+
+    /// 触控板回弹的幅度上限：采集画面高度的三分之一
+    private static func bounceSlack(_ c: ScrollPageCanvas, viewport: Int) -> Int { max(c.height, viewport) / 3 }
+
+    /// 用户开始往长图一端外推（atEnd：往下）。画面停在这一端，或回弹后停在离这一端不远处，
+    /// 才记下当时的画面并返回编号；之后用 `checkEdge` 判断页面是否到头。viewport 为裁剪前的采集画面高度
+    func edgeProbe(atEnd: Bool, viewport: Int) -> Int? {
         lock.withLock {
-            guard let c = canvas, !limited, tracker.state == .locked,
-                  tracker.last?.top == (atEnd ? c.high.view.top : c.low.view.top) else { return nil }
-            return atEnd ? c.range.upperBound : c.range.lowerBound
+            guard let c = canvas, !limited, tracker.state == .locked, let v = tracker.last,
+                  (0...Self.bounceSlack(c, viewport: viewport)).contains(atEnd ? c.high.view.top - v.top : v.top - c.low.view.top) else { return nil }
+            probeSerial += 1
+            probe = (probeSerial, atEnd, v, nil)
+            return probeSerial
         }
     }
 
-    /// 往外滚过之后，这一端仍停在 extent 没再变长：页面到头了。补上框外的行后仍须在像素上限内
-    func markReached(atEnd: Bool, extent: Int) -> Bool {
+    /// 推过之后画面停住，连续两次检查都在同一处，且同一页面位置的内容没有成片变化（滚动驱动的动画会让页面
+    /// 原地不动却换了画面），才认定这一端到头。停住的地方须在起点靠里一侧，或者这一端在推的过程中接长了、
+    /// 画面又退了回来：触控板回弹先把页面拉出页端再弹回，往外推时页面不会自己往回走。
+    /// 页面往外走过超过回弹幅度，说明它真的在滚动
+    func checkEdge(_ serial: Int, viewport: Int) -> EdgeCheck {
         lock.withLock {
-            guard let c = canvas, !limited, tracker.state == .locked,
-                  tracker.last?.top == (atEnd ? c.high.view.top : c.low.view.top),
-                  extent == (atEnd ? c.range.upperBound : c.range.lowerBound) else { return false }
-            let extra = atEnd ? (reached.bottom ? 0 : trim.bottom) : (reached.top ? 0 : trim.top)
-            guard activeRows(c).count + extra <= max(c.height, min(maxHeight, maxPixels / c.width)) else { return false }
-            if atEnd { reached.bottom = true } else { reached.top = true }
-            return true
+            guard let p = probe, p.serial == serial, let c = canvas, !limited, tracker.state == .locked,
+                  let v = tracker.last else { return .stale }
+            let slack = Self.bounceSlack(c, viewport: viewport), end = p.atEnd ? c.high.view.top : c.low.view.top
+            let grown = p.atEnd ? end - p.start.top : p.start.top - end, behind = p.atEnd ? end - v.top : v.top - end
+            guard grown <= slack, behind <= slack else { probe = nil; return .stale }
+            let beyondStart = p.atEnd ? v.top > p.start.top : v.top < p.start.top
+            guard !beyondStart || (grown > 0 && behind > 0) else { probe!.seen = nil; return .waiting }
+            guard p.seen == v.top else { probe!.seen = v.top; return .waiting }
+            probe = nil
+            let body = c.mask.top..<(c.height - c.mask.bottom)
+            let diff = Self.changedRows(p.start, v, body: body)
+            guard diff.changed < max(48, diff.overlap / 8) else { return .stale }
+            let old = p.atEnd ? reachedAt.bottom : reachedAt.top
+            if p.atEnd { reachedAt.bottom = v.top } else { reachedAt.top = v.top }
+            guard activeRows(c).count <= max(c.height, min(maxHeight, maxPixels / c.width)) else {
+                if p.atEnd { reachedAt.bottom = old } else { reachedAt.top = old }
+                return .stale
+            }
+            return .reached(new: old != v.top)
         }
     }
 
-    /// 两端各补了多少行框外的上下文
-    var reachedRows: (top: Int, bottom: Int) { lock.withLock { (reached.top ? trim.top : 0, reached.bottom ? trim.bottom : 0) } }
+    /// 两帧里同一页面位置、都在正文区内的行，有多少行不同
+    private static func changedRows(_ a: Frame, _ b: Frame, body: Range<Int>) -> (changed: Int, overlap: Int) {
+        let from = max(a.top + body.lowerBound, b.top + body.lowerBound), to = min(a.top + body.upperBound, b.top + body.upperBound)
+        guard from < to else { return (0, 0) }
+        var changed = 0
+        for p in from..<to where a.digest.rows[p - a.top].fullDiff(to: b.digest.rows[p - b.top]) > 6 { changed += 1 }
+        return (changed, to - from)
+    }
 
-    /// 改用上下文从起点重拼时，沿用旧拼接器已经认出的页顶 / 页底
+    /// 两端各比只截选区多出（负数为少了）多少行
+    var reachedRows: (top: Int, bottom: Int) {
+        lock.withLock {
+            guard let c = canvas else { return (0, 0) }
+            let r = c.range, active = activeRows(c)
+            return (reachedAt.top == nil ? 0 : r.lowerBound + trim.top - active.lowerBound,
+                    reachedAt.bottom == nil ? 0 : active.upperBound - (r.upperBound - trim.bottom))
+        }
+    }
+
+    /// 改用上下文从起点重拼时，沿用旧拼接器已经认出的页顶 / 页底；新拼接器在这一端接得更远时不沿用
     func inheritReached(from other: BidirectionalScrollStitcher) {
-        let flags = other.lock.withLock { other.reached }
-        lock.withLock { reached = flags }
+        let (at, ends) = other.lock.withLock { (other.reachedAt, other.canvas.map { ($0.low.view.top, $0.high.view.top) }) }
+        lock.withLock {
+            guard let c = canvas, let ends else { return }
+            if ends.0 == c.low.view.top { reachedAt.top = at.top }
+            if ends.1 == c.high.view.top { reachedAt.bottom = at.bottom }
+        }
     }
 
     public func reset(axis: ScrollStitchAxis) {
-        lock.withLock { direction = axis; canvas = nil; tracker = ScrollViewTracker(); ended = false; limited = false; animationBands = 0; motionEvidence = ScrollMotionEvidence(); missedFrames = 0; disputedGap = false; lastStart = 0; trim = (0, 0); reached = (false, false) }
+        lock.withLock { direction = axis; canvas = nil; tracker = ScrollViewTracker(); ended = false; limited = false; animationBands = 0; motionEvidence = ScrollMotionEvidence(); missedFrames = 0; disputedGap = false; lastStart = 0; trim = (0, 0); reachedAt = (nil, nil); probe = nil }
     }
     @discardableResult public func undoLastAppend() -> Bool {
         lock.withLock {
-            guard let edge = canvas?.undo(), let c = canvas else { return false }
-            reached = (false, false)
+            guard let (edge, above) = canvas?.undo(), let c = canvas else { return false }
+            if above { reachedAt.top = nil } else { reachedAt.bottom = nil }
+            probe = nil
             tracker = ScrollViewTracker()
             for f in [c.first, c.low.view, c.high.view, edge] {
                 tracker.lock(f.digest, marks: f.marks, at: f.top, body: c.mask.top..<(c.height - c.mask.bottom), ignoring: c.mask.ignoredBands)
@@ -293,7 +343,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
             let margins = ScrollFrameDigest.refineStaticMargins(ScrollFrameDigest.detectStaticMargins(a: a.rows, b: b.rows, height: d.image.height),
                                                                  a: a, b: b, height: d.image.height)
             guard canvas!.extend(to: Frame(top: top, digest: d, marks: marks), above: above, margins: margins) else { return false }
-            if above { reached.top = false } else { reached.bottom = false }
+            if above { reachedAt.top = nil } else { reachedAt.bottom = nil }
             animationBands = 0
             let limit = max(d.image.height - trim.top - trim.bottom, min(maxHeight, maxPixels / d.image.width))
             let excess = activeRows(canvas!).count - limit
