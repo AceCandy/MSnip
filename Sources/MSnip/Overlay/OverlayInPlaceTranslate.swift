@@ -116,16 +116,42 @@ extension OverlayView {
             ToastHUD.show(message: L("请先框选需要原位翻译的区域"))
             return
         }
+        if let lang = targetLangOverride {
+            TranslationService.shared.updateSettings { $0.targetLang = lang }
+        }
+        let cfg = TranslationService.shared.settings
+        let targetLang = targetLangOverride ?? cfg.targetLang
+        let dispatch = cfg.resolveDispatch()
+        let activeProfile: TranslationProviderProfile
+        let skippedDefault: SkippedDefaultServiceNotice?
+        switch dispatch {
+        case .ready(let profile, let skipped):
+            activeProfile = profile
+            skippedDefault = skipped
+        case .unavailable:
+            if toolbar.inPlaceTranslateActive { deactivateInPlaceTranslate() }
+            ToastHUD.show(
+                message: dispatch.unavailableHeadline,
+                subtitle: dispatch.unavailableGuidance,
+                actionTitle: L("配置翻译接口 ›"),
+                essential: true,
+                onAction: { [weak self] in
+                    if let open = self?.onOpenTranslationSettings {
+                        open()
+                    } else {
+                        NotificationCenter.default.post(name: .msnipOpenTranslationSettings, object: nil)
+                    }
+                }
+            )
+            return
+        }
+
         guard let baked = AnnotationRenderer.bakeExportImage(
             sampler: snapshot.sampler,
             selection: sel,
             imageScale: snapshot.scaleFactor,
             annotations: doc.objects
         ) else { return }
-
-        if let lang = targetLangOverride {
-            TranslationService.shared.updateSettings { $0.targetLang = lang }
-        }
 
         activeTool = nil
         eyedropperActive = false
@@ -148,10 +174,12 @@ extension OverlayView {
         overlay.isTranslating = true
         cachedInPlaceTranslate = nil
         let docCount = doc.objects.count
-        let cfg = TranslationService.shared.settings
-        let activeName = cfg.resolvedActiveProfile?.displayName ?? L("离线翻译")
-        let targetLang = targetLangOverride ?? cfg.targetLang
-        overlay.statusBanner = L("正在用「%@」译为%@…", activeName, targetLang.displayName)
+        let activeName = activeProfile.displayName
+        if let skipped = skippedDefault {
+            overlay.statusBanner = L("%@ · 本次改用「%@」译为%@…", skipped.shortReasonText, activeName, targetLang.displayName)
+        } else {
+            overlay.statusBanner = L("正在用「%@」译为%@…", activeName, targetLang.displayName)
+        }
         overlay.isHidden = false
         updateToolbarLayout(); syncGPUChromeLayers()
         needsDisplay = true
@@ -185,21 +213,26 @@ extension OverlayView {
 
             do {
                 let srcTexts = blocks.map(\.text)
-                let (translatedLines, usedProvider) = try await TranslationService.shared.translateBatchLines(
+                let batch = try await TranslationService.shared.translateBatchLines(
                     lines: srcTexts,
                     targetOverride: targetLang,
                     hostWindow: hostWin,
                     onPartial: { [weak self, weak overlay] parsed in
                         guard let self, let overlay, !coalescer.isFinished, self.toolbar.inPlaceTranslateActive else { return }
                         if blocks.count > 1 {
-                            overlay.statusBanner = L("正在用「%@」译为%@ · %@…", activeName, targetLang.displayName, "\(parsed.readyCount)/\(blocks.count)")
+                            let progress = "\(parsed.readyCount)/\(blocks.count)"
+                            if let skipped = skippedDefault {
+                                overlay.statusBanner = L("%@ · 本次改用「%@」%@…", skipped.shortReasonText, activeName, progress)
+                            } else {
+                                overlay.statusBanner = L("正在用「%@」译为%@ · %@…", activeName, targetLang.displayName, progress)
+                            }
                         }
                         coalescer.submit(parsed)
                     }
                 )
                 coalescer.finish()
                 guard !Task.isCancelled, self.toolbar.inPlaceTranslateActive else { return }
-                let finalSlots = translatedLines.map(Optional.some)
+                let finalSlots = batch.lines.map(Optional.some)
                 let rendered = await Task.detached(priority: .userInitiated) {
                     InPlaceTranslateRenderer.bakeParagraphBlocks(onto: baked, blocks: blocks, translations: finalSlots, scaleFactor: imgScale)
                 }.value
@@ -207,21 +240,23 @@ extension OverlayView {
                 overlay.isTranslating = false
                 overlay.statusBanner = nil
                 overlay.translatedImage = rendered; overlay.streamingPreview = nil
-                let joined = translatedLines.joined(separator: "\n")
+                let joined = batch.lines.joined(separator: "\n")
                 self.cachedInPlaceTranslate = (sel, docCount, OCRDualPaneSeed(
                     sourceTextOverride: srcTexts.joined(separator: "\n"),
                     preTranslatedText: joined,
-                    preTranslatedProvider: usedProvider,
+                    preTranslatedProvider: batch.providerName,
                     preTranslatedTargetLang: targetLang,
-                    preTranslatedEngineID: cfg.resolvedActiveProfile?.id
+                    preTranslatedEngineID: batch.profileID
                 ))
                 self.syncGPUChromeLayers()
                 self.syncShortcutTipsView()
+                let toastSubtitle = batch.skippedDefault?.localizedMessage(using: batch.providerName) ?? batch.providerName
                 // 按键说明放在左下角快捷键卡片里，Toast 只说结果
                 ToastHUD.show(
                     message: L("✓ 已译为%@", targetLang.displayName),
-                    subtitle: usedProvider,
+                    subtitle: toastSubtitle,
                     actionTitle: L("双栏流式对照 ›"),
+                    essential: batch.skippedDefault != nil,
                     onAction: { [weak self] in
                         self?.exportAndFinish(mode: .translateWindow)
                     }

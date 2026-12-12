@@ -317,6 +317,24 @@ enum DebugSettingsSnapshot {
             silentPrep.appearance = app
             writePNG(silentPrep, named: "\(suffix)-toast-silent-ocr-prep\(modeSuffix)", to: dir, background: bg)
 
+            let unreadyToast = ToastHUD.debugMakeCardView(
+                message: L("默认服务「%@」%@", "Bilibili 翻译", L("缺少 API Key")),
+                subtitle: L("请在翻译设置中补全配置或启用其他服务"),
+                actionTitle: L("配置翻译接口 ›"),
+                compact: false
+            )
+            unreadyToast.appearance = app
+            writePNG(unreadyToast, named: "\(suffix)-toast-trans-unready\(modeSuffix)", to: dir, background: bg)
+
+            let skippedToast = ToastHUD.debugMakeCardView(
+                message: L("✓ 已译为%@", TranslationTargetLang.zhHans.displayName),
+                subtitle: L("默认服务「%@」%@，本次改用「%@」", "Bilibili 翻译", L("缺少 API Key"), "OpenAI"),
+                actionTitle: L("双栏流式对照 ›"),
+                compact: false
+            )
+            skippedToast.appearance = app
+            writePNG(skippedToast, named: "\(suffix)-toast-trans-skipped\(modeSuffix)", to: dir, background: bg)
+
             let long = LongShotControlBarView()
             long.appearance = app
             writePNG(long, named: "\(suffix)-bar-longshot\(modeSuffix)", to: dir, background: bg)

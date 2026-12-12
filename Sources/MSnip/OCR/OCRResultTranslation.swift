@@ -398,7 +398,7 @@ extension OCRResultController {
         let enabled = TranslationService.shared.selectableProfiles
         enginePill.items = enabled.map(\.displayName)
         enginePill.itemSubtitles = enabled.map { TextTranslateWindowController.serviceKindBadge($0.kind) }
-        let activeID = selectedEngineID ?? cfg.activeProfileID
+        let activeID = selectedEngineID ?? cfg.resolvedActiveProfile?.id ?? cfg.activeProfileID
         if let idx = enabled.firstIndex(where: { $0.id == activeID }) {
             enginePill.selectedIndex = idx
         } else {
@@ -472,7 +472,8 @@ extension OCRResultController {
                 self.lastTranslatedSignature = requestSig
                 self.transTextView.string = res.translatedText
                 let fbNote = res.usedFallback ? L(" (备选)") : ""
-                self.setStatusBadge("✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms", color: MSnipUITheme.success)
+                let skipNote = res.skippedDefault.map { " · \($0.shortReasonText)" } ?? ""
+                self.setStatusBadge("✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms\(skipNote)", color: MSnipUITheme.success)
                 self.relayoutContent()
             } catch {
                 guard !Task.isCancelled, self.translationToken == tToken else { return }

@@ -14,11 +14,27 @@ final class TranslationService {
         let profileID: UUID?
         let usedFallback: Bool
         let elapsedMs: Int
+        let skippedDefault: SkippedDefaultServiceNotice?
 
-        init(translatedText: String, providerName: String, profileID: UUID?, usedFallback: Bool, elapsedMs: Int) {
+        init(
+            translatedText: String,
+            providerName: String,
+            profileID: UUID?,
+            usedFallback: Bool,
+            elapsedMs: Int,
+            skippedDefault: SkippedDefaultServiceNotice? = nil
+        ) {
             self.translatedText = translatedText; self.providerName = providerName
             self.profileID = profileID; self.usedFallback = usedFallback; self.elapsedMs = elapsedMs
+            self.skippedDefault = skippedDefault
         }
+    }
+
+    struct BatchRunResult: Sendable {
+        let lines: [String]
+        let providerName: String
+        let profileID: UUID?
+        let skippedDefault: SkippedDefaultServiceNotice?
     }
 
     private(set) var settings: TranslationSettingsConfig
@@ -47,11 +63,14 @@ final class TranslationService {
 
     enum ServiceError: LocalizedError {
         case llmRequiredForMode(TranslationTaskMode)
+        case unavailableService(String)
 
         var errorDescription: String? {
             switch self {
             case .llmRequiredForMode(let mode):
                 return L("「%@」模式需要大模型服务，点击右上角设置添加大模型或切回「翻译」", mode.title)
+            case .unavailableService(let msg):
+                return msg
             }
         }
     }
@@ -83,7 +102,7 @@ final class TranslationService {
 
         let source = sourceOverride ?? .auto
         let target = targetOverride ?? settings.targetLang
-        var primary = resolveProfile(preferredID: profileOverrideID)
+        var (primary, skippedDefault) = try resolveReadyDispatch(preferredID: profileOverrideID)
         if mode.requiresLLM && !primary.kind.isLLMProtocol {
             if let llm = firstReadyLLMProfile {
                 primary = llm
@@ -104,7 +123,14 @@ final class TranslationService {
                 onStreamChunk: onStreamChunk
             )
             let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
-            return RunResult(translatedText: out, providerName: primary.displayName, profileID: primary.id, usedFallback: false, elapsedMs: ms)
+            return RunResult(
+                translatedText: out,
+                providerName: primary.displayName,
+                profileID: primary.id,
+                usedFallback: false,
+                elapsedMs: ms,
+                skippedDefault: skippedDefault
+            )
         } catch let primaryError {
             if Task.isCancelled || primaryError is CancellationError || (primaryError as? URLError)?.code == .cancelled {
                 throw primaryError
@@ -123,7 +149,14 @@ final class TranslationService {
                     )
                     let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
                     MSnipLog.info(.translation, "Fallback provider kind=\(fb.kind.rawValue) succeeded in \(ms) ms")
-                    return RunResult(translatedText: out, providerName: fb.displayName, profileID: fb.id, usedFallback: true, elapsedMs: ms)
+                    return RunResult(
+                        translatedText: out,
+                        providerName: fb.displayName,
+                        profileID: fb.id,
+                        usedFallback: true,
+                        elapsedMs: ms,
+                        skippedDefault: skippedDefault
+                    )
                 } catch let fbError {
                     if Task.isCancelled || fbError is CancellationError || (fbError as? URLError)?.code == .cancelled {
                         throw fbError
@@ -151,6 +184,10 @@ final class TranslationService {
         guard !trimmed.isEmpty else {
             return RunResult(translatedText: "", providerName: profile.displayName, profileID: profile.id, usedFallback: false, elapsedMs: 0)
         }
+        if let issue = profile.configurationIssue {
+            let unavail = TranslationDispatchResolution.unavailable(profile: profile, reason: issue, isExplicit: true)
+            throw ServiceError.unavailableService(unavail.unavailableFullDescription)
+        }
         if mode.requiresLLM && !profile.kind.isLLMProtocol {
             throw ServiceError.llmRequiredForMode(mode)
         }
@@ -177,14 +214,16 @@ final class TranslationService {
         targetOverride: TranslationTargetLang? = nil,
         hostWindow: NSWindow? = nil,
         onPartial: (@MainActor (LLMProtocolHelpers.PartialBatchParse) -> Void)? = nil
-    ) async throws -> (lines: [String], providerName: String) {
-        guard !lines.isEmpty else { return ([], "") }
+    ) async throws -> BatchRunResult {
+        guard !lines.isEmpty else {
+            return BatchRunResult(lines: [], providerName: "", profileID: nil, skippedDefault: nil)
+        }
         let source = sourceOverride ?? .auto
         let target = targetOverride ?? settings.targetLang
-        let primary = resolveProfile(preferredID: nil)
+        let (primary, skippedDefault) = try resolveReadyDispatch(preferredID: nil)
         do {
             let res = try await runBatch(lines: lines, source: source, target: target, profile: primary, hostWindow: hostWindow, onPartial: onPartial)
-            return (res, primary.displayName)
+            return BatchRunResult(lines: res, providerName: primary.displayName, profileID: primary.id, skippedDefault: skippedDefault)
         } catch let primaryError {
             if Task.isCancelled || primaryError is CancellationError || (primaryError as? URLError)?.code == .cancelled {
                 throw primaryError
@@ -193,7 +232,7 @@ final class TranslationService {
             if let fb = resolveReadyFallback(excluding: primary.id) {
                 do {
                     let res = try await runBatch(lines: lines, source: source, target: target, profile: fb, hostWindow: hostWindow, onPartial: onPartial)
-                    return (res, L("%@ (自动回退)", fb.displayName))
+                    return BatchRunResult(lines: res, providerName: L("%@ (自动回退)", fb.displayName), profileID: fb.id, skippedDefault: skippedDefault)
                 } catch let fbError {
                     if Task.isCancelled || fbError is CancellationError || (fbError as? URLError)?.code == .cancelled {
                         throw fbError
@@ -236,11 +275,14 @@ final class TranslationService {
         }
     }
 
-    private func resolveProfile(preferredID: UUID?) -> TranslationProviderProfile {
-        if let pid = preferredID, let p = settings.profiles.first(where: { $0.id == pid }) {
-            return p
+    private func resolveReadyDispatch(preferredID: UUID?) throws -> (profile: TranslationProviderProfile, skippedDefault: SkippedDefaultServiceNotice?) {
+        let resolution = settings.resolveDispatch(preferredID: preferredID)
+        switch resolution {
+        case .ready(let profile, let skipped):
+            return (profile, skipped)
+        case .unavailable:
+            throw ServiceError.unavailableService(resolution.unavailableFullDescription)
         }
-        return settings.resolvedActiveProfile ?? TranslationProviderProfile.makePreset(.appleNative)
     }
 
     private func runSingleDocument(

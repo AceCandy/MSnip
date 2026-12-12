@@ -1849,3 +1849,17 @@
 "减少通知停留时间" = "Decrease notification duration";
 "增加通知停留时间" = "Increase notification duration";
 "已关闭历史截图保留，无法暂存图片" = "Capture history is off; can't add image to Shelf";
+/* 默认翻译服务未就绪校验与回退提示 (#37) */
+"未启用" = "is disabled";
+"缺少接口地址" = "is missing an endpoint URL";
+"缺少 API Key" = "is missing an API key";
+"缺少 App ID" = "is missing an App ID";
+"缺少 App ID 和密钥" = "is missing an App ID and key";
+"缺少请求模板" = "is missing a body template";
+"默认服务「%@」%@，本次改用「%@」" = "Default service “%1$@” %2$@; using “%3$@” instead";
+"默认服务「%@」%@" = "Default service “%@” %@";
+"翻译服务「%@」%@" = "Service “%@” %@";
+"暂无可用翻译服务" = "No translation service is ready";
+"请在翻译设置中补全配置或启用其他服务" = "Complete the setup or enable another service in Translation Settings";
+"%@ · 本次改用「%@」译为%@…" = "%1$@ · Translating into %3$@ with “%2$@”…";
+"%@ · 本次改用「%@」%@…" = "%1$@ · Translating with “%2$@” (%3$@)…";

@@ -312,7 +312,8 @@ extension TextTranslateWindowController {
                 guard !Task.isCancelled, self.translationToken == token else { return }
                 card.textView.string = res.translatedText
                 let fbNote = res.usedFallback ? L(" (备选)") : ""
-                card.badgeLabel.stringValue = "✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms"
+                let skipNote = res.skippedDefault.map { " · \($0.shortReasonText)" } ?? ""
+                card.badgeLabel.stringValue = "✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms\(skipNote)"
                 card.hasFinishedResult = true
                 card.badgeLabel.textColor = MSnipUITheme.success
                 self.flushStreamingRelayoutNow()

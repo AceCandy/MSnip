@@ -85,30 +85,45 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
         self.fetchedModelsEndpoint = text(.fetchedModelsEndpoint)
     }
 
-    /// 检查必填鉴权参数是否完备（原生离线、本地 Ollama 及自建 DeepLX 免 Key 即可就绪）
-    public var isConfiguredReady: Bool {
+    /// 必填鉴权或接口参数缺项（不检查 `isEnabled`；配置完备时返回 `nil`）
+    public var configurationIssue: TranslationProfileUnreadyReason? {
         let ep = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let appId = appIdOrSecretId.trimmingCharacters(in: .whitespacesAndNewlines)
         switch kind {
         case .appleNative, .googleFree:
-            return true
+            return nil
         case .openAICompatible, .openAIResponses:
-            guard !ep.isEmpty else { return false }
-            return isLocalNoKeyEndpoint || !key.isEmpty
+            if ep.isEmpty { return .missingEndpoint }
+            return (isLocalNoKeyEndpoint || !key.isEmpty) ? nil : .missingAPIKey
         case .anthropicCompatible:
-            return isLocalNoKeyEndpoint || !key.isEmpty
+            return (isLocalNoKeyEndpoint || !key.isEmpty) ? nil : .missingAPIKey
         case .geminiNative, .microsoft, .caiyun, .niutrans:
-            return !key.isEmpty
+            return key.isEmpty ? .missingAPIKey : nil
         case .tencent, .baidu, .youdao:
-            return !appId.isEmpty && !key.isEmpty
+            if appId.isEmpty && key.isEmpty { return .missingAppIDAndKey }
+            if appId.isEmpty { return .missingAppID }
+            return key.isEmpty ? .missingAPIKey : nil
         case .deepl:
-            guard !ep.isEmpty else { return !key.isEmpty }
-            if ep.lowercased().contains("deepl.com") { return !key.isEmpty }
-            return true // 自建 DeepLX 免 Key
+            if ep.isEmpty || ep.lowercased().contains("deepl.com") {
+                return key.isEmpty ? .missingAPIKey : nil
+            }
+            return nil // 自建 DeepLX 免 Key
         case .customWebhook:
-            return !ep.isEmpty && !customBodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if ep.isEmpty { return .missingEndpoint }
+            let tpl = customBodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+            return tpl.isEmpty ? .missingBodyTemplate : nil
         }
+    }
+
+    /// 检查必填鉴权参数是否完备（原生离线、本地 Ollama 及自建 DeepLX 免 Key 即可就绪）
+    public var isConfiguredReady: Bool {
+        configurationIssue == nil
+    }
+
+    /// 服务当前无法直接用于默认调度的原因（未启用或缺少必填项；就绪时返回 `nil`）
+    public var unreadyReason: TranslationProfileUnreadyReason? {
+        isEnabled ? configurationIssue : .disabled
     }
 
     public static func makePreset(_ kind: TranslationProviderKind, llmPreset: LLMQuickPreset? = nil) -> TranslationProviderProfile {
@@ -210,6 +225,77 @@ public struct TranslationProviderProfile: Codable, Identifiable, Equatable, Send
     }
 }
 
+/// 翻译服务当前无法直接用于请求的原因（未启用或缺少必填鉴权/接口配置）
+public enum TranslationProfileUnreadyReason: Equatable, Sendable {
+    case disabled
+    case missingEndpoint
+    case missingAPIKey
+    case missingAppID
+    case missingAppIDAndKey
+    case missingBodyTemplate
+
+    public var localizedReason: String {
+        switch self {
+        case .disabled:            return L("未启用")
+        case .missingEndpoint:     return L("缺少接口地址")
+        case .missingAPIKey:       return L("缺少 API Key")
+        case .missingAppID:        return L("缺少 App ID")
+        case .missingAppIDAndKey:  return L("缺少 App ID 和密钥")
+        case .missingBodyTemplate: return L("缺少请求模板")
+        }
+    }
+}
+
+/// 默认翻译服务未就绪而自动改用其他已就绪服务时的说明
+public struct SkippedDefaultServiceNotice: Equatable, Sendable {
+    public let defaultName: String
+    public let reason: TranslationProfileUnreadyReason
+    public let substituteName: String
+
+    public init(defaultName: String, reason: TranslationProfileUnreadyReason, substituteName: String) {
+        self.defaultName = defaultName
+        self.reason = reason
+        self.substituteName = substituteName
+    }
+
+    public func localizedMessage(using actualSubstituteName: String? = nil) -> String {
+        L("默认服务「%@」%@，本次改用「%@」", defaultName, reason.localizedReason, actualSubstituteName ?? substituteName)
+    }
+
+    public var shortReasonText: String {
+        L("默认服务「%@」%@", defaultName, reason.localizedReason)
+    }
+}
+
+/// 翻译请求发起前的服务解析结果：保证单服务与多服务在默认服务未就绪时行为一致且原因透明
+public enum TranslationDispatchResolution: Equatable, Sendable {
+    case ready(profile: TranslationProviderProfile, skippedDefault: SkippedDefaultServiceNotice?)
+    case unavailable(profile: TranslationProviderProfile?, reason: TranslationProfileUnreadyReason?, isExplicit: Bool)
+
+    public var unavailableHeadline: String {
+        switch self {
+        case .ready:
+            return ""
+        case .unavailable(let profile, let reason, let isExplicit):
+            if let profile, let reason {
+                return isExplicit
+                    ? L("翻译服务「%@」%@", profile.displayName, reason.localizedReason)
+                    : L("默认服务「%@」%@", profile.displayName, reason.localizedReason)
+            }
+            return L("暂无可用翻译服务")
+        }
+    }
+
+    public var unavailableGuidance: String {
+        L("请在翻译设置中补全配置或启用其他服务")
+    }
+
+    public var unavailableFullDescription: String {
+        let head = unavailableHeadline
+        return head.isEmpty ? "" : "\(head)（\(unavailableGuidance)）"
+    }
+}
+
 /// 翻译全局配置：默认采用 `0600` 仅当前用户可读本地存储（免无证书签名弹窗），亦支持开启系统钥匙串加密存储
 public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public var activeProfileID: UUID?
@@ -274,12 +360,42 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         ]
     }
 
-    public var resolvedActiveProfile: TranslationProviderProfile? {
-        if let id = activeProfileID,
-           let hit = profiles.first(where: { $0.id == id && $0.isEnabled && $0.isConfiguredReady }) {
-            return hit
+    /// 解析本次翻译应使用的服务：
+    /// - 默认服务已就绪时直接返回；
+    /// - 默认服务未就绪（如缺 API Key 或未启用）时，若有其他就绪服务则改用并附带跳过原因，若无任何就绪服务则统一返回 `.unavailable`（不再在单服务场景兜底返回未就绪的首项）。
+    public func resolveDispatch(preferredID: UUID? = nil) -> TranslationDispatchResolution {
+        if let pid = preferredID, let explicit = profiles.first(where: { $0.id == pid }) {
+            if let reason = explicit.unreadyReason {
+                return .unavailable(profile: explicit, reason: reason, isExplicit: true)
+            }
+            return .ready(profile: explicit, skippedDefault: nil)
         }
-        return profiles.first(where: { $0.isEnabled && $0.isConfiguredReady }) ?? profiles.first
+
+        let configuredDefault = activeProfileID.flatMap { id in profiles.first(where: { $0.id == id }) } ?? profiles.first
+        if let def = configuredDefault, def.unreadyReason == nil {
+            return .ready(profile: def, skippedDefault: nil)
+        }
+        if let substitute = profiles.first(where: { $0.unreadyReason == nil }) {
+            let notice: SkippedDefaultServiceNotice?
+            if let def = configuredDefault, let reason = def.unreadyReason, def.id != substitute.id {
+                notice = SkippedDefaultServiceNotice(
+                    defaultName: def.displayName,
+                    reason: reason,
+                    substituteName: substitute.displayName
+                )
+            } else {
+                notice = nil
+            }
+            return .ready(profile: substitute, skippedDefault: notice)
+        }
+        return .unavailable(profile: configuredDefault, reason: configuredDefault?.unreadyReason, isExplicit: false)
+    }
+
+    public var resolvedActiveProfile: TranslationProviderProfile? {
+        switch resolveDispatch() {
+        case .ready(let profile, _): return profile
+        case .unavailable:           return nil
+        }
     }
 
     public static var storageURL: URL {
