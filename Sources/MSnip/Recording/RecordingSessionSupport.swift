@@ -131,8 +131,17 @@ extension RegionRecordingSession {
             }
             return
         }
+        if !MicrophoneCapture.isAuthorized, countdownTimer != nil {
+            // 首次弹系统麦克风授权框时先暂停 3-2-1 倒计时，避免用户还没点「允许」就提前开录并丢掉本次开关结果
+            enterPreRecordAdjustMode()
+        }
+        let persistMicPref = self.onMicPrefChanged
         Task { @MainActor [weak self] in
             let granted = await MicrophoneCapture.requestPermissionIfNeeded()
+            if granted, (self == nil || self?.closed == true) {
+                persistMicPref?(true)
+                return
+            }
             guard let self, !self.closed, !self.controlBar.isRecording else { return }
             guard granted else {
                 ToastHUD.show(

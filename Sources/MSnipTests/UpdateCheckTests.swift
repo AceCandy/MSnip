@@ -155,4 +155,18 @@ func testUpdateCheck() {
           "仅含注释与下载模板时应返回 nil")
     let plainNotes = UpdateCheck.summarizeReleaseNotes("修复启动偶发闪退与内存占用问题。")
     check(plainNotes == "· 修复启动偶发闪退与内存占用问题。", "无列表符号的纯文本更新说明也应提取为单条要点")
+
+    // 8) 加固运行时麦克风权限声明文件完整性守门 (#40)
+    let repoRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let entitlementsURL = repoRoot.appendingPathComponent("Resources/MSnip.entitlements")
+    if let entData = try? Data(contentsOf: entitlementsURL),
+       let entDict = (try? PropertyListSerialization.propertyList(from: entData, format: nil)) as? [String: Any] {
+        check(entDict["com.apple.security.device.audio-input"] as? Bool == true,
+              "Resources/MSnip.entitlements 必须声明 com.apple.security.device.audio-input = true 以支持加固运行时下申请麦克风权限")
+    } else {
+        check(false, "Resources/MSnip.entitlements 必须存在且为合法的 PropertyList XML")
+    }
 }

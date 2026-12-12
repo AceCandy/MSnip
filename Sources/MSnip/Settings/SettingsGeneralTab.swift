@@ -151,7 +151,10 @@ extension TranslationSettingsWindow {
         let kcTip = CredentialVault.hasStableCodeSignature()
             ? L("将翻译与公式 API 密钥存入 macOS 登录钥匙串，本地 JSON 自动脱敏留空")
             : L("将密钥转存至系统钥匙串（提示：建议先运行 scripts/setup-cert.sh 配置固定证书以免升级弹窗）")
-        keychainSwitch = addSwitchRow(L("钥匙串加密存储 API 密钥"), row: 3, tip: kcTip, in: fmtCard) { [weak self] on in self?.changeCredentialStorage(to: on) }
+        keychainSwitch = addSwitchRow(L("钥匙串加密存储 API 密钥"), row: 3, tip: kcTip, in: fmtCard) { [weak self] on in
+            guard let self else { return }
+            self.withAutoCloseSuppressed { self.changeCredentialStorage(to: on) }
+        }
 
         let bottomY = appendRecordingAndBackupCards(in: content, startY: fmtCard.frame.maxY + sectionGap, cardX: cardX, cardW: cardW)
         content.frame.size.height = bottomY + 24
@@ -422,13 +425,27 @@ extension TranslationSettingsWindow {
                 self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = false }
                 return
             }
+            if MicrophoneCapture.isAuthorized {
+                self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = true }
+                return
+            }
+            // 系统 TCC 弹窗抢焦点及点击「允许」期间抑制设置窗「失焦/点窗外自动收起」，并提前捕获持久化回调，
+            // 防止点完系统授权框后设置窗已销毁导致开关状态未落盘、用户被迫再点第二次
+            let mutateConfig = self.onAppConfigMutated
             Task { @MainActor [weak self] in
-                let granted = await MicrophoneCapture.requestPermissionIfNeeded()
-                guard let self else { return }
-                if granted {
-                    self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = true }
+                let granted: Bool
+                if let self {
+                    granted = await self.withAutoCloseSuppressed {
+                        await MicrophoneCapture.requestPermissionIfNeeded()
+                    }
                 } else {
-                    self.modeControls.recordMicSwitch?.isOn = false
+                    granted = await MicrophoneCapture.requestPermissionIfNeeded()
+                }
+                if granted {
+                    mutateConfig? { $0.recordingOptions.captureMicrophone = true }
+                    self?.modeControls.recordMicSwitch?.isOn = true
+                } else {
+                    self?.modeControls.recordMicSwitch?.isOn = false
                     ToastHUD.show(
                         message: L("未获得麦克风权限"),
                         subtitle: L("请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip"),

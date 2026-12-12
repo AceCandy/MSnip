@@ -218,6 +218,12 @@ cat > "$CONTENTS/Info.plist" << EOF
 </plist>
 EOF
 
+ENTITLEMENTS="$ROOT_DIR/Resources/MSnip.entitlements"
+if [ ! -f "$ENTITLEMENTS" ]; then
+    echo "  ❌ 缺少签名权限声明文件: $ENTITLEMENTS" >&2
+    exit 1
+fi
+
 if [ "$RELEASE" = "1" ]; then
     bash "$ROOT_DIR/scripts/notarize.sh" "$APP_BUNDLE"
 elif [ "$LOCAL_CERT" = "1" ]; then
@@ -228,20 +234,25 @@ elif [ "$LOCAL_CERT" = "1" ]; then
     fi
     if [ "$SIGN_ID" != "-" ]; then
         echo "  ✓ 使用本机开发固定证书签名 ($SIGN_ID) — 仅限本机自用，升级免重授权限"
-        codesign --force --options runtime --identifier "$BUNDLE_ID" --sign "$SIGN_ID" "$APP_BUNDLE"
+        codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign "$SIGN_ID" "$APP_BUNDLE"
     else
         echo "  ✓ 未找到本机开发证书，回退 ad-hoc 签名"
-        codesign --force --options runtime --identifier "$BUNDLE_ID" --sign - "$APP_BUNDLE"
+        codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign - "$APP_BUNDLE"
     fi
 else
     # 公开发布（非 --release 公证）默认强制使用 ad-hoc 签名：严禁把仅本机信任的自签名证书 MSnip Local Signer 签进分发包，
     # 否则其他 Mac 的 macOS TCC 校验不受信任根证书会永远失败，导致用户陷入「反复提示授权」死循环。
     echo "  ✓ 使用通用 ad-hoc 签名（可跨机器正常授权；本机开发免重授权限请走 scripts/install.sh --rebuild）"
-    codesign --force --options runtime --identifier "$BUNDLE_ID" --sign - "$APP_BUNDLE"
+    codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign - "$APP_BUNDLE"
     if codesign -dvvv "$APP_BUNDLE" 2>&1 | grep -q "Authority=MSnip Local Signer"; then
         echo "  ❌ 守门拦截：公开发布包误含本机自签名证书 MSnip Local Signer" >&2
         exit 1
     fi
+fi
+
+if ! codesign -d --entitlements - --xml "$APP_BUNDLE" 2>/dev/null | grep -q "com.apple.security.device.audio-input"; then
+    echo "  ❌ 守门拦截：加固运行时缺少 com.apple.security.device.audio-input 权限声明，会导致无法申请麦克风权限" >&2
+    exit 1
 fi
 
 echo "==> [5/5] 校验体积红线并生成分发产物..."

@@ -589,6 +589,19 @@ extension TranslationSettingsWindow {
         return result
     }
 
+    func withAutoCloseSuppressed<T>(_ body: () async -> T) async -> T {
+        pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
+        autoCloseGraceToken &+= 1
+        isSuppressingAutoClose = true
+        let result = await body()
+        if let win = window, win.isVisible, !win.isMiniaturized {
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+        }
+        beginShowingAutoCloseGrace(duration: 0.18)
+        return result
+    }
+
     func installOutsideClickDismissMonitors() {
         if activationObserver == nil {
             activationObserver = NotificationCenter.default.addObserver(
