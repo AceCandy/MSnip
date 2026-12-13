@@ -19,7 +19,8 @@ final class OCRLatexSettingsControls {
     var currentPresentation: OCRDefaultPresentation = .auto
     var inlineFieldDelegates: [InlineGeekFieldDelegate] = []
     var ocrVisionProfileRow: GeekFlippedView?; var ocrVisionProfilePill: GeekDropdownPill?
-    var ocrVisionModelRow: GeekFlippedView?; var ocrVisionModelField: NSTextField?
+    var ocrVisionModelRow: GeekFlippedView?; var ocrVisionModelBox: GeekInputBox?; var ocrVisionModelField: NSTextField?
+    var ocrVisionPickBtn: GeekButton?; var ocrVisionFetchBtn: GeekButton?; var ocrFetchTask: Task<Void, Never>?
     var baiduKeyRow: GeekFlippedView?; var baiduKeyField: NSTextField?
     var baiduSecretRow: GeekFlippedView?; var baiduSecretField: NSSecureTextField?
     var tencentIDRow: GeekFlippedView?; var tencentIDField: NSTextField?
@@ -38,7 +39,8 @@ final class OCRLatexSettingsControls {
     var latexHeaderLabel: NSTextField?; var latexCard: GeekCardView?
     var latexEnginePill: GeekDropdownPill?
     var latexVisionProfileRow: GeekFlippedView?; var latexVisionProfilePill: GeekDropdownPill?
-    var latexVisionModelRow: GeekFlippedView?; var latexVisionModelField: NSTextField?
+    var latexVisionModelRow: GeekFlippedView?; var latexVisionModelBox: GeekInputBox?; var latexVisionModelField: NSTextField?
+    var latexVisionPickBtn: GeekButton?; var latexVisionFetchBtn: GeekButton?; var latexFetchTask: Task<Void, Never>?
     var simpleTexRow: GeekFlippedView?; var simpleTexTokenField: NSSecureTextField?
     var mathpixIDRow: GeekFlippedView?; var mathpixIDField: NSTextField?
     var mathpixKeyRow: GeekFlippedView?; var mathpixKeyField: NSSecureTextField?
@@ -111,8 +113,10 @@ extension TranslationSettingsWindow {
         ocrProfPill.autoresizingMask = [.minXMargin]
         ocrProfPill.onSelect = { [weak self] idx in
             guard let self else { return }
+            self.ocrLatex.ocrFetchTask?.cancel(); self.ocrLatex.ocrFetchTask = nil
             self.ocrLatex.ocrConfig.visionProfileID = self.selectedVisionProfileID(at: idx)
             self.saveOCRAndLatexConfigs()
+            self.syncVisionModelButtons()
         }
         ovRow.addSubview(ocrProfPill); ocrLatex.ocrVisionProfilePill = ocrProfPill
         let ocrManageBtn = GeekButton(title: L("管理服务"), style: .subtle)
@@ -121,10 +125,10 @@ extension TranslationSettingsWindow {
         ocrManageBtn.onClick = { [weak self] in self?.switchTab(.translation) }
         ovRow.addSubview(ocrManageBtn); ocrLatex.ocrVisionProfileRow = ovRow
 
-        (ocrLatex.ocrVisionModelRow, ocrLatex.ocrVisionModelField) = makeTextDynRow(
+        (ocrLatex.ocrVisionModelRow, ocrLatex.ocrVisionModelBox, ocrLatex.ocrVisionModelField, ocrLatex.ocrVisionPickBtn, ocrLatex.ocrVisionFetchBtn) = makeVisionModelDynRow(
             L("视觉模型名"), placeholder: L("选填，留空沿用所选接口默认模型"),
-            tip: L("可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus）"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            tip: L("可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus），也可点右侧下拉直接选择"),
+            target: .ocr, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
         )
 
         // 百度智能云 OCR 行
@@ -363,6 +367,34 @@ extension TranslationSettingsWindow {
         ocrLatex.ocrAutoLargeRegionSwitch?.isOn = policy.openOnLargeRegion
     }
 
+    func makeVisionModelDynRow(
+        _ label: String, placeholder: String, tip: String? = nil, target: VisionModelTarget,
+        cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
+    ) -> (GeekFlippedView, GeekInputBox, NSTextField, GeekButton, GeekButton) {
+        let row = makeOCRLatexDynRow(label, cardW: cardW, in: card, tip: tip)
+        let tf = NSTextField(); tf.delegate = self
+        let pickW: CGFloat = 32, fetchW: CGFloat = 68, gap: CGFloat = 6
+        let boxW = ctrlW - pickW - fetchW - gap * 2
+        let box = GeekInputBox(frame: NSRect(x: ctrlX, y: 8, width: boxW, height: 28), field: tf, placeholder: placeholder, mono: true)
+        box.autoresizingMask = [.minXMargin]
+        row.addSubview(box)
+
+        let pickBtn = GeekButton(title: "", symbol: "chevron.down", style: .subtle)
+        pickBtn.setAccessibilityLabel(L("选择已拉取的模型"))
+        pickBtn.frame = NSRect(x: box.frame.maxX + gap, y: 8, width: pickW, height: 28)
+        pickBtn.autoresizingMask = [.minXMargin]
+        pickBtn.onClick = { [weak self] in self?.onPickVisionModelClicked(for: target) }
+        row.addSubview(pickBtn)
+
+        let fetchBtn = GeekButton(title: L("拉取"), symbol: "arrow.clockwise", style: .subtle)
+        fetchBtn.toolTip = L("从当前接口地址重新拉取 /v1/models 可用模型列表")
+        fetchBtn.frame = NSRect(x: pickBtn.frame.maxX + gap, y: 8, width: fetchW, height: 28)
+        fetchBtn.autoresizingMask = [.minXMargin]
+        fetchBtn.onClick = { [weak self] in self?.onFetchVisionModelsClicked(for: target) }
+        row.addSubview(fetchBtn)
+        return (row, box, tf, pickBtn, fetchBtn)
+    }
+
     func makeTextDynRow(
         _ label: String, placeholder: String, mono: Bool = true, tip: String? = nil,
         cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
@@ -447,8 +479,10 @@ extension TranslationSettingsWindow {
         lvPill.autoresizingMask = [.minXMargin]
         lvPill.onSelect = { [weak self] idx in
             guard let self else { return }
+            self.ocrLatex.latexFetchTask?.cancel(); self.ocrLatex.latexFetchTask = nil
             self.ocrLatex.latexConfig.visionProfileID = self.selectedVisionProfileID(at: idx)
             self.saveOCRAndLatexConfigs()
+            self.syncVisionModelButtons()
         }
         lvRow.addSubview(lvPill); ocrLatex.latexVisionProfilePill = lvPill
         let lvManage = GeekButton(title: L("管理服务"), style: .subtle)
@@ -457,9 +491,9 @@ extension TranslationSettingsWindow {
         lvManage.onClick = { [weak self] in self?.switchTab(.translation) }
         lvRow.addSubview(lvManage); ocrLatex.latexVisionProfileRow = lvRow
 
-        (ocrLatex.latexVisionModelRow, ocrLatex.latexVisionModelField) = makeTextDynRow(
+        (ocrLatex.latexVisionModelRow, ocrLatex.latexVisionModelBox, ocrLatex.latexVisionModelField, ocrLatex.latexVisionPickBtn, ocrLatex.latexVisionFetchBtn) = makeVisionModelDynRow(
             L("视觉模型名"), placeholder: L("选填，留空沿用接口默认模型"),
-            tip: L("选填：留空沿用所选接口默认模型"), cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
+            tip: L("选填：留空沿用所选接口默认模型，或点右侧下拉直接选择"), target: .latex, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
         )
         (ocrLatex.simpleTexRow, ocrLatex.simpleTexTokenField) = makeSecretDynRow(
             L("UAT 令牌"), placeholder: L("粘贴 SimpleTex UAT Token"), consoleURL: "https://simpletex.cn",
@@ -581,6 +615,7 @@ extension TranslationSettingsWindow {
         ocrLatex.latexWrapSegment?.selectedIndex = LatexWrapFormat.allCases.firstIndex(of: ocrLatex.latexConfig.preferredWrap) ?? 2
 
         refreshTopBarPopups()
+        syncVisionModelButtons()
         relayoutOCRLatexCards()
     }
 

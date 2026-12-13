@@ -283,8 +283,7 @@
 "复用「模型与服务」中的 OpenAI / Claude / Gemini 接口进行高精度识字与表格提取" = "Uses an OpenAI / Claude / Gemini service from the Services tab for accurate text and table extraction";
 "管理服务" = "Manage";
 "视觉模型名" = "Vision model";
-"选填，留空沿用所选接口默认模型" = "Optional · service default if empty";
-"可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus）" = "Optionally set a vision model (e.g. gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus)";
+"选填，留空沿用所选接口默认模型" = "Optional (default if empty)";
 "粘贴百度智能云 OCR API Key" = "Paste your Baidu AI Cloud OCR API Key";
 "百度智能云通用文字识别（高精度版），每月含免费调用额度" = "Baidu AI Cloud general OCR (high accuracy), with a free monthly quota";
 "粘贴百度智能云 Secret Key" = "Paste Baidu Secret Key";
@@ -313,8 +312,7 @@
 "LaTeX 公式识别" = "LaTeX Formula Recognition";
 "公式识别引擎" = "Formula engine";
 "复用「模型与服务」里的多模态大模型识别复杂分式、积分与矩阵" = "Uses a multimodal model from the Services tab for complex fractions, integrals and matrices";
-"选填，留空沿用接口默认模型" = "Optional · service default if empty";
-"选填：留空沿用所选接口默认模型" = "Optional: leave empty to use the selected service's default model";
+"选填，留空沿用接口默认模型" = "Optional (default if empty)";
 "UAT 令牌" = "UAT token";
 "粘贴 SimpleTex UAT Token" = "Paste your SimpleTex UAT token";
 "SimpleTex 专攻印刷体与手写数学公式，国内直连极快且每月自带免费额度" = "SimpleTex specializes in printed and handwritten math, is fast from mainland China and has a free monthly quota";
@@ -1875,3 +1873,12 @@
 "磨砂" = "Frosted";
 "液态玻璃" = "Liquid Glass";
 "经典：纯色与烤瓷高对比界面；磨砂：微颗粒亚克力毛玻璃（全系统一致）；液态玻璃：macOS 26+ 原生折射玻璃，旧系统自动回退晶透磨砂（系统开启「降低透明度」时自动退回经典）" = "Classic: crisp solid & porcelain UI; Frosted: fine-grain acrylic glass across all macOS versions; Liquid Glass: native refraction on macOS 26+ (crystal frosted fallback on macOS 14–15; auto-reverts to Classic when Reduce Transparency is on)";
+/* OCR / LaTeX 视觉模型下拉选择 */
+"可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus），也可点右侧下拉直接选择" = "Optionally pick or type a vision model (e.g. gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus)";
+"选填：留空沿用所选接口默认模型，或点右侧下拉直接选择" = "Optional: uses the selected service’s default model if empty, or pick one on the right";
+"请先在「模型与服务」添加并启用大模型接口" = "Add and enable an LLM service in Services first";
+"沿用接口默认模型 (%@)" = "Use service default (%@)";
+"沿用接口默认模型" = "Use service default";
+"✓ 已设为沿用接口默认模型" = "✓ Reset to service default model";
+"点此直接下拉选模型（未拉取过会自动拉取）" = "Click to pick a model (fetches automatically if not cached)";
+"从「%@」已拉取的 %@ 个模型中选择" = "Choose from %2$@ fetched model(s) of “%1$@”";
