@@ -601,14 +601,19 @@ extension TranslationSettingsWindow {
         }
         ocrLatex.ocrAutoRulesExpanded = false
         syncOCRAutoRulesToggle(with: .defaultPolicy)
-        // 同步离屏渲染一次分组 OCR 引擎下拉菜单，供人工与截断审计检查
+        // 同步离屏渲染分组翻译与 OCR 引擎下拉菜单，供人工与截断审计检查
+        DebugSettingsSnapshot.suppressPopoverPresentation = true
+        if let trPill = ocrLatex.transEnginePill {
+            presentTranslationEngineMenu(anchoredTo: trPill)
+            if let pop = MSnipOptionPopover.shared.debugContentView { write(pop, named: "\(suffix)-pop-trans-engine", to: dir) }
+            MSnipOptionPopover.shared.closeIfShown()
+        }
         if let engPill = ocrLatex.ocrEnginePill {
-            DebugSettingsSnapshot.suppressPopoverPresentation = true
             presentOCREngineMenu(anchoredTo: engPill)
             if let pop = MSnipOptionPopover.shared.debugContentView { write(pop, named: "\(suffix)-pop-ocr-engine", to: dir) }
             MSnipOptionPopover.shared.closeIfShown()
-            DebugSettingsSnapshot.suppressPopoverPresentation = false
         }
+        DebugSettingsSnapshot.suppressPopoverPresentation = false
 
         for (tab, page) in pages {
             show(tab)

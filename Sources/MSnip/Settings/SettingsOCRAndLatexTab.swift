@@ -49,13 +49,11 @@ final class OCRLatexSettingsControls {
     var latexTestRow: GeekFlippedView?; var latexTestBtn: GeekButton?; var latexTestStatusLabel: NSTextField?
     var latexTestTask: Task<Void, Never>?
 
-    // 3) 翻译（通用 + 截图展示偏好）
+    // 3) 翻译（聚合截图翻译 + 划词与词典偏好）
     var transHeaderLabel: NSTextField?; var transCard: GeekCardView?
     var transModeSegment: GeekSegmentControl?
     var transEnginePill: GeekDropdownPill?
-
-    // 4) 划词与文本翻译
-    var textTransHeaderLabel: NSTextField?; var textTransHotKeyBtn: GeekButton?; var textTransCard: GeekCardView?
+    var textTransHotKeyBtn: GeekButton?
     var selectionBubbleSwitch: GeekToggleSwitch?; var selectionAXHintRow: GeekFlippedView?
     var textAutoMergeRow: GeekFlippedView?; var textAutoMergeSwitch: GeekToggleSwitch?
     var textDictRow: GeekFlippedView?; var textDictSwitch: GeekToggleSwitch?
@@ -533,18 +531,6 @@ extension TranslationSettingsWindow {
         )
     }
 
-    func refreshTranslationEnginePill() {
-        guard let pill = ocrLatex.transEnginePill else { return }
-        let enabled = draft.profiles.filter(\.isEnabled)
-        ocrLatex.translationProfiles = enabled
-        pill.items = enabled.isEmpty ? [L("暂无可用服务")] : enabled.map(\.displayName)
-        if let aid = draft.activeProfileID, let idx = enabled.firstIndex(where: { $0.id == aid }) {
-            pill.selectedIndex = idx
-        } else {
-            pill.selectedIndex = 0
-        }
-    }
-
     func refreshOCRAndLatexUI() {
         guard activeTab == .ocrAndLatex, ocrLatex.ocrEnginePill != nil else { return }
         let appCfg = appConfigProvider?() ?? AppConfig()
@@ -589,23 +575,18 @@ extension TranslationSettingsWindow {
         let cardX = Self.adaptiveSidePad(for: viewW)
         let cardW = max(480, viewW - cardX * 2)
         let headerX = cardX + 16
-        for card in [trCard, ocrLatex.textTransCard, ocrCard, lxCard].compactMap({ $0 }) {
+        for card in [trCard, ocrCard, lxCard] {
             if abs(card.frame.minX - cardX) > 0.5 || abs(card.frame.width - cardW) > 0.5 {
                 card.frame.origin.x = cardX
                 card.frame.size.width = cardW
             }
         }
 
-        // 1) 翻译（排第一）
-        let trHeaderY: CGFloat = 18
-        if let hdr = ocrLatex.transHeaderLabel { GeekTheme.placeCentered(hdr, x: headerX, width: 180, centerY: trHeaderY + 8.0) }
-        trCard.frame.origin.y = trHeaderY + 24
+        // 1) 翻译（含划词与词典偏好，排第一）
+        let trBottom = layoutTranslateSection(topY: 18)
 
-        // 2) 划词与文本翻译（排第二）
-        let textSectionBottom = layoutTextTranslateSection(belowTopY: trCard.frame.maxY + 20)
-
-        // 3) 文字识别 (OCR)（排第三，按引擎动态展开）
-        let ocrHeaderY = textSectionBottom + 20
+        // 2) 文字识别 (OCR)（排第二，按引擎动态展开）
+        let ocrHeaderY = trBottom + 20
         if let hdr = ocrLatex.ocrHeaderLabel { GeekTheme.placeCentered(hdr, x: headerX, width: 180, centerY: ocrHeaderY + 8.0) }
         ocrCard.frame.origin.y = ocrHeaderY + 24
 

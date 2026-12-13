@@ -186,8 +186,8 @@ enum DebugSettingsPersistenceAudit {
             notify: {}, saveWindowSize: { _ in })
         picker.appConfigProvider = { appConfig }
         picker.prepareToShow(tab: .ocrAndLatex)
-        if let onSelect = picker.ocrLatex.transEnginePill?.onSelect {
-            onSelect(1)
+        if picker.ocrLatex.transEnginePill?.onCustomClick != nil {
+            picker.selectTranslationEngine(profileID: engines[1].id)
             expect(pickConfig.activeProfileID == engines[1].id && picker.loadedPages[.translation] == nil,
                    "Picking the default engine before opening Models must save it without building that tab")
             picker.switchTab(.translation)

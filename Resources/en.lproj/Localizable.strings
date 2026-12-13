@@ -279,7 +279,6 @@
 "字" = "chars";
 "支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置" = "Apple Vision (offline), vision LLMs, Baidu / Tencent / Youdao cloud OCR or a custom HTTP API. Settings for the chosen engine appear below";
 "默认识字引擎" = "OCR engine";
-"管理服务" = "Manage";
 "视觉模型名" = "Vision model";
 "粘贴百度智能云 OCR API Key" = "Paste your Baidu AI Cloud OCR API Key";
 "百度智能云通用文字识别（高精度版），每月含免费调用额度" = "Baidu AI Cloud general OCR (high accuracy), with a free monthly quota";
@@ -323,8 +322,7 @@
 "从「模型与服务」池中挑选默认翻译引擎（同时用于截图翻译与划词 / 文本翻译）" = "Default service from Services tab (shared by screenshot and selection/text translation)";
 "默认目标语言" = "Target language";
 "截图翻译展示方式" = "Screenshot display";
-"划词与文本翻译" = "Selection & Text Translation";
-"快捷键 · %@ ›" = "Shortcut · %@ ›";
+"划词快捷键 · %@ ›" = "Selection · %@ ›";
 "在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）" = "Select text in any app and press this shortcut to translate, or press with no selection to open the quick input window (click to change)";
 "选中文字后显示悬浮译标" = "Show floating button on text selection";
 "在其他应用中鼠标拖选或双击文字后，光标附近浮出轻巧译标，点击即翻；优先零剪贴板读取，终端与 Electron 自动无损兼容，右键译标可快速关闭（需「辅助功能」权限）" = "Show a compact translate button near the cursor after dragging or double-clicking text; uses zero-clipboard Accessibility first with lossless fallback for terminals and Electron (right-click to disable)";
@@ -1906,3 +1904,6 @@
 "表格" = "table";
 "大区域" = "large";
 "均静默直拷" = "always silent";
+"内置与免 Key" = "Built-in & Free";
+"AI 大模型" = "AI LLMs";
+"专用翻译接口" = "Translation APIs";
