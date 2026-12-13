@@ -250,6 +250,7 @@ enum ToastHUD {
         let host = MSnipGlassPanelHostView(
             frame: NSRect(origin: .zero, size: size),
             content: contentView,
+            isInteractiveGlass: interactive,
             cardRectProvider: { [weak contentView] in contentView?.resolvedCardRect() ?? .zero },
             radiusProvider: { [weak contentView] in contentView?.resolvedCardRadius() ?? 12.0 }
         )

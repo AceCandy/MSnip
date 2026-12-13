@@ -9,20 +9,22 @@ protocol SurfaceRefreshable: AnyObject {
     func refreshSurfaceAppearance()
 }
 
-/// 玻璃背板应用场景角色（决定模糊混合模式、材质浓度与圆角描边）
+/// 玻璃背板应用场景角色（决定模糊混合模式、原生液态风格、材质浓度与圆角描边）
 enum MSnipGlassRole {
-    /// 全尺寸窗口底衬（设置中心、划词翻译窗、结果窗、拼图工作室）
+    /// 全尺寸窗口底衬（设置中心、划词翻译窗、结果窗、拼图工作室、权限引导窗）
     case window
-    /// 独立悬浮卡片与浮条（顶部暂存架、轻提示 Toast、速览卡、录屏控制栏、贴图悬浮条）
+    /// 文字密集型悬浮说明卡与提示气泡（macOS 26+ 用 `.regular` 保文字清晰，保留完整曲面高光折光边）
+    case floatingReadable
+    /// 独立悬浮胶囊、暂存架与浮条（顶部暂存架、轻提示 Toast、速览卡、录屏控制栏、长截图控制条、贴图悬浮条、划词浮标、倒计时环）
     case floatingPanel
-    /// 截图冻结覆盖层或面板内的悬浮工具栏（依所在窗口是否透明自动选择 `.withinWindow` 或 `.behindWindow`）
+    /// 截图冻结覆盖层内的悬浮工具栏（依所在窗口是否透明自动选择 `.withinWindow` 或 `.behindWindow`）
     case overlayBar
 }
 
 /// 统一苹果磨砂亚克力 / 液态玻璃原生背板组件：
 /// - `.classic`：彻底隐藏并释放模糊子视图，零额外 GPU/内存开销；
-/// - `.frosted`（微噪点磨砂亚克力）：`NSVisualEffectView` + `128×128 → 64pt` 1px 物理像素细颗粒喷砂 + 双层微描边，macOS 14–27 全版本一致；
-/// - `.liquidGlass`（液态玻璃）：macOS 26+ 浮层/工具栏启用原生 `NSGlassEffectView(.regular)` + 轻可读性着色，全窗口启用晶透毛玻璃，旧系统优雅回退。
+/// - `.frosted`（哑光喷砂亚克力）：`NSVisualEffectView` + 柔和丝绒雾面 + 1px 物理像素细颗粒喷砂，零折光、高可读，macOS 14–27 全版本一致；
+/// - `.liquidGlass`（原生液态玻璃）：macOS 26+ 启用无裁切 `NSGlassEffectView`（浮条/胶囊 `.clear` 极透水晶折光、大窗/文字卡 `.regular` 高对比折光，浅色纯无色光学折射、深色微烟熏保白字清晰；macOS 27+ 交互浮条启用 `effectIsInteractive`），macOS 14–15 自动优雅回退为无颗粒高通透镜面玻璃。
 @MainActor
 final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     private static let windowBackdropID = NSUserInterfaceItemIdentifier("MSnip.WindowGlassBackdrop")
@@ -65,6 +67,8 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     }
     /// 为 true 时在 `.classic` 下仍保持基础 `NSVisualEffectView`（用于顶部暂存架等原本就带毛玻璃的面板）
     var keepClassicVibrancy: Bool = false
+    /// macOS 27+ 原生液态玻璃是否启用悬停/点击动态光学反馈（默认仅交互型浮条/胶囊开启）
+    var isInteractiveGlass: Bool
 
     private var effectView: NSVisualEffectView?
     private var nativeGlassHost: NSView?
@@ -73,14 +77,19 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     private var renderedDark: Bool?
     private var renderedWithinWindow: Bool?
 
-    init(frame: NSRect = .zero, role: MSnipGlassRole, cornerRadius: CGFloat = 0, keepClassicVibrancy: Bool = false) {
+    init(
+        frame: NSRect = .zero,
+        role: MSnipGlassRole,
+        cornerRadius: CGFloat = 0,
+        keepClassicVibrancy: Bool = false,
+        isInteractiveGlass: Bool? = nil
+    ) {
         self.role = role
         self.cornerRadius = cornerRadius
         self.keepClassicVibrancy = keepClassicVibrancy
+        self.isInteractiveGlass = isInteractiveGlass ?? (role == .overlayBar || role == .floatingPanel)
         super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = cornerRadius > 0
-        layer?.cornerRadius = cornerRadius
         layer?.cornerCurve = .continuous
         syncStyle()
     }
@@ -118,11 +127,10 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         let dark = resolvedDark()
         let withinWindow = resolvedWithinWindow()
 
-        layer?.cornerRadius = cornerRadius
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = cornerRadius > 0
-
         if style == .classic && !keepClassicVibrancy {
+            layer?.cornerRadius = cornerRadius
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = cornerRadius > 0
             teardownChildren()
             isHidden = true
             renderedStyle = .classic
@@ -132,7 +140,17 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         }
 
         isHidden = false
-        let useNativeLiquid = shouldUseNativeLiquidGlass(for: style)
+        let useNativeLiquid = Self.usesNativeLiquidGlass(for: style)
+        // 原生 NSGlassEffectView 绝不能被外层 masksToBounds 裁切，否则四周曲面镜面高光环与外折射光晕会被一刀切平
+        if useNativeLiquid {
+            layer?.masksToBounds = false
+            layer?.cornerRadius = 0
+        } else {
+            layer?.cornerRadius = cornerRadius
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = cornerRadius > 0
+        }
+
         let needsRebuild = (renderedStyle != style)
             || (renderedWithinWindow != withinWindow)
             || (useNativeLiquid && nativeGlassHost == nil)
@@ -163,7 +181,7 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
 
     private func resolvedWithinWindow() -> Bool {
         switch role {
-        case .window, .floatingPanel:
+        case .window, .floatingReadable, .floatingPanel:
             return false
         case .overlayBar:
             guard let win = window else { return true }
@@ -171,8 +189,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         }
     }
 
-    private func shouldUseNativeLiquidGlass(for style: AppSurfaceStyle) -> Bool {
-        guard style == .liquidGlass else { return false }
+    static func usesNativeLiquidGlass(for style: AppSurfaceStyle? = nil) -> Bool {
+        let resolved = style ?? GeekTheme.effectiveSurfaceStyle
+        guard resolved == .liquidGlass else { return false }
         if #available(macOS 26.0, *) { return true }
         return false
     }
@@ -195,11 +214,24 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         if #available(macOS 26.0, *) {
             let gv = NSGlassEffectView(frame: bounds)
             gv.autoresizingMask = [.width, .height]
-            gv.style = .regular
-            gv.cornerRadius = (role == .window && cornerRadius <= 0) ? 12.0 : cornerRadius
-            gv.tintColor = Self.liquidGlassTint(for: role, dark: dark)
+            configureNativeGlass(gv, dark: dark)
             insertAtBottom(gv)
             nativeGlassHost = gv
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private func configureNativeGlass(_ gv: NSGlassEffectView, dark: Bool) {
+        switch role {
+        case .window, .floatingReadable:
+            gv.style = .regular
+        case .floatingPanel, .overlayBar:
+            gv.style = .clear
+        }
+        gv.cornerRadius = (role == .window && cornerRadius <= 0) ? 16.0 : cornerRadius
+        gv.tintColor = Self.liquidGlassTint(for: role, dark: dark)
+        if #available(macOS 27.0, *) {
+            gv.effectIsInteractive = isInteractiveGlass
         }
     }
 
@@ -227,8 +259,7 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     private func updateExistingChildren(style: AppSurfaceStyle, dark: Bool, withinWindow: Bool) {
         if let gv = nativeGlassHost {
             if #available(macOS 26.0, *), let glass = gv as? NSGlassEffectView {
-                glass.cornerRadius = (role == .window && cornerRadius <= 0) ? 12.0 : cornerRadius
-                glass.tintColor = Self.liquidGlassTint(for: role, dark: dark)
+                configureNativeGlass(glass, dark: dark)
             }
             return
         }
@@ -255,22 +286,22 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         case .window:
             if style == .liquidGlass { return dark ? .fullScreenUI : .popover }
             return dark ? .hudWindow : .popover
-        case .floatingPanel, .overlayBar:
+        case .floatingReadable, .floatingPanel, .overlayBar:
             if style == .classic { return .popover }
             return dark ? .hudWindow : .popover
         }
     }
 
-    private static func liquidGlassTint(for role: MSnipGlassRole, dark: Bool) -> NSColor {
+    /// 浅色保持 `nil` 纯无色光学玻璃（彻底释放原生折射与晶透度）；深色叠加轻度黑烟润色，确保浮在纯白网页上时白色图标/文字依然锐利清晰
+    private static func liquidGlassTint(for role: MSnipGlassRole, dark: Bool) -> NSColor? {
+        guard dark else { return nil }
         switch role {
         case .window:
-            return dark
-                ? NSColor(srgbRed: 0.06, green: 0.075, blue: 0.11, alpha: 0.16)
-                : NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 0.12)
+            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.22)
+        case .floatingReadable:
+            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.20)
         case .floatingPanel, .overlayBar:
-            return dark
-                ? NSColor(srgbRed: 0.07, green: 0.085, blue: 0.12, alpha: 0.12)
-                : NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 0.10)
+            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.16)
         }
     }
 
@@ -387,6 +418,12 @@ final class MSnipGlassCompanion {
 
     private func syncCompanionShadow(on wrap: NSView, host: NSView) {
         guard let layer = wrap.layer else { return }
+        // 原生 NSGlassEffectView 自带纯净光学投影；再叠加 shadowPath 会在透明玻璃背后投出整块脏灰底板，必须关闭
+        if MSnipGlassBackdropView.usesNativeLiquidGlass() {
+            layer.shadowOpacity = 0
+            layer.shadowPath = nil
+            return
+        }
         // 仅在全屏不透明画布窗口（如 OverlayWindow）内由伴随层画圆角投影；独立浮窗由 panel.hasShadow 承接
         let drawLayerShadow = (host.window?.isOpaque ?? true)
         if drawLayerShadow {
@@ -428,6 +465,8 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
     init(
         frame: NSRect,
         content: NSView,
+        role: MSnipGlassRole = .floatingPanel,
+        isInteractiveGlass: Bool? = nil,
         cardRectProvider: @escaping () -> CGRect,
         radiusProvider: @escaping () -> CGFloat
     ) {
@@ -435,7 +474,12 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         self.radiusProvider = radiusProvider
         let r = cardRectProvider()
         let cr = radiusProvider()
-        self.backdrop = MSnipGlassBackdropView(frame: NSRect(origin: .zero, size: r.size), role: .floatingPanel, cornerRadius: cr)
+        self.backdrop = MSnipGlassBackdropView(
+            frame: NSRect(origin: .zero, size: r.size),
+            role: role,
+            cornerRadius: cr,
+            isInteractiveGlass: isInteractiveGlass
+        )
         super.init(frame: frame)
         shadowHolder.frame = r
         shadowHolder.wantsLayer = true
@@ -473,6 +517,19 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         guard glass else { return }
         syncCardGeometry()
         backdrop.syncStyle()
+        // 原生 NSGlassEffectView 自带干净的光学投影与立体高光边，若叠加 CALayer shadowPath 会在高透玻璃背后出现灰脏底板
+        if MSnipGlassBackdropView.usesNativeLiquidGlass() {
+            shadowHolder.layer?.shadowOpacity = 0
+            shadowHolder.layer?.shadowPath = nil
+            return
+        }
+        let r = cardRectProvider()
+        let hasOuterPad = (r.minX > 0.5 || r.minY > 0.5)
+        if !hasOuterPad {
+            shadowHolder.layer?.shadowOpacity = 0
+            shadowHolder.layer?.shadowPath = nil
+            return
+        }
         let dark = (window != nil)
             ? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
             : GeekTheme.isDark
@@ -488,7 +545,11 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         shadowHolder.frame = r
         backdrop.frame = NSRect(origin: .zero, size: r.size)
         backdrop.cornerRadius = cr
-        shadowHolder.layer?.shadowPath = CGPath(roundedRect: NSRect(origin: .zero, size: r.size), cornerWidth: cr, cornerHeight: cr, transform: nil)
+        if MSnipGlassBackdropView.usesNativeLiquidGlass() || !(r.minX > 0.5 || r.minY > 0.5) {
+            shadowHolder.layer?.shadowPath = nil
+        } else {
+            shadowHolder.layer?.shadowPath = CGPath(roundedRect: NSRect(origin: .zero, size: r.size), cornerWidth: cr, cornerHeight: cr, transform: nil)
+        }
     }
 }
 
@@ -573,16 +634,17 @@ private final class GlassPolishOverlayView: NSView {
         case .classic:
             break
         case .frosted:
+            // 哑光丝绒喷砂亚克力：柔和均匀雾面 + 细腻颗粒，无折射耀光，与液态玻璃形成鲜明材质反差
             let wash: NSColor = {
                 switch role {
                 case .window:
                     return isDark
-                        ? NSColor(srgbRed: 0.065, green: 0.078, blue: 0.105, alpha: 0.16)
-                        : NSColor(srgbRed: 0.985, green: 0.988, blue: 0.996, alpha: 0.24)
-                case .floatingPanel, .overlayBar:
+                        ? NSColor(srgbRed: 0.072, green: 0.085, blue: 0.114, alpha: 0.28)
+                        : NSColor(srgbRed: 0.980, green: 0.984, blue: 0.992, alpha: 0.34)
+                case .floatingReadable, .floatingPanel, .overlayBar:
                     return isDark
-                        ? NSColor(srgbRed: 0.085, green: 0.098, blue: 0.128, alpha: 0.16)
-                        : NSColor(srgbRed: 0.988, green: 0.992, blue: 0.998, alpha: 0.22)
+                        ? NSColor(srgbRed: 0.082, green: 0.096, blue: 0.126, alpha: 0.26)
+                        : NSColor(srgbRed: 0.984, green: 0.988, blue: 0.996, alpha: 0.32)
                 }
             }()
             ctx.setFillColor(wash.cgColor)
@@ -590,40 +652,51 @@ private final class GlassPolishOverlayView: NSView {
 
             // 1px Retina 物理像素喷砂微颗粒（128px 图平铺进 64pt 格子）
             ctx.saveGState()
-            ctx.setAlpha(role == .window ? (isDark ? 0.44 : 0.34) : (isDark ? 0.48 : 0.38))
+            ctx.setAlpha(role == .window ? (isDark ? 0.50 : 0.40) : (isDark ? 0.56 : 0.46))
             ctx.draw(MSnipGlassBackdropView.acrylicNoiseImage, in: CGRect(x: 0, y: 0, width: 64, height: 64), byTiling: true)
             ctx.restoreGState()
 
             if cr > 0 {
                 let inner = r.insetBy(dx: 0.9, dy: 0.9)
                 let innerPath = CGPath(roundedRect: inner, cornerWidth: max(1, cr - 0.9), cornerHeight: max(1, cr - 0.9), transform: nil)
-                ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.20) : NSColor.white.withAlphaComponent(0.82)).cgColor)
-                ctx.setLineWidth(0.95)
+                ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.white.withAlphaComponent(0.70)).cgColor)
+                ctx.setLineWidth(0.85)
                 ctx.addPath(innerPath)
                 ctx.strokePath()
             }
         case .liquidGlass:
-            // macOS 14–15 回退晶透玻璃：无颗粒、高通透 + 顶部折光高光边
+            // macOS 14–15 回退晶透镜面玻璃：零颗粒、极薄通透 + 顶部镜面反光渐变与亮高光边
             let wash: NSColor = {
                 switch role {
-                case .window:
+                case .window, .floatingReadable:
                     return isDark
-                        ? NSColor(srgbRed: 0.060, green: 0.072, blue: 0.100, alpha: 0.12)
-                        : NSColor(srgbRed: 0.990, green: 0.994, blue: 1.000, alpha: 0.14)
+                        ? NSColor(srgbRed: 0.055, green: 0.068, blue: 0.096, alpha: 0.11)
+                        : NSColor(srgbRed: 0.994, green: 0.997, blue: 1.000, alpha: 0.10)
                 case .floatingPanel, .overlayBar:
                     return isDark
-                        ? NSColor(srgbRed: 0.070, green: 0.085, blue: 0.120, alpha: 0.10)
-                        : NSColor(srgbRed: 0.994, green: 0.996, blue: 1.000, alpha: 0.12)
+                        ? NSColor(srgbRed: 0.060, green: 0.075, blue: 0.108, alpha: 0.08)
+                        : NSColor(srgbRed: 0.996, green: 0.998, blue: 1.000, alpha: 0.07)
                 }
             }()
             ctx.setFillColor(wash.cgColor)
             ctx.fill(r)
 
+            if let grad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [
+                    NSColor.white.withAlphaComponent(isDark ? 0.14 : 0.44).cgColor,
+                    NSColor.white.withAlphaComponent(0.0).cgColor
+                ] as CFArray,
+                locations: [0.0, 0.42]
+            ) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: r.midX, y: r.minY), end: CGPoint(x: r.midX, y: r.maxY), options: [])
+            }
+
             if cr > 0 {
                 let inner = r.insetBy(dx: 0.85, dy: 0.85)
                 let innerPath = CGPath(roundedRect: inner, cornerWidth: max(1, cr - 0.85), cornerHeight: max(1, cr - 0.85), transform: nil)
-                ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.28) : NSColor.white.withAlphaComponent(0.92)).cgColor)
-                ctx.setLineWidth(1.0)
+                ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.36) : NSColor.white.withAlphaComponent(0.95)).cgColor)
+                ctx.setLineWidth(1.05)
                 ctx.addPath(innerPath)
                 ctx.strokePath()
             }

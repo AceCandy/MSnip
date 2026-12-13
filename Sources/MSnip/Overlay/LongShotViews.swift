@@ -522,6 +522,7 @@ extension LongShotSession {
         pv.isHostedOverGlassBackdrop = true
         pp.contentView = MSnipGlassPanelHostView(
             frame: pv.frame, content: pv,
+            isInteractiveGlass: false,
             cardRectProvider: { [weak pv] in pv?.bounds ?? .zero },
             radiusProvider: { 10.0 }
         )

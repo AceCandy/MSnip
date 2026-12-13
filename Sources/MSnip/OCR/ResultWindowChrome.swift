@@ -206,18 +206,20 @@ enum ResultWindowChrome {
     }
 
     static func styleCardLayer(_ view: NSView?, dark: Bool) {
-        if GeekTheme._effectiveGlassActive {
-            let fill = dark
-                ? NSColor(white: 1.0, alpha: 0.095)
-                : NSColor(white: 1.0, alpha: 0.50)
-            let border = dark
-                ? NSColor.white.withAlphaComponent(0.18)
-                : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.115)
-            view?.layer?.backgroundColor = fill.cgColor
-            view?.layer?.borderColor = border.cgColor
-        } else {
+        switch GeekTheme._effectiveSurfaceStyle {
+        case .classic:
             view?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.cardSolid, dark: dark)
             view?.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        case .frosted:
+            let fill = dark ? NSColor(white: 1.0, alpha: 0.105) : NSColor(white: 1.0, alpha: 0.58)
+            let border = dark ? NSColor.white.withAlphaComponent(0.16) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.115)
+            view?.layer?.backgroundColor = fill.cgColor
+            view?.layer?.borderColor = border.cgColor
+        case .liquidGlass:
+            let fill = dark ? NSColor(white: 1.0, alpha: 0.065) : NSColor(white: 1.0, alpha: 0.32)
+            let border = dark ? NSColor.white.withAlphaComponent(0.24) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.135)
+            view?.layer?.backgroundColor = fill.cgColor
+            view?.layer?.borderColor = border.cgColor
         }
     }
 

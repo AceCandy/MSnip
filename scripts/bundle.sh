@@ -195,8 +195,6 @@ cat > "$CONTENTS/Info.plist" << EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>UIDesignRequiresCompatibility</key>
-    <true/>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

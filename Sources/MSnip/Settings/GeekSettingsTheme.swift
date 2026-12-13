@@ -10,17 +10,14 @@ enum GeekTheme {
     @MainActor static var currentSurfaceStyle: AppSurfaceStyle = .classic {
         didSet { syncEffectiveGlassFlag() }
     }
-    nonisolated(unsafe) static var _effectiveGlassActive: Bool = false
+    nonisolated(unsafe) static var _effectiveSurfaceStyle: AppSurfaceStyle = .classic
+    static var _effectiveGlassActive: Bool { _effectiveSurfaceStyle != .classic }
 
     @MainActor static var effectiveSurfaceStyle: AppSurfaceStyle {
         NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? .classic : currentSurfaceStyle
     }
-
     @MainActor static var usesGlassSurface: Bool { effectiveSurfaceStyle != .classic }
-
-    @MainActor static func syncEffectiveGlassFlag() {
-        _effectiveGlassActive = (effectiveSurfaceStyle != .classic)
-    }
+    @MainActor static func syncEffectiveGlassFlag() { _effectiveSurfaceStyle = effectiveSurfaceStyle }
 
     @MainActor static var isDark: Bool {
         switch currentMode {
@@ -48,31 +45,32 @@ enum GeekTheme {
         return resolved
     }
 
-    private static func dyn(dark: NSColor, light: NSColor, glassDark: NSColor? = nil, glassLight: NSColor? = nil) -> NSColor {
+    private static func dyn(dark: NSColor, light: NSColor, glassDark: NSColor? = nil, glassLight: NSColor? = nil, liquidDark: NSColor? = nil, liquidLight: NSColor? = nil) -> NSColor {
         NSColor(name: nil) { app in
             let isDark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            if _effectiveGlassActive {
-                return isDark ? (glassDark ?? dark) : (glassLight ?? light)
+            switch _effectiveSurfaceStyle {
+            case .classic: return isDark ? dark : light
+            case .frosted: return isDark ? (glassDark ?? dark) : (glassLight ?? light)
+            case .liquidGlass: return isDark ? (liquidDark ?? glassDark ?? dark) : (liquidLight ?? glassLight ?? light)
             }
-            return isDark ? dark : light
         }
     }
 
     static let windowBg     = dyn(dark: NSColor(srgbRed: 0.067, green: 0.075, blue: 0.090, alpha: 1.0), light: NSColor(srgbRed: 0.953, green: 0.961, blue: 0.976, alpha: 1.0))
-    static let barBg        = dyn(dark: NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 1.0), light: NSColor(srgbRed: 0.980, green: 0.984, blue: 0.992, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.055), glassLight: NSColor(white: 1.0, alpha: 0.36))
-    static let cardBg       = dyn(dark: NSColor(srgbRed: 0.106, green: 0.122, blue: 0.149, alpha: 1.0), light: NSColor.white, glassDark: NSColor(white: 1.0, alpha: 0.085), glassLight: NSColor(white: 1.0, alpha: 0.48))
-    static let controlBg    = dyn(dark: NSColor(srgbRed: 0.145, green: 0.165, blue: 0.204, alpha: 1.0), light: NSColor(srgbRed: 0.984, green: 0.988, blue: 0.996, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.12), glassLight: NSColor(white: 1.0, alpha: 0.62))
-    static let controlHover = dyn(dark: NSColor(srgbRed: 0.188, green: 0.216, blue: 0.267, alpha: 1.0), light: NSColor(srgbRed: 0.937, green: 0.949, blue: 0.973, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.19), glassLight: NSColor(white: 1.0, alpha: 0.82))
-    static let segTrackBg   = dyn(dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0), light: NSColor(srgbRed: 0.933, green: 0.945, blue: 0.965, alpha: 1.0), glassDark: NSColor.black.withAlphaComponent(0.22), glassLight: NSColor.black.withAlphaComponent(0.07))
-    static let segActiveBg  = dyn(dark: NSColor(srgbRed: 0.192, green: 0.220, blue: 0.275, alpha: 1.0), light: NSColor.white, glassDark: NSColor(white: 1.0, alpha: 0.22), glassLight: NSColor(white: 1.0, alpha: 0.88))
+    static let barBg        = dyn(dark: NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 1.0), light: NSColor(srgbRed: 0.980, green: 0.984, blue: 0.992, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.065), glassLight: NSColor(white: 1.0, alpha: 0.44), liquidDark: NSColor(white: 1.0, alpha: 0.04), liquidLight: NSColor(white: 1.0, alpha: 0.22))
+    static let cardBg       = dyn(dark: NSColor(srgbRed: 0.106, green: 0.122, blue: 0.149, alpha: 1.0), light: NSColor.white, glassDark: NSColor(white: 1.0, alpha: 0.10), glassLight: NSColor(white: 1.0, alpha: 0.58), liquidDark: NSColor(white: 1.0, alpha: 0.06), liquidLight: NSColor(white: 1.0, alpha: 0.30))
+    static let controlBg    = dyn(dark: NSColor(srgbRed: 0.145, green: 0.165, blue: 0.204, alpha: 1.0), light: NSColor(srgbRed: 0.984, green: 0.988, blue: 0.996, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.13), glassLight: NSColor(white: 1.0, alpha: 0.70), liquidDark: NSColor(white: 1.0, alpha: 0.10), liquidLight: NSColor(white: 1.0, alpha: 0.50))
+    static let controlHover = dyn(dark: NSColor(srgbRed: 0.188, green: 0.216, blue: 0.267, alpha: 1.0), light: NSColor(srgbRed: 0.937, green: 0.949, blue: 0.973, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.20), glassLight: NSColor(white: 1.0, alpha: 0.86), liquidDark: NSColor(white: 1.0, alpha: 0.17), liquidLight: NSColor(white: 1.0, alpha: 0.72))
+    static let segTrackBg   = dyn(dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0), light: NSColor(srgbRed: 0.933, green: 0.945, blue: 0.965, alpha: 1.0), glassDark: NSColor.black.withAlphaComponent(0.24), glassLight: NSColor.black.withAlphaComponent(0.075), liquidDark: NSColor.black.withAlphaComponent(0.18), liquidLight: NSColor.black.withAlphaComponent(0.06))
+    static let segActiveBg  = dyn(dark: NSColor(srgbRed: 0.192, green: 0.220, blue: 0.275, alpha: 1.0), light: NSColor.white, glassDark: NSColor(white: 1.0, alpha: 0.22), glassLight: NSColor(white: 1.0, alpha: 0.88), liquidDark: NSColor(white: 1.0, alpha: 0.25), liquidLight: NSColor(white: 1.0, alpha: 0.92))
     static let switchOffBg  = dyn(dark: NSColor(srgbRed: 0.173, green: 0.196, blue: 0.239, alpha: 1.0), light: NSColor(srgbRed: 0.847, green: 0.871, blue: 0.906, alpha: 1.0))
-    static let inputBg      = dyn(dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0), light: NSColor(srgbRed: 0.961, green: 0.969, blue: 0.980, alpha: 1.0), glassDark: NSColor.black.withAlphaComponent(0.22), glassLight: NSColor(white: 1.0, alpha: 0.60))
+    static let inputBg      = dyn(dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0), light: NSColor(srgbRed: 0.961, green: 0.969, blue: 0.980, alpha: 1.0), glassDark: NSColor.black.withAlphaComponent(0.24), glassLight: NSColor(white: 1.0, alpha: 0.66), liquidDark: NSColor.black.withAlphaComponent(0.18), liquidLight: NSColor(white: 1.0, alpha: 0.46))
     static let hoverSoft    = dyn(dark: NSColor(white: 1.0, alpha: 0.045), light: NSColor(white: 0.0, alpha: 0.036))
     static let pillSubtle   = dyn(dark: NSColor(white: 1.0, alpha: 0.055), light: NSColor(white: 0.0, alpha: 0.048))
     static let inactiveDot  = dyn(dark: NSColor(white: 1.0, alpha: 0.160), light: NSColor(white: 0.0, alpha: 0.180))
-    static let border       = dyn(dark: NSColor(white: 1.0, alpha: 0.080), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.095), glassDark: NSColor(white: 1.0, alpha: 0.175), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.12))
-    static let borderStrong = dyn(dark: NSColor(white: 1.0, alpha: 0.160), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.165), glassDark: NSColor(white: 1.0, alpha: 0.250), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.185))
-    static let divider      = dyn(dark: NSColor(white: 1.0, alpha: 0.060), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.065), glassDark: NSColor(white: 1.0, alpha: 0.125), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.09))
+    static let border       = dyn(dark: NSColor(white: 1.0, alpha: 0.080), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.095), glassDark: NSColor(white: 1.0, alpha: 0.155), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.115), liquidDark: NSColor(white: 1.0, alpha: 0.22), liquidLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.135))
+    static let borderStrong = dyn(dark: NSColor(white: 1.0, alpha: 0.160), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.165), glassDark: NSColor(white: 1.0, alpha: 0.240), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.180), liquidDark: NSColor(white: 1.0, alpha: 0.30), liquidLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.195))
+    static let divider      = dyn(dark: NSColor(white: 1.0, alpha: 0.060), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.065), glassDark: NSColor(white: 1.0, alpha: 0.125), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.09), liquidDark: NSColor(white: 1.0, alpha: 0.14), liquidLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.10))
     static let softShadow   = dyn(dark: NSColor.black.withAlphaComponent(0.30), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.09))
 
     static let inkPrimary   = dyn(dark: NSColor(srgbRed: 0.949, green: 0.961, blue: 0.980, alpha: 1.0), light: NSColor(srgbRed: 0.078, green: 0.098, blue: 0.137, alpha: 1.0), glassDark: NSColor(white: 0.98, alpha: 1.0), glassLight: NSColor(srgbRed: 0.06, green: 0.08, blue: 0.12, alpha: 1.0))

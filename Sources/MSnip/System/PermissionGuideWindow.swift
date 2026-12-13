@@ -123,7 +123,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         root.wantsLayer = true
-        let backdrop = MSnipGlassBackdropView(frame: root.bounds, role: .floatingPanel, cornerRadius: 0, keepClassicVibrancy: true)
+        let backdrop = MSnipGlassBackdropView(frame: root.bounds, role: .window, cornerRadius: 0, keepClassicVibrancy: true, isInteractiveGlass: false)
         backdrop.autoresizingMask = [.width, .height]
         root.addSubview(backdrop)
         p.contentView = root

@@ -141,6 +141,8 @@ enum FloatingTooltipHUD {
             np.contentView = MSnipGlassPanelHostView(
                 frame: NSRect(origin: .zero, size: sz),
                 content: bv,
+                role: .floatingReadable,
+                isInteractiveGlass: false,
                 cardRectProvider: { [weak bv] in (bv?.bounds ?? .zero).insetBy(dx: TooltipBubbleView.shadowPad, dy: TooltipBubbleView.shadowPad) },
                 radiusProvider: { [weak bv] in (bv?.text.contains("\n\n") == true) ? 9.0 : 7.5 }
             )

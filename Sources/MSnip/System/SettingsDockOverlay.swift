@@ -24,7 +24,7 @@ private final class SettingsAccessoryCardView: NSView {
     var onDragStateChanged: ((Bool) -> Void)? { didSet { appRow.onDragStateChanged = onDragStateChanged } }
     var onAppDropped: ((NSPoint) -> Void)? { didSet { appRow.onDropped = onAppDropped } }
 
-    private let backdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingPanel, cornerRadius: 13, keepClassicVibrancy: true)
+    private let backdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingReadable, cornerRadius: 13, keepClassicVibrancy: true, isInteractiveGlass: false)
     private let borderOverlay = CardHairlineView()
     private let backButton = CircleIconButton(symbolName: "chevron.left", showRestingFill: true, toolTip: L("返回权限列表"))
     private let closeButton = CircleIconButton(symbolName: "xmark", showRestingFill: false, toolTip: L("关闭提示"))
