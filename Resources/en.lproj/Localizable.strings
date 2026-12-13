@@ -1872,7 +1872,8 @@
 "沿用接口默认模型 (%@)" = "Use service default (%@)";
 "沿用接口默认模型" = "Use service default";
 "✓ 已设为沿用接口默认模型" = "✓ Reset to service default model";
-"点此直接下拉选模型（未拉取过会自动拉取）" = "Click to pick a model (fetches automatically if not cached)";
+"跟随「模型与服务」已拉取的模型列表，点击可前往拉取" = "Uses models fetched in Services; click to jump there";
+"前往「模型与服务」拉取模型…" = "Fetch models in Services…";
 "从「%@」已拉取的 %@ 个模型中选择" = "Choose from %2$@ fetched model(s) of “%1$@”";
 "留空沿用：%@" = "Default: %@";
 "离线" = "Offline";

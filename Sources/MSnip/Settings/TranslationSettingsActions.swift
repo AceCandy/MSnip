@@ -375,7 +375,7 @@ extension TranslationSettingsWindow {
 
     private func presentModelChoicesPopover(
         anchoredTo anchor: NSView, models: [String], selectedID: String, defaultResetTitle: String?,
-        onPick: @escaping (String) -> Void
+        footer: MSnipOptionFooterAction? = nil, onPick: @escaping (String) -> Void
     ) {
         var opts: [MSnipOptionItem] = []
         if let resetTitle = defaultResetTitle {
@@ -387,10 +387,11 @@ extension TranslationSettingsWindow {
         MSnipOptionPopover.shared.showSingleSelect(
             anchoredTo: anchor,
             dark: GeekTheme.isDark,
-            headerTitle: L("可用模型 (%@)", models.count),
+            headerTitle: models.isEmpty ? nil : L("可用模型 (%@)", models.count),
             items: opts,
             searchable: models.count > 8,
             searchPlaceholder: L("搜索模型名称…"),
+            footer: footer,
             minWidth: max(280, anchor.bounds.width),
             maxWidth: 400
         ) { _, picked in onPick(picked.id) }
@@ -513,7 +514,6 @@ extension TranslationSettingsWindow {
         ) { [weak self] _, picked in
             guard let self else { return }
             if picked.id == "action:manage" { self.switchTab(.translation); return }
-            self.ocrLatex.ocrFetchTask?.cancel(); self.ocrLatex.ocrFetchTask = nil
             if picked.id == "llm:auto" {
                 self.ocrLatex.ocrConfig.engineKind = .visionLLM
                 self.ocrLatex.ocrConfig.visionProfileID = nil
@@ -546,7 +546,6 @@ extension TranslationSettingsWindow {
         ) { [weak self] _, picked in
             guard let self else { return }
             if picked.id == "action:manage" { self.switchTab(.translation); return }
-            self.ocrLatex.latexFetchTask?.cancel(); self.ocrLatex.latexFetchTask = nil
             if picked.id == "llm:auto" {
                 self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
                 self.ocrLatex.latexConfig.visionProfileID = nil
@@ -565,18 +564,17 @@ extension TranslationSettingsWindow {
         for target in [VisionModelTarget.ocr, .latex] {
             let field = (target == .ocr) ? ocrLatex.ocrVisionModelField : ocrLatex.latexVisionModelField
             let pickBtn = (target == .ocr) ? ocrLatex.ocrVisionPickBtn : ocrLatex.latexVisionPickBtn
-            let fetchBtn = (target == .ocr) ? ocrLatex.ocrVisionFetchBtn : ocrLatex.latexVisionFetchBtn
             if let prof = resolvedVisionProfile(for: target) {
                 let defModel = prof.model.trimmingCharacters(in: .whitespacesAndNewlines)
                 field?.setGeekPlaceholder(defModel.isEmpty ? L("选填，留空沿用接口默认模型") : L("留空沿用：%@", defModel))
                 let count = prof.cachedModelChoices.count
-                pickBtn?.isEnabled = true; fetchBtn?.isEnabled = true
+                pickBtn?.isEnabled = true
                 pickBtn?.toolTip = count > 0
                     ? L("从「%@」已拉取的 %@ 个模型中选择", prof.displayName, count)
-                    : L("点此直接下拉选模型（未拉取过会自动拉取）")
+                    : L("跟随「模型与服务」已拉取的模型列表，点击可前往拉取")
             } else {
                 field?.setGeekPlaceholder(L("选填，留空沿用接口默认模型"))
-                pickBtn?.isEnabled = false; fetchBtn?.isEnabled = false
+                pickBtn?.isEnabled = false
                 pickBtn?.toolTip = L("请先在「模型与服务」添加并启用大模型接口")
             }
         }
@@ -585,60 +583,26 @@ extension TranslationSettingsWindow {
     func onPickVisionModelClicked(for target: VisionModelTarget) {
         commitOCRAndLatexEdits()
         let statusLabel = (target == .ocr) ? ocrLatex.ocrTestStatusLabel : ocrLatex.latexTestStatusLabel
-        guard let prof = resolvedVisionProfile(for: target) else {
+        guard let prof = resolvedVisionProfile(for: target),
+              let anchor = (target == .ocr) ? ocrLatex.ocrVisionModelBox : ocrLatex.latexVisionModelBox else {
             statusLabel?.setTextWithTooltip(L("请先在「模型与服务」添加并启用大模型接口"), color: GeekTheme.amber)
             return
         }
         let cached = prof.cachedModelChoices
-        if cached.isEmpty { onFetchVisionModelsClicked(for: target); return }
-        presentVisionModelsMenu(cached, profile: prof, for: target)
-    }
-
-    func onFetchVisionModelsClicked(for target: VisionModelTarget) {
-        commitOCRAndLatexEdits()
-        let statusLabel = (target == .ocr) ? ocrLatex.ocrTestStatusLabel : ocrLatex.latexTestStatusLabel
-        let pickBtn = (target == .ocr) ? ocrLatex.ocrVisionPickBtn : ocrLatex.latexVisionPickBtn
-        let fetchBtn = (target == .ocr) ? ocrLatex.ocrVisionFetchBtn : ocrLatex.latexVisionFetchBtn
-        guard let prof = resolvedVisionProfile(for: target) else {
-            statusLabel?.setTextWithTooltip(L("请先在「模型与服务」添加并启用大模型接口"), color: GeekTheme.amber)
-            return
-        }
-        if target == .ocr { ocrLatex.ocrFetchTask?.cancel() } else { ocrLatex.latexFetchTask?.cancel() }
-        pickBtn?.isEnabled = false; fetchBtn?.isEnabled = false
-        statusLabel?.setTextWithTooltip(L("正在拉取服务端模型列表…"), color: GeekTheme.inkSecondary)
-
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if !Task.isCancelled {
-                    if target == .ocr { self.ocrLatex.ocrFetchTask = nil } else { self.ocrLatex.latexFetchTask = nil }
-                    self.syncVisionModelButtons()
-                }
-            }
-            do {
-                let models = try await LLMModelFetcher.fetchModels(profile: prof)
-                guard !Task.isCancelled else { return }
-                self.storeFetchedModels(models, for: prof.id)
-                statusLabel?.setTextWithTooltip(L("✓ 已拉取 %@ 个可用模型，请选择", models.count), color: GeekTheme.emerald)
-                if self.window?.isVisible == true, self.activeTab == .ocrAndLatex, self.resolvedVisionProfile(for: target)?.id == prof.id {
-                    self.presentVisionModelsMenu(models, profile: prof, for: target)
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                statusLabel?.setTextWithTooltip("✗ \(error.localizedDescription)", color: GeekTheme.amber)
-            }
-        }
-        if target == .ocr { ocrLatex.ocrFetchTask = task } else { ocrLatex.latexFetchTask = task }
-    }
-
-    private func presentVisionModelsMenu(_ models: [String], profile: TranslationProviderProfile, for target: VisionModelTarget) {
-        guard let anchor = (target == .ocr) ? ocrLatex.ocrVisionModelBox : ocrLatex.latexVisionModelBox else { return }
         let current = ((target == .ocr) ? ocrLatex.ocrConfig.visionModelOverride : ocrLatex.latexConfig.visionModelOverride)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let defaultTitle = profile.model.isEmpty ? L("沿用接口默认模型") : L("沿用接口默认模型 (%@)", profile.model)
-        var ordered = models
-        if !profile.model.isEmpty && !ordered.contains(profile.model) { ordered.insert(profile.model, at: 0) }
-        presentModelChoicesPopover(anchoredTo: anchor, models: ordered, selectedID: current, defaultResetTitle: defaultTitle) { [weak self] id in
+        let defaultTitle = prof.model.isEmpty ? L("沿用接口默认模型") : L("沿用接口默认模型 (%@)", prof.model)
+        var ordered = cached
+        if !ordered.isEmpty && !prof.model.isEmpty && !ordered.contains(prof.model) { ordered.insert(prof.model, at: 0) }
+        let footer = MSnipOptionFooterAction(
+            title: cached.isEmpty ? L("前往「模型与服务」拉取模型…") : L("管理「模型与服务」…"),
+            symbol: cached.isEmpty ? "arrow.right.circle" : "slider.horizontal.3"
+        ) { [weak self] in
+            guard let self else { return }
+            if let idx = self.draft.profiles.firstIndex(where: { $0.id == prof.id }) { self.selectedIndex = idx }
+            self.switchTab(.translation)
+        }
+        presentModelChoicesPopover(anchoredTo: anchor, models: ordered, selectedID: current, defaultResetTitle: defaultTitle, footer: footer) { [weak self] id in
             self?.applyVisionModel(id, for: target)
         }
     }

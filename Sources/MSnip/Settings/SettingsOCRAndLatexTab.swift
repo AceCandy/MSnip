@@ -21,7 +21,7 @@ final class OCRLatexSettingsControls {
     var currentPresentation: OCRDefaultPresentation = .auto
     var inlineFieldDelegates: [InlineGeekFieldDelegate] = []
     var ocrVisionModelRow: GeekFlippedView?; var ocrVisionModelBox: GeekInputBox?; var ocrVisionModelField: NSTextField?
-    var ocrVisionPickBtn: GeekButton?; var ocrVisionFetchBtn: GeekButton?; var ocrFetchTask: Task<Void, Never>?
+    var ocrVisionPickBtn: GeekButton?
     var baiduKeyRow: GeekFlippedView?; var baiduKeyField: NSTextField?
     var baiduSecretRow: GeekFlippedView?; var baiduSecretField: NSSecureTextField?
     var tencentIDRow: GeekFlippedView?; var tencentIDField: NSTextField?
@@ -40,7 +40,7 @@ final class OCRLatexSettingsControls {
     var latexHeaderLabel: NSTextField?; var latexCard: GeekCardView?
     var latexEnginePill: GeekDropdownPill?
     var latexVisionModelRow: GeekFlippedView?; var latexVisionModelBox: GeekInputBox?; var latexVisionModelField: NSTextField?
-    var latexVisionPickBtn: GeekButton?; var latexVisionFetchBtn: GeekButton?; var latexFetchTask: Task<Void, Never>?
+    var latexVisionPickBtn: GeekButton?
     var simpleTexRow: GeekFlippedView?; var simpleTexTokenField: NSSecureTextField?
     var mathpixIDRow: GeekFlippedView?; var mathpixIDField: NSTextField?
     var mathpixKeyRow: GeekFlippedView?; var mathpixKeyField: NSSecureTextField?
@@ -102,7 +102,7 @@ extension TranslationSettingsWindow {
         ocrCard.addSubview(ocrEngPill); ocrLatex.ocrEnginePill = ocrEngPill
 
         // 视觉大模型覆写行（一级下拉已直接选中对应大模型服务，这里仅按需覆盖视觉模型名）
-        (ocrLatex.ocrVisionModelRow, ocrLatex.ocrVisionModelBox, ocrLatex.ocrVisionModelField, ocrLatex.ocrVisionPickBtn, ocrLatex.ocrVisionFetchBtn) = makeVisionModelDynRow(
+        (ocrLatex.ocrVisionModelRow, ocrLatex.ocrVisionModelBox, ocrLatex.ocrVisionModelField, ocrLatex.ocrVisionPickBtn) = makeVisionModelDynRow(
             L("视觉模型名"), placeholder: L("选填，留空沿用接口默认模型"),
             tip: L("可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus），也可点右侧下拉直接选择"),
             target: .ocr, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
@@ -392,11 +392,11 @@ extension TranslationSettingsWindow {
     func makeVisionModelDynRow(
         _ label: String, placeholder: String, tip: String? = nil, target: VisionModelTarget,
         cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
-    ) -> (GeekFlippedView, GeekInputBox, NSTextField, GeekButton, GeekButton) {
+    ) -> (GeekFlippedView, GeekInputBox, NSTextField, GeekButton) {
         let row = makeOCRLatexDynRow(label, cardW: cardW, in: card, tip: tip)
         let tf = NSTextField(); tf.delegate = self
-        let pickW: CGFloat = 32, fetchW: CGFloat = 68, gap: CGFloat = 6
-        let boxW = ctrlW - pickW - fetchW - gap * 2
+        let pickW: CGFloat = 32, gap: CGFloat = 6
+        let boxW = ctrlW - pickW - gap
         let box = GeekInputBox(frame: NSRect(x: ctrlX, y: 8, width: boxW, height: 28), field: tf, placeholder: placeholder, mono: true)
         box.autoresizingMask = [.minXMargin]
         row.addSubview(box)
@@ -407,14 +407,7 @@ extension TranslationSettingsWindow {
         pickBtn.autoresizingMask = [.minXMargin]
         pickBtn.onClick = { [weak self] in self?.onPickVisionModelClicked(for: target) }
         row.addSubview(pickBtn)
-
-        let fetchBtn = GeekButton(title: L("拉取"), symbol: "arrow.clockwise", style: .subtle)
-        fetchBtn.toolTip = L("从当前接口地址重新拉取 /v1/models 可用模型列表")
-        fetchBtn.frame = NSRect(x: pickBtn.frame.maxX + gap, y: 8, width: fetchW, height: 28)
-        fetchBtn.autoresizingMask = [.minXMargin]
-        fetchBtn.onClick = { [weak self] in self?.onFetchVisionModelsClicked(for: target) }
-        row.addSubview(fetchBtn)
-        return (row, box, tf, pickBtn, fetchBtn)
+        return (row, box, tf, pickBtn)
     }
 
     func makeTextDynRow(
@@ -490,7 +483,7 @@ extension TranslationSettingsWindow {
         lxEngPill.onCustomClick = { [weak self] anchor in self?.presentLatexEngineMenu(anchoredTo: anchor) }
         ocrLatex.latexEnginePill = lxEngPill; lxCard.addSubview(lxEngPill)
 
-        (ocrLatex.latexVisionModelRow, ocrLatex.latexVisionModelBox, ocrLatex.latexVisionModelField, ocrLatex.latexVisionPickBtn, ocrLatex.latexVisionFetchBtn) = makeVisionModelDynRow(
+        (ocrLatex.latexVisionModelRow, ocrLatex.latexVisionModelBox, ocrLatex.latexVisionModelField, ocrLatex.latexVisionPickBtn) = makeVisionModelDynRow(
             L("视觉模型名"), placeholder: L("选填，留空沿用接口默认模型"),
             tip: L("可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus），也可点右侧下拉直接选择"),
             target: .latex, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard

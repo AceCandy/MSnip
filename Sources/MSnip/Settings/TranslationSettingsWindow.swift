@@ -458,7 +458,6 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         saveCurrentWindowSize()
         activeTestTask?.cancel(); activeFetchModelsTask?.cancel()
         ocrLatex.ocrTestTask?.cancel(); ocrLatex.latexTestTask?.cancel()
-        ocrLatex.ocrFetchTask?.cancel(); ocrLatex.latexFetchTask?.cancel()
         testBtn?.isEnabled = true; fetchModelsBtn?.isEnabled = true
         ocrLatex.ocrTestBtn?.isEnabled = true; ocrLatex.latexTestBtn?.isEnabled = true
         syncVisionModelButtons()
