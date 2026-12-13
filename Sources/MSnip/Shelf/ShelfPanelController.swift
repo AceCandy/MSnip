@@ -44,6 +44,7 @@ final class ShelfPanelController {
     private var manuallyHidden = false
     private(set) var isVisible = false
     private var activeScreenFrame: NSRect?
+    private var lastTriggerAnchorX: CGFloat?
     var hoverGlobalMonitor: Any?
     var hoverLocalMonitor: Any?
     private var interactiveActivityToken: NSObjectProtocol?
@@ -52,13 +53,19 @@ final class ShelfPanelController {
 
     var triggerMode: TopShelfTriggerMode {
         get { edgeWatcher.triggerMode }
-        set { applyTriggerMode(newValue) }
+        set { configureTrigger(mode: newValue, zone: triggerZone) }
+    }
+    var triggerZone: TopShelfTriggerZone {
+        get { edgeWatcher.triggerZone }
+        set { configureTrigger(mode: triggerMode, zone: newValue) }
     }
     var isSuppressed: (() -> Bool)? { get { edgeWatcher.isSuppressed } set { edgeWatcher.isSuppressed = newValue } }
 
     init(historyRing: CaptureHistoryRing) {
         self.historyRing = historyRing
-        edgeWatcher.onTriggerShow = { [weak self] in self?.show(on: nil, peekDuration: 0, fromHotkey: false) }
+        edgeWatcher.onTriggerShow = { [weak self] anchorX in
+            self?.show(on: nil, peekDuration: 0, fromHotkey: false, triggerAnchorX: anchorX)
+        }
         edgeWatcher.onTriggerHide = { [weak self] in self?.hide(manual: false) }
         edgeWatcher.hasItemsProvider = { [weak self] in
             guard let self else { return false }
@@ -75,10 +82,10 @@ final class ShelfPanelController {
 
     deinit { if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) } }
 
-    func applyTriggerMode(_ mode: TopShelfTriggerMode) {
-        let changed = (edgeWatcher.triggerMode != mode)
-        edgeWatcher.triggerMode = mode
-        guard changed else { return }
+    func configureTrigger(mode: TopShelfTriggerMode, zone: TopShelfTriggerZone) {
+        let modeChanged = (edgeWatcher.triggerMode != mode)
+        edgeWatcher.configure(mode: mode, zone: zone)
+        guard modeChanged else { return }
         manuallyHidden = (mode == .manualOnly)
         switch mode {
         case .alwaysShown:
@@ -118,10 +125,11 @@ final class ShelfPanelController {
         }
     }
 
-    func show(on screen: NSScreen? = nil, peekDuration: TimeInterval = 0, fromHotkey: Bool = false) {
+    func show(on screen: NSScreen? = nil, peekDuration: TimeInterval = 0, fromHotkey: Bool = false, triggerAnchorX: CGFloat? = nil) {
         idleTeardownWork?.cancel(); idleTeardownWork = nil
         guard let targetScreen = screen ?? screenUnderCursor() else { return }
         activeScreenFrame = targetScreen.frame
+        lastTriggerAnchorX = fromHotkey ? nil : triggerAnchorX
         ensurePanelBuilt()
         guard let panel else { return }
         applyTheme()
@@ -240,7 +248,14 @@ final class ShelfPanelController {
             maxWidth: maxW
         )
         let h = Self.panelHeight
-        let x = round(screen.frame.midX - w * 0.5)
+        let metrics = ShelfEdgeWatcher.screenMetrics(for: screen)
+        let avoidNotch = (lastTriggerAnchorX != nil) ? edgeWatcher.resolvedAvoidance(for: screen).avoidNotch : false
+        let x = ShelfTriggerGeometry.panelOriginX(
+            panelWidth: w,
+            metrics: metrics,
+            triggerAnchorX: lastTriggerAnchorX,
+            avoidNotch: avoidNotch
+        )
         let y = round(screen.visibleFrame.maxY - h - 3.0)
         return NSRect(x: x, y: y, width: w, height: h)
     }

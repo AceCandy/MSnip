@@ -133,7 +133,7 @@ extension AppController {
                 self.pinManager.applyGlowStrengthToAll(self.config.pinGlowStrength)
             }
             if self.hasShelfInitialized || self.config.topShelfTriggerMode != .manualOnly {
-                self.shelfController.triggerMode = self.config.topShelfTriggerMode
+                self.shelfController.configureTrigger(mode: self.config.topShelfTriggerMode, zone: self.config.topShelfTriggerZone)
                 self.shelfController.applyTheme()
                 self.shelfController.refreshIfVisible()
             }
@@ -186,7 +186,6 @@ extension AppController {
     func makeShelfController() -> ShelfPanelController {
         hasShelfInitialized = true
         let s = ShelfPanelController(historyRing: historyRing)
-        s.triggerMode = config.topShelfTriggerMode
         s.isSuppressed = { [weak self] in
             guard let self else { return true }
             return self.activeSession != nil || self.activeLongShot != nil
@@ -240,6 +239,7 @@ extension AppController {
         s.onOpenCollageStudio = { [weak self] entries, imgs in self?.collageStudio.present(initialEntries: entries, initialImages: imgs) }
         s.onOpenSettings = { [weak self] in self?.openGeneralPreferences() }
         s.onHistoryMutated = { [weak self] in self?.rebuildMenu() }
+        s.configureTrigger(mode: config.topShelfTriggerMode, zone: config.topShelfTriggerZone)
         return s
     }
 

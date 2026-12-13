@@ -298,7 +298,7 @@ extension ShelfPanelController {
 /// - 严格隔离全局 `Esc` 监听，绝不误关「常驻显示」或已「钉住」的暂存架。
 @MainActor
 final class ShelfEdgeWatcher {
-    var onTriggerShow: (() -> Void)?
+    var onTriggerShow: ((CGFloat?) -> Void)?
     var onTriggerHide: (() -> Void)?
     var isSuppressed: (() -> Bool)?
     var hasItemsProvider: (() -> Bool)?
@@ -322,21 +322,105 @@ final class ShelfEdgeWatcher {
     private var hotkeyPinned: Bool = false
     private var suppressTopHoverUntilUptime: TimeInterval = 0
     private var baselineDragChangeCount: Int = 0
-    private var cachedScreenFrames: [CGRect] = []
-    private var screenObserver: NSObjectProtocol?
+    private var cachedScreenStates: [ScreenTriggerState] = []
+    private var hasConfiguredMonitors = false
+    nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var workspaceObservers: [NSObjectProtocol] = []
+    private var workspaceRefreshWork: DispatchWorkItem?
+
+    struct ScreenTriggerState {
+        let metrics: ShelfScreenMetrics
+        let avoidNotch: Bool
+        let observedIslandSpanX: ClosedRange<CGFloat>?
+    }
 
     deinit {
         let panels = sensorPanels
+        let scObs = screenObserver
+        let wsObs = workspaceObservers
+        if let scObs { NotificationCenter.default.removeObserver(scObs) }
+        for obs in wsObs { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
         if !panels.isEmpty {
             DispatchQueue.main.async { panels.forEach { $0.orderOut(nil) } }
         }
     }
 
-    var triggerMode: TopShelfTriggerMode = .topEdgeHover {
-        didSet { syncMonitors() }
-    }
+    private(set) var triggerMode: TopShelfTriggerMode = .topEdgeHover
+    private(set) var triggerZone: TopShelfTriggerZone = .auto
     var isPausedForMenuTracking: Bool = false {
         didSet { if oldValue != isPausedForMenuTracking { syncMonitors() } }
+    }
+
+    func configure(mode: TopShelfTriggerMode, zone: TopShelfTriggerZone) {
+        let modeChanged = (triggerMode != mode)
+        let zoneChanged = (triggerZone != zone)
+        triggerMode = mode
+        triggerZone = zone
+        guard !hasConfiguredMonitors || modeChanged || (zoneChanged && mode == .topEdgeHover) else { return }
+        hasConfiguredMonitors = true
+        syncMonitors()
+    }
+
+    static func screenMetrics(for screen: NSScreen) -> ShelfScreenMetrics {
+        var notchSpan: ClosedRange<CGFloat>? = nil
+        if let left = screen.auxiliaryTopLeftArea,
+           let right = screen.auxiliaryTopRightArea,
+           right.minX > left.maxX + 4.0 {
+            notchSpan = left.maxX...right.minX
+        }
+        return ShelfScreenMetrics(frame: screen.frame, visibleFrame: screen.visibleFrame, hardwareNotchSpanX: notchSpan)
+    }
+
+    static func visibleExternalTopWindows(primaryScreenHeight: CGFloat) -> [ShelfExternalWindow] {
+        guard primaryScreenHeight > 0 else { return [] }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var bundleByPID: [pid_t: String] = [:]
+        var result: [ShelfExternalWindow] = []
+        for entry in rawList {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != selfPID else { continue }
+            let layer = entry[kCGWindowLayer as String] as? Int ?? 0
+            guard layer >= 3 else { continue }
+            let alpha = entry[kCGWindowAlpha as String] as? Double ?? 1.0
+            guard alpha > 0.01,
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let cgRect = CGRect(dictionaryRepresentation: boundsDict),
+                  cgRect.width >= 110.0, cgRect.height >= 22.0 else { continue }
+            let owner = entry[kCGWindowOwnerName as String] as? String ?? ""
+            let bundleID: String
+            if let cached = bundleByPID[pid] {
+                bundleID = cached
+            } else {
+                let resolved = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+                bundleByPID[pid] = resolved
+                bundleID = resolved
+            }
+            let appKitRect = CGRect(
+                x: cgRect.minX,
+                y: primaryScreenHeight - cgRect.maxY,
+                width: cgRect.width,
+                height: cgRect.height
+            )
+            result.append(ShelfExternalWindow(
+                frame: appKitRect,
+                layer: layer,
+                ownerName: owner,
+                bundleIdentifier: bundleID.isEmpty ? nil : bundleID,
+                alpha: alpha
+            ))
+        }
+        return result
+    }
+
+    func resolvedAvoidance(for screen: NSScreen) -> (avoidNotch: Bool, observedIslandSpanX: ClosedRange<CGFloat>?) {
+        if let cached = cachedScreenStates.first(where: { $0.metrics.frame == screen.frame }) {
+            return (cached.avoidNotch, cached.observedIslandSpanX)
+        }
+        let metrics = Self.screenMetrics(for: screen)
+        guard triggerZone != .center else { return (false, nil) }
+        let primaryH = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let ext = Self.visibleExternalTopWindows(primaryScreenHeight: primaryH)
+        return ShelfDynamicIslandDetector.resolveAvoidance(zone: triggerZone, on: metrics, externalWindows: ext)
     }
 
     func startAutoHideWatch(peekDuration: TimeInterval = 0, fromHotkey: Bool = false) {
@@ -390,9 +474,16 @@ final class ShelfEdgeWatcher {
         let now = ProcessInfo.processInfo.systemUptime
         let pt = NSEvent.mouseLocation
         let scrFrame = panelScreenFrameProvider?() ?? frame
-        let safe = ShelfTriggerGeometry.safeKeepRect(panelFrame: frame, screenFrame: scrFrame)
+        let state = screenState(forScreenFrame: scrFrame)
         if ShelfTriggerGeometry.containsInclusive(frame, point: pt) { hotkeyPinned = false }
-        if ShelfTriggerGeometry.containsInclusive(safe, point: pt) || NSEvent.pressedMouseButtons != 0 {
+        let inKeep = ShelfTriggerGeometry.isPointInSafeKeep(
+            pt,
+            panelFrame: frame,
+            metrics: state.metrics,
+            avoidNotch: state.avoidNotch,
+            observedIslandSpanX: state.observedIslandSpanX
+        )
+        if inKeep || NSEvent.pressedMouseButtons != 0 {
             lastInsideUptime = now; return
         }
         if hotkeyPinned { return }
@@ -431,10 +522,13 @@ final class ShelfEdgeWatcher {
         if let m = dragLocalMonitor { NSEvent.removeMonitor(m); dragLocalMonitor = nil }
         stopDragUpMonitors()
         teardownSensorPanels()
+        workspaceRefreshWork?.cancel(); workspaceRefreshWork = nil
         if let obs = screenObserver { NotificationCenter.default.removeObserver(obs); screenObserver = nil }
+        for obs in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+        workspaceObservers.removeAll()
         hoverShowTimer?.invalidate(); hoverShowTimer = nil
         suppressTopHoverUntilUptime = 0
-        guard triggerMode == .topEdgeHover, !isPausedForMenuTracking else { cachedScreenFrames = []; return }
+        guard triggerMode == .topEdgeHover, !isPausedForMenuTracking else { cachedScreenStates = []; return }
 
         baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
         rebuildSensorPanels()
@@ -442,6 +536,16 @@ final class ShelfEdgeWatcher {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.rebuildSensorPanels() }
+        }
+        if triggerZone != .center {
+            let wsNC = NSWorkspace.shared.notificationCenter
+            let onAppChange: @Sendable (Notification) -> Void = { [weak self] _ in
+                Task { @MainActor [weak self] in self?.scheduleWorkspaceSensorRefresh() }
+            }
+            workspaceObservers = [
+                wsNC.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: onAppChange),
+                wsNC.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onAppChange)
+            ]
         }
         // 仅监听 .leftMouseDragged 响应拖文件上顶边；普通移动完全由 2pt 透明感应条按进入/离开事件触发，待机 0% CPU
         dragGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] ev in
@@ -454,30 +558,82 @@ final class ShelfEdgeWatcher {
         }
     }
 
-    private func rebuildSensorPanels() {
+    private func scheduleWorkspaceSensorRefresh() {
+        workspaceRefreshWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.triggerMode == .topEdgeHover, !self.isPausedForMenuTracking else { return }
+                self.rebuildSensorPanels()
+            }
+        }
+        workspaceRefreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    private func screenState(forScreenFrame scrFrame: CGRect) -> ScreenTriggerState {
+        if let found = cachedScreenStates.first(where: { $0.metrics.frame == scrFrame }) {
+            return found
+        }
+        if let scr = NSScreen.screens.first(where: { $0.frame == scrFrame }) {
+            let m = Self.screenMetrics(for: scr)
+            return ScreenTriggerState(metrics: m, avoidNotch: triggerZone == .avoidNotch, observedIslandSpanX: nil)
+        }
+        let m = ShelfScreenMetrics(frame: scrFrame, visibleFrame: scrFrame)
+        return ScreenTriggerState(metrics: m, avoidNotch: triggerZone == .avoidNotch, observedIslandSpanX: nil)
+    }
+
+    private func currentScreenStates() -> [ScreenTriggerState] {
+        if !cachedScreenStates.isEmpty { return cachedScreenStates }
+        return NSScreen.screens.map { scr in
+            ScreenTriggerState(metrics: Self.screenMetrics(for: scr), avoidNotch: triggerZone == .avoidNotch, observedIslandSpanX: nil)
+        }
+    }
+
+    private func rebuildSensorPanels(externalWindows: [ShelfExternalWindow]? = nil) {
         teardownSensorPanels()
         let screens = NSScreen.screens
-        cachedScreenFrames = screens.map(\.frame)
-        guard triggerMode == .topEdgeHover, !isPausedForMenuTracking else { return }
+        guard triggerMode == .topEdgeHover, !isPausedForMenuTracking else { cachedScreenStates = []; return }
+        let primaryH = screens.first?.frame.height ?? 0
+        let extWindows = externalWindows ?? ((triggerZone != .center) ? Self.visibleExternalTopWindows(primaryScreenHeight: primaryH) : [])
+        var nextStates: [ScreenTriggerState] = []
         for scr in screens {
-            let rect = ShelfTriggerGeometry.topCenterSensorRect(for: scr.frame, thickness: 2.0)
-            let p = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            p.isFloatingPanel = true
-            p.level = .screenSaver
-            p.hidesOnDeactivate = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = false
-            p.ignoresMouseEvents = true
-            p.sharingType = .none
+            let metrics = Self.screenMetrics(for: scr)
+            let resolved = ShelfDynamicIslandDetector.resolveAvoidance(
+                zone: triggerZone,
+                on: metrics,
+                externalWindows: extWindows
+            )
+            nextStates.append(ScreenTriggerState(
+                metrics: metrics,
+                avoidNotch: resolved.avoidNotch,
+                observedIslandSpanX: resolved.observedIslandSpanX
+            ))
+            let rects = ShelfTriggerGeometry.sensorRects(
+                for: metrics,
+                avoidNotch: resolved.avoidNotch,
+                observedIslandSpanX: resolved.observedIslandSpanX,
+                thickness: 2.0
+            )
+            for rect in rects {
+                let p = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                p.isFloatingPanel = true
+                p.level = .screenSaver
+                p.hidesOnDeactivate = false
+                p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+                p.isOpaque = false
+                p.backgroundColor = .clear
+                p.hasShadow = false
+                p.ignoresMouseEvents = true
+                p.sharingType = .none
 
-            let v = ShelfEdgeSensorView(frame: NSRect(origin: .zero, size: rect.size))
-            v.watcher = self
-            p.contentView = v
-            p.orderFrontRegardless()
-            sensorPanels.append(p)
+                let v = ShelfEdgeSensorView(frame: NSRect(origin: .zero, size: rect.size))
+                v.watcher = self
+                p.contentView = v
+                p.orderFrontRegardless()
+                sensorPanels.append(p)
+            }
         }
+        cachedScreenStates = nextStates
     }
 
     private func teardownSensorPanels() {
@@ -513,17 +669,23 @@ final class ShelfEdgeWatcher {
             return
         }
         let pt = NSEvent.mouseLocation
-        let frames = cachedScreenFrames.isEmpty ? NSScreen.screens.map(\.frame) : cachedScreenFrames
-        guard let scrFrame = frames.first(where: { ShelfTriggerGeometry.containsInclusive($0, point: pt) }) else { return }
+        let states = currentScreenStates()
+        guard let state = states.first(where: { ShelfTriggerGeometry.containsInclusive($0.metrics.frame, point: pt) }) else { return }
 
-        if pt.y < scrFrame.maxY - 3.0 {
+        if pt.y < state.metrics.frame.maxY - 3.0 {
             if hoverShowTimer != nil { hoverShowTimer?.invalidate(); hoverShowTimer = nil }
             return
         }
 
         let isRealDrag = (NSPasteboard(name: .drag).changeCount != baselineDragChangeCount)
         guard isRealDrag,
-              ShelfTriggerGeometry.hitsTopCenterTrigger(point: pt, screenFrame: scrFrame, isDragging: true),
+              ShelfTriggerGeometry.hitsTrigger(
+                  point: pt,
+                  metrics: state.metrics,
+                  avoidNotch: state.avoidNotch,
+                  observedIslandSpanX: state.observedIslandSpanX,
+                  isDragging: true
+              ),
               ProcessInfo.processInfo.systemUptime >= suppressTopHoverUntilUptime else {
             hoverShowTimer?.invalidate(); hoverShowTimer = nil
             return
@@ -540,11 +702,38 @@ final class ShelfEdgeWatcher {
                       !(self.isSuppressed?() ?? false),
                       ProcessInfo.processInfo.systemUptime >= self.suppressTopHoverUntilUptime else { return }
                 let nowPt = NSEvent.mouseLocation
-                let curFrames = self.cachedScreenFrames.isEmpty ? NSScreen.screens.map(\.frame) : self.cachedScreenFrames
-                if curFrames.contains(where: {
-                    ShelfTriggerGeometry.hitsTopCenterTrigger(point: nowPt, screenFrame: $0, isDragging: isRealDrag)
-                }) {
-                    self.onTriggerShow?()
+                let states = self.currentScreenStates()
+                guard let state = states.first(where: { ShelfTriggerGeometry.containsInclusive($0.metrics.frame, point: nowPt) }) else { return }
+
+                // 自动模式下临弹出前做一次瞬时探测：若灵动岛刚弹出占住中央，立即礼让并切到双翼感应条
+                var avoid = state.avoidNotch
+                var obsSpan = state.observedIslandSpanX
+                if self.triggerZone == .auto {
+                    let primaryH = NSScreen.screens.first?.frame.height ?? state.metrics.frame.height
+                    let liveExt = Self.visibleExternalTopWindows(primaryScreenHeight: primaryH)
+                    let live = ShelfDynamicIslandDetector.resolveAvoidance(zone: .auto, on: state.metrics, externalWindows: liveExt)
+                    let exclusionChanged: Bool = {
+                        if live.avoidNotch != state.avoidNotch { return true }
+                        guard live.avoidNotch else { return false }
+                        let prevDead = ShelfTriggerGeometry.islandExclusionSpanX(for: state.metrics, observedIslandSpanX: state.observedIslandSpanX)
+                        let nextDead = ShelfTriggerGeometry.islandExclusionSpanX(for: state.metrics, observedIslandSpanX: live.observedIslandSpanX)
+                        return abs(prevDead.lowerBound - nextDead.lowerBound) >= 20.0
+                            || abs(prevDead.upperBound - nextDead.upperBound) >= 20.0
+                    }()
+                    if exclusionChanged {
+                        avoid = live.avoidNotch
+                        obsSpan = live.observedIslandSpanX
+                        self.rebuildSensorPanels(externalWindows: liveExt)
+                    }
+                }
+                if ShelfTriggerGeometry.hitsTrigger(
+                    point: nowPt,
+                    metrics: state.metrics,
+                    avoidNotch: avoid,
+                    observedIslandSpanX: obsSpan,
+                    isDragging: isRealDrag
+                ) {
+                    self.onTriggerShow?(nowPt.x)
                 }
             }
         }

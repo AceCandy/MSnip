@@ -1863,3 +1863,9 @@
 "请在翻译设置中补全配置或启用其他服务" = "Complete the setup or enable another service in Translation Settings";
 "%@ · 本次改用「%@」译为%@…" = "%1$@ · Translating into %3$@ with “%2$@”…";
 "%@ · 本次改用「%@」%@…" = "%1$@ · Translating with “%2$@” (%3$@)…";
+/* 顶部暂存架灵动岛兼容悬停热区 */
+"自动避让" = "Auto";
+"顶边中央" = "Center";
+"避开灵动岛" = "Avoid Notch";
+"顶部暂存架悬停热区" = "Top Shelf hover zone";
+"自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发" = "Auto (Recommended): switches to left/right wings when a Dynamic Island app is detected; Center: top-center only; Avoid Notch: always trigger from left/right sides";

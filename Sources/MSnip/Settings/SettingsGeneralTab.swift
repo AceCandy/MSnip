@@ -328,6 +328,7 @@ final class GeneralExtraControls {
     var filenamePreviewLabel: NSTextField?
     var pinGlowSlider: GeekProgressSlider?
     var shelfTriggerSeg: GeekSegmentControl?
+    var shelfTriggerZoneSeg: GeekSegmentControl?
     var fieldDelegates: [InlineGeekFieldDelegate] = []
 }
 
@@ -461,9 +462,9 @@ extension TranslationSettingsWindow {
             }
         }
 
-        // 2) 命名、贴图与反馈（7 行，右侧 276pt 统一圆角控件列对齐 + 文件名实时预览）
+        // 2) 命名、贴图与反馈（8 行，右侧 276pt 统一圆角控件列对齐 + 文件名实时预览）
         let yMid = recCard.frame.maxY + sectionGap
-        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 7, y: yMid, cardX: cardX, cardW: cardW, in: content)
+        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 8, y: yMid, cardX: cardX, cardW: cardW, in: content)
 
         let rightColW: CGFloat = 276
         let rightColX = cardW - insetX - rightColW
@@ -517,11 +518,21 @@ extension TranslationSettingsWindow {
         ) { [weak self] idx in
             let all = TopShelfTriggerMode.allCases
             guard all.indices.contains(idx) else { return }
+            self?.modeControls.extra.shelfTriggerZoneSeg?.alphaValue = (all[idx] == .topEdgeHover) ? 1.0 : 0.55
             self?.onAppConfigMutated? { $0.topShelfTriggerMode = all[idx]; $0.topShelfHoverEnabled = (all[idx] != .manualOnly) }
         }
 
+        modeControls.extra.shelfTriggerZoneSeg = addSegmentRow(
+            L("顶部暂存架悬停热区"), row: 3, width: rightColW, items: TopShelfTriggerZone.allCases.map(\.title),
+            tip: L("自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发"), in: extCard
+        ) { [weak self] idx in
+            let all = TopShelfTriggerZone.allCases
+            guard all.indices.contains(idx) else { return }
+            self?.onAppConfigMutated? { $0.topShelfTriggerZone = all[idx] }
+        }
+
         modeControls.extra.quickAccessModeSeg = addSegmentRow(
-            L("右下角预览速览卡"), row: 3, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
+            L("右下角预览速览卡"), row: 4, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
             tip: L("关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡"), in: extCard
         ) { [weak self] idx in
             let all = QuickAccessDisplayMode.allCases
@@ -529,13 +540,13 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.quickAccessMode = all[idx]; $0.showQuickAccessOverlay = (all[idx] != .off) }
         }
 
-        // Row 4 & 5: 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
+        // Row 5 & 6: 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
         let stepperW: CGFloat = MSnipL10n.usesEnglish ? 156 : 138
 
         let histTip = L("最多保留的历史截图张数（0–200），设为 0 不保留并清空")
         modeControls.extra.historyLimitStepper = addGeneralNumericStepperRow(
             L("保留历史截图数量"),
-            row: 4,
+            row: 5,
             width: stepperW,
             unit: L("张"),
             tip: histTip,
@@ -553,7 +564,7 @@ extension TranslationSettingsWindow {
         let toastTip = L("底部轻提示停留秒数（0–30），设为 0 仅静音日常提示，错误与权限提醒仍保留")
         modeControls.extra.toastDurationStepper = addGeneralNumericStepperRow(
             L("通知停留时间"),
-            row: 5,
+            row: 6,
             width: stepperW,
             unit: L("秒"),
             tip: toastTip,
@@ -568,7 +579,7 @@ extension TranslationSettingsWindow {
             }
         )
 
-        modeControls.extra.soundSwitch = addSwitchRow(L("复制与保存轻提示音"), row: 6, in: extCard) { [weak self] on in
+        modeControls.extra.soundSwitch = addSwitchRow(L("复制与保存轻提示音"), row: 7, in: extCard) { [weak self] on in
             self?.onAppConfigMutated? { $0.soundFeedbackEnabled = on }
             if on { ClipboardAndSave.playFeedbackSound(enabled: true) }
         }
@@ -648,6 +659,8 @@ extension TranslationSettingsWindow {
         updateFilenamePreview()
         modeControls.extra.pinGlowSlider?.value = cfg.pinGlowStrength
         if let sIdx = TopShelfTriggerMode.allCases.firstIndex(of: cfg.topShelfTriggerMode) { modeControls.extra.shelfTriggerSeg?.selectedIndex = sIdx }
+        if let zIdx = TopShelfTriggerZone.allCases.firstIndex(of: cfg.topShelfTriggerZone) { modeControls.extra.shelfTriggerZoneSeg?.selectedIndex = zIdx }
+        modeControls.extra.shelfTriggerZoneSeg?.alphaValue = (cfg.topShelfTriggerMode == .topEdgeHover) ? 1.0 : 0.55
         syncHistoryLimitControls(cfg.captureHistoryLimit)
         if let qIdx = QuickAccessDisplayMode.allCases.firstIndex(of: cfg.quickAccessMode) { modeControls.extra.quickAccessModeSeg?.selectedIndex = qIdx }
         syncToastDurationControls(cfg.toastDurationSeconds)
