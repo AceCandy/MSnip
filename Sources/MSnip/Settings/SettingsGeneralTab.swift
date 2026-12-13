@@ -12,6 +12,7 @@ final class GeneralModeControls {
     var export1xSwitch: GeekToggleSwitch?
     var terminalAdaptSwitch: GeekToggleSwitch?
     var appearanceSegment: GeekSegmentControl?
+    var surfaceStyleSegment: GeekSegmentControl?
     var languageSegment: GeekSegmentControl?
     var themeToggleBtn: GeekButton?
     var gifPresetSegment: GeekSegmentControl?
@@ -60,9 +61,9 @@ extension TranslationSettingsWindow {
         axPermBtn.onClick = { [weak self] in self?.onOpenPermissionGuide?(.accessibility) }
         permCard.addSubview(axPermBtn)
 
-        // 2) 基础（6 行：外观模式、界面语言、开机自启、快捷键提示、自动识别、保存位置）
+        // 2) 基础（7 行：外观模式、界面质感、界面语言、开机自启、快捷键提示、自动识别、保存位置）
         y = permCard.frame.maxY + sectionGap
-        let baseCard = makeSettingsCard(title: L("基础"), rows: 6, y: y, cardX: cardX, cardW: cardW, in: content)
+        let baseCard = makeSettingsCard(title: L("基础"), rows: 7, y: y, cardX: cardX, cardW: cardW, in: content)
 
         modeControls.appearanceSegment = addSegmentRow(
             L("外观模式"), row: 0, width: 276, items: AppAppearanceMode.allCases.map(\.title),
@@ -72,8 +73,15 @@ extension TranslationSettingsWindow {
             guard AppAppearanceMode.allCases.indices.contains(idx) else { return }
             self?.applyAppearanceMode(AppAppearanceMode.allCases[idx], persist: true)
         }
+        modeControls.surfaceStyleSegment = addSegmentRow(
+            L("界面质感"), row: 1, width: 276, items: AppSurfaceStyle.allCases.map(\.title), selectedIndex: 0,
+            tip: L("经典：纯色与烤瓷高对比界面；磨砂：微颗粒亚克力毛玻璃（全系统一致）；液态玻璃：macOS 26+ 原生折射玻璃，旧系统自动回退晶透磨砂（系统开启「降低透明度」时自动退回经典）"), in: baseCard
+        ) { [weak self] idx in
+            guard AppSurfaceStyle.allCases.indices.contains(idx) else { return }
+            self?.applySurfaceStyle(AppSurfaceStyle.allCases[idx], persist: true)
+        }
         modeControls.languageSegment = addSegmentRow(
-            L("界面语言"), row: 1, width: 276, items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
+            L("界面语言"), row: 2, width: 276, items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
             tip: L("切换 MSnip 的界面语言（重启后生效）；「跟随系统」时按 macOS 首选语言自动选择"), in: baseCard
         ) { idx in
             let all = MSnipInterfaceLanguage.allCases
@@ -83,16 +91,16 @@ extension TranslationSettingsWindow {
                 MSnipRelauncher.relaunch()
             }
         }
-        loginSwitch = addSwitchRow(L("开机自动启动"), row: 2, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
-        tipsSwitch = addSwitchRow(L("截图时显示快捷键提示"), row: 3, in: baseCard) { [weak self] on in self?.onAppConfigMutated? { $0.showShortcutTips = on } }
+        loginSwitch = addSwitchRow(L("开机自动启动"), row: 3, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
+        tipsSwitch = addSwitchRow(L("截图时显示快捷键提示"), row: 4, in: baseCard) { [weak self] on in self?.onAppConfigMutated? { $0.showShortcutTips = on } }
         autoSnapSwitch = addSwitchRow(
-            L("截图时自动识别窗口与控件"), row: 4, isOn: true,
+            L("截图时自动识别窗口与控件"), row: 5, isOn: true,
             tip: L("开启时，鼠标移到窗口、按钮或面板上会自动高亮，单击即可选中；关闭后只能拖拽框选。截图时按「开 / 关自动识别」的单键（默认 U）可临时切换，只对本次截图生效"),
             in: baseCard
         ) { [weak self] on in self?.onAppConfigMutated? { $0.autoSnapEnabled = on } }
 
-        baseCard.addHairline(atY: rowH * 5)
-        addRowLabel(L("截图保存位置"), y: rowH * 5, height: rowH, in: baseCard)
+        baseCard.addHairline(atY: rowH * 6)
+        addRowLabel(L("截图保存位置"), y: rowH * 6, height: rowH, in: baseCard)
         let chooseBtn = GeekButton(title: L("更改"), style: .subtle)
         let openDirBtn = GeekButton(title: L("打开"), style: .subtle)
         let openW = openDirBtn.widthFitting(atLeast: 56), chooseW = chooseBtn.widthFitting(atLeast: 56)
@@ -103,16 +111,16 @@ extension TranslationSettingsWindow {
         saveDirPathLabel.textColor = GeekTheme.inkSecondary
         saveDirPathLabel.lineBreakMode = .byTruncatingMiddle
         saveDirPathLabel.alignment = .right
-        GeekTheme.placeCentered(saveDirPathLabel, x: 156, width: chooseX - 156 - 12, centerY: rowH * 5 + rowH * 0.5)
+        GeekTheme.placeCentered(saveDirPathLabel, x: 156, width: chooseX - 156 - 12, centerY: rowH * 6 + rowH * 0.5)
         saveDirPathLabel.autoresizingMask = [.width]
         baseCard.addSubview(saveDirPathLabel)
 
-        chooseBtn.frame = NSRect(x: chooseX, y: rowH * 5 + segY, width: chooseW, height: segH)
+        chooseBtn.frame = NSRect(x: chooseX, y: rowH * 6 + segY, width: chooseW, height: segH)
         chooseBtn.autoresizingMask = [.minXMargin]
         chooseBtn.onClick = { [weak self] in self?.chooseQuickSaveDirectory() }
         baseCard.addSubview(chooseBtn)
 
-        openDirBtn.frame = NSRect(x: openX, y: rowH * 5 + segY, width: openW, height: segH)
+        openDirBtn.frame = NSRect(x: openX, y: rowH * 6 + segY, width: openW, height: segH)
         openDirBtn.autoresizingMask = [.minXMargin]
         openDirBtn.onClick = { [weak self] in
             NSWorkspace.shared.open(ClipboardAndSave.resolveQuickSaveDirectory(preferred: self?.appConfigProvider?().lastSaveDirectory))
@@ -151,7 +159,10 @@ extension TranslationSettingsWindow {
         let kcTip = CredentialVault.hasStableCodeSignature()
             ? L("将翻译与公式 API 密钥存入 macOS 登录钥匙串，本地 JSON 自动脱敏留空")
             : L("将密钥转存至系统钥匙串（提示：建议先运行 scripts/setup-cert.sh 配置固定证书以免升级弹窗）")
-        keychainSwitch = addSwitchRow(L("钥匙串加密存储 API 密钥"), row: 3, tip: kcTip, in: fmtCard) { [weak self] on in self?.changeCredentialStorage(to: on) }
+        keychainSwitch = addSwitchRow(L("钥匙串加密存储 API 密钥"), row: 3, tip: kcTip, in: fmtCard) { [weak self] on in
+            guard let self else { return }
+            self.withAutoCloseSuppressed { self.changeCredentialStorage(to: on) }
+        }
 
         let bottomY = appendRecordingAndBackupCards(in: content, startY: fmtCard.frame.maxY + sectionGap, cardX: cardX, cardW: cardW)
         content.frame.size.height = bottomY + 24
@@ -160,7 +171,8 @@ extension TranslationSettingsWindow {
     func refreshGeneralPageUI() {
         guard loginSwitch != nil else { return }
         let cfg = appConfigProvider?() ?? AppConfig()
-        modeControls.appearanceSegment?.selectedIndex = AppAppearanceMode.allCases.firstIndex(of: cfg.appearanceMode) ?? 0
+        modeControls.appearanceSegment?.selectedIndex = AppAppearanceMode.allCases.firstIndex(of: appConfigProvider?().appearanceMode ?? GeekTheme.currentMode) ?? 0
+        modeControls.surfaceStyleSegment?.selectedIndex = AppSurfaceStyle.allCases.firstIndex(of: appConfigProvider?().surfaceStyle ?? GeekTheme.currentSurfaceStyle) ?? 0
         LaunchAtLoginManager.refreshCache()
         loginSwitch.isOn = LaunchAtLoginManager.isEnabled
         tipsSwitch.isOn = cfg.showShortcutTips
@@ -325,6 +337,7 @@ final class GeneralExtraControls {
     var filenamePreviewLabel: NSTextField?
     var pinGlowSlider: GeekProgressSlider?
     var shelfTriggerSeg: GeekSegmentControl?
+    var shelfTriggerZoneSeg: GeekSegmentControl?
     var fieldDelegates: [InlineGeekFieldDelegate] = []
 }
 
@@ -422,13 +435,27 @@ extension TranslationSettingsWindow {
                 self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = false }
                 return
             }
+            if MicrophoneCapture.isAuthorized {
+                self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = true }
+                return
+            }
+            // 系统 TCC 弹窗抢焦点及点击「允许」期间抑制设置窗「失焦/点窗外自动收起」，并提前捕获持久化回调，
+            // 防止点完系统授权框后设置窗已销毁导致开关状态未落盘、用户被迫再点第二次
+            let mutateConfig = self.onAppConfigMutated
             Task { @MainActor [weak self] in
-                let granted = await MicrophoneCapture.requestPermissionIfNeeded()
-                guard let self else { return }
-                if granted {
-                    self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = true }
+                let granted: Bool
+                if let self {
+                    granted = await self.withAutoCloseSuppressed {
+                        await MicrophoneCapture.requestPermissionIfNeeded()
+                    }
                 } else {
-                    self.modeControls.recordMicSwitch?.isOn = false
+                    granted = await MicrophoneCapture.requestPermissionIfNeeded()
+                }
+                if granted {
+                    mutateConfig? { $0.recordingOptions.captureMicrophone = true }
+                    self?.modeControls.recordMicSwitch?.isOn = true
+                } else {
+                    self?.modeControls.recordMicSwitch?.isOn = false
                     ToastHUD.show(
                         message: L("未获得麦克风权限"),
                         subtitle: L("请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip"),
@@ -444,9 +471,9 @@ extension TranslationSettingsWindow {
             }
         }
 
-        // 2) 命名、贴图与反馈（7 行，右侧 276pt 统一圆角控件列对齐 + 文件名实时预览）
+        // 2) 命名、贴图与反馈（8 行，右侧 276pt 统一圆角控件列对齐 + 文件名实时预览）
         let yMid = recCard.frame.maxY + sectionGap
-        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 7, y: yMid, cardX: cardX, cardW: cardW, in: content)
+        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 8, y: yMid, cardX: cardX, cardW: cardW, in: content)
 
         let rightColW: CGFloat = 276
         let rightColX = cardW - insetX - rightColW
@@ -500,11 +527,21 @@ extension TranslationSettingsWindow {
         ) { [weak self] idx in
             let all = TopShelfTriggerMode.allCases
             guard all.indices.contains(idx) else { return }
+            self?.modeControls.extra.shelfTriggerZoneSeg?.alphaValue = (all[idx] == .topEdgeHover) ? 1.0 : 0.55
             self?.onAppConfigMutated? { $0.topShelfTriggerMode = all[idx]; $0.topShelfHoverEnabled = (all[idx] != .manualOnly) }
         }
 
+        modeControls.extra.shelfTriggerZoneSeg = addSegmentRow(
+            L("顶部暂存架悬停热区"), row: 3, width: rightColW, items: TopShelfTriggerZone.allCases.map(\.title),
+            tip: L("自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发"), in: extCard
+        ) { [weak self] idx in
+            let all = TopShelfTriggerZone.allCases
+            guard all.indices.contains(idx) else { return }
+            self?.onAppConfigMutated? { $0.topShelfTriggerZone = all[idx] }
+        }
+
         modeControls.extra.quickAccessModeSeg = addSegmentRow(
-            L("右下角预览速览卡"), row: 3, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
+            L("右下角预览速览卡"), row: 4, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
             tip: L("关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡"), in: extCard
         ) { [weak self] idx in
             let all = QuickAccessDisplayMode.allCases
@@ -512,13 +549,13 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.quickAccessMode = all[idx]; $0.showQuickAccessOverlay = (all[idx] != .off) }
         }
 
-        // Row 4 & 5: 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
+        // Row 5 & 6: 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
         let stepperW: CGFloat = MSnipL10n.usesEnglish ? 156 : 138
 
         let histTip = L("最多保留的历史截图张数（0–200），设为 0 不保留并清空")
         modeControls.extra.historyLimitStepper = addGeneralNumericStepperRow(
             L("保留历史截图数量"),
-            row: 4,
+            row: 5,
             width: stepperW,
             unit: L("张"),
             tip: histTip,
@@ -536,7 +573,7 @@ extension TranslationSettingsWindow {
         let toastTip = L("底部轻提示停留秒数（0–30），设为 0 仅静音日常提示，错误与权限提醒仍保留")
         modeControls.extra.toastDurationStepper = addGeneralNumericStepperRow(
             L("通知停留时间"),
-            row: 5,
+            row: 6,
             width: stepperW,
             unit: L("秒"),
             tip: toastTip,
@@ -551,7 +588,7 @@ extension TranslationSettingsWindow {
             }
         )
 
-        modeControls.extra.soundSwitch = addSwitchRow(L("复制与保存轻提示音"), row: 6, in: extCard) { [weak self] on in
+        modeControls.extra.soundSwitch = addSwitchRow(L("复制与保存轻提示音"), row: 7, in: extCard) { [weak self] on in
             self?.onAppConfigMutated? { $0.soundFeedbackEnabled = on }
             if on { ClipboardAndSave.playFeedbackSound(enabled: true) }
         }
@@ -572,6 +609,7 @@ extension TranslationSettingsWindow {
             guard let imported else { return }
             self.onAppConfigMutated? { $0 = imported }
             self.applyAppearanceMode(imported.appearanceMode, persist: false)
+            self.applySurfaceStyle(imported.surfaceStyle, persist: false)
             self.refreshGeneralPageUI()
         }
         bakCard.addSubview(importBtn)
@@ -631,6 +669,8 @@ extension TranslationSettingsWindow {
         updateFilenamePreview()
         modeControls.extra.pinGlowSlider?.value = cfg.pinGlowStrength
         if let sIdx = TopShelfTriggerMode.allCases.firstIndex(of: cfg.topShelfTriggerMode) { modeControls.extra.shelfTriggerSeg?.selectedIndex = sIdx }
+        if let zIdx = TopShelfTriggerZone.allCases.firstIndex(of: cfg.topShelfTriggerZone) { modeControls.extra.shelfTriggerZoneSeg?.selectedIndex = zIdx }
+        modeControls.extra.shelfTriggerZoneSeg?.alphaValue = (cfg.topShelfTriggerMode == .topEdgeHover) ? 1.0 : 0.55
         syncHistoryLimitControls(cfg.captureHistoryLimit)
         if let qIdx = QuickAccessDisplayMode.allCases.firstIndex(of: cfg.quickAccessMode) { modeControls.extra.quickAccessModeSeg?.selectedIndex = qIdx }
         syncToastDurationControls(cfg.toastDurationSeconds)

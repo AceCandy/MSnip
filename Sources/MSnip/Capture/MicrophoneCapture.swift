@@ -17,16 +17,23 @@ final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDel
 
     /// 仅在用户主动点击开启麦克风时调用，绝不在启动或普通录屏时弹窗打扰
     static func requestPermissionIfNeeded() async -> Bool {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        let initial = AVCaptureDevice.authorizationStatus(for: .audio)
+        switch initial {
         case .authorized:
             return true
         case .notDetermined:
-            return await withCheckedContinuation { cont in
-                AVCaptureDevice.requestAccess(for: .audio) { granted in
-                    cont.resume(returning: granted)
+            let granted = await withCheckedContinuation { cont in
+                AVCaptureDevice.requestAccess(for: .audio) { ok in
+                    cont.resume(returning: ok)
                 }
             }
+            if !granted {
+                let after = AVCaptureDevice.authorizationStatus(for: .audio)
+                MSnipLog.warning(.recording, "Microphone access request not granted (afterStatus=\(after.rawValue))")
+            }
+            return granted
         case .denied, .restricted:
+            MSnipLog.info(.recording, "Microphone access previously denied or restricted (status=\(initial.rawValue))")
             return false
         @unknown default:
             return false

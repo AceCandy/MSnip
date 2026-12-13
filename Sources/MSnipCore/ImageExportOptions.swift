@@ -18,6 +18,29 @@ public enum AppAppearanceMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// 全应用界面质感风格（与明亮 / 暗黑 / 跟随系统正交组合）
+public enum AppSurfaceStyle: String, CaseIterable, Codable, Sendable {
+    /// 经典实色与立体烤瓷浮层（零模糊、高对比）
+    case classic = "classic"
+    /// 微噪点磨砂亚克力（1px Retina 细颗粒喷砂 + 双层细描边，全版本观感一致）
+    case frosted = "frosted"
+    /// 液态玻璃（macOS 26+ 原生 NSGlassEffectView 边缘折射；旧系统自动回退晶透磨砂）
+    case liquidGlass = "liquidGlass"
+
+    public var title: String {
+        switch self {
+        case .classic:     return L("经典")
+        case .frosted:     return L("磨砂")
+        case .liquidGlass: return L("液态玻璃")
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AppSurfaceStyle(rawValue: raw) ?? .classic
+    }
+}
+
 /// 一键截取当前全屏后的默认动作
 public enum FullScreenCaptureAction: String, CaseIterable, Codable, Sendable {
     case copy = "copy"

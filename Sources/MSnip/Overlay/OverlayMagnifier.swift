@@ -6,14 +6,16 @@ import MSnipCore
 import QuartzCore
 
 /// 零 `NSView.draw` 纯 GPU 分层光标放大镜视图：
-/// - 卡片圆角底衬、静态阴影路径、十字准星网格、底部快捷键图例全部预烘焙进独立 GPU `CALayer`（移动过程 0 重绘）；
+/// - 卡片圆角底衬（支持经典/磨砂/液态玻璃随主题切换）、静态阴影路径、十字准星网格、底部快捷键图例全部预烘焙进独立 GPU `CALayer`（移动过程 0 重绘）；
 /// - 15×9（540 字节）微切片直投 `magnificationFilter = .nearest` 硬件放大，仅 180×44 读数条通过 CoreText `CTLineDraw` 更新（~0.03ms）。
-final class OverlayMagnifierLayerView: NSView {
+final class OverlayMagnifierLayerView: NSView, SurfaceRefreshable {
     private static let srgb = ColorSpaces.sRGB
     private static let coordFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
     private static let coordRelFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
     private static let colorFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
 
+    private let backdrop: MSnipGlassBackdropView
+    private let contentHost = NSView()
     private let cardLayer = CALayer()
     private let patchLayer = CALayer()
     private let reticleLayer = CALayer()
@@ -35,24 +37,31 @@ final class OverlayMagnifierLayerView: NSView {
 
     init() {
         let sz = NSSize(width: OverlayView.loupeCardW, height: OverlayView.loupeCardH)
-        super.init(frame: NSRect(origin: .zero, size: sz))
+        let cardBounds = NSRect(origin: .zero, size: sz)
+        self.backdrop = MSnipGlassBackdropView(frame: cardBounds, role: .overlayBar, cornerRadius: 8, isInteractiveGlass: false)
+        super.init(frame: cardBounds)
         wantsLayer = true
         isHidden = true
 
         guard let root = layer else { return }
         root.masksToBounds = false
         root.shadowColor = NSColor.black.cgColor
-        root.shadowOpacity = 0.22
         root.shadowRadius = 8
         root.shadowOffset = CGSize(width: 0, height: -3)
-        root.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: sz), cornerWidth: 8, cornerHeight: 8, transform: nil)
+
+        addSubview(backdrop)
+
+        contentHost.frame = cardBounds
+        contentHost.wantsLayer = true
+        contentHost.layer?.masksToBounds = false
+        addSubview(contentHost)
 
         let loupeH = CGFloat(OverlayView.loupeRows) * OverlayView.loupeCell
-        cardLayer.frame = CGRect(origin: .zero, size: sz)
+        cardLayer.frame = cardBounds
         cardLayer.cornerRadius = 8
         cardLayer.cornerCurve = .continuous
         cardLayer.masksToBounds = true
-        root.addSublayer(cardLayer)
+        contentHost.layer?.addSublayer(cardLayer)
 
         patchLayer.frame = Self.topRect(0, 0, sz.width, loupeH)
         patchLayer.isOpaque = true
@@ -76,12 +85,12 @@ final class OverlayMagnifierLayerView: NSView {
         legendLayer.frame = Self.topRect(0, round(loupeH + 37), sz.width, 46)
         cardLayer.addSublayer(legendLayer)
 
-        borderLayer.frame = CGRect(origin: .zero, size: sz)
+        borderLayer.frame = cardBounds
         borderLayer.cornerRadius = 8
         borderLayer.cornerCurve = .continuous
         borderLayer.borderWidth = 1.0
         borderLayer.backgroundColor = nil
-        root.addSublayer(borderLayer)
+        contentHost.layer?.addSublayer(borderLayer)
         syncAppearanceLayers()
     }
 
@@ -100,9 +109,19 @@ final class OverlayMagnifierLayerView: NSView {
         syncAppearanceLayers()
     }
 
+    func refreshSurfaceAppearance() {
+        syncAppearanceLayers()
+    }
+
     private func syncAppearanceLayers() {
+        let glass = GeekTheme.usesGlassSurface
+        let nativeLiquid = MSnipGlassBackdropView.usesNativeLiquidGlass()
+        backdrop.syncStyle()
+        layer?.shadowOpacity = nativeLiquid ? 0 : 0.22
+        layer?.shadowPath = nativeLiquid ? nil : CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        borderLayer.isHidden = glass
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            cardLayer.backgroundColor = MSnipUITheme.cardBg.cgColor
+            cardLayer.backgroundColor = glass ? nil : MSnipUITheme.cardBg.cgColor
             swatchLayer.borderColor = MSnipUITheme.borderStrong.cgColor
             dividerLayer.backgroundColor = MSnipUITheme.borderHairline.cgColor
             borderLayer.borderColor = MSnipUITheme.borderStrong.cgColor

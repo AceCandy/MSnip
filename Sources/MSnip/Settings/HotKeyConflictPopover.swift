@@ -79,7 +79,7 @@ final class HotKeyConflictPopover: NSObject, NSPopoverDelegate, NSTextFieldDeleg
 
         let W: CGFloat = 516, H: CGFloat = 524
         let vc = NSViewController()
-        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.cardBg)
+        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.usesGlassSurface ? .clear : GeekTheme.cardBg)
         vc.view = root
         popover.appearance = GeekTheme.popoverAppearance
         popover.contentSize = NSSize(width: W, height: H)

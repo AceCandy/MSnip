@@ -297,7 +297,7 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
         self.hue = Double(hsv.h); self.sat = Double(hsv.s) / 100.0; self.val = Double(hsv.v) / 100.0
 
         let W: CGFloat = 236, H: CGFloat = 268
-        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.cardBg)
+        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.usesGlassSurface ? .clear : GeekTheme.cardBg)
         let vc = NSViewController(); vc.view = root
         popover.appearance = GeekTheme.popoverAppearance
         popover.contentSize = NSSize(width: W, height: H)

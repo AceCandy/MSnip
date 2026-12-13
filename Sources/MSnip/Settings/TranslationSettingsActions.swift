@@ -328,12 +328,11 @@ extension TranslationSettingsWindow {
                 let models = try await LLMModelFetcher.fetchModels(profile: prof)
                 guard !Task.isCancelled, self.draft.profiles.indices.contains(self.selectedIndex),
                       self.draft.profiles[self.selectedIndex].id == prof.id else { return }
-                // 记住这次拉到的列表，之后点「▾」直接选，不用再拉取
-                self.draft.profiles[self.selectedIndex].rememberFetchedModels(models)
-                self.persistDraft()
-                self.syncCachedModelButton(for: self.draft.profiles[self.selectedIndex])
+                self.storeFetchedModels(models, for: prof.id)
                 self.testStatusLabel.setTextWithTooltip(L("✓ 已拉取 %@ 个可用模型，请选择", models.count), color: GeekTheme.emerald)
-                self.presentFetchedModelsMenu(models, currentModel: prof.model)
+                self.presentModelChoicesPopover(anchoredTo: self.modelInputBox, models: models, selectedID: prof.model, defaultResetTitle: nil) { [weak self] id in
+                    self?.applyFetchedModel(id)
+                }
             } catch {
                 guard !Task.isCancelled, self.draft.profiles.indices.contains(self.selectedIndex),
                       self.draft.profiles[self.selectedIndex].id == prof.id else { return }
@@ -353,7 +352,9 @@ extension TranslationSettingsWindow {
             syncCachedModelButton(for: prof)
             return
         }
-        presentFetchedModelsMenu(models, currentModel: prof.model)
+        presentModelChoicesPopover(anchoredTo: modelInputBox, models: models, selectedID: prof.model, defaultResetTitle: nil) { [weak self] id in
+            self?.applyFetchedModel(id)
+        }
     }
 
     func syncCachedModelButton(for p: TranslationProviderProfile) {
@@ -364,22 +365,36 @@ extension TranslationSettingsWindow {
             : L("还没有拉取过这个接口的模型列表，请点「拉取」")
     }
 
-    private func presentFetchedModelsMenu(_ models: [String], currentModel: String) {
-        let opts = models.map { id in
-            MSnipOptionItem(id: id, title: id, isSelected: id == currentModel)
+    private func storeFetchedModels(_ models: [String], for profileID: UUID) {
+        guard let idx = draft.profiles.firstIndex(where: { $0.id == profileID }) else { return }
+        draft.profiles[idx].rememberFetchedModels(models)
+        persistDraft()
+        if selectedIndex == idx, pickCachedModelBtn != nil { syncCachedModelButton(for: draft.profiles[idx]) }
+        syncVisionModelButtons()
+    }
+
+    private func presentModelChoicesPopover(
+        anchoredTo anchor: NSView, models: [String], selectedID: String, defaultResetTitle: String?,
+        footer: MSnipOptionFooterAction? = nil, onPick: @escaping (String) -> Void
+    ) {
+        var opts: [MSnipOptionItem] = []
+        if let resetTitle = defaultResetTitle {
+            opts.append(MSnipOptionItem(id: "", title: resetTitle, isSelected: selectedID.isEmpty))
+        }
+        opts += models.map { id in
+            MSnipOptionItem(id: id, title: id, isSelected: !selectedID.isEmpty && id == selectedID)
         }
         MSnipOptionPopover.shared.showSingleSelect(
-            anchoredTo: modelInputBox,
+            anchoredTo: anchor,
             dark: GeekTheme.isDark,
-            headerTitle: L("可用模型 (%@)", models.count),
+            headerTitle: models.isEmpty ? nil : L("可用模型 (%@)", models.count),
             items: opts,
             searchable: models.count > 8,
             searchPlaceholder: L("搜索模型名称…"),
-            minWidth: max(260, modelInputBox.bounds.width),
-            maxWidth: 380
-        ) { [weak self] _, picked in
-            self?.applyFetchedModel(picked.id)
-        }
+            footer: footer,
+            minWidth: max(280, anchor.bounds.width),
+            maxWidth: 400
+        ) { _, picked in onPick(picked.id) }
     }
 
     private func applyFetchedModel(_ modelID: String) {
@@ -388,6 +403,253 @@ extension TranslationSettingsWindow {
         commitCurrentFormEdits()
         persistDraft()
         testStatusLabel.setTextWithTooltip(L("✓ 已选择模型：%@", modelID), color: GeekTheme.emerald)
+    }
+
+    // MARK: - OCR / LaTeX 一级分组引擎下拉与视觉模型选择
+
+    enum VisionModelTarget { case ocr, latex }
+
+    private func resolvedVisionProfile(for target: VisionModelTarget) -> TranslationProviderProfile? {
+        let preferredID = (target == .ocr) ? ocrLatex.ocrConfig.visionProfileID : ocrLatex.latexConfig.visionProfileID
+        let llmProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
+        if let ready = OCRRecognitionConfig.resolveVisionProfile(preferredID: preferredID, activeID: draft.activeProfileID, profiles: llmProfiles) {
+            return ready
+        }
+        if let pid = preferredID, let exact = llmProfiles.first(where: { $0.id == pid }) { return exact }
+        if let aid = draft.activeProfileID, let active = llmProfiles.first(where: { $0.id == aid }) { return active }
+        return llmProfiles.first
+    }
+
+    private func activeVisionSavedID(_ savedID: UUID?, in list: [TranslationProviderProfile]) -> UUID? {
+        guard let id = savedID, list.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    func clearIncompatibleVisionOverrideIfNeeded(for target: VisionModelTarget, previousProfileID: UUID?) {
+        guard let newProf = resolvedVisionProfile(for: target), newProf.id != previousProfileID else { return }
+        let current = ((target == .ocr) ? ocrLatex.ocrConfig.visionModelOverride : ocrLatex.latexConfig.visionModelOverride)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return }
+        if current == newProf.model.trimmingCharacters(in: .whitespacesAndNewlines) || newProf.cachedModelChoices.contains(current) { return }
+        if target == .ocr {
+            ocrLatex.ocrConfig.visionModelOverride = ""
+            ocrLatex.ocrVisionModelField?.stringValue = ""
+        } else {
+            ocrLatex.latexConfig.visionModelOverride = ""
+            ocrLatex.latexVisionModelField?.stringValue = ""
+        }
+    }
+
+    func resolvedVisionProfileID(for target: VisionModelTarget) -> UUID? {
+        resolvedVisionProfile(for: target)?.id
+    }
+
+    func syncOCRLatexEnginePills() {
+        ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
+        let list = ocrLatex.visionProfiles
+
+        func visionLabel(for target: VisionModelTarget, savedID: UUID?) -> (String, String) {
+            if list.isEmpty { return ("cpu", L("视觉大模型（未配置服务）")) }
+            let effID = activeVisionSavedID(savedID, in: list)
+            if list.count >= 2 && effID == nil {
+                let active = resolvedVisionProfile(for: target)
+                return ("sparkles", active.map { L("自动跟随 · %@（AI 视觉）", $0.displayName) } ?? L("自动跟随当前接口"))
+            }
+            if let prof = resolvedVisionProfile(for: target) { return ("cpu", L("%@（AI 视觉）", prof.displayName)) }
+            return ("cpu", L("视觉大模型（未配置服务）"))
+        }
+
+        if let pill = ocrLatex.ocrEnginePill {
+            let kind = ocrLatex.ocrConfig.engineKind
+            switch kind {
+            case .visionLLM:
+                let (sym, title) = visionLabel(for: .ocr, savedID: ocrLatex.ocrConfig.visionProfileID)
+                pill.symbolName = sym; pill.customDisplayTitle = title
+            case .appleVision:
+                pill.symbolName = "text.viewfinder"; pill.customDisplayTitle = kind.displayName
+            case .baiduOCR, .tencentOCR, .youdaoOCR:
+                pill.symbolName = "cloud"; pill.customDisplayTitle = kind.displayName
+            case .customHTTP:
+                pill.symbolName = "network"; pill.customDisplayTitle = kind.displayName
+            }
+        }
+        if let pill = ocrLatex.latexEnginePill {
+            let kind = ocrLatex.latexConfig.engineKind
+            switch kind {
+            case .autoVisionLLM:
+                let (sym, title) = visionLabel(for: .latex, savedID: ocrLatex.latexConfig.visionProfileID)
+                pill.symbolName = sym; pill.customDisplayTitle = title
+            case .simpleTex, .mathpix:
+                pill.symbolName = "function"; pill.customDisplayTitle = kind.displayName
+            case .offlineBasic:
+                pill.symbolName = "text.viewfinder"; pill.customDisplayTitle = kind.displayName
+            }
+        }
+        syncVisionModelButtons()
+    }
+
+    private func buildVisionLLMMenuItems(currentIsLLM: Bool, savedProfileID: UUID?) -> [MSnipOptionItem] {
+        var items = [MSnipOptionItem(id: "sec:llm", title: L("AI 视觉大模型（复用「模型与服务」）"), isSectionHeader: true)]
+        let list = ocrLatex.visionProfiles
+        if list.isEmpty {
+            items.append(MSnipOptionItem(id: "action:manage", title: L("去「模型与服务」添加大模型…"), symbol: "plus.circle"))
+            return items
+        }
+        let effID = activeVisionSavedID(savedProfileID, in: list)
+        if list.count >= 2 {
+            let active = OCRRecognitionConfig.resolveVisionProfile(preferredID: nil, activeID: draft.activeProfileID, profiles: list)
+                ?? draft.activeProfileID.flatMap { aid in list.first { $0.id == aid } }
+                ?? list.first
+            items.append(MSnipOptionItem(
+                id: "llm:auto", title: L("自动跟随当前接口"), subtitle: active?.displayName,
+                symbol: "sparkles", isSelected: currentIsLLM && effID == nil
+            ))
+        }
+        for prof in list {
+            let isSel = currentIsLLM && (list.count == 1 ? true : effID == prof.id)
+            let defModel = prof.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sub: String? = !prof.isConfiguredReady ? L("待填写密钥") : (defModel.isEmpty ? nil : defModel)
+            items.append(MSnipOptionItem(
+                id: "llm:\(prof.id.uuidString)", title: prof.displayName,
+                subtitle: sub, symbol: "cpu", isSelected: isSel
+            ))
+        }
+        return items
+    }
+
+    func presentOCREngineMenu(anchoredTo anchor: NSView) {
+        commitOCRAndLatexEdits()
+        ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
+        let kind = ocrLatex.ocrConfig.engineKind
+        var items: [MSnipOptionItem] = [
+            MSnipOptionItem(id: "sec:offline", title: L("离线"), isSectionHeader: true),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.appleVision.rawValue)", title: L("Apple 原生离线 Vision"), subtitle: L("极速 · 免费"), symbol: "text.viewfinder", isSelected: kind == .appleVision)
+        ]
+        items += buildVisionLLMMenuItems(currentIsLLM: kind == .visionLLM, savedProfileID: ocrLatex.ocrConfig.visionProfileID)
+        items += [
+            MSnipOptionItem(id: "sec:cloud", title: L("专用 OCR 接口"), isSectionHeader: true),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.baiduOCR.rawValue)", title: L("百度智能云 OCR"), subtitle: L("高精度 · 含免费额度"), symbol: "cloud", isSelected: kind == .baiduOCR),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.tencentOCR.rawValue)", title: L("腾讯云 OCR"), subtitle: L("通用高精度"), symbol: "cloud", isSelected: kind == .tencentOCR),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.youdaoOCR.rawValue)", title: L("有道智云 OCR"), subtitle: L("通用图文识别"), symbol: "cloud", isSelected: kind == .youdaoOCR),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.customHTTP.rawValue)", title: L("自定义 HTTP OCR"), subtitle: L("通用适配接口"), symbol: "network", isSelected: kind == .customHTTP)
+        ]
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: anchor, dark: GeekTheme.isDark, items: items,
+            footer: MSnipOptionFooterAction(title: L("管理「模型与服务」…"), symbol: "slider.horizontal.3") { [weak self] in self?.switchTab(.translation) },
+            minWidth: max(300, anchor.bounds.width), maxWidth: 420, maxListHeight: 400
+        ) { [weak self] _, picked in
+            guard let self else { return }
+            if picked.id == "action:manage" { self.switchTab(.translation); return }
+            let prevProfID = self.resolvedVisionProfileID(for: .ocr)
+            if picked.id == "llm:auto" {
+                self.ocrLatex.ocrConfig.engineKind = .visionLLM
+                self.ocrLatex.ocrConfig.visionProfileID = nil
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevProfID)
+            } else if picked.id.hasPrefix("llm:"), let uuid = UUID(uuidString: String(picked.id.dropFirst(4))) {
+                self.ocrLatex.ocrConfig.engineKind = .visionLLM
+                self.ocrLatex.ocrConfig.visionProfileID = uuid
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevProfID)
+            } else if picked.id.hasPrefix("kind:"), let k = OCREngineKind(rawValue: String(picked.id.dropFirst(5))) {
+                self.ocrLatex.ocrConfig.engineKind = k
+            }
+            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
+            GeekAccessibility.announceValueChange(anchor)
+        }
+    }
+
+    func presentLatexEngineMenu(anchoredTo anchor: NSView) {
+        commitOCRAndLatexEdits()
+        ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
+        let kind = ocrLatex.latexConfig.engineKind
+        var items = buildVisionLLMMenuItems(currentIsLLM: kind == .autoVisionLLM, savedProfileID: ocrLatex.latexConfig.visionProfileID)
+        items += [
+            MSnipOptionItem(id: "sec:latex", title: L("专用公式与离线引擎"), isSectionHeader: true),
+            MSnipOptionItem(id: "kind:\(LatexEngineKind.simpleTex.rawValue)", title: L("SimpleTex 专用公式识别"), subtitle: L("印刷体 / 手写公式"), symbol: "function", isSelected: kind == .simpleTex),
+            MSnipOptionItem(id: "kind:\(LatexEngineKind.mathpix.rawValue)", title: L("Mathpix 学术公式识别"), subtitle: L("论文复杂排版"), symbol: "function", isSelected: kind == .mathpix),
+            MSnipOptionItem(id: "kind:\(LatexEngineKind.offlineBasic.rawValue)", title: L("离线基础转换"), subtitle: L("Apple Vision · 免费"), symbol: "text.viewfinder", isSelected: kind == .offlineBasic)
+        ]
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: anchor, dark: GeekTheme.isDark, items: items,
+            footer: MSnipOptionFooterAction(title: L("管理「模型与服务」…"), symbol: "slider.horizontal.3") { [weak self] in self?.switchTab(.translation) },
+            minWidth: max(300, anchor.bounds.width), maxWidth: 420, maxListHeight: 400
+        ) { [weak self] _, picked in
+            guard let self else { return }
+            if picked.id == "action:manage" { self.switchTab(.translation); return }
+            let prevProfID = self.resolvedVisionProfileID(for: .latex)
+            if picked.id == "llm:auto" {
+                self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
+                self.ocrLatex.latexConfig.visionProfileID = nil
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevProfID)
+            } else if picked.id.hasPrefix("llm:"), let uuid = UUID(uuidString: String(picked.id.dropFirst(4))) {
+                self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
+                self.ocrLatex.latexConfig.visionProfileID = uuid
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevProfID)
+            } else if picked.id.hasPrefix("kind:"), let k = LatexEngineKind(rawValue: String(picked.id.dropFirst(5))) {
+                self.ocrLatex.latexConfig.engineKind = k
+            }
+            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
+            GeekAccessibility.announceValueChange(anchor)
+        }
+    }
+
+    func syncVisionModelButtons() {
+        for target in [VisionModelTarget.ocr, .latex] {
+            let field = (target == .ocr) ? ocrLatex.ocrVisionModelField : ocrLatex.latexVisionModelField
+            let pickBtn = (target == .ocr) ? ocrLatex.ocrVisionPickBtn : ocrLatex.latexVisionPickBtn
+            if let prof = resolvedVisionProfile(for: target) {
+                let defModel = prof.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                field?.setGeekPlaceholder(defModel.isEmpty ? L("选填，留空沿用接口默认模型") : L("留空沿用：%@", defModel))
+                let count = prof.cachedModelChoices.count
+                pickBtn?.isEnabled = true
+                pickBtn?.toolTip = count > 0
+                    ? L("从「%@」已拉取的 %@ 个模型中选择", prof.displayName, count)
+                    : L("跟随「模型与服务」已拉取的模型列表，点击可前往拉取")
+            } else {
+                field?.setGeekPlaceholder(L("选填，留空沿用接口默认模型"))
+                pickBtn?.isEnabled = false
+                pickBtn?.toolTip = L("请先在「模型与服务」添加并启用大模型接口")
+            }
+        }
+    }
+
+    func onPickVisionModelClicked(for target: VisionModelTarget) {
+        commitOCRAndLatexEdits()
+        let statusLabel = (target == .ocr) ? ocrLatex.ocrTestStatusLabel : ocrLatex.latexTestStatusLabel
+        guard let prof = resolvedVisionProfile(for: target),
+              let anchor = (target == .ocr) ? ocrLatex.ocrVisionModelBox : ocrLatex.latexVisionModelBox else {
+            statusLabel?.setTextWithTooltip(L("请先在「模型与服务」添加并启用大模型接口"), color: GeekTheme.amber)
+            return
+        }
+        let cached = prof.cachedModelChoices
+        let current = ((target == .ocr) ? ocrLatex.ocrConfig.visionModelOverride : ocrLatex.latexConfig.visionModelOverride)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaultTitle = prof.model.isEmpty ? L("沿用接口默认模型") : L("沿用接口默认模型 (%@)", prof.model)
+        var ordered = cached
+        if !ordered.isEmpty && !prof.model.isEmpty && !ordered.contains(prof.model) { ordered.insert(prof.model, at: 0) }
+        let footer = MSnipOptionFooterAction(
+            title: cached.isEmpty ? L("前往「模型与服务」拉取模型…") : L("管理「模型与服务」…"),
+            symbol: cached.isEmpty ? "arrow.right.circle" : "slider.horizontal.3"
+        ) { [weak self] in
+            guard let self else { return }
+            if let idx = self.draft.profiles.firstIndex(where: { $0.id == prof.id }) { self.selectedIndex = idx }
+            self.switchTab(.translation)
+        }
+        presentModelChoicesPopover(anchoredTo: anchor, models: ordered, selectedID: current, defaultResetTitle: defaultTitle, footer: footer) { [weak self] id in
+            self?.applyVisionModel(id, for: target)
+        }
+    }
+
+    private func applyVisionModel(_ modelID: String, for target: VisionModelTarget) {
+        let statusLabel = (target == .ocr) ? ocrLatex.ocrTestStatusLabel : ocrLatex.latexTestStatusLabel
+        if target == .ocr {
+            ocrLatex.ocrVisionModelField?.stringValue = modelID
+            ocrLatex.ocrConfig.visionModelOverride = modelID
+        } else {
+            ocrLatex.latexVisionModelField?.stringValue = modelID
+            ocrLatex.latexConfig.visionModelOverride = modelID
+        }
+        saveOCRAndLatexConfigs()
+        statusLabel?.setTextWithTooltip(modelID.isEmpty ? L("✓ 已设为沿用接口默认模型") : L("✓ 已选择模型：%@", modelID), color: GeekTheme.emerald)
     }
 
     func popAddProviderMenu() {

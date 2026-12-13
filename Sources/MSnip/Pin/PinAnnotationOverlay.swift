@@ -383,7 +383,7 @@ final class PinToolbarPanel: NSPanel {
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.isOpaque = false
         self.backgroundColor = .clear
-        self.hasShadow = false
+        self.hasShadow = GeekTheme.usesGlassSurface
         self.acceptsMouseMovedEvents = true
         AppAppearanceCoordinator.bindFloatingPanelAppearance(self)
         container.addSubview(subbarView)
@@ -399,6 +399,7 @@ final class PinToolbarPanel: NSPanel {
     override var canBecomeKey: Bool { false }
 
     func reposition(anchoringTo pinFrame: NSRect, on screen: NSScreen?) {
+        self.hasShadow = GeekTheme.usesGlassSurface
         lastPinFrame = pinFrame
         lastScreen = screen
         let oldUndoLead = barView.leadingUndoWidth

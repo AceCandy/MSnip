@@ -206,8 +206,10 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         syncPinButtonAndWindowLevel()
         refreshAvailableUpdate(availableUpdateVersionProvider?(), notes: availableUpdateNotesProvider?())
         applyAppearanceMode(appConfigProvider?().appearanceMode ?? GeekTheme.currentMode, persist: false)
+        applySurfaceStyle(appConfigProvider?().surfaceStyle ?? GeekTheme.currentSurfaceStyle, persist: false)
         testBtn?.isEnabled = true; fetchModelsBtn?.isEnabled = true
         ocrLatex.ocrTestBtn?.isEnabled = true; ocrLatex.latexTestBtn?.isEnabled = true
+        syncVisionModelButtons()
         cancelInlineHotKeyRecording(restoreHotKeys: false)
         displayTab(tab)
     }
@@ -454,8 +456,11 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     func windowWillClose(_ notification: Notification) {
         removeOutsideClickDismissMonitors()
         saveCurrentWindowSize()
-        activeTestTask?.cancel(); activeFetchModelsTask?.cancel(); ocrLatex.ocrTestTask?.cancel(); ocrLatex.latexTestTask?.cancel()
-        testBtn?.isEnabled = true; fetchModelsBtn?.isEnabled = true; ocrLatex.ocrTestBtn?.isEnabled = true; ocrLatex.latexTestBtn?.isEnabled = true
+        activeTestTask?.cancel(); activeFetchModelsTask?.cancel()
+        ocrLatex.ocrTestTask?.cancel(); ocrLatex.latexTestTask?.cancel()
+        testBtn?.isEnabled = true; fetchModelsBtn?.isEnabled = true
+        ocrLatex.ocrTestBtn?.isEnabled = true; ocrLatex.latexTestBtn?.isEnabled = true
+        syncVisionModelButtons()
         HotKeyConflictPopover.shared.closeIfShown(); ProviderAddAndPresetPopover.shared.closeIfShown(); MSnipOptionPopover.shared.closeIfShown()
         stopLiveHotKeyProbe(restoreHotKeys: true)
         cancelInlineHotKeyRecording(restoreHotKeys: true)

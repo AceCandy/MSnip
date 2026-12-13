@@ -136,11 +136,24 @@ enum FloatingTooltipHUD {
             np.backgroundColor = .clear
             np.hasShadow = false
             np.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            np.contentView = bv
+            AppAppearanceCoordinator.bindFloatingPanelAppearance(np)
+            bv.isHostedOverGlassBackdrop = true
+            np.contentView = MSnipGlassPanelHostView(
+                frame: NSRect(origin: .zero, size: sz),
+                content: bv,
+                role: .floatingReadable,
+                isInteractiveGlass: false,
+                cardRectProvider: { [weak bv] in (bv?.bounds ?? .zero).insetBy(dx: TooltipBubbleView.shadowPad, dy: TooltipBubbleView.shadowPad) },
+                radiusProvider: { [weak bv] in (bv?.text.contains("\n\n") == true) ? 9.0 : 7.5 }
+            )
             panel = np
             p = np
         }
+        p.appearance = GeekTheme.windowAppearance
         p.setFrame(frame, display: true)
+        p.contentView?.frame = NSRect(origin: .zero, size: frame.size)
+        bv.frame = NSRect(origin: .zero, size: frame.size)
+        (p.contentView as? SurfaceRefreshable)?.refreshSurfaceAppearance()
         bv.needsDisplay = true
         if animated && !p.isVisible {
             p.alphaValue = 0.0
@@ -177,7 +190,22 @@ private final class TooltipBubbleView: NSView {
 
     var text: String = ""
     var maxCardWidth: CGFloat = 560
+    var isHostedOverGlassBackdrop = false
     override var isFlipped: Bool { true }
+
+    private var activePrimaryColor: NSColor {
+        if isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface {
+            return GeekTheme.isDark ? Self.textColor : MSnipUITheme.inkPrimary
+        }
+        return Self.textColor
+    }
+
+    private var activeBodyColor: NSColor {
+        if isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface {
+            return GeekTheme.isDark ? Self.bodyColor : MSnipUITheme.inkSecondary
+        }
+        return Self.bodyColor
+    }
 
     private func buildRichAttributedString() -> NSAttributedString {
         // 支持「首行标题 + 空行 + 多行更新要点」的层次排版
@@ -190,7 +218,7 @@ private final class TooltipBubbleView: NSView {
             headPara.paragraphSpacing = 5.5
             out.append(NSAttributedString(string: head + "\n", attributes: [
                 .font: Self.titleFont,
-                .foregroundColor: Self.textColor,
+                .foregroundColor: activePrimaryColor,
                 .paragraphStyle: headPara
             ]))
             let bodyPara = NSMutableParagraphStyle()
@@ -200,7 +228,7 @@ private final class TooltipBubbleView: NSView {
             bodyPara.headIndent = 9.0
             out.append(NSAttributedString(string: body, attributes: [
                 .font: Self.bodyFont,
-                .foregroundColor: Self.bodyColor,
+                .foregroundColor: activeBodyColor,
                 .paragraphStyle: bodyPara
             ]))
             return out
@@ -210,7 +238,7 @@ private final class TooltipBubbleView: NSView {
         para.lineSpacing = 2.5
         return NSAttributedString(string: text, attributes: [
             .font: Self.font,
-            .foregroundColor: Self.textColor,
+            .foregroundColor: activePrimaryColor,
             .paragraphStyle: para
         ])
     }
@@ -257,24 +285,26 @@ private final class TooltipBubbleView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, !text.isEmpty else { return }
         let r = bounds.insetBy(dx: Self.shadowPad, dy: Self.shadowPad)
         let corner: CGFloat = text.contains("\n\n") ? 9.0 : 7.5
-        let path = CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: NSColor.black.withAlphaComponent(0.28).cgColor)
-        ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 0.95).cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.restoreGState()
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            let path = CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: NSColor.black.withAlphaComponent(0.28).cgColor)
+            ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 0.95).cgColor)
+            ctx.addPath(path); ctx.fillPath()
+            ctx.restoreGState()
 
-        ctx.saveGState()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.16).cgColor)
-        ctx.setLineWidth(0.75)
-        ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.4, dy: 0.4), cornerWidth: corner, cornerHeight: corner, transform: nil))
-        ctx.strokePath()
-        ctx.restoreGState()
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.16).cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.4, dy: 0.4), cornerWidth: corner, cornerHeight: corner, transform: nil))
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
 
         let (_, isMultiline, textSz, padX, _, rich) = layoutMetrics()
         if !isMultiline {
             // 单行提示直绘 CTLine（绝不截断成省略号），水平与垂直均按字形真实光学中心对齐
-            let attrs: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Self.textColor]
+            let attrs: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: activePrimaryColor]
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
             let drawW = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
             let drawX = GeekTheme.snap(r.midX - drawW * 0.5)

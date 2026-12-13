@@ -412,7 +412,14 @@ final class PinHoverBarPanel: NSPanel {
         self.hasShadow = true
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         AppAppearanceCoordinator.bindFloatingPanelAppearance(self)
-        self.contentView = barView
+        barView.isHostedOverGlassBackdrop = true
+        let container = NSView(frame: barView.bounds)
+        let bg = MSnipGlassBackdropView(frame: barView.bounds, role: .floatingPanel, cornerRadius: 8.0)
+        bg.autoresizingMask = [.width, .height]
+        barView.autoresizingMask = [.width, .height]
+        container.addSubview(bg)
+        container.addSubview(barView)
+        self.contentView = container
     }
 
     override var canBecomeKey: Bool { false }
@@ -471,6 +478,7 @@ final class PinHoverBarView: NSView {
                    tip: L("关闭贴图 (Esc · 空白处双击 · 中键)"), tint: MSnipUITheme.danger, action: .close)
     ]
 
+    var isHostedOverGlassBackdrop: Bool = false
     private var hoveredIdx: Int? { didSet { if oldValue != hoveredIdx { needsDisplay = true } } }
     private var isDraggingPin = false { didSet { if oldValue != isDraggingPin { needsDisplay = true } } }
     private var isMouseInsideBar = false
@@ -571,7 +579,9 @@ final class PinHoverBarView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.0)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.0)
+        }
         ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)
         ctx.fill(CGRect(x: 32.5, y: 5, width: 1, height: bounds.height - 10))
 

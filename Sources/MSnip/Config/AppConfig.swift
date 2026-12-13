@@ -31,6 +31,7 @@ struct AppConfig: Codable {
     var exportImageFormat: CaptureExportFormat = .png
     var exportAt1xScale: Bool = false
     var appearanceMode: AppAppearanceMode = .dark
+    var surfaceStyle: AppSurfaceStyle = .classic
     var terminalPasteAdaptEnabled: Bool = true
     var filenameTemplate: String = SaveFilenameTemplate.defaultTemplate
     var soundFeedbackEnabled: Bool = false
@@ -41,6 +42,7 @@ struct AppConfig: Codable {
     var pinGlowStrength: CGFloat = 0.45
     var topShelfHoverEnabled: Bool = true
     var topShelfTriggerMode: TopShelfTriggerMode = .topEdgeHover
+    var topShelfTriggerZone: TopShelfTriggerZone = .auto
     var showQuickAccessOverlay: Bool = true
     var quickAccessMode: QuickAccessDisplayMode = .saveAndCapture
     var toastDurationSeconds: Double = ToastDurationPolicy.defaultSeconds
@@ -54,9 +56,9 @@ struct AppConfig: Codable {
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
         case selectionBubbleEnabled, textTranslateShowDictionary
-        case exportImageFormat, exportAt1xScale, appearanceMode, terminalPasteAdaptEnabled
+        case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
         case filenameTemplate, soundFeedbackEnabled, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
-        case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode
+        case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone
         case showQuickAccessOverlay, quickAccessMode, toastDurationSeconds, captureHistoryLimit, collageOptions
     }
 
@@ -107,6 +109,7 @@ struct AppConfig: Codable {
         exportImageFormat = value(CaptureExportFormat.self, .exportImageFormat) ?? .png
         exportAt1xScale = value(Bool.self, .exportAt1xScale) ?? false
         appearanceMode = value(AppAppearanceMode.self, .appearanceMode) ?? .dark
+        surfaceStyle = value(AppSurfaceStyle.self, .surfaceStyle) ?? .classic
         terminalPasteAdaptEnabled = value(Bool.self, .terminalPasteAdaptEnabled) ?? true
         filenameTemplate = value(String.self, .filenameTemplate) ?? SaveFilenameTemplate.defaultTemplate
         soundFeedbackEnabled = value(Bool.self, .soundFeedbackEnabled) ?? false
@@ -120,6 +123,7 @@ struct AppConfig: Codable {
         topShelfTriggerMode = value(TopShelfTriggerMode.self, .topShelfTriggerMode)
             ?? (legacyShelfHover ? .topEdgeHover : .manualOnly)
         topShelfHoverEnabled = (topShelfTriggerMode != .manualOnly)
+        topShelfTriggerZone = value(TopShelfTriggerZone.self, .topShelfTriggerZone) ?? .auto
         let legacyQuickAccess = value(Bool.self, .showQuickAccessOverlay) ?? true
         quickAccessMode = value(QuickAccessDisplayMode.self, .quickAccessMode)
             ?? (legacyQuickAccess ? .saveAndCapture : .off)
@@ -163,6 +167,7 @@ struct AppConfig: Codable {
         try c.encode(exportImageFormat, forKey: .exportImageFormat)
         try c.encode(exportAt1xScale, forKey: .exportAt1xScale)
         try c.encode(appearanceMode, forKey: .appearanceMode)
+        try c.encode(surfaceStyle, forKey: .surfaceStyle)
         try c.encode(terminalPasteAdaptEnabled, forKey: .terminalPasteAdaptEnabled)
         try c.encode(filenameTemplate, forKey: .filenameTemplate)
         try c.encode(soundFeedbackEnabled, forKey: .soundFeedbackEnabled)
@@ -173,6 +178,7 @@ struct AppConfig: Codable {
         try c.encode(min(1.0, max(0.0, pinGlowStrength)), forKey: .pinGlowStrength)
         try c.encode(topShelfTriggerMode != .manualOnly, forKey: .topShelfHoverEnabled)
         try c.encode(topShelfTriggerMode, forKey: .topShelfTriggerMode)
+        try c.encode(topShelfTriggerZone, forKey: .topShelfTriggerZone)
         try c.encode(quickAccessMode != .off, forKey: .showQuickAccessOverlay)
         try c.encode(quickAccessMode, forKey: .quickAccessMode)
         try c.encode(ToastDurationPolicy.clamped(toastDurationSeconds), forKey: .toastDurationSeconds)
@@ -420,8 +426,8 @@ enum AppConfigPortability {
     }
 
     private static let knownConfigKeys: Set<String> = """
-    hotKeyPreset colorCopyFormat exportImageFormat appearanceMode recordingOptions ocrPresentation \
-    preferredRecordingFormat topShelfTriggerMode pinGlowStrength terminalPasteAdaptEnabled
+    hotKeyPreset colorCopyFormat exportImageFormat appearanceMode surfaceStyle recordingOptions ocrPresentation \
+    preferredRecordingFormat topShelfTriggerMode topShelfTriggerZone pinGlowStrength terminalPasteAdaptEnabled
     """.wordSet
 
     private static func looksLikeMSnipConfig(_ dict: [String: Any]) -> Bool {
@@ -466,7 +472,8 @@ enum AppConfigPortability {
           - Export Format: \(config.exportImageFormat.rawValue) (1xScale=\(config.exportAt1xScale))
           - Recording: \(config.preferredRecordingFormat.rawValue), GIF \(ro.clampedGifFPS)fps/\(ro.clampedGifMaxLongSide)px, MP4 \(ro.mp4Resolution.rawValue)/\(ro.mp4FPSMode.rawValue), cursor=\(ro.showsCursor), audio=\(ro.captureSystemAudio), mic=\(ro.captureMicrophone)
           - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled), dict=\(config.textTranslateShowDictionary)
-          - Appearance: \(config.appearanceMode.rawValue)
+          - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))
+          - Top Shelf: \(config.topShelfTriggerMode.rawValue) (zone=\(config.topShelfTriggerZone.rawValue))
           - Terminal Paste Adapt: \(config.terminalPasteAdaptEnabled)
         \(DiagnosticLogging.reportSection())
         """

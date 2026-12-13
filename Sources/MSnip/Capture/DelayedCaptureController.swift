@@ -58,7 +58,13 @@ final class DelayedCaptureController {
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
-        p.contentView = view
+        view.isHostedOverGlassBackdrop = true
+        p.contentView = MSnipGlassPanelHostView(
+            frame: NSRect(origin: .zero, size: sz),
+            content: view,
+            cardRectProvider: { [weak view] in view?.bounds ?? .zero },
+            radiusProvider: { sz.height * 0.5 }
+        )
         p.orderFrontRegardless()
 
         self.panel = p
@@ -155,6 +161,7 @@ private final class DelayedCountdownCapsuleView: NSView {
     var progress: CGFloat = 1.0 { didSet { needsDisplay = true } }
     var onTriggerNow: (() -> Void)?
     var onCancel: (() -> Void)?
+    var isHostedOverGlassBackdrop = false
 
     private var hoverNow = false
     private var hoverClose = false
@@ -265,7 +272,9 @@ private final class DelayedCountdownCapsuleView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let layout = computeLayout()
         let radius = Self.capsuleHeight * 0.5
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: radius)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: radius)
+        }
 
         // 1) 紧凑进度圆环 + 等宽倒计时数字
         let ringRadius: CGFloat = 11.5

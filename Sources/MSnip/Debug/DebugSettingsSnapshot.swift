@@ -27,6 +27,10 @@ enum DebugSettingsSnapshot {
             MSnipL10n.setOverrideTable(dict)
             suffix = "en"
         }
+        if let sFlag = args.firstIndex(of: "--surface"), sFlag + 1 < args.count,
+           let parsed = AppSurfaceStyle(rawValue: args[sFlag + 1]) {
+            GeekTheme.currentSurfaceStyle = parsed
+        }
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         TruncationAudit.isRecording = true
         _ = NSApplication.shared
@@ -317,6 +321,24 @@ enum DebugSettingsSnapshot {
             silentPrep.appearance = app
             writePNG(silentPrep, named: "\(suffix)-toast-silent-ocr-prep\(modeSuffix)", to: dir, background: bg)
 
+            let unreadyToast = ToastHUD.debugMakeCardView(
+                message: L("默认服务「%@」%@", "Bilibili 翻译", L("缺少 API Key")),
+                subtitle: L("请在翻译设置中补全配置或启用其他服务"),
+                actionTitle: L("配置翻译接口 ›"),
+                compact: false
+            )
+            unreadyToast.appearance = app
+            writePNG(unreadyToast, named: "\(suffix)-toast-trans-unready\(modeSuffix)", to: dir, background: bg)
+
+            let skippedToast = ToastHUD.debugMakeCardView(
+                message: L("✓ 已译为%@", TranslationTargetLang.zhHans.displayName),
+                subtitle: L("默认服务「%@」%@，本次改用「%@」", "Bilibili 翻译", L("缺少 API Key"), "OpenAI"),
+                actionTitle: L("双栏流式对照 ›"),
+                compact: false
+            )
+            skippedToast.appearance = app
+            writePNG(skippedToast, named: "\(suffix)-toast-trans-skipped\(modeSuffix)", to: dir, background: bg)
+
             let long = LongShotControlBarView()
             long.appearance = app
             writePNG(long, named: "\(suffix)-bar-longshot\(modeSuffix)", to: dir, background: bg)
@@ -579,9 +601,11 @@ extension TranslationSettingsWindow {
         tableView.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
         loadSelectedProfileIntoForm()
 
-        // 「识字与翻译」页：逐个 OCR / 公式引擎渲染动态行
+        // 「识字与翻译」页：逐个 OCR / 公式引擎渲染动态行（第 0 张默认折叠自动规则，第 1 张展开规则并截图，校验双态无截断）
         show(.ocrAndLatex)
         for i in 0..<max(OCREngineKind.allCases.count, LatexEngineKind.allCases.count) {
+            ocrLatex.ocrAutoRulesExpanded = (i == 1)
+            syncOCRAutoRulesToggle(with: .defaultPolicy)
             ocrLatex.ocrConfig.engineKind = OCREngineKind.allCases[i % OCREngineKind.allCases.count]
             ocrLatex.latexConfig.engineKind = LatexEngineKind.allCases[i % LatexEngineKind.allCases.count]
             relayoutOCRLatexCards()
@@ -589,6 +613,21 @@ extension TranslationSettingsWindow {
                 if let doc = scroll.documentView { write(doc, named: "\(suffix)-2-engines\(i)", to: dir) }
             }
         }
+        ocrLatex.ocrAutoRulesExpanded = false
+        syncOCRAutoRulesToggle(with: .defaultPolicy)
+        // 同步离屏渲染分组翻译与 OCR 引擎下拉菜单，供人工与截断审计检查
+        DebugSettingsSnapshot.suppressPopoverPresentation = true
+        if let trPill = ocrLatex.transEnginePill {
+            presentTranslationEngineMenu(anchoredTo: trPill)
+            if let pop = MSnipOptionPopover.shared.debugContentView { write(pop, named: "\(suffix)-pop-trans-engine", to: dir) }
+            MSnipOptionPopover.shared.closeIfShown()
+        }
+        if let engPill = ocrLatex.ocrEnginePill {
+            presentOCREngineMenu(anchoredTo: engPill)
+            if let pop = MSnipOptionPopover.shared.debugContentView { write(pop, named: "\(suffix)-pop-ocr-engine", to: dir) }
+            MSnipOptionPopover.shared.closeIfShown()
+        }
+        DebugSettingsSnapshot.suppressPopoverPresentation = false
 
         for (tab, page) in pages {
             show(tab)

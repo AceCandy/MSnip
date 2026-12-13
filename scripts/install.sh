@@ -32,6 +32,7 @@ if [ "$IS_ADHOC" -gt 0 ] && [ -n "$OLD_CDHASH" ] && [ "$OLD_CDHASH" != "$NEW_CDH
     echo "==> 检测到临时签名二进制更新，正在清理旧版失效的僵尸权限缓存..."
     tccutil reset ScreenCapture "$BUNDLE_ID" 2>/dev/null || true
     tccutil reset Accessibility "$BUNDLE_ID" 2>/dev/null || true
+    tccutil reset Microphone "$BUNDLE_ID" 2>/dev/null || true
 fi
 
 echo "==> 安装至 ${DEST_APP} 并清理构建目录重复副本..."

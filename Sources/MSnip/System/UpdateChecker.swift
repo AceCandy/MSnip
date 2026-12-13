@@ -402,6 +402,7 @@ final class UpdateChecker {
         if UpdateCheck.isAdHocSigned(codesignOutput: stagedCodeInfo) {
             _ = runTool("/usr/bin/tccutil", ["reset", "ScreenCapture", "top.xy.msnip"])
             _ = runTool("/usr/bin/tccutil", ["reset", "Accessibility", "top.xy.msnip"])
+            _ = runTool("/usr/bin/tccutil", ["reset", "Microphone", "top.xy.msnip"])
         }
     }
 

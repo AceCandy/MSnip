@@ -37,7 +37,7 @@ final class QuickAccessOverlayController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.activePanel?.appearance = GeekTheme.windowAppearance
-                self.activeCard?.needsDisplay = true
+                if let root = self.activePanel?.contentView { ResultWindowChrome.invalidateSubtree(root) }
             }
         }
     }
@@ -101,7 +101,14 @@ final class QuickAccessOverlayController {
         activeTargetFrame = target
 
         let panel = ToastPanel(frame: target.offsetBy(dx: 24, dy: 0), interactive: true)
-        panel.contentView = card
+        card.isHostedOverGlassBackdrop = true
+        let host = MSnipGlassPanelHostView(
+            frame: NSRect(origin: .zero, size: sz),
+            content: card,
+            cardRectProvider: { CGRect(x: QuickAccessCardView.shadowPad, y: QuickAccessCardView.shadowPad, width: QuickAccessCardView.cardSize.width, height: QuickAccessCardView.cardSize.height) },
+            radiusProvider: { 12.5 }
+        )
+        panel.contentView = host
         panel.alphaValue = 0.0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
@@ -262,6 +269,7 @@ final class QuickAccessCardView: NSView, NSDraggingSource {
     var onHoverChanged: ((Bool) -> Void)?
     var onDraggingChanged: ((Bool) -> Void)?
     var dragFileURLProvider: (() -> URL?)?
+    var isHostedOverGlassBackdrop: Bool = false
 
     private var hoveringCard = false
     private var hoveredActionIdx: Int? { didSet { if oldValue != hoveredActionIdx { needsDisplay = true } } }
@@ -447,16 +455,18 @@ final class QuickAccessCardView: NSView, NSDraggingSource {
         syncProgressColors()
         let c = cardRect(), path = CGPath(roundedRect: c, cornerWidth: 12.5, cornerHeight: 12.5, transform: nil)
 
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -5), blur: 14, color: NSColor.black.withAlphaComponent(isDark ? 0.42 : 0.16).cgColor)
-        ctx.setFillColor((isDark ? NSColor(srgbRed: 0.115, green: 0.125, blue: 0.155, alpha: 1.0) : NSColor(srgbRed: 0.985, green: 0.988, blue: 0.996, alpha: 1.0)).cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.restoreGState()
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -5), blur: 14, color: NSColor.black.withAlphaComponent(isDark ? 0.42 : 0.16).cgColor)
+            ctx.setFillColor((isDark ? NSColor(srgbRed: 0.115, green: 0.125, blue: 0.155, alpha: 1.0) : NSColor(srgbRed: 0.985, green: 0.988, blue: 0.996, alpha: 1.0)).cgColor)
+            ctx.addPath(path); ctx.fillPath()
+            ctx.restoreGState()
 
-        ctx.saveGState()
-        ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).cgColor)
-        ctx.setLineWidth(0.9); ctx.addPath(path); ctx.strokePath()
-        ctx.restoreGState()
+            ctx.saveGState()
+            ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).cgColor)
+            ctx.setLineWidth(0.9); ctx.addPath(path); ctx.strokePath()
+            ctx.restoreGState()
+        }
 
         drawThumbnailStage(in: ctx, isDark: isDark)
         drawActionButtons(in: ctx, isDark: isDark)

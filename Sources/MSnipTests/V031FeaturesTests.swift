@@ -270,6 +270,106 @@ func testV031Features() {
         check(decodedQA == .saveAndCapture, "未知速览卡模式值应安全回退至默认保存与录屏模式")
     } else { check(false, "QuickAccessDisplayMode 宽松解码不应抛错") }
 
+    // 13c) 灵动岛兼容：双翼触发区、顶栏岛区镂空安全区、第三方灵动岛几何探测与就近展开
+    check(TopShelfTriggerZone.allCases == [.auto, .center, .avoidNotch],
+          "暂存架悬停热区应包含 自动避让 / 顶边中央 / 避开灵动岛 3 项")
+    if let unknownZone = "\"futureZone\"".data(using: .utf8),
+       let decodedZone = try? JSONDecoder().decode(TopShelfTriggerZone.self, from: unknownZone) {
+        check(decodedZone == .auto, "未知悬停热区值应安全回退至默认自动避让")
+    } else { check(false, "TopShelfTriggerZone 宽松解码不应抛错") }
+
+    let notchScr = ShelfScreenMetrics(
+        frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+        visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+        hardwareNotchSpanX: 664...848
+    )
+    let wingRects = ShelfTriggerGeometry.sensorRects(for: notchScr, avoidNotch: true)
+    check(wingRects.count == 2 && wingRects[0].maxX < 664 && wingRects[1].minX > 848,
+          "开启灵动岛避让时应在物理刘海左右两侧生成两条不重叠翼区感应条，实际: \(wingRects)")
+    check(!ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 756, y: 982), metrics: notchScr, avoidNotch: true, isDragging: false),
+          "刘海正中悬停不应触发 MSnip 暂存架")
+    check(!ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 756, y: 982), metrics: notchScr, avoidNotch: true, isDragging: true),
+          "拖文件到刘海正中应交由灵动岛处理，不触发 MSnip 暂存架")
+    check(ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 450, y: 982), metrics: notchScr, avoidNotch: true, isDragging: false)
+          && ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 1040, y: 982), metrics: notchScr, avoidNotch: true, isDragging: true),
+          "顶边左右双翼悬停与拖拽均应正常触发 MSnip 暂存架")
+    check(!ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 60, y: 982), metrics: notchScr, avoidNotch: true, isDragging: false)
+          && !ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 1450, y: 982), metrics: notchScr, avoidNotch: true, isDragging: false),
+          "左上苹果菜单与右上时钟控制中心区域不应误触发暂存架")
+
+    let extScr = ShelfScreenMetrics(
+        frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440),
+        visibleFrame: CGRect(x: 1512, y: 0, width: 2560, height: 1415),
+        hardwareNotchSpanX: nil
+    )
+    let extWings = ShelfTriggerGeometry.sensorRects(for: extScr, avoidNotch: true)
+    check(extWings.count == 2 && !ShelfTriggerGeometry.hitsTrigger(point: CGPoint(x: 2792, y: 1440), metrics: extScr, avoidNotch: true, isDragging: false),
+          "无刘海外接屏开启避让后同样应预留居中虚拟灵动岛禁区")
+
+    let widePanel = CGRect(x: 200, y: 843, width: 1112, height: 98)
+    check(ShelfTriggerGeometry.isPointInSafeKeep(CGPoint(x: 756, y: 900), panelFrame: widePanel, metrics: notchScr, avoidNotch: true),
+          "光标停留在暂存架主体内部（即使位于刘海正下方）应保持展开不闪退")
+    check(ShelfTriggerGeometry.isPointInSafeKeep(CGPoint(x: 450, y: 982), panelFrame: widePanel, metrics: notchScr, avoidNotch: true),
+          "光标在左翼菜单栏带应仍属安全保持区，不会刚触发就误收")
+    check(ShelfTriggerGeometry.isPointInSafeKeep(CGPoint(x: wingRects[0].maxX, y: 982), panelFrame: widePanel, metrics: notchScr, avoidNotch: true)
+          && ShelfTriggerGeometry.isPointInSafeKeep(CGPoint(x: wingRects[1].minX, y: 982), panelFrame: widePanel, metrics: notchScr, avoidNotch: true),
+          "光标贴在双翼内侧触发边界像素上时应仍留在安全保持区内，不与 hitsTrigger 互相打架")
+    check(!ShelfTriggerGeometry.isPointInSafeKeep(CGPoint(x: 756, y: 970), panelFrame: widePanel, metrics: notchScr, avoidNotch: true),
+          "光标上移进入顶栏中央刘海/灵动岛区应立刻判定离开安全保持区并让路收起")
+
+    let benignWindows = [
+        ShelfExternalWindow(frame: CGRect(x: 100, y: 100, width: 1200, height: 882), layer: 0, ownerName: "Safari", bundleIdentifier: "com.apple.Safari"),
+        ShelfExternalWindow(frame: CGRect(x: 0, y: 944, width: 1512, height: 38), layer: 24, ownerName: "Window Server"),
+        ShelfExternalWindow(frame: CGRect(x: 630, y: 944, width: 252, height: 38), layer: 25, ownerName: "Control Center", bundleIdentifier: "com.apple.controlcenter"),
+        ShelfExternalWindow(frame: CGRect(x: 630, y: 944, width: 252, height: 38), layer: 20, ownerName: "程序坞", bundleIdentifier: "com.apple.dock"),
+        ShelfExternalWindow(frame: CGRect(x: 630, y: 944, width: 252, height: 38), layer: 25, ownerName: "控制中心", bundleIdentifier: "com.apple.controlcenter"),
+        ShelfExternalWindow(frame: CGRect(x: 630, y: 944, width: 252, height: 38), layer: 25, ownerName: "聚焦", bundleIdentifier: "com.apple.Spotlight"),
+        ShelfExternalWindow(frame: CGRect(x: 630, y: 944, width: 252, height: 38), layer: 25, ownerName: "通知中心", bundleIdentifier: "com.apple.notificationcenterui"),
+        ShelfExternalWindow(frame: CGRect(x: 630, y: 944, width: 252, height: 38), layer: 25, ownerName: "MSnip", bundleIdentifier: "top.xy.msnip")
+    ]
+    check(ShelfDynamicIslandDetector.detectedIslandSpanX(on: notchScr, in: benignWindows) == nil,
+          "普通应用主窗、系统菜单栏、中英文系统原生组件与 MSnip 自身不应被误判为第三方灵动岛")
+    check(!ShelfDynamicIslandDetector.resolveAvoidance(zone: .auto, on: notchScr, externalWindows: benignWindows).avoidNotch,
+          "未检测到灵动岛时自动模式应沿用顶边中央热区")
+    check(ShelfDynamicIslandDetector.resolveAvoidance(zone: .avoidNotch, on: notchScr, externalWindows: benignWindows).avoidNotch,
+          "手动选避开灵动岛时即使未检出常驻窗也应强制启用双翼热区")
+
+    let compactIsland = [ShelfExternalWindow(frame: CGRect(x: 636, y: 944, width: 240, height: 38), layer: 27, ownerName: "Vorssaint")]
+    let autoCompact = ShelfDynamicIslandDetector.resolveAvoidance(zone: .auto, on: notchScr, externalWindows: compactIsland)
+    check(autoCompact.avoidNotch && autoCompact.observedIslandSpanX != nil,
+          "检测到顶边居中第三方灵动岛浮窗时自动模式应切换为双翼避让")
+    check(!ShelfDynamicIslandDetector.resolveAvoidance(zone: .center, on: notchScr, externalWindows: compactIsland).avoidNotch,
+          "手动选顶边中央时应尊重用户选择关闭避让")
+
+    let swiftUIBoxIsland = [ShelfExternalWindow(frame: CGRect(x: 436, y: 762, width: 640, height: 220), layer: 25, ownerName: "boringNotch")]
+    let autoBox = ShelfDynamicIslandDetector.resolveAvoidance(zone: .auto, on: notchScr, externalWindows: swiftUIBoxIsland)
+    let boxWings = ShelfTriggerGeometry.sensorRects(for: notchScr, avoidNotch: autoBox.avoidNotch, observedIslandSpanX: autoBox.observedIslandSpanX)
+    check(autoBox.avoidNotch && boxWings.count == 2 && boxWings[0].width >= 180 && boxWings[1].width >= 180,
+          "SwiftUI 宽透明容器型灵动岛（如 640×220）应被检出避让且不吞噬左右触发翼，实际: \(boxWings)")
+
+    let rightBiasedX = ShelfTriggerGeometry.panelOriginX(panelWidth: 420, metrics: notchScr, triggerAnchorX: 1060, avoidNotch: true)
+    check(rightBiasedX > notchScr.frame.midX && rightBiasedX + 420 <= notchScr.frame.maxX - 20,
+          "右翼触发窄暂存条应向右翼就近对齐并钳制在屏幕右边距内，实际 x=\(rightBiasedX)")
+    let hotkeyCenteredX = ShelfTriggerGeometry.panelOriginX(panelWidth: 420, metrics: notchScr, triggerAnchorX: nil, avoidNotch: true)
+    check(abs((hotkeyCenteredX + 210) - notchScr.frame.midX) <= 1.0,
+          "快捷键呼出或无触发锚点时暂存条仍居中展开")
+
+    // 13d) 界面质感 3 档枚举（经典 / 磨砂 / 液态玻璃）与宽松解码回退
+    check(AppSurfaceStyle.allCases == [.classic, .frosted, .liquidGlass],
+          "界面质感枚举应包含 经典 / 磨砂 / 液态玻璃 3 档")
+    for st in AppSurfaceStyle.allCases {
+        if let data = try? JSONEncoder().encode(st),
+           let back = try? JSONDecoder().decode(AppSurfaceStyle.self, from: data) {
+            check(back == st && !st.title.isEmpty, "界面质感 \(st.rawValue) 应支持编解码与非空标题")
+        } else {
+            check(false, "界面质感 \(st.rawValue) 编解码不应失败")
+        }
+    }
+    if let unknownSurface = "\"futureGlass\"".data(using: .utf8),
+       let decodedSurface = try? JSONDecoder().decode(AppSurfaceStyle.self, from: unknownSurface) {
+        check(decodedSurface == .classic, "未知界面质感值应安全回退至经典实色")
+    } else { check(false, "AppSurfaceStyle 宽松解码不应抛错") }
+
     // 14) 多图网格拼图与透明底导出
     let c1 = makeSolidTestImage(w: 200, h: 120, r: 0.9, g: 0.2, b: 0.2)
     let c2 = makeSolidTestImage(w: 200, h: 120, r: 0.2, g: 0.7, b: 0.3)

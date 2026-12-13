@@ -224,9 +224,10 @@ final class SelectionBubbleController: NSObject {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
-        p.appearance = NSAppearance(named: ResultWindowChrome.prefersDarkAppearance ? .darkAqua : .aqua)
+        AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
 
         let bubbleView = SelectionBubbleView(frame: NSRect(origin: .zero, size: SelectionBubbleView.preferredSize))
+        bubbleView.isHostedOverGlassBackdrop = true
         bubbleView.onTrigger = { [weak self] in self?.triggerPendingTranslation() }
         bubbleView.onHoverChanged = { [weak self] hovering in
             guard let self else { return }
@@ -240,18 +241,26 @@ final class SelectionBubbleController: NSObject {
             guard let self, let view = bubbleView else { return }
             self.presentContextMenu(for: view, event: event)
         }
-        p.contentView = bubbleView
-        bubbleView.wantsLayer = true
+        let host = MSnipGlassPanelHostView(
+            frame: NSRect(origin: .zero, size: SelectionBubbleView.preferredSize),
+            content: bubbleView,
+            cardRectProvider: { [weak bubbleView] in bubbleView?.bounds ?? .zero },
+            radiusProvider: { SelectionBubbleView.preferredSize.height * 0.5 }
+        )
+        p.contentView = host
+        host.wantsLayer = true
         p.alphaValue = 0
         p.orderFrontRegardless()
-        if let layer = bubbleView.layer {
-            let scaleAnim = CABasicAnimation(keyPath: "transform.scale")
-            scaleAnim.fromValue = 0.88
-            scaleAnim.toValue = 1.0
+        if let layer = host.layer {
+            let cx = host.bounds.midX, cy = host.bounds.midY
+            var startT = CATransform3DMakeTranslation(cx, cy, 0)
+            startT = CATransform3DScale(startT, 0.88, 0.88, 1.0)
+            startT = CATransform3DTranslate(startT, -cx, -cy, 0)
+            let scaleAnim = CABasicAnimation(keyPath: "transform")
+            scaleAnim.fromValue = NSValue(caTransform3D: startT)
+            scaleAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             scaleAnim.duration = 0.11
             scaleAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            layer.position = CGPoint(x: bubbleView.bounds.midX, y: bubbleView.bounds.midY)
             layer.add(scaleAnim, forKey: "bubblePop")
         }
         NSAnimationContext.runAnimationGroup { ctx in
@@ -321,8 +330,8 @@ final class SelectionBubbleController: NSObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let p = self?.panel else { return }
-                p.appearance = NSAppearance(named: ResultWindowChrome.prefersDarkAppearance ? .darkAqua : .aqua)
-                p.contentView?.needsDisplay = true
+                p.appearance = GeekTheme.windowAppearance
+                if let root = p.contentView { ResultWindowChrome.invalidateSubtree(root) }
             }
         }
     }
@@ -343,7 +352,10 @@ final class SelectionBubbleController: NSObject {
         if let obs = appSwitchObserver { NSWorkspace.shared.notificationCenter.removeObserver(obs); appSwitchObserver = nil }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
         if let p = panel {
-            if let v = p.contentView { FloatingTooltipHUD.hide(for: v) }
+            if let v = p.contentView {
+                FloatingTooltipHUD.hide(for: v)
+                for sub in v.subviews { FloatingTooltipHUD.hide(for: sub) }
+            }
             p.orderOut(nil)
             p.contentView = nil
             panel = nil
@@ -365,6 +377,7 @@ final class SelectionBubbleView: NSView {
     var onTrigger: (() -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var onContextMenu: ((NSEvent) -> Void)?
+    var isHostedOverGlassBackdrop = false
 
     private var hovered = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
@@ -422,15 +435,20 @@ final class SelectionBubbleView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.75, dy: 0.75)
+        let useGlass = isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface
         let path = CGPath(ellipseIn: r, transform: nil)
         ctx.saveGState()
-        let bg = (pressed || hovered) ? ResultTheme.activeSoftFill : ResultTheme.cardSolid.withAlphaComponent(0.96)
-        let border = (pressed || hovered) ? ResultTheme.accent.withAlphaComponent(0.65) : ResultTheme.borderStrong
-        ctx.setFillColor(bg.cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.setStrokeColor(border.cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(path); ctx.strokePath()
+        if !useGlass || pressed || hovered {
+            let bg = (pressed || hovered) ? ResultTheme.activeSoftFill : ResultTheme.cardSolid.withAlphaComponent(0.96)
+            ctx.setFillColor(bg.cgColor)
+            ctx.addPath(path); ctx.fillPath()
+        }
+        if !useGlass || pressed || hovered {
+            let border = (pressed || hovered) ? ResultTheme.accent.withAlphaComponent(0.65) : ResultTheme.borderStrong
+            ctx.setStrokeColor(border.cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(path); ctx.strokePath()
+        }
         GeekTheme.drawSymbol("character.bubble", pointSize: 11.5, weight: .semibold, in: bounds, alpha: 0.98, tint: ResultTheme.accent)
         ctx.restoreGState()
     }

@@ -18,7 +18,17 @@ enum MSnipUITheme {
     static let cardBg         = dyn(light: NSColor(srgbRed: 0.992, green: 0.994, blue: 1.000, alpha: 0.97), dark: NSColor(srgbRed: 0.106, green: 0.120, blue: 0.149, alpha: 0.96))
     static let cardSolid      = dyn(light: NSColor.white, dark: NSColor(srgbRed: 0.106, green: 0.122, blue: 0.153, alpha: 1.0))
     static let subtleFill     = dyn(light: NSColor(srgbRed: 0.945, green: 0.955, blue: 0.973, alpha: 1.0), dark: NSColor(srgbRed: 0.153, green: 0.173, blue: 0.212, alpha: 1.0))
-    static let transWellFill  = dyn(light: NSColor(srgbRed: 0.953, green: 0.973, blue: 1.000, alpha: 1.0), dark: NSColor(srgbRed: 0.094, green: 0.125, blue: 0.180, alpha: 1.0))
+    static let transWellFill  = NSColor(name: nil) { app in
+        let isDark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if GeekTheme._effectiveGlassActive {
+            return isDark
+                ? NSColor(srgbRed: 0.10, green: 0.22, blue: 0.40, alpha: 0.30)
+                : NSColor(srgbRed: 0.92, green: 0.96, blue: 1.00, alpha: 0.52)
+        }
+        return isDark
+            ? NSColor(srgbRed: 0.094, green: 0.125, blue: 0.180, alpha: 1.0)
+            : NSColor(srgbRed: 0.953, green: 0.973, blue: 1.000, alpha: 1.0)
+    }
     static let hoverFill      = dyn(light: NSColor(srgbRed: 0.060, green: 0.110, blue: 0.220, alpha: 0.065), dark: NSColor.white.withAlphaComponent(0.09))
     static let activeSoftFill = dyn(light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 0.13), dark: NSColor(srgbRed: 0.280, green: 0.565, blue: 1.000, alpha: 0.20))
 
@@ -88,27 +98,34 @@ enum MSnipUITheme {
     }
 
     /// 浮层克制轻入场微动效（110ms 淡入 + 2.5pt 轻位移动画；纯 GPU 图层动画，不改变逻辑 frame、零命中延迟，尊重系统「减弱动态效果」）
+    @MainActor
     static func animateFloatingReveal(_ view: NSView, dy: CGFloat = 2.5) {
         guard view.window != nil,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let layer = view.layer else { return }
         let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.0
-        fade.toValue = 1.0
-        fade.duration = 0.11
-        fade.timingFunction = timing
+        func apply(to target: CALayer) {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.0
+            fade.toValue = 1.0
+            fade.duration = 0.11
+            fade.timingFunction = timing
 
-        let slide = CABasicAnimation(keyPath: "transform.translation.y")
-        slide.fromValue = dy
-        slide.toValue = 0.0
-        slide.duration = 0.11
-        slide.timingFunction = timing
+            let slide = CABasicAnimation(keyPath: "transform.translation.y")
+            slide.fromValue = dy
+            slide.toValue = 0.0
+            slide.duration = 0.11
+            slide.timingFunction = timing
 
-        layer.removeAnimation(forKey: "msnipRevealFade")
-        layer.removeAnimation(forKey: "msnipRevealSlide")
-        layer.add(fade, forKey: "msnipRevealFade")
-        layer.add(slide, forKey: "msnipRevealSlide")
+            target.removeAnimation(forKey: "msnipRevealFade")
+            target.removeAnimation(forKey: "msnipRevealSlide")
+            target.add(fade, forKey: "msnipRevealFade")
+            target.add(slide, forKey: "msnipRevealSlide")
+        }
+        apply(to: layer)
+        if let companionLayer = MSnipGlassCompanion.companionView(for: view)?.layer {
+            apply(to: companionLayer)
+        }
     }
 
     /// 设置页签与子页切换的方向性轻滑入 + 淡入微动效（纯 GPU 图层动画，不改 frame、不延迟交互，自动遵循减弱动态效果）
@@ -547,21 +564,39 @@ final class AppAppearanceCoordinator {
     static let shared = AppAppearanceCoordinator()
 
     private var onPersistMode: ((AppAppearanceMode) -> Void)?
+    private var onPersistSurfaceStyle: ((AppSurfaceStyle) -> Void)?
     private var appAppearanceObs: NSKeyValueObservation?
+    nonisolated(unsafe) private var axDisplayObserver: NSObjectProtocol?
     private var lastResolvedDark: Bool = false
+    private var lastResolvedGlass: Bool = false
 
     private init() {}
 
-    func start(initialMode: AppAppearanceMode, onPersist: @escaping (AppAppearanceMode) -> Void) {
+    func start(
+        initialMode: AppAppearanceMode,
+        initialSurfaceStyle: AppSurfaceStyle = .classic,
+        onPersist: @escaping (AppAppearanceMode) -> Void,
+        onPersistSurfaceStyle: ((AppSurfaceStyle) -> Void)? = nil
+    ) {
         self.onPersistMode = onPersist
+        self.onPersistSurfaceStyle = onPersistSurfaceStyle
         GeekTheme.currentMode = initialMode
+        GeekTheme.currentSurfaceStyle = initialSurfaceStyle
         let dark = GeekTheme.isDark
         ResultWindowChrome.prefersDarkAppearance = dark
         lastResolvedDark = dark
+        lastResolvedGlass = GeekTheme.usesGlassSurface
 
         if appAppearanceObs == nil {
             appAppearanceObs = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor [weak self] in self?.handleSystemAppearanceChanged() }
+            }
+        }
+        if axDisplayObserver == nil {
+            axDisplayObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.handleAccessibilityDisplayChanged() }
             }
         }
     }
@@ -582,6 +617,21 @@ final class AppAppearanceCoordinator {
         return false
     }
 
+    @discardableResult
+    func setSurfaceStyle(_ style: AppSurfaceStyle, persist: Bool) -> Bool {
+        let styleChanged = (GeekTheme.currentSurfaceStyle != style)
+        GeekTheme.currentSurfaceStyle = style
+        let glassNow = GeekTheme.usesGlassSurface
+        let resolvedChanged = (glassNow != lastResolvedGlass)
+        lastResolvedGlass = glassNow
+        if persist { onPersistSurfaceStyle?(style) }
+        if styleChanged || resolvedChanged {
+            broadcastChange()
+            return true
+        }
+        return false
+    }
+
     func toggleDarkLight() {
         setMode(GeekTheme.isDark ? .light : .dark, persist: true)
     }
@@ -592,6 +642,14 @@ final class AppAppearanceCoordinator {
         guard dark != lastResolvedDark else { return }
         lastResolvedDark = dark
         ResultWindowChrome.prefersDarkAppearance = dark
+        broadcastChange()
+    }
+
+    private func handleAccessibilityDisplayChanged() {
+        GeekTheme.syncEffectiveGlassFlag()
+        let glassNow = GeekTheme.usesGlassSurface
+        guard glassNow != lastResolvedGlass else { return }
+        lastResolvedGlass = glassNow
         broadcastChange()
     }
 

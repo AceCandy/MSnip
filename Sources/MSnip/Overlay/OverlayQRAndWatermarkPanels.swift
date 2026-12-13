@@ -6,7 +6,7 @@ import MSnipCore
 // MARK: - 选区原位二维码悬浮结果胶囊
 
 /// 截图选区命中二维码 / 条形码后展示的原位极简瓷白微胶囊（每张码独立贴于其中心正上方）
-final class OverlayQRBannerView: NSView {
+final class OverlayQRBannerView: GlassOverlayBarView {
     var item: DetectedBarcode? {
         didSet { rebuildLayout() }
     }
@@ -46,7 +46,7 @@ final class OverlayQRBannerView: NSView {
     static let barHeight: CGFloat = 24
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 148, height: Self.barHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: 148, height: Self.barHeight), cornerRadius: Self.barHeight * 0.5)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
@@ -230,7 +230,9 @@ final class OverlayQRBannerView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let parsed = activeParsed else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: Self.barHeight * 0.5)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: Self.barHeight * 0.5)
+        }
 
         let hasOpen = (parsed.openableURL != nil && parsed.openActionLabel != nil)
 
@@ -292,7 +294,7 @@ final class OverlayQRBannerView: NSView {
 // MARK: - 截图右侧快捷水印悬浮控制面板
 
 /// 紧贴选区右侧水印圆钮的紧凑浮层（关 / 角标 / 平铺 + 日期 + 实时文案输入框 + 大小/透明度双滑块）
-final class OverlayWatermarkPanelView: NSView, NSTextFieldDelegate {
+final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate {
     var activeStyle: CollageWatermarkStyle = .none { didSet { if oldValue != activeStyle { needsDisplay = true } } }
     var textValue: String = "" {
         didSet {
@@ -352,7 +354,7 @@ final class OverlayWatermarkPanelView: NSView, NSTextFieldDelegate {
     }
 
     init() {
-        super.init(frame: NSRect(origin: .zero, size: Self.panelSize))
+        super.init(frame: NSRect(origin: .zero, size: Self.panelSize), cornerRadius: 9.0)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
@@ -599,7 +601,9 @@ final class OverlayWatermarkPanelView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.0)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.0)
+        }
 
         let segFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         // 1) 模式三段胶囊（关 / 角标 / 平铺；「关」选中时用中性深灰而非高亮蓝，与开启态一目了然区分）

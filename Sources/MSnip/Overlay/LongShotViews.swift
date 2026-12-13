@@ -25,7 +25,7 @@ final class PreviewThrottleGate: @unchecked Sendable {
 }
 
 /// 长截图镂空穿透取景框视图（完全鼠标穿透 `ignoresMouseEvents = true`，不遮挡下方窗口滚轮）
-final class LongShotBorderView: NSView {
+final class LongShotBorderView: NSView, SurfaceRefreshable {
     enum StatusStyle {
         case ready
         case stitching
@@ -40,15 +40,82 @@ final class LongShotBorderView: NSView {
     static let sidePad: CGFloat = 6
     static let topBadgeSpace: CGFloat = 32
 
-    var statusText: String = L("长截图 · 请在框内向下滚动滚轮") { didSet { needsDisplay = true } }
-    var statusStyle: StatusStyle = .ready { didSet { needsDisplay = true } }
+    private let statusBackdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingPanel, cornerRadius: 6.5, isInteractiveGlass: false)
+    private let statusOverlay = LongShotStatusPillOverlayView()
+
+    var statusText: String = L("长截图 · 请在框内向下滚动滚轮") { didSet { syncStatusPill(); needsDisplay = true } }
+    var statusStyle: StatusStyle = .ready { didSet { syncStatusPill(); needsDisplay = true } }
     var countdownNumber: Int? { didSet { needsDisplay = true } }
     var countdownProgress: CGFloat = 1.0 { didSet { needsDisplay = true } }
     var countdownFormatBadge: String = "GIF"
-    var pinPillInsideTop: Bool = false { didSet { needsDisplay = true } }
+    var pinPillInsideTop: Bool = false { didSet { syncStatusPill(); needsDisplay = true } }
     var pauseArrow: PauseArrow? { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        addSubview(statusBackdrop)
+        addSubview(statusOverlay)
+        syncStatusPill()
+    }
+
+    @available(*, unavailable)
+    required convenience init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        syncStatusPill()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncStatusPill()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        syncStatusPill()
+        needsDisplay = true
+    }
+
+    func refreshSurfaceAppearance() {
+        statusBackdrop.syncStyle()
+        syncStatusPill()
+        needsDisplay = true
+    }
+
+    private func resolvedStatusPillRect() -> CGRect {
+        let captureRect = CGRect(
+            x: Self.sidePad,
+            y: Self.topBadgeSpace,
+            width: bounds.width - Self.sidePad * 2,
+            height: bounds.height - Self.topBadgeSpace - Self.sidePad
+        )
+        guard captureRect.width > 8, captureRect.height > 8 else { return .zero }
+        let frameRect = captureRect.insetBy(dx: -1.5, dy: -1.5)
+        let statusFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let tW = GeekTheme.measureTextWidth(statusText, font: statusFont)
+        let pillW = min(bounds.width - 8, ceil(tW) + 32)
+        let pillH: CGFloat = 24
+        let pillY = pinPillInsideTop ? round(frameRect.minY + 8) : max(2, frameRect.minY - pillH - 5)
+        let pillX = pinPillInsideTop ? round(frameRect.minX + 8) : frameRect.minX
+        return CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
+    }
+
+    private func syncStatusPill() {
+        let r = resolvedStatusPillRect()
+        let empty = r.width <= 4 || r.height <= 4
+        statusBackdrop.isHidden = empty || !GeekTheme.usesGlassSurface
+        statusOverlay.isHidden = empty
+        guard !empty else { return }
+        if statusBackdrop.frame != r { statusBackdrop.frame = r }
+        if statusOverlay.frame != r { statusOverlay.frame = r }
+        statusBackdrop.syncStyle()
+        statusOverlay.statusText = statusText
+        statusOverlay.accent = Self.accent(for: statusStyle)
+        statusOverlay.needsDisplay = true
+    }
 
     static func accent(for style: StatusStyle) -> NSColor {
         switch style {
@@ -98,38 +165,7 @@ final class LongShotBorderView: NSView {
         ctx.strokePath()
         ctx.restoreGState()
 
-        // 2) 顶部清爽浅色白底状态胶囊徽标
-        let statusFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        let tW = GeekTheme.measureTextWidth(statusText, font: statusFont)
-        let pillW = min(bounds.width - 8, ceil(tW) + 32)
-        let pillH: CGFloat = 24
-        let pillY = pinPillInsideTop ? round(frameRect.minY + 8) : max(2, frameRect.minY - pillH - 5)
-        let pillX = pinPillInsideTop ? round(frameRect.minX + 8) : frameRect.minX
-        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
-
-        ctx.saveGState()
-        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
-        ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 6, color: NSColor.black.withAlphaComponent(0.16).cgColor)
-        ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-        ctx.addPath(pillPath)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.setStrokeColor(accent.withAlphaComponent(0.45).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(pillPath)
-        ctx.strokePath()
-
-        MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: pillRect.minX + 11.5, y: pillRect.midY), color: accent, halo: true)
-
-        GeekTheme.drawText(
-            statusText,
-            in: CGRect(x: pillRect.minX + 21, y: pillRect.minY, width: max(20, pillRect.width - 29), height: pillH),
-            font: statusFont,
-            color: MSnipUITheme.inkPrimary
-        )
-        ctx.restoreGState()
+        // 2) 顶部状态胶囊由子视图 `statusBackdrop` + `statusOverlay` 承载，随经典/磨砂/液态玻璃实时切换
 
         // 3) 跟丢暂停：取景框中央提示往哪边滚回已截的内容（采集流排除 MSnip 自己的窗口，不会截进长图）
         if let arrow = pauseArrow, countdownNumber == nil { drawPauseHint(arrow, in: captureRect, accent: accent, ctx: ctx) }
@@ -234,6 +270,39 @@ final class LongShotBorderView: NSView {
     }
 }
 
+/// 长截图 / 录屏取景框顶部状态胶囊前景层（玻璃模式下跳过不透明白底，由下方 `MSnipGlassBackdropView` 承接磨砂/液态玻璃）
+private final class LongShotStatusPillOverlayView: NSView {
+    var statusText: String = ""
+    var accent: NSColor = MSnipUITheme.accent
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, bounds.width > 8, bounds.height > 8 else { return }
+        let pillRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
+        let glass = GeekTheme.usesGlassSurface
+        if !glass {
+            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
+            ctx.addPath(pillPath)
+            ctx.fillPath()
+        }
+        if !MSnipGlassBackdropView.usesNativeLiquidGlass() {
+            ctx.setStrokeColor(accent.withAlphaComponent(glass ? 0.35 : 0.45).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(pillPath)
+            ctx.strokePath()
+        }
+        MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 11.5, y: bounds.midY), color: accent, halo: true)
+        GeekTheme.drawText(
+            statusText,
+            in: CGRect(x: 21, y: 0, width: max(20, bounds.width - 29), height: bounds.height),
+            font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+            color: MSnipUITheme.inkPrimary
+        )
+    }
+}
+
 /// 预览面板尺寸在主线程决定，采集线程按它渲染预览窗口
 final class LongShotPreviewSpec: @unchecked Sendable {
     private let lock = NSLock()
@@ -255,6 +324,7 @@ final class LongShotPreviewView: NSView {
     /// 跟丢暂停时停在长图的哪一端：开头（往上、往左接时）或末尾
     enum PausedEdge { case start, end }
     var pausedEdge: PausedEdge? { didSet { needsDisplay = true } }
+    var isHostedOverGlassBackdrop = false
 
     static let headerH: CGFloat = 27
     static let footerH: CGFloat = 22
@@ -270,7 +340,9 @@ final class LongShotPreviewView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 10)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 10)
+        }
 
         (L("长图预览") as NSString).draw(at: CGPoint(x: 10, y: 7), withAttributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
@@ -444,6 +516,7 @@ final class LongShotControlBarView: NSView {
 
     var onAction: ((Action) -> Void)?
     var isAutoScrolling = false { didSet { needsDisplay = true } }
+    var isHostedOverGlassBackdrop = false
     var axis: ScrollStitchAxis = .vertical { didSet { needsDisplay = true } }
     var canUndoLast = false { didSet { needsDisplay = true } }
     var pinHint: String = "⌘2"
@@ -525,7 +598,9 @@ final class LongShotControlBarView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         rebuildSlots()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
+        }
         for (i, s) in slots.enumerated() {
             s.render(ctx, s.rect, hoveredIdx == i)
         }
@@ -623,8 +698,15 @@ extension LongShotSession {
         self.borderView = bv
 
         let pp = makeLongShotPanel(frame: NSRect(x: 0, y: 0, width: 200, height: 260), ignoresMouse: true)
+        pp.hasShadow = true
         let pv = LongShotPreviewView(frame: NSRect(x: 0, y: 0, width: 200, height: 260))
-        pp.contentView = pv
+        pv.isHostedOverGlassBackdrop = true
+        pp.contentView = MSnipGlassPanelHostView(
+            frame: pv.frame, content: pv,
+            isInteractiveGlass: false,
+            cardRectProvider: { [weak pv] in pv?.bounds ?? .zero },
+            radiusProvider: { 10.0 }
+        )
         self.previewPanel = pp
         self.previewView = pv
 
@@ -637,9 +719,14 @@ extension LongShotSession {
             : (aboveY + barSz.height <= screen.visibleFrame.maxY ? aboveY : screen.visibleFrame.minY + 12)
         let cp = makeLongShotPanel(frame: NSRect(x: round(barX), y: round(barY), width: barSz.width, height: barSz.height), ignoresMouse: false)
         let cv = LongShotControlBarView()
+        cv.isHostedOverGlassBackdrop = true
         cv.pinHint = pinHint
         cv.onAction = { [weak self] act in self?.handleControlAction(act) }
-        cp.contentView = cv
+        cp.contentView = MSnipGlassPanelHostView(
+            frame: NSRect(origin: .zero, size: barSz), content: cv,
+            cardRectProvider: { [weak cv] in cv?.bounds ?? .zero },
+            radiusProvider: { 9.5 }
+        )
         self.controlPanel = cp
         self.controlView = cv
 
@@ -675,7 +762,9 @@ extension LongShotSession {
             frame = NSRect(x: round(x), y: round(y), width: round(w), height: h)
         }
         panel.setFrame(frame, display: false)
+        panel.contentView?.frame = NSRect(origin: .zero, size: frame.size)
         view.frame = NSRect(origin: .zero, size: frame.size)
+        (panel.contentView as? SurfaceRefreshable)?.refreshSurfaceAppearance()
         view.axis = axis
         let backing = max(1, screen.backingScaleFactor), area = view.imageArea
         let crossPt = axis == .vertical ? area.width : area.height, longPt = axis == .vertical ? area.height : area.width

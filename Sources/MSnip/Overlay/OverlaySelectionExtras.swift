@@ -4,7 +4,7 @@ import Foundation
 import MSnipCore
 
 /// 选区右侧紧凑三联一体化竖向胶囊（停留在当前页面实时调节圆角比例、快捷水印与整窗对齐）
-final class OverlaySidePillsView: NSView {
+final class OverlaySidePillsView: GlassOverlayBarView {
     enum PillAction {
         case cycleCorner(optionHeld: Bool)
         case toggleWatermark(optionHeld: Bool)
@@ -27,7 +27,7 @@ final class OverlaySidePillsView: NSView {
     }
 
     init() {
-        super.init(frame: NSRect(origin: .zero, size: Self.viewSize))
+        super.init(frame: NSRect(origin: .zero, size: Self.viewSize), cornerRadius: Self.barWidth * 0.5)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
@@ -121,7 +121,9 @@ final class OverlaySidePillsView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: Self.barWidth * 0.5)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: Self.barWidth * 0.5)
+        }
         let symbols = ["rectangle.roundedtop", "signature", "macwindow"]
         for (i, sym) in symbols.enumerated() {
             let r = rectForSlot(i).insetBy(dx: 1, dy: 1)
@@ -491,7 +493,7 @@ private final class BarcodeMenuActionProxy: NSObject {
 // MARK: - 选区右侧圆角比例悬浮滑块（可拖拽 / 滚轮 / 数字直输）
 
 /// 选区右侧圆角比例悬浮胶囊（支持点击跳转、丝滑拖拽 0%~100%、滚轮微调与数字直接输入）
-final class OverlayCornerSliderView: NSView, NSTextFieldDelegate {
+final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
     var ratio: CGFloat = 0 {
         didSet {
             let clamped = min(1.0, max(0.0, ratio))
@@ -527,7 +529,7 @@ final class OverlayCornerSliderView: NSView, NSTextFieldDelegate {
     }
 
     init() {
-        super.init(frame: NSRect(origin: .zero, size: Self.barSize))
+        super.init(frame: NSRect(origin: .zero, size: Self.barSize), cornerRadius: 9.0)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
@@ -693,7 +695,9 @@ final class OverlayCornerSliderView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.0)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.0)
+        }
 
         let cy = bounds.height * 0.5, trackH: CGFloat = 5.0, trackW = trackMaxX - trackMinX
         let trackRect = CGRect(x: trackMinX, y: round(cy - trackH * 0.5), width: trackW, height: trackH)

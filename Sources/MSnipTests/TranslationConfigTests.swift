@@ -655,4 +655,90 @@ func testTranslationConfigAndModels() {
     } else {
         check(false, "历史记录中应存在 translate 模式条目")
     }
+
+    // 14) 默认翻译服务未就绪时的单服务/多服务统一校验与跳过原因说明 (#37)
+    var bilibiliUnready = TranslationProviderProfile(
+        name: "Bilibili 翻译",
+        kind: .openAIResponses,
+        isEnabled: true,
+        endpoint: "https://api.openai.com/v1/responses",
+        apiKey: ""
+    )
+    check(!bilibiliUnready.isConfiguredReady && bilibiliUnready.unreadyReason == .missingAPIKey,
+          "公网 OpenAI Responses 接口留空 API Key 时应报告 .missingAPIKey")
+
+    // 单服务场景：不再兜底返回未就绪的首项，直接给出原因并阻断请求
+    let singleUnreadyCfg = TranslationSettingsConfig(
+        activeProfileID: bilibiliUnready.id,
+        profiles: [bilibiliUnready]
+    )
+    check(singleUnreadyCfg.resolvedActiveProfile == nil,
+          "单服务未就绪时 resolvedActiveProfile 必须返回 nil，不得兜底返回缺 Key 的服务")
+    let singleRes = singleUnreadyCfg.resolveDispatch()
+    if case .unavailable(let prof, let reason, let isExplicit) = singleRes {
+        check(prof?.id == bilibiliUnready.id && reason == .missingAPIKey && !isExplicit,
+              "单服务未就绪应返回默认服务缺 API Key")
+        check(singleRes.unavailableHeadline == "默认服务「Bilibili 翻译」缺少 API Key",
+              "单服务未就绪标题应指明默认服务名与具体缺项，实际: \(singleRes.unavailableHeadline)")
+    } else {
+        check(false, "单服务未就绪时 resolveDispatch 应返回 .unavailable")
+    }
+
+    // 多服务场景：默认服务缺 Key 时自动改用首个就绪服务，并明确给出跳过原因与替代服务名
+    var readyOpenAI = TranslationProviderProfile(
+        name: "OpenAI",
+        kind: .openAICompatible,
+        isEnabled: true,
+        endpoint: "https://api.openai.com/v1",
+        apiKey: "sk-ready-123"
+    )
+    let multiCfg = TranslationSettingsConfig(
+        activeProfileID: bilibiliUnready.id,
+        profiles: [bilibiliUnready, readyOpenAI]
+    )
+    check(multiCfg.resolvedActiveProfile?.id == readyOpenAI.id,
+          "多服务场景默认服务未就绪时应改用已就绪的 OpenAI")
+    if case .ready(let chosen, let skipped) = multiCfg.resolveDispatch() {
+        check(chosen.id == readyOpenAI.id
+              && skipped?.defaultName == "Bilibili 翻译"
+              && skipped?.reason == .missingAPIKey
+              && skipped?.substituteName == "OpenAI"
+              && skipped?.localizedMessage() == "默认服务「Bilibili 翻译」缺少 API Key，本次改用「OpenAI」",
+              "多服务改用其他服务时应同时返回默认服务跳过原因与本次实际使用的服务")
+    } else {
+        check(false, "多服务含已就绪服务时 resolveDispatch 应返回 .ready")
+    }
+
+    // 显式指定未就绪服务：不静默改用其他服务，直接说明该服务缺项
+    if case .unavailable(let prof, let reason, let isExplicit) = multiCfg.resolveDispatch(preferredID: bilibiliUnready.id) {
+        check(prof?.id == bilibiliUnready.id && reason == .missingAPIKey && isExplicit,
+              "显式选择未就绪服务时应直接返回该服务的缺项原因")
+    } else {
+        check(false, "显式选择未就绪服务不应静默切换其他服务")
+    }
+
+    // 默认服务被禁用、缺接口地址、缺 AppID/密钥、缺 Webhook 模板等分支核验
+    bilibiliUnready.apiKey = "sk-filled"
+    bilibiliUnready.isEnabled = false
+    let disabledDefaultCfg = TranslationSettingsConfig(
+        activeProfileID: bilibiliUnready.id,
+        profiles: [bilibiliUnready, readyOpenAI]
+    )
+    if case .ready(_, let skipped) = disabledDefaultCfg.resolveDispatch() {
+        check(skipped?.reason == .disabled && skipped?.shortReasonText == "默认服务「Bilibili 翻译」未启用",
+              "默认服务被关闭时应明确说明「未启用」")
+    } else {
+        check(false, "默认服务被关闭且有其他就绪服务时应返回 .ready")
+    }
+    readyOpenAI.endpoint = "   "
+    check(readyOpenAI.unreadyReason == .missingEndpoint, "空白接口地址应识别为 .missingEndpoint")
+    var baiduProf = TranslationProviderProfile.makePreset(.baidu)
+    baiduProf.isEnabled = true
+    check(baiduProf.unreadyReason == .missingAppIDAndKey, "百度未填 AppID 和密钥时应识别为 .missingAppIDAndKey")
+    baiduProf.apiKey = "sec"
+    check(baiduProf.unreadyReason == .missingAppID, "百度仅填密钥未填 AppID 时应识别为 .missingAppID")
+    var hookProf = TranslationProviderProfile.makePreset(.customWebhook)
+    hookProf.isEnabled = true
+    hookProf.customBodyTemplate = ""
+    check(hookProf.unreadyReason == .missingBodyTemplate, "自定义接口缺少请求模板时应识别为 .missingBodyTemplate")
 }

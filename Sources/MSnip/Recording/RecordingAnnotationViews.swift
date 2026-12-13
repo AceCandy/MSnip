@@ -559,6 +559,7 @@ final class RecordingAnnotationBarView: NSView {
     var canUndo: Bool = false { didSet { if oldValue != canUndo { refreshLayout() } } }
     var canRedo: Bool = false { didSet { if oldValue != canRedo { refreshLayout() } } }
     var canClear: Bool = false { didSet { if oldValue != canClear { refreshLayout() } } }
+    var isHostedOverGlassBackdrop: Bool = false
 
     private struct HitSlot {
         let rect: CGRect
@@ -765,13 +766,15 @@ final class RecordingAnnotationBarView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let pad = Self.shadowPad
         let barRect = bounds.insetBy(dx: pad, dy: pad)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor.black.withAlphaComponent(0.18).cgColor)
-        ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-        ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 11.0, cornerHeight: 11.0, transform: nil))
-        ctx.fillPath()
-        ctx.restoreGState()
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: barRect, radius: 11.0)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor.black.withAlphaComponent(0.18).cgColor)
+            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
+            ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 11.0, cornerHeight: 11.0, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: barRect, radius: 11.0)
+        }
 
         ctx.saveGState()
         ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)

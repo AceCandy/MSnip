@@ -14,7 +14,9 @@
 # 完整配置步骤见 docs/RELEASING.md。
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUNDLE_ID="top.xy.msnip"
+ENTITLEMENTS="$ROOT_DIR/Resources/MSnip.entitlements"
 
 fail() {
     echo "  ❌ $*" >&2
@@ -67,14 +69,16 @@ IDENTITY="$(resolve_identity)" || exit 1
 resolve_notary_args
 
 echo "  ✓ Developer ID 签名（加固运行时 + 安全时间戳）"
+[ -f "$ENTITLEMENTS" ] || fail "缺少签名权限声明文件：$ENTITLEMENTS"
 # MSnip 只有一个可执行文件、不含内嵌框架，直接签整个 App 即可，不用 Apple 不推荐的 --deep。
-# 加固运行时下不需要任何例外权限（无 JIT、无麦克风、无 Apple 事件、不加载第三方动态库），因此不带 entitlements。
-codesign --force --options runtime --timestamp --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP"
+# 加固运行时开启后，MP4 麦克风旁白必须声明 com.apple.security.device.audio-input，否则系统会静默拒绝麦克风授权请求。
+codesign --force --options runtime --entitlements "$ENTITLEMENTS" --timestamp --identifier "$BUNDLE_ID" --sign "$IDENTITY" "$APP"
 codesign --verify --strict --deep "$APP" || fail "签名校验失败"
 SIGN_INFO="$(codesign -dvv "$APP" 2>&1)"
 grep -q '^CodeDirectory .*flags=.*runtime' <<<"$SIGN_INFO" || fail "签名未启用加固运行时"
 grep -q '^Timestamp=' <<<"$SIGN_INFO" || fail "签名缺少安全时间戳（需要能访问 Apple 时间戳服务器）"
 grep -q '^Authority=Developer ID Application:' <<<"$SIGN_INFO" || fail "签名证书不是 Developer ID Application"
+codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q 'com.apple.security.device.audio-input' || fail "签名缺少麦克风 audio-input entitlement"
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT

@@ -109,8 +109,13 @@ enum ResultWindowChrome {
     @MainActor
     static func applyAppearance(to window: NSWindow, dark: Bool) {
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.backgroundColor = ResultTheme.canvasBg
-        window.contentView?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.canvasBg, dark: dark)
+        let glass = GeekTheme.usesGlassSurface
+        window.isOpaque = !glass
+        window.backgroundColor = glass ? .clear : ResultTheme.canvasBg
+        if let root = window.contentView {
+            MSnipGlassBackdropView.syncWindowBackdrop(in: root, active: glass)
+            root.layer?.backgroundColor = glass ? nil : ResultTheme.cgColor(ResultTheme.canvasBg, dark: dark)
+        }
     }
 
     /// 高于置顶贴图（.floating=3）与贴图操作/编辑条（.floating+1=4），低于系统模态弹窗（.modalPanel=8）与菜单栏（.mainMenu=24）
@@ -201,11 +206,26 @@ enum ResultWindowChrome {
     }
 
     static func styleCardLayer(_ view: NSView?, dark: Bool) {
-        view?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.cardSolid, dark: dark)
-        view?.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        switch GeekTheme._effectiveSurfaceStyle {
+        case .classic:
+            view?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.cardSolid, dark: dark)
+            view?.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        case .frosted:
+            let fill = dark ? NSColor(white: 1.0, alpha: 0.105) : NSColor(white: 1.0, alpha: 0.58)
+            let border = dark ? NSColor.white.withAlphaComponent(0.16) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.115)
+            view?.layer?.backgroundColor = fill.cgColor
+            view?.layer?.borderColor = border.cgColor
+        case .liquidGlass:
+            let fill = dark ? NSColor(white: 1.0, alpha: 0.065) : NSColor(white: 1.0, alpha: 0.32)
+            let border = dark ? NSColor.white.withAlphaComponent(0.24) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.135)
+            view?.layer?.backgroundColor = fill.cgColor
+            view?.layer?.borderColor = border.cgColor
+        }
     }
 
+    @MainActor
     static func invalidateSubtree(_ view: NSView) {
+        (view as? SurfaceRefreshable)?.refreshSurfaceAppearance()
         view.needsDisplay = true
         for sub in view.subviews { invalidateSubtree(sub) }
     }

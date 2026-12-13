@@ -176,7 +176,11 @@ enum InputReplacementService {
                 profileID: res.profileID
             ))
             ClipboardAndSave.playFeedbackSound(enabled: soundEnabled)
-            ToastHUD.show(message: L("✓ 已原地替换"))
+            ToastHUD.show(
+                message: L("✓ 已原地替换"),
+                subtitle: res.skippedDefault?.localizedMessage(using: res.providerName),
+                essential: res.skippedDefault != nil
+            )
             MSnipLog.info(.translation, "Translate & Replace succeeded kind=\(target.snapshot.captureKind) whole=\(target.snapshot.replacesWholeInput)")
         } else {
             pending.dismiss()
