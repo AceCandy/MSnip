@@ -420,13 +420,38 @@ extension TranslationSettingsWindow {
         return llmProfiles.first
     }
 
+    private func activeVisionSavedID(_ savedID: UUID?, in list: [TranslationProviderProfile]) -> UUID? {
+        guard let id = savedID, list.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    func clearIncompatibleVisionOverrideIfNeeded(for target: VisionModelTarget, previousProfileID: UUID?) {
+        guard let newProf = resolvedVisionProfile(for: target), newProf.id != previousProfileID else { return }
+        let current = ((target == .ocr) ? ocrLatex.ocrConfig.visionModelOverride : ocrLatex.latexConfig.visionModelOverride)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return }
+        if current == newProf.model.trimmingCharacters(in: .whitespacesAndNewlines) || newProf.cachedModelChoices.contains(current) { return }
+        if target == .ocr {
+            ocrLatex.ocrConfig.visionModelOverride = ""
+            ocrLatex.ocrVisionModelField?.stringValue = ""
+        } else {
+            ocrLatex.latexConfig.visionModelOverride = ""
+            ocrLatex.latexVisionModelField?.stringValue = ""
+        }
+    }
+
+    func resolvedVisionProfileID(for target: VisionModelTarget) -> UUID? {
+        resolvedVisionProfile(for: target)?.id
+    }
+
     func syncOCRLatexEnginePills() {
         ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
         let list = ocrLatex.visionProfiles
 
         func visionLabel(for target: VisionModelTarget, savedID: UUID?) -> (String, String) {
             if list.isEmpty { return ("cpu", L("视觉大模型（未配置服务）")) }
-            if list.count >= 2 && savedID == nil {
+            let effID = activeVisionSavedID(savedID, in: list)
+            if list.count >= 2 && effID == nil {
                 let active = resolvedVisionProfile(for: target)
                 return ("sparkles", active.map { L("自动跟随 · %@（AI 视觉）", $0.displayName) } ?? L("自动跟随当前接口"))
             }
@@ -470,17 +495,18 @@ extension TranslationSettingsWindow {
             items.append(MSnipOptionItem(id: "action:manage", title: L("去「模型与服务」添加大模型…"), symbol: "plus.circle"))
             return items
         }
+        let effID = activeVisionSavedID(savedProfileID, in: list)
         if list.count >= 2 {
             let active = OCRRecognitionConfig.resolveVisionProfile(preferredID: nil, activeID: draft.activeProfileID, profiles: list)
                 ?? draft.activeProfileID.flatMap { aid in list.first { $0.id == aid } }
                 ?? list.first
             items.append(MSnipOptionItem(
                 id: "llm:auto", title: L("自动跟随当前接口"), subtitle: active?.displayName,
-                symbol: "sparkles", isSelected: currentIsLLM && savedProfileID == nil
+                symbol: "sparkles", isSelected: currentIsLLM && effID == nil
             ))
         }
         for prof in list {
-            let isSel = currentIsLLM && (list.count == 1 ? true : savedProfileID == prof.id)
+            let isSel = currentIsLLM && (list.count == 1 ? true : effID == prof.id)
             let defModel = prof.model.trimmingCharacters(in: .whitespacesAndNewlines)
             let sub: String? = !prof.isConfiguredReady ? L("待填写密钥") : (defModel.isEmpty ? nil : defModel)
             items.append(MSnipOptionItem(
@@ -514,12 +540,15 @@ extension TranslationSettingsWindow {
         ) { [weak self] _, picked in
             guard let self else { return }
             if picked.id == "action:manage" { self.switchTab(.translation); return }
+            let prevProfID = self.resolvedVisionProfileID(for: .ocr)
             if picked.id == "llm:auto" {
                 self.ocrLatex.ocrConfig.engineKind = .visionLLM
                 self.ocrLatex.ocrConfig.visionProfileID = nil
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevProfID)
             } else if picked.id.hasPrefix("llm:"), let uuid = UUID(uuidString: String(picked.id.dropFirst(4))) {
                 self.ocrLatex.ocrConfig.engineKind = .visionLLM
                 self.ocrLatex.ocrConfig.visionProfileID = uuid
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevProfID)
             } else if picked.id.hasPrefix("kind:"), let k = OCREngineKind(rawValue: String(picked.id.dropFirst(5))) {
                 self.ocrLatex.ocrConfig.engineKind = k
             }
@@ -546,12 +575,15 @@ extension TranslationSettingsWindow {
         ) { [weak self] _, picked in
             guard let self else { return }
             if picked.id == "action:manage" { self.switchTab(.translation); return }
+            let prevProfID = self.resolvedVisionProfileID(for: .latex)
             if picked.id == "llm:auto" {
                 self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
                 self.ocrLatex.latexConfig.visionProfileID = nil
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevProfID)
             } else if picked.id.hasPrefix("llm:"), let uuid = UUID(uuidString: String(picked.id.dropFirst(4))) {
                 self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
                 self.ocrLatex.latexConfig.visionProfileID = uuid
+                self.clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevProfID)
             } else if picked.id.hasPrefix("kind:"), let k = LatexEngineKind(rawValue: String(picked.id.dropFirst(5))) {
                 self.ocrLatex.latexConfig.engineKind = k
             }

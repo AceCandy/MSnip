@@ -146,6 +146,8 @@ extension TranslationSettingsWindow {
     }
 
     func selectTranslationEngine(profileID pickedID: UUID) {
+        let prevOCRProf = resolvedVisionProfileID(for: .ocr)
+        let prevLatexProf = resolvedVisionProfileID(for: .latex)
         draft.activeProfileID = pickedID
         if let row = draft.profiles.firstIndex(where: { $0.id == pickedID }) {
             // 「模型与服务」页按需构建，没打开过时服务列表还不存在：只记下选中行，打开该页时按它显示
@@ -156,6 +158,15 @@ extension TranslationSettingsWindow {
             }
         }
         persistDraft()
+        if ocrLatex.hasLoadedConfigs {
+            if ocrLatex.ocrConfig.engineKind == .visionLLM {
+                clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevOCRProf)
+            }
+            if ocrLatex.latexConfig.engineKind == .autoVisionLLM {
+                clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevLatexProf)
+            }
+            saveOCRAndLatexConfigs()
+        }
         refreshTranslationEnginePill()
         syncOCRLatexEnginePills()
     }
