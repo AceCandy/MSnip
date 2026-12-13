@@ -587,15 +587,27 @@ extension TranslationSettingsWindow {
         tableView.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
         loadSelectedProfileIntoForm()
 
-        // 「识字与翻译」页：逐个 OCR / 公式引擎渲染动态行
+        // 「识字与翻译」页：逐个 OCR / 公式引擎渲染动态行（第 0 张默认折叠自动规则，第 1 张展开规则并截图，校验双态无截断）
         show(.ocrAndLatex)
         for i in 0..<max(OCREngineKind.allCases.count, LatexEngineKind.allCases.count) {
+            ocrLatex.ocrAutoRulesExpanded = (i == 1)
+            syncOCRAutoRulesToggle(with: .defaultPolicy)
             ocrLatex.ocrConfig.engineKind = OCREngineKind.allCases[i % OCREngineKind.allCases.count]
             ocrLatex.latexConfig.engineKind = LatexEngineKind.allCases[i % LatexEngineKind.allCases.count]
             relayoutOCRLatexCards()
             for scroll in scrollViews(in: loadedPages[.ocrAndLatex]!) {
                 if let doc = scroll.documentView { write(doc, named: "\(suffix)-2-engines\(i)", to: dir) }
             }
+        }
+        ocrLatex.ocrAutoRulesExpanded = false
+        syncOCRAutoRulesToggle(with: .defaultPolicy)
+        // 同步离屏渲染一次分组 OCR 引擎下拉菜单，供人工与截断审计检查
+        if let engPill = ocrLatex.ocrEnginePill {
+            DebugSettingsSnapshot.suppressPopoverPresentation = true
+            presentOCREngineMenu(anchoredTo: engPill)
+            if let pop = MSnipOptionPopover.shared.debugContentView { write(pop, named: "\(suffix)-pop-ocr-engine", to: dir) }
+            MSnipOptionPopover.shared.closeIfShown()
+            DebugSettingsSnapshot.suppressPopoverPresentation = false
         }
 
         for (tab, page) in pages {

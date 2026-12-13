@@ -221,7 +221,7 @@ public enum LatexEngineKind: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .autoVisionLLM: return L("视觉大模型（复用已配 AI 接口）")
+        case .autoVisionLLM: return L("视觉大模型（复用「模型与服务」）")
         case .simpleTex:     return L("SimpleTex 专用公式识别")
         case .mathpix:       return L("Mathpix 学术公式识别")
         case .offlineBasic:  return L("离线基础转换（Apple Vision）")

@@ -75,11 +75,16 @@ private final class OptionAXChoice: NSAccessibilityElement {
     }
     override func isAccessibilityElement() -> Bool { item != nil }
     override func accessibilityParent() -> Any? { table }
-    override func accessibilityRole() -> NSAccessibility.Role? { table?.multiSelect == true ? .checkBox : .radioButton }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        if item?.isSectionHeader == true { return .staticText }
+        return table?.multiSelect == true ? .checkBox : .radioButton
+    }
     override func accessibilityLabel() -> String? { item?.title }
     override func accessibilityHelp() -> String? { item?.subtitle }
     override func isAccessibilityEnabled() -> Bool { item?.isEnabled == true }
-    override func accessibilityValue() -> Any? { NSNumber(value: item?.isSelected == true) }
+    override func accessibilityValue() -> Any? {
+        item?.isSectionHeader == true ? nil : NSNumber(value: item?.isSelected == true)
+    }
     override func accessibilityFrame() -> NSRect {
         guard item != nil, let table, let window = table.window else { return .zero }
         return window.convertToScreen(table.convert(table.rect(ofRow: row), to: nil))
@@ -93,17 +98,19 @@ final class OptionRowView: NSView {
     let showLeadingGutter: Bool
     let keyboardFocused: Bool
     let dark: Bool
+    let isFirstRow: Bool
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
     override var isFlipped: Bool { true }
 
-    init(item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool, keyboardFocused: Bool, dark: Bool) {
+    init(item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool, keyboardFocused: Bool, dark: Bool, isFirstRow: Bool = false) {
         self.item = item
         self.multiSelect = multiSelect
         self.showLeadingGutter = showLeadingGutter
         self.keyboardFocused = keyboardFocused
         self.dark = dark
+        self.isFirstRow = isFirstRow
         super.init(frame: .zero)
-        self.toolTip = item.subtitle.map { $0.isEmpty ? item.title : "\(item.title) · \($0)" } ?? item.title
+        self.toolTip = item.isSectionHeader ? nil : (item.subtitle.map { $0.isEmpty ? item.title : "\(item.title) · \($0)" } ?? item.title)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
 
@@ -115,6 +122,20 @@ final class OptionRowView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        if item.isSectionHeader {
+            if !isFirstRow {
+                ctx.setFillColor((dark ? GeekTheme.divider : MSnipUITheme.borderHairline).cgColor)
+                ctx.fill(CGRect(x: 12, y: 2.5, width: max(0, bounds.width - 24), height: 0.75))
+            }
+            let textY: CGFloat = isFirstRow ? 3 : 6
+            GeekTheme.drawText(
+                item.title,
+                in: CGRect(x: 13, y: textY, width: max(20, bounds.width - 26), height: bounds.height - textY),
+                font: .systemFont(ofSize: 10.5, weight: .semibold),
+                color: dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
+            )
+            return
+        }
         let r = bounds.insetBy(dx: 6, dy: 1.5)
         let accent = dark ? GeekTheme.accent : MSnipUITheme.accent
         let showHover = hovered || keyboardFocused

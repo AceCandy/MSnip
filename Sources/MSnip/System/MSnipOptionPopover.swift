@@ -11,6 +11,7 @@ struct MSnipOptionItem {
     let symbol: String?
     let isSelected: Bool
     let isEnabled: Bool
+    let isSectionHeader: Bool
 
     init(
         id: String,
@@ -18,14 +19,16 @@ struct MSnipOptionItem {
         subtitle: String? = nil,
         symbol: String? = nil,
         isSelected: Bool = false,
-        isEnabled: Bool = true
+        isEnabled: Bool = true,
+        isSectionHeader: Bool = false
     ) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.symbol = symbol
         self.isSelected = isSelected
-        self.isEnabled = isEnabled
+        self.isEnabled = isSectionHeader ? false : isEnabled
+        self.isSectionHeader = isSectionHeader
     }
 }
 
@@ -137,6 +140,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         footer: MSnipOptionFooterAction? = nil,
         minWidth: CGFloat? = nil,
         maxWidth: CGFloat = 340,
+        maxListHeight: CGFloat? = nil,
         onDidClose: (() -> Void)? = nil,
         onSelect: @escaping (Int, MSnipOptionItem) -> Void
     ) {
@@ -156,7 +160,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         self.hasFooterSlot = (footer != nil)
         self.onSelectSingle = onSelect
         self.onDidClose = onDidClose
-        self.maxListHeight = searchable ? 260 : 288
+        self.maxListHeight = maxListHeight ?? (searchable ? 260 : 288)
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
     }
 
@@ -234,8 +238,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         filteredIndices = Array(allItems.indices)
         highlightedRow = -1
 
-        let rowStep: CGFloat = 31 // 30pt 行高 + 1pt 行间距
-        let rawListH: CGFloat = allItems.isEmpty ? 42 : CGFloat(allItems.count) * rowStep
+        let rawListH: CGFloat = allItems.isEmpty ? 42 : allItems.reduce(0) { $0 + ($1.isSectionHeader ? 25 : 31) }
         fixedListHeight = isSearchable
             ? min(max(rawListH, 124), maxListHeight)
             : min(rawListH, maxListHeight)
@@ -290,6 +293,10 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             needed = max(needed, GeekTheme.measureTextWidth(hs, font: subFont) + 28)
         }
         for item in allItems {
+            if item.isSectionHeader {
+                needed = max(needed, 28 + GeekTheme.measureTextWidth(item.title, font: .systemFont(ofSize: 10.5, weight: .semibold)))
+                continue
+            }
             var rowW = leadW + GeekTheme.measureTextWidth(item.title, font: titleFont) + 20
             if let sub = item.subtitle, !sub.isEmpty {
                 rowW += 18 + GeekTheme.measureTextWidth(sub, font: subFont)
@@ -573,7 +580,10 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     // MARK: - NSTableViewDataSource & Delegate
 
     func numberOfRows(in tableView: NSTableView) -> Int { filteredIndices.count }
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 30 }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard filteredIndices.indices.contains(row) else { return 30 }
+        return allItems[filteredIndices[row]].isSectionHeader ? 24 : 30
+    }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -584,7 +594,8 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             multiSelect: isMultiSelect,
             showLeadingGutter: showLeadingGutter,
             keyboardFocused: row == highlightedRow,
-            dark: isDark
+            dark: isDark,
+            isFirstRow: row == 0
         )
     }
 

@@ -12,13 +12,14 @@ final class OCRLatexSettingsControls {
     var ocrHeaderLabel: NSTextField?; var ocrCard: GeekCardView?
     var ocrEnginePill: GeekDropdownPill?
     var ocrModeRow: GeekFlippedView?; var ocrModeSegment: GeekSegmentControl?
+    var ocrAutoRulesExpanded = false
+    var ocrAutoRulesToggleRow: GeekFlippedView?; var ocrAutoRulesToggleBtn: GeekButton?
     var ocrAutoLinesRow: GeekFlippedView?; var ocrAutoLinesSeg: GeekSegmentControl?; var ocrAutoLinesField: NSTextField?
     var ocrAutoCharsRow: GeekFlippedView?; var ocrAutoCharsSeg: GeekSegmentControl?; var ocrAutoCharsField: NSTextField?
     var ocrAutoTableRow: GeekFlippedView?; var ocrAutoTableSwitch: GeekToggleSwitch?
     var ocrAutoLargeRegionRow: GeekFlippedView?; var ocrAutoLargeRegionSwitch: GeekToggleSwitch?
     var currentPresentation: OCRDefaultPresentation = .auto
     var inlineFieldDelegates: [InlineGeekFieldDelegate] = []
-    var ocrVisionProfileRow: GeekFlippedView?; var ocrVisionProfilePill: GeekDropdownPill?
     var ocrVisionModelRow: GeekFlippedView?; var ocrVisionModelBox: GeekInputBox?; var ocrVisionModelField: NSTextField?
     var ocrVisionPickBtn: GeekButton?; var ocrVisionFetchBtn: GeekButton?; var ocrFetchTask: Task<Void, Never>?
     var baiduKeyRow: GeekFlippedView?; var baiduKeyField: NSTextField?
@@ -38,7 +39,6 @@ final class OCRLatexSettingsControls {
     // 2) LaTeX 公式识别
     var latexHeaderLabel: NSTextField?; var latexCard: GeekCardView?
     var latexEnginePill: GeekDropdownPill?
-    var latexVisionProfileRow: GeekFlippedView?; var latexVisionProfilePill: GeekDropdownPill?
     var latexVisionModelRow: GeekFlippedView?; var latexVisionModelBox: GeekInputBox?; var latexVisionModelField: NSTextField?
     var latexVisionPickBtn: GeekButton?; var latexVisionFetchBtn: GeekButton?; var latexFetchTask: Task<Void, Never>?
     var simpleTexRow: GeekFlippedView?; var simpleTexTokenField: NSSecureTextField?
@@ -95,38 +95,15 @@ extension TranslationSettingsWindow {
 
         let engTip = L("支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置")
         addRowLabel(L("默认识字引擎"), y: 0, height: rowH, in: ocrCard, toolTip: engTip)
-        let ocrEngPill = GeekDropdownPill(symbol: "text.viewfinder", items: OCREngineKind.allCases.map(\.displayName))
-        ocrEngPill.toolTip = engTip; ocrEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
+        let ocrEngPill = GeekDropdownPill(symbol: "text.viewfinder", items: [])
+        ocrEngPill.helpText = engTip; ocrEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
         ocrEngPill.autoresizingMask = [.minXMargin]
-        ocrEngPill.onSelect = { [weak self] idx in
-            guard let self, OCREngineKind.allCases.indices.contains(idx) else { return }
-            self.commitOCRAndLatexEdits()
-            self.ocrLatex.ocrConfig.engineKind = OCREngineKind.allCases[idx]
-            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
-        }
+        ocrEngPill.onCustomClick = { [weak self] anchor in self?.presentOCREngineMenu(anchoredTo: anchor) }
         ocrCard.addSubview(ocrEngPill); ocrLatex.ocrEnginePill = ocrEngPill
 
-        // 视觉大模型行
-        let ovRow = makeOCRLatexDynRow(L("AI 视觉接口"), cardW: cardW, in: ocrCard, tip: L("复用「模型与服务」中的 OpenAI / Claude / Gemini 接口进行高精度识字与表格提取"))
-        let ocrProfPill = GeekDropdownPill(symbol: "cpu", items: [])
-        ocrProfPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW - 84, height: ctrlH)
-        ocrProfPill.autoresizingMask = [.minXMargin]
-        ocrProfPill.onSelect = { [weak self] idx in
-            guard let self else { return }
-            self.ocrLatex.ocrFetchTask?.cancel(); self.ocrLatex.ocrFetchTask = nil
-            self.ocrLatex.ocrConfig.visionProfileID = self.selectedVisionProfileID(at: idx)
-            self.saveOCRAndLatexConfigs()
-            self.syncVisionModelButtons()
-        }
-        ovRow.addSubview(ocrProfPill); ocrLatex.ocrVisionProfilePill = ocrProfPill
-        let ocrManageBtn = GeekButton(title: L("管理服务"), style: .subtle)
-        ocrManageBtn.frame = NSRect(x: cardW - insetX - 78, y: ctrlY, width: 78, height: ctrlH)
-        ocrManageBtn.autoresizingMask = [.minXMargin]
-        ocrManageBtn.onClick = { [weak self] in self?.switchTab(.translation) }
-        ovRow.addSubview(ocrManageBtn); ocrLatex.ocrVisionProfileRow = ovRow
-
+        // 视觉大模型覆写行（一级下拉已直接选中对应大模型服务，这里仅按需覆盖视觉模型名）
         (ocrLatex.ocrVisionModelRow, ocrLatex.ocrVisionModelBox, ocrLatex.ocrVisionModelField, ocrLatex.ocrVisionPickBtn, ocrLatex.ocrVisionFetchBtn) = makeVisionModelDynRow(
-            L("视觉模型名"), placeholder: L("选填，留空沿用所选接口默认模型"),
+            L("视觉模型名"), placeholder: L("选填，留空沿用接口默认模型"),
             tip: L("可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus），也可点右侧下拉直接选择"),
             target: .ocr, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
         )
@@ -207,7 +184,26 @@ extension TranslationSettingsWindow {
         }
         modeRow.addSubview(modeSeg); ocrLatex.ocrModeSegment = modeSeg; ocrLatex.ocrModeRow = modeRow
 
-        // 仅在「自动」模式展开的四项触发规则（行数阈值、字数阈值、表格、大区域/长图）
+        // 「自动」模式下默认折叠为一行摘要，点击后再展开四项细粒度判定阈值
+        let rulesRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 38))
+        rulesRow.autoresizingMask = [.width]
+        let rulesDiv = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
+        rulesDiv.autoresizingMask = [.width]
+        rulesRow.addSubview(rulesDiv)
+        let rulesBtn = GeekButton(title: "", symbol: "chevron.right", style: .ghost)
+        rulesBtn.contentAlignment = .left
+        rulesBtn.frame = NSRect(x: 10, y: 5, width: cardW - 24, height: 28)
+        rulesBtn.autoresizingMask = [.width]
+        rulesBtn.onClick = { [weak self] in
+            guard let self else { return }
+            self.ocrLatex.ocrAutoRulesExpanded.toggle()
+            self.syncOCRAutoRulesToggle(with: self.appConfigProvider?().ocrAutoPolicy ?? .defaultPolicy)
+            self.relayoutOCRLatexCards()
+        }
+        rulesRow.addSubview(rulesBtn); ocrCard.addSubview(rulesRow)
+        ocrLatex.ocrAutoRulesToggleRow = rulesRow; ocrLatex.ocrAutoRulesToggleBtn = rulesBtn
+
+        // 仅在「自动」模式且展开时显示的四项触发规则（行数阈值、字数阈值、表格、大区域/长图）
         (ocrLatex.ocrAutoLinesRow, ocrLatex.ocrAutoLinesSeg, ocrLatex.ocrAutoLinesField) = makeAutoThresholdDynRow(
             L("超过行数打开双栏"),
             presets: OCRAutoOpenPolicy.lineQuickPresets,
@@ -243,7 +239,10 @@ extension TranslationSettingsWindow {
         let tblSw = GeekToggleSwitch(isOn: true)
         tblSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
         tblSw.autoresizingMask = [.minXMargin]
-        tblSw.onToggle = { [weak self] on in self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnTable = on } }
+        tblSw.onToggle = { [weak self] on in
+            self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnTable = on }
+            if let p = self?.appConfigProvider?().ocrAutoPolicy { self?.syncOCRAutoRulesToggle(with: p) }
+        }
         tblRow.addSubview(tblSw); ocrLatex.ocrAutoTableSwitch = tblSw; ocrLatex.ocrAutoTableRow = tblRow
 
         let largeRow = makeOCRLatexDynRow(
@@ -253,7 +252,10 @@ extension TranslationSettingsWindow {
         let largeSw = GeekToggleSwitch(isOn: true)
         largeSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
         largeSw.autoresizingMask = [.minXMargin]
-        largeSw.onToggle = { [weak self] on in self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnLargeRegion = on } }
+        largeSw.onToggle = { [weak self] on in
+            self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnLargeRegion = on }
+            if let p = self?.appConfigProvider?().ocrAutoPolicy { self?.syncOCRAutoRulesToggle(with: p) }
+        }
         largeRow.addSubview(largeSw); ocrLatex.ocrAutoLargeRegionSwitch = largeSw; ocrLatex.ocrAutoLargeRegionRow = largeRow
 
         (ocrLatex.ocrTestRow, ocrLatex.ocrTestBtn, ocrLatex.ocrTestStatusLabel) = makeTestDynRow(
@@ -349,6 +351,7 @@ extension TranslationSettingsWindow {
         ocrLatex.ocrAutoLinesField?.stringValue = clamped > 0 ? "\(clamped)" : ""
         ocrLatex.ocrAutoLinesSeg?.selectedIndex = OCRAutoOpenPolicy.lineQuickPresets.firstIndex(of: clamped) ?? -1
         onAppConfigMutated? { $0.ocrAutoPolicy.maxSilentLines = clamped }
+        if let p = appConfigProvider?().ocrAutoPolicy { syncOCRAutoRulesToggle(with: p) }
     }
 
     private func applyOCRAutoChars(_ value: Int) {
@@ -356,6 +359,7 @@ extension TranslationSettingsWindow {
         ocrLatex.ocrAutoCharsField?.stringValue = clamped > 0 ? "\(clamped)" : ""
         ocrLatex.ocrAutoCharsSeg?.selectedIndex = OCRAutoOpenPolicy.charQuickPresets.firstIndex(of: clamped) ?? -1
         onAppConfigMutated? { $0.ocrAutoPolicy.maxSilentChars = clamped }
+        if let p = appConfigProvider?().ocrAutoPolicy { syncOCRAutoRulesToggle(with: p) }
     }
 
     private func syncOCRAutoPolicyControls(with policy: OCRAutoOpenPolicy) {
@@ -365,6 +369,24 @@ extension TranslationSettingsWindow {
         ocrLatex.ocrAutoCharsSeg?.selectedIndex = OCRAutoOpenPolicy.charQuickPresets.firstIndex(of: policy.maxSilentChars) ?? -1
         ocrLatex.ocrAutoTableSwitch?.isOn = policy.openOnTable
         ocrLatex.ocrAutoLargeRegionSwitch?.isOn = policy.openOnLargeRegion
+        syncOCRAutoRulesToggle(with: policy)
+    }
+
+    func syncOCRAutoRulesToggle(with policy: OCRAutoOpenPolicy) {
+        guard let btn = ocrLatex.ocrAutoRulesToggleBtn else { return }
+        btn.symbolName = ocrLatex.ocrAutoRulesExpanded ? "chevron.down" : "chevron.right"
+        if ocrLatex.ocrAutoRulesExpanded {
+            btn.title = L("收起自动双栏规则")
+        } else {
+            var parts: [String] = []
+            if policy.maxSilentLines > 0 { parts.append(L(">%@行", policy.maxSilentLines)) }
+            if policy.maxSilentChars > 0 { parts.append(L(">%@字", policy.maxSilentChars)) }
+            if policy.openOnTable { parts.append(L("表格")) }
+            if policy.openOnLargeRegion { parts.append(L("大区域")) }
+            let summary = parts.isEmpty ? L("均静默直拷") : parts.joined(separator: " · ")
+            btn.title = L("自动双栏规则（%@）", summary)
+        }
+        btn.toolTip = btn.title
     }
 
     func makeVisionModelDynRow(
@@ -462,38 +484,16 @@ extension TranslationSettingsWindow {
         content.addSubview(lxCard); ocrLatex.latexCard = lxCard
 
         addRowLabel(L("公式识别引擎"), y: 0, height: rowH, in: lxCard)
-        let lxEngPill = GeekDropdownPill(symbol: "function", items: LatexEngineKind.allCases.map(\.displayName))
+        let lxEngPill = GeekDropdownPill(symbol: "function", items: [])
         lxEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
         lxEngPill.autoresizingMask = [.minXMargin]
-        lxEngPill.onSelect = { [weak self] idx in
-            guard let self, LatexEngineKind.allCases.indices.contains(idx) else { return }
-            self.commitOCRAndLatexEdits()
-            self.ocrLatex.latexConfig.engineKind = LatexEngineKind.allCases[idx]
-            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
-        }
+        lxEngPill.onCustomClick = { [weak self] anchor in self?.presentLatexEngineMenu(anchoredTo: anchor) }
         ocrLatex.latexEnginePill = lxEngPill; lxCard.addSubview(lxEngPill)
-
-        let lvRow = makeOCRLatexDynRow(L("AI 视觉接口"), cardW: cardW, in: lxCard, tip: L("复用「模型与服务」里的多模态大模型识别复杂分式、积分与矩阵"))
-        let lvPill = GeekDropdownPill(symbol: "cpu", items: [])
-        lvPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW - 84, height: ctrlH)
-        lvPill.autoresizingMask = [.minXMargin]
-        lvPill.onSelect = { [weak self] idx in
-            guard let self else { return }
-            self.ocrLatex.latexFetchTask?.cancel(); self.ocrLatex.latexFetchTask = nil
-            self.ocrLatex.latexConfig.visionProfileID = self.selectedVisionProfileID(at: idx)
-            self.saveOCRAndLatexConfigs()
-            self.syncVisionModelButtons()
-        }
-        lvRow.addSubview(lvPill); ocrLatex.latexVisionProfilePill = lvPill
-        let lvManage = GeekButton(title: L("管理服务"), style: .subtle)
-        lvManage.frame = NSRect(x: cardW - insetX - 78, y: ctrlY, width: 78, height: ctrlH)
-        lvManage.autoresizingMask = [.minXMargin]
-        lvManage.onClick = { [weak self] in self?.switchTab(.translation) }
-        lvRow.addSubview(lvManage); ocrLatex.latexVisionProfileRow = lvRow
 
         (ocrLatex.latexVisionModelRow, ocrLatex.latexVisionModelBox, ocrLatex.latexVisionModelField, ocrLatex.latexVisionPickBtn, ocrLatex.latexVisionFetchBtn) = makeVisionModelDynRow(
             L("视觉模型名"), placeholder: L("选填，留空沿用接口默认模型"),
-            tip: L("选填：留空沿用所选接口默认模型，或点右侧下拉直接选择"), target: .latex, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
+            tip: L("可单独指定视觉专用模型（如 gpt-4o-mini / gemini-2.5-flash / qwen-vl-plus），也可点右侧下拉直接选择"),
+            target: .latex, cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
         )
         (ocrLatex.simpleTexRow, ocrLatex.simpleTexTokenField) = makeSecretDynRow(
             L("UAT 令牌"), placeholder: L("粘贴 SimpleTex UAT Token"), consoleURL: "https://simpletex.cn",
@@ -540,28 +540,6 @@ extension TranslationSettingsWindow {
         )
     }
 
-    func visionProfileDropdownItems() -> [String] {
-        let list = ocrLatex.visionProfiles
-        if list.isEmpty { return [L("暂无可用 AI 接口（点右侧添加）")] }
-        if list.count == 1 { return [list[0].name] }
-        let activeLLM = OCRRecognitionConfig.resolveVisionProfile(preferredID: nil, activeID: draft.activeProfileID, profiles: list)
-        let autoTitle = activeLLM.map { L("自动跟随当前接口（%@）", $0.displayName) } ?? L("自动跟随当前接口")
-        return [autoTitle] + list.map(\.displayName)
-    }
-
-    func visionProfileDropdownIndex(for savedID: UUID?) -> Int {
-        let list = ocrLatex.visionProfiles
-        guard list.count >= 2 else { return 0 }
-        guard let id = savedID, let idx = list.firstIndex(where: { $0.id == id }) else { return 0 }
-        return idx + 1
-    }
-
-    func selectedVisionProfileID(at dropdownIndex: Int) -> UUID? {
-        let list = ocrLatex.visionProfiles
-        guard list.count >= 2 else { return nil }
-        return dropdownIndex == 0 ? nil : (list.indices.contains(dropdownIndex - 1) ? list[dropdownIndex - 1].id : nil)
-    }
-
     func refreshTranslationEnginePill() {
         guard let pill = ocrLatex.transEnginePill else { return }
         let enabled = draft.profiles.filter(\.isEnabled)
@@ -578,7 +556,6 @@ extension TranslationSettingsWindow {
         guard activeTab == .ocrAndLatex, ocrLatex.ocrEnginePill != nil else { return }
         let appCfg = appConfigProvider?() ?? AppConfig()
         reloadRecognitionConfigs()
-        ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
 
         ocrLatex.currentPresentation = appCfg.ocrPresentation
         if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: appCfg.ocrPresentation) { ocrLatex.ocrModeSegment?.selectedIndex = oIdx }
@@ -587,11 +564,7 @@ extension TranslationSettingsWindow {
         ocrLatex.textAutoMergeSwitch?.isOn = draft.autoMergeLineBreaks
         ocrLatex.textDictSwitch?.isOn = appCfg.textTranslateShowDictionary
         refreshTextTranslateHotKeyBadge()
-        ocrLatex.ocrEnginePill?.selectedIndex = OCREngineKind.allCases.firstIndex(of: ocrLatex.ocrConfig.engineKind) ?? 0
 
-        let profileTitles = visionProfileDropdownItems()
-        ocrLatex.ocrVisionProfilePill?.items = profileTitles
-        ocrLatex.ocrVisionProfilePill?.selectedIndex = visionProfileDropdownIndex(for: ocrLatex.ocrConfig.visionProfileID)
         ocrLatex.ocrVisionModelField?.stringValue = ocrLatex.ocrConfig.visionModelOverride
         ocrLatex.baiduKeyField?.stringValue = ocrLatex.ocrConfig.baiduAPIKey
         ocrLatex.baiduSecretField?.stringValue = ocrLatex.ocrConfig.baiduSecretKey
@@ -605,9 +578,6 @@ extension TranslationSettingsWindow {
         ocrLatex.customBodyField?.stringValue = ocrLatex.ocrConfig.customBodyTemplate
         ocrLatex.customPathField?.stringValue = ocrLatex.ocrConfig.customResponsePath
 
-        ocrLatex.latexEnginePill?.selectedIndex = LatexEngineKind.allCases.firstIndex(of: ocrLatex.latexConfig.engineKind) ?? 0
-        ocrLatex.latexVisionProfilePill?.items = profileTitles
-        ocrLatex.latexVisionProfilePill?.selectedIndex = visionProfileDropdownIndex(for: ocrLatex.latexConfig.visionProfileID)
         ocrLatex.latexVisionModelField?.stringValue = ocrLatex.latexConfig.visionModelOverride
         ocrLatex.simpleTexTokenField?.stringValue = ocrLatex.latexConfig.simpleTexToken
         ocrLatex.mathpixIDField?.stringValue = ocrLatex.latexConfig.mathpixAppID
@@ -615,12 +585,12 @@ extension TranslationSettingsWindow {
         ocrLatex.latexWrapSegment?.selectedIndex = LatexWrapFormat.allCases.firstIndex(of: ocrLatex.latexConfig.preferredWrap) ?? 2
 
         refreshTopBarPopups()
-        syncVisionModelButtons()
         relayoutOCRLatexCards()
     }
 
     func relayoutOCRLatexCards() {
         guard let trCard = ocrLatex.transCard, let ocrCard = ocrLatex.ocrCard, let lxCard = ocrLatex.latexCard else { return }
+        syncOCRLatexEnginePills()
 
         let viewW = ocrLatex.scrollView?.bounds.width ?? Self.defaultWindowSize.width
         let cardX = Self.adaptiveSidePad(for: viewW)
@@ -647,19 +617,21 @@ extension TranslationSettingsWindow {
         ocrCard.frame.origin.y = ocrHeaderY + 24
 
         let isAuto = (ocrLatex.currentPresentation == .auto)
+        let showAutoDetails = isAuto && ocrLatex.ocrAutoRulesExpanded
         let ok = ocrLatex.ocrConfig.engineKind
         let ocrRows: [(GeekFlippedView?, Bool)] = [
-            (ocrLatex.ocrVisionProfileRow, ok == .visionLLM), (ocrLatex.ocrVisionModelRow, ok == .visionLLM),
+            (ocrLatex.ocrVisionModelRow, ok == .visionLLM),
             (ocrLatex.baiduKeyRow, ok == .baiduOCR), (ocrLatex.baiduSecretRow, ok == .baiduOCR),
             (ocrLatex.tencentIDRow, ok == .tencentOCR), (ocrLatex.tencentKeyRow, ok == .tencentOCR), (ocrLatex.tencentRegionRow, ok == .tencentOCR),
             (ocrLatex.youdaoIDRow, ok == .youdaoOCR), (ocrLatex.youdaoSecretRow, ok == .youdaoOCR),
             (ocrLatex.customURLRow, ok == .customHTTP), (ocrLatex.customHeadersRow, ok == .customHTTP),
             (ocrLatex.customBodyRow, ok == .customHTTP), (ocrLatex.customPathRow, ok == .customHTTP),
             (ocrLatex.ocrModeRow, true),
-            (ocrLatex.ocrAutoLinesRow, isAuto),
-            (ocrLatex.ocrAutoCharsRow, isAuto),
-            (ocrLatex.ocrAutoTableRow, isAuto),
-            (ocrLatex.ocrAutoLargeRegionRow, isAuto),
+            (ocrLatex.ocrAutoRulesToggleRow, isAuto),
+            (ocrLatex.ocrAutoLinesRow, showAutoDetails),
+            (ocrLatex.ocrAutoCharsRow, showAutoDetails),
+            (ocrLatex.ocrAutoTableRow, showAutoDetails),
+            (ocrLatex.ocrAutoLargeRegionRow, showAutoDetails),
             (ocrLatex.ocrTestRow, ok != .appleVision)
         ]
         var ocrY: CGFloat = 44
@@ -676,7 +648,7 @@ extension TranslationSettingsWindow {
 
         let lk = ocrLatex.latexConfig.engineKind
         let latexRows: [(GeekFlippedView?, Bool)] = [
-            (ocrLatex.latexVisionProfileRow, lk == .autoVisionLLM), (ocrLatex.latexVisionModelRow, lk == .autoVisionLLM),
+            (ocrLatex.latexVisionModelRow, lk == .autoVisionLLM),
             (ocrLatex.simpleTexRow, lk == .simpleTex), (ocrLatex.mathpixIDRow, lk == .mathpix),
             (ocrLatex.mathpixKeyRow, lk == .mathpix), (ocrLatex.offlineHintRow, lk == .offlineBasic),
             (ocrLatex.latexWrapRow, true), (ocrLatex.latexTestRow, lk != .offlineBasic)
