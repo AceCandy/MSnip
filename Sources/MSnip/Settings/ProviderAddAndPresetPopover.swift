@@ -82,7 +82,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
 
         let W: CGFloat = 416, H: CGFloat = 446
         let vc = NSViewController()
-        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.cardBg)
+        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.usesGlassSurface ? .clear : GeekTheme.cardBg)
         vc.view = root
         popover.appearance = GeekTheme.popoverAppearance
         popover.contentSize = NSSize(width: W, height: H)

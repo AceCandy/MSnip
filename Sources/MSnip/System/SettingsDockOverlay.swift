@@ -24,7 +24,7 @@ private final class SettingsAccessoryCardView: NSView {
     var onDragStateChanged: ((Bool) -> Void)? { didSet { appRow.onDragStateChanged = onDragStateChanged } }
     var onAppDropped: ((NSPoint) -> Void)? { didSet { appRow.onDropped = onAppDropped } }
 
-    private let effectView = NSVisualEffectView()
+    private let backdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingPanel, cornerRadius: 13, keepClassicVibrancy: true)
     private let borderOverlay = CardHairlineView()
     private let backButton = CircleIconButton(symbolName: "chevron.left", showRestingFill: true, toolTip: L("返回权限列表"))
     private let closeButton = CircleIconButton(symbolName: "xmark", showRestingFill: false, toolTip: L("关闭提示"))
@@ -35,32 +35,25 @@ private final class SettingsAccessoryCardView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
 
-        effectView.frame = bounds
-        effectView.autoresizingMask = [.width, .height]
-        effectView.material = .popover
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.layer?.cornerRadius = 13
-        effectView.layer?.cornerCurve = .continuous
-        effectView.layer?.masksToBounds = true
-        addSubview(effectView)
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
+
+        promptLabel.translatesAutoresizingMaskIntoConstraints = false
+        promptLabel.lineBreakMode = .byTruncatingTail
+
+        addSubview(backButton)
+        addSubview(promptLabel)
+        addSubview(closeButton)
+        addSubview(appRow)
 
         borderOverlay.frame = bounds
         borderOverlay.autoresizingMask = [.width, .height]
         addSubview(borderOverlay)
 
-        promptLabel.translatesAutoresizingMaskIntoConstraints = false
-        promptLabel.lineBreakMode = .byTruncatingTail
-
-        effectView.addSubview(backButton)
-        effectView.addSubview(promptLabel)
-        effectView.addSubview(closeButton)
-        effectView.addSubview(appRow)
-
         NSLayoutConstraint.activate([
-            backButton.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: 16),
-            backButton.topAnchor.constraint(equalTo: effectView.topAnchor, constant: 13),
+            backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            backButton.topAnchor.constraint(equalTo: topAnchor, constant: 13),
             backButton.widthAnchor.constraint(equalToConstant: 24),
             backButton.heightAnchor.constraint(equalToConstant: 24),
 
@@ -68,14 +61,14 @@ private final class SettingsAccessoryCardView: NSView {
             promptLabel.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
             promptLabel.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -8),
 
-            closeButton.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -13),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -13),
             closeButton.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 22),
             closeButton.heightAnchor.constraint(equalToConstant: 22),
 
-            appRow.leadingAnchor.constraint(equalTo: effectView.leadingAnchor, constant: 16),
-            appRow.trailingAnchor.constraint(equalTo: effectView.trailingAnchor, constant: -16),
-            appRow.bottomAnchor.constraint(equalTo: effectView.bottomAnchor, constant: -14),
+            appRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            appRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            appRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
             appRow.heightAnchor.constraint(equalToConstant: 44)
         ])
 
@@ -105,6 +98,7 @@ private final class SettingsAccessoryCardView: NSView {
 private final class CardHairlineView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
+        guard !GeekTheme.usesGlassSurface else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: r, xRadius: 13, yRadius: 13)
@@ -173,6 +167,7 @@ final class SettingsDockOverlay {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
+        AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
 
         let card = SettingsAccessoryCardView(frame: NSRect(origin: .zero, size: size))
         card.onBackClicked = { [weak self] in

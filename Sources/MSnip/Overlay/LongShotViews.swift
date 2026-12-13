@@ -206,6 +206,7 @@ final class LongShotPreviewView: NSView {
     var accent: NSColor = MSnipUITheme.accent { didSet { needsDisplay = true } }
     var axis: ScrollStitchAxis = .vertical { didSet { needsDisplay = true } }
     var pixelSize: (width: Int, height: Int) = (0, 0) { didSet { needsDisplay = true } }
+    var isHostedOverGlassBackdrop = false
 
     static let headerH: CGFloat = 27
     static let footerH: CGFloat = 22
@@ -221,7 +222,9 @@ final class LongShotPreviewView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 10)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 10)
+        }
 
         (L("长图预览") as NSString).draw(at: CGPoint(x: 10, y: 7), withAttributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
@@ -332,6 +335,7 @@ final class LongShotControlBarView: NSView {
 
     var onAction: ((Action) -> Void)?
     var isAutoScrolling = false { didSet { needsDisplay = true } }
+    var isHostedOverGlassBackdrop = false
     var axis: ScrollStitchAxis = .vertical { didSet { needsDisplay = true } }
     var canUndoLast = false { didSet { needsDisplay = true } }
     var pinHint: String = "⌘2"
@@ -413,7 +417,9 @@ final class LongShotControlBarView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         rebuildSlots()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
+        }
         for (i, s) in slots.enumerated() {
             s.render(ctx, s.rect, hoveredIdx == i)
         }
@@ -511,8 +517,14 @@ extension LongShotSession {
         self.borderView = bv
 
         let pp = makeLongShotPanel(frame: NSRect(x: 0, y: 0, width: 200, height: 260), ignoresMouse: true)
+        pp.hasShadow = true
         let pv = LongShotPreviewView(frame: NSRect(x: 0, y: 0, width: 200, height: 260))
-        pp.contentView = pv
+        pv.isHostedOverGlassBackdrop = true
+        pp.contentView = MSnipGlassPanelHostView(
+            frame: pv.frame, content: pv,
+            cardRectProvider: { [weak pv] in pv?.bounds ?? .zero },
+            radiusProvider: { 10.0 }
+        )
         self.previewPanel = pp
         self.previewView = pv
 
@@ -525,9 +537,14 @@ extension LongShotSession {
             : (aboveY + barSz.height <= screen.visibleFrame.maxY ? aboveY : screen.visibleFrame.minY + 12)
         let cp = makeLongShotPanel(frame: NSRect(x: round(barX), y: round(barY), width: barSz.width, height: barSz.height), ignoresMouse: false)
         let cv = LongShotControlBarView()
+        cv.isHostedOverGlassBackdrop = true
         cv.pinHint = pinHint
         cv.onAction = { [weak self] act in self?.handleControlAction(act) }
-        cp.contentView = cv
+        cp.contentView = MSnipGlassPanelHostView(
+            frame: NSRect(origin: .zero, size: barSz), content: cv,
+            cardRectProvider: { [weak cv] in cv?.bounds ?? .zero },
+            radiusProvider: { 9.5 }
+        )
         self.controlPanel = cp
         self.controlView = cv
 
@@ -563,7 +580,9 @@ extension LongShotSession {
             frame = NSRect(x: round(x), y: round(y), width: round(w), height: h)
         }
         panel.setFrame(frame, display: false)
+        panel.contentView?.frame = NSRect(origin: .zero, size: frame.size)
         view.frame = NSRect(origin: .zero, size: frame.size)
+        (panel.contentView as? SurfaceRefreshable)?.refreshSurfaceAppearance()
         view.axis = axis
         let backing = max(1, screen.backingScaleFactor), area = view.imageArea
         let crossPt = axis == .vertical ? area.width : area.height, longPt = axis == .vertical ? area.height : area.width

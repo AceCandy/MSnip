@@ -327,7 +327,7 @@ extension OverlayView {
 // MARK: - 快存目标目录弹出菜单
 
 /// 截图工具栏「下载保存」按钮的悬浮快捷目录选择弹层（渲染在 OverlayView 内部，零层级遮挡、点击目录秒存）
-final class OverlaySaveMenuView: NSView {
+final class OverlaySaveMenuView: GlassOverlayBarView {
     enum Choice {
         case folder(String)
         case saveAsPanel
@@ -358,7 +358,7 @@ final class OverlaySaveMenuView: NSView {
     private static let rowH: CGFloat = 28
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: Self.menuWidth, height: 180))
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.menuWidth, height: 180), cornerRadius: 9.5)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
@@ -461,7 +461,9 @@ final class OverlaySaveMenuView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
+        }
 
         ctx.saveGState()
         ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)
@@ -492,7 +494,7 @@ final class OverlaySaveMenuView: NSView {
 }
 
 /// 独立缓存的尺寸/状态胶囊视图（主次分色 + 四向外部避让 + 静态 `shadowPath`，过渡滑行期间仅 GPU 移动坐标，零文本重绘）
-final class OverlayHudPillView: NSView {
+final class OverlayHudPillView: GlassOverlayBarView {
     private static let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
     private static let detailFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
     private static let primaryAttrs: [NSAttributedString.Key: Any] = [.font: primaryFont]
@@ -505,8 +507,8 @@ final class OverlayHudPillView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect, cornerRadius: 5.5)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
@@ -561,12 +563,14 @@ final class OverlayHudPillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard !currentPrimary.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let pill = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-        ctx.setFillColor(MSnipUITheme.cardBg.withAlphaComponent(0.95).cgColor)
-        ctx.addPath(pill); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(pill); ctx.strokePath()
+        if !glassCompanion.sync(for: self) {
+            let pill = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
+            ctx.setFillColor(MSnipUITheme.cardBg.withAlphaComponent(0.95).cgColor)
+            ctx.addPath(pill); ctx.fillPath()
+            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(pill); ctx.strokePath()
+        }
         let x: CGFloat = 7
         GeekTheme.drawText(currentPrimary, in: CGRect(x: x, y: 0, width: primaryW + 1, height: bounds.height),
                            font: Self.primaryFont, color: MSnipUITheme.inkPrimary, align: .left)

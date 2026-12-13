@@ -185,6 +185,8 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         let root = NSView(frame: NSRect(origin: .zero, size: frame.size))
         root.wantsLayer = true
         win.contentView = root
+        self.window = win
+        applyWindowSurfaceAppearance()
 
         // 1) 预览舞台 + 所见即所得裁切视口 + 剪映式 L 型手柄裁剪覆盖层
         let stageFrame = NSRect(x: 16, y: 178, width: W - 32, height: H - 214)
@@ -589,17 +591,24 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private func applyWindowSurfaceAppearance() {
+        guard let win = window, let root = win.contentView else { return }
+        let glass = GeekTheme.usesGlassSurface
+        win.appearance = GeekTheme.windowAppearance
+        win.isOpaque = !glass
+        win.backgroundColor = glass ? .clear : GeekTheme.windowBg
+        MSnipGlassBackdropView.syncWindowBackdrop(in: root, active: glass)
+        ResultWindowChrome.invalidateSubtree(root)
+        timelineView?.needsDisplay = true
+        cropOverlay?.needsDisplay = true
+        metaPill?.needsDisplay = true
+    }
+
     private func installAppearanceObserver() {
         guard appearanceObserver == nil else { return }
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.window?.appearance = GeekTheme.windowAppearance
-                self.window?.backgroundColor = GeekTheme.windowBg
-                self.window?.contentView?.needsDisplay = true
-                self.timelineView?.needsDisplay = true
-                self.cropOverlay?.needsDisplay = true
-                self.metaPill?.needsDisplay = true
+                self?.applyWindowSurfaceAppearance()
             }
         }
     }

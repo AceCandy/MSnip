@@ -452,6 +452,11 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncCardGeometry()
+    }
+
     override func layout() {
         super.layout()
         syncCardGeometry()
@@ -484,6 +489,42 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         backdrop.frame = NSRect(origin: .zero, size: r.size)
         backdrop.cornerRadius = cr
         shadowHolder.layer?.shadowPath = CGPath(roundedRect: NSRect(origin: .zero, size: r.size), cornerWidth: cr, cornerHeight: cr, transform: nil)
+    }
+}
+
+/// 截图遮罩内各浮条/弹出子面板共用基类：自动挂接兄弟玻璃背板并同步显隐、位姿与质感切换
+@MainActor
+class GlassOverlayBarView: NSView, SurfaceRefreshable {
+    let glassCompanion: MSnipGlassCompanion
+
+    init(frame frameRect: NSRect, cornerRadius: CGFloat) {
+        self.glassCompanion = MSnipGlassCompanion(role: .overlayBar, cornerRadius: cornerRadius)
+        super.init(frame: frameRect)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHidden: Bool {
+        didSet { _ = glassCompanion.sync(for: self) }
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { glassCompanion.detach() }
+    }
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { glassCompanion.detach() } else { _ = glassCompanion.sync(for: self) }
+    }
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin); _ = glassCompanion.sync(for: self)
+    }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize); _ = glassCompanion.sync(for: self)
+    }
+    func refreshSurfaceAppearance() {
+        _ = glassCompanion.sync(for: self)
+        needsDisplay = true
     }
 }
 

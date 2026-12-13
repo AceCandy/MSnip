@@ -119,9 +119,13 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         p.standardWindowButton(.zoomButton)?.isHidden = true
         p.level = .floating; p.isFloatingPanel = true; p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false; p.backgroundColor = .clear; p.delegate = self
+        AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
 
-        let root = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: w, height: h))
-        root.material = .popover; root.blendingMode = .behindWindow; root.state = .active
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        root.wantsLayer = true
+        let backdrop = MSnipGlassBackdropView(frame: root.bounds, role: .floatingPanel, cornerRadius: 0, keepClassicVibrancy: true)
+        backdrop.autoresizingMask = [.width, .height]
+        root.addSubview(backdrop)
         p.contentView = root
 
         let header = buildHeaderView()

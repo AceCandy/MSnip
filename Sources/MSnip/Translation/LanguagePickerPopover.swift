@@ -74,7 +74,9 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         let vc = NSViewController()
         let root = PickerRootView(frame: NSRect(x: 0, y: 0, width: W, height: H))
         root.wantsLayer = true
-        root.layer?.backgroundColor = ResultTheme.cgColor(dark ? GeekTheme.cardBg : MSnipUITheme.cardSolid, dark: dark)
+        root.layer?.backgroundColor = GeekTheme.usesGlassSurface
+            ? NSColor.clear.cgColor
+            : ResultTheme.cgColor(dark ? GeekTheme.cardBg : MSnipUITheme.cardSolid, dark: dark)
         vc.view = root
         popover.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         popover.contentSize = NSSize(width: W, height: H)

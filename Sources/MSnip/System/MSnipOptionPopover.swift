@@ -250,7 +250,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         let root = OptionPopoverRootView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: totalH))
         root.autoresizesSubviews = false
         root.wantsLayer = true
-        root.layer?.backgroundColor = ResultTheme.cgColor(isDark ? GeekTheme.cardBg : MSnipUITheme.cardSolid, dark: isDark)
+        root.layer?.backgroundColor = GeekTheme.usesGlassSurface
+            ? NSColor.clear.cgColor
+            : ResultTheme.cgColor(isDark ? GeekTheme.cardBg : MSnipUITheme.cardSolid, dark: isDark)
         vc.view = root
 
         buildContent(in: root)
