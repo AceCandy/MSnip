@@ -149,6 +149,7 @@ enum FloatingTooltipHUD {
             panel = np
             p = np
         }
+        p.appearance = GeekTheme.windowAppearance
         p.setFrame(frame, display: true)
         p.contentView?.frame = NSRect(origin: .zero, size: frame.size)
         bv.frame = NSRect(origin: .zero, size: frame.size)

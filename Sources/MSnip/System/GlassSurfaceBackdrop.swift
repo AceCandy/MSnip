@@ -68,7 +68,11 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     /// 为 true 时在 `.classic` 下仍保持基础 `NSVisualEffectView`（用于顶部暂存架等原本就带毛玻璃的面板）
     var keepClassicVibrancy: Bool = false
     /// macOS 27+ 原生液态玻璃是否启用悬停/点击动态光学反馈（默认仅交互型浮条/胶囊开启）
-    var isInteractiveGlass: Bool
+    var isInteractiveGlass: Bool {
+        didSet {
+            if oldValue != isInteractiveGlass { syncStyle() }
+        }
+    }
 
     private var effectView: NSVisualEffectView?
     private var nativeGlassHost: NSView?
@@ -76,6 +80,8 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     private var renderedStyle: AppSurfaceStyle?
     private var renderedDark: Bool?
     private var renderedWithinWindow: Bool?
+    private var renderedCornerRadius: CGFloat = -1
+    private var renderedInteractive: Bool?
 
     init(
         frame: NSRect = .zero,
@@ -128,6 +134,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         let withinWindow = resolvedWithinWindow()
 
         if style == .classic && !keepClassicVibrancy {
+            if renderedStyle == .classic && isHidden && effectView == nil && nativeGlassHost == nil {
+                return
+            }
             layer?.cornerRadius = cornerRadius
             layer?.cornerCurve = .continuous
             layer?.masksToBounds = cornerRadius > 0
@@ -136,11 +145,25 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
             renderedStyle = .classic
             renderedDark = dark
             renderedWithinWindow = withinWindow
+            renderedCornerRadius = cornerRadius
+            renderedInteractive = isInteractiveGlass
             return
         }
 
         isHidden = false
         let useNativeLiquid = Self.usesNativeLiquidGlass(for: style)
+        let needsRebuild = (renderedStyle != style)
+            || (renderedWithinWindow != withinWindow)
+            || (useNativeLiquid && nativeGlassHost == nil)
+            || (!useNativeLiquid && effectView == nil)
+
+        if !needsRebuild
+            && renderedDark == dark
+            && abs(renderedCornerRadius - cornerRadius) <= 0.1
+            && renderedInteractive == isInteractiveGlass {
+            return
+        }
+
         // 原生 NSGlassEffectView 绝不能被外层 masksToBounds 裁切，否则四周曲面镜面高光环与外折射光晕会被一刀切平
         if useNativeLiquid {
             layer?.masksToBounds = false
@@ -150,11 +173,6 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
             layer?.cornerCurve = .continuous
             layer?.masksToBounds = cornerRadius > 0
         }
-
-        let needsRebuild = (renderedStyle != style)
-            || (renderedWithinWindow != withinWindow)
-            || (useNativeLiquid && nativeGlassHost == nil)
-            || (!useNativeLiquid && effectView == nil)
 
         if needsRebuild {
             teardownChildren()
@@ -170,6 +188,8 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         renderedStyle = style
         renderedDark = dark
         renderedWithinWindow = withinWindow
+        renderedCornerRadius = cornerRadius
+        renderedInteractive = isInteractiveGlass
     }
 
     private func resolvedDark() -> Bool {
@@ -227,8 +247,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         gv.style = .regular
         gv.cornerRadius = (role == .window && cornerRadius <= 0) ? 16.0 : cornerRadius
         gv.tintColor = Self.liquidGlassTint(for: role, dark: dark)
-        if #available(macOS 27.0, *) {
-            gv.effectIsInteractive = isInteractiveGlass
+        // 兼容 macOS 26 SDK 编译（CI 环境）与 macOS 27+ 运行时动态光学交互
+        if #available(macOS 27.0, *), gv.responds(to: Selector(("setEffectIsInteractive:"))) {
+            gv.setValue(isInteractiveGlass, forKey: "effectIsInteractive")
         }
     }
 

@@ -65,6 +65,12 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
         syncStatusPill()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        syncStatusPill()
+        needsDisplay = true
+    }
+
     func refreshSurfaceAppearance() {
         statusBackdrop.syncStyle()
         syncStatusPill()

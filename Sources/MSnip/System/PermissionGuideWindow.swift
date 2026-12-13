@@ -118,7 +118,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         p.standardWindowButton(.miniaturizeButton)?.isHidden = true
         p.standardWindowButton(.zoomButton)?.isHidden = true
         p.level = .floating; p.isFloatingPanel = true; p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false; p.backgroundColor = .clear; p.delegate = self
+        p.isReleasedWhenClosed = false; p.isOpaque = false; p.backgroundColor = .clear; p.delegate = self
         AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))

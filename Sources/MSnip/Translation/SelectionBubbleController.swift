@@ -252,13 +252,15 @@ final class SelectionBubbleController: NSObject {
         p.alphaValue = 0
         p.orderFrontRegardless()
         if let layer = host.layer {
-            let scaleAnim = CABasicAnimation(keyPath: "transform.scale")
-            scaleAnim.fromValue = 0.88
-            scaleAnim.toValue = 1.0
+            let cx = host.bounds.midX, cy = host.bounds.midY
+            var startT = CATransform3DMakeTranslation(cx, cy, 0)
+            startT = CATransform3DScale(startT, 0.88, 0.88, 1.0)
+            startT = CATransform3DTranslate(startT, -cx, -cy, 0)
+            let scaleAnim = CABasicAnimation(keyPath: "transform")
+            scaleAnim.fromValue = NSValue(caTransform3D: startT)
+            scaleAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
             scaleAnim.duration = 0.11
             scaleAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            layer.position = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
             layer.add(scaleAnim, forKey: "bubblePop")
         }
         NSAnimationContext.runAnimationGroup { ctx in
