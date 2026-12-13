@@ -24,7 +24,7 @@ enum MSnipGlassRole {
 /// 统一苹果磨砂亚克力 / 液态玻璃原生背板组件：
 /// - `.classic`：彻底隐藏并释放模糊子视图，零额外 GPU/内存开销；
 /// - `.frosted`（哑光喷砂亚克力）：`NSVisualEffectView` + 柔和丝绒雾面 + 1px 物理像素细颗粒喷砂，零折光、高可读，macOS 14–27 全版本一致；
-/// - `.liquidGlass`（原生液态玻璃）：macOS 26+ 启用无裁切 `NSGlassEffectView`（浮条/胶囊 `.clear` 极透水晶折光、大窗/文字卡 `.regular` 高对比折光，浅色纯无色光学折射、深色微烟熏保白字清晰；macOS 27+ 交互浮条启用 `effectIsInteractive`），macOS 14–15 自动优雅回退为无颗粒高通透镜面玻璃。
+/// - `.liquidGlass`（原生液态玻璃）：macOS 26+ 启用无裁切 `NSGlassEffectView(.regular)`（遵循苹果官方工具栏/面板规范，完整保留曲面高光折射环与色彩穿透，同时在密集文字与暗色截图遮罩下自动融化底字、保持高可读；浅色纯无色光学折射、深色微烟熏保白字清晰；macOS 27+ 交互浮条启用 `effectIsInteractive`），macOS 14–15 自动优雅回退为无颗粒高通透镜面玻璃。
 @MainActor
 final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     private static let windowBackdropID = NSUserInterfaceItemIdentifier("MSnip.WindowGlassBackdrop")
@@ -222,12 +222,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
 
     @available(macOS 26.0, *)
     private func configureNativeGlass(_ gv: NSGlassEffectView, dark: Bool) {
-        switch role {
-        case .window, .floatingReadable:
-            gv.style = .regular
-        case .floatingPanel, .overlayBar:
-            gv.style = .clear
-        }
+        // 统一使用苹果官方工具栏/面板标准的 `.regular`：保留完整的曲面折光高光环与饱和色彩穿透，
+        // 同时避免 `.clear` 在密集文字或暗色截图遮罩上透出底字导致图标与面板看不清
+        gv.style = .regular
         gv.cornerRadius = (role == .window && cornerRadius <= 0) ? 16.0 : cornerRadius
         gv.tintColor = Self.liquidGlassTint(for: role, dark: dark)
         if #available(macOS 27.0, *) {
@@ -296,12 +293,10 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     private static func liquidGlassTint(for role: MSnipGlassRole, dark: Bool) -> NSColor? {
         guard dark else { return nil }
         switch role {
-        case .window:
-            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.22)
-        case .floatingReadable:
-            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.20)
+        case .window, .floatingReadable:
+            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.24)
         case .floatingPanel, .overlayBar:
-            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.16)
+            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.28)
         }
     }
 

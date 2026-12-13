@@ -649,7 +649,7 @@ final class OverlayDimAndSnapView: NSView {
 }
 
 /// 独立 GPU 缓存的快捷键提示卡（内容仅在模式切换时绘制一次，避让移动零 `blur: 22` 重绘）
-final class OverlayShortcutTipsView: NSView {
+final class OverlayShortcutTipsView: GlassOverlayBarView {
     private static let keycapKeyAttrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12.5, weight: .bold),
         .foregroundColor: MSnipUITheme.inkPrimary
@@ -667,8 +667,8 @@ final class OverlayShortcutTipsView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect, cornerRadius: 12)
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
@@ -715,12 +715,15 @@ final class OverlayShortcutTipsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard !rows.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let rect = bounds
-        let path = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil)
-        ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(path); ctx.strokePath()
+        let useGlass = glassCompanion.sync(for: self)
+        if !useGlass {
+            let path = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil)
+            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
+            ctx.addPath(path); ctx.fillPath()
+            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(path); ctx.strokePath()
+        }
 
         let padX: CGFloat = 18
         let hdrH: CGFloat = 31
@@ -729,6 +732,10 @@ final class OverlayShortcutTipsView: NSView {
         ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)
         ctx.fill(CGRect(x: padX, y: 31, width: rect.width - padX * 2, height: 1))
 
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let capFill = useGlass
+            ? (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.065))
+            : MSnipUITheme.subtleFill
         let keySpineRightX = round(padX + maxKeyCapW), descLeftX = round(keySpineRightX + 14)
         for (idx, row) in rows.enumerated() {
             let rowTopY = round(41 + CGFloat(idx) * 32)
@@ -736,7 +743,7 @@ final class OverlayShortcutTipsView: NSView {
             let capW = max(26, ceil(kSz.width + 16))
             let capRect = CGRect(x: keySpineRightX - capW, y: rowTopY, width: capW, height: 24)
             let capPath = CGPath(roundedRect: capRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-            ctx.setFillColor(MSnipUITheme.subtleFill.cgColor)
+            ctx.setFillColor(capFill.cgColor)
             ctx.addPath(capPath); ctx.fillPath()
             ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
             ctx.setLineWidth(1.0)
