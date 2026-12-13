@@ -97,8 +97,13 @@ final class RegionRecordingSession {
         )
         let bWin = Self.makePanel(frame: bFrame, ignoresMouse: true, contentView: borderView)
         let dWin = Self.makeDrawPanel(frame: screenRect, contentView: drawOverlayView)
-        let cWin = Self.makePanel(frame: controlBar.frame, ignoresMouse: false, aboveCanvas: true, contentView: controlBar)
-        let aWin = Self.makePanel(frame: annotationBar.frame, ignoresMouse: false, aboveCanvas: true, contentView: annotationBar)
+        controlBar.isHostedOverGlassBackdrop = true
+        annotationBar.isHostedOverGlassBackdrop = true
+        let wrapGlass: (NSView, CGFloat, CGFloat) -> MSnipGlassPanelHostView = { bar, pad, r in
+            MSnipGlassPanelHostView(frame: bar.frame, content: bar, cardRectProvider: { [weak bar] in (bar?.bounds ?? .zero).insetBy(dx: pad, dy: pad) }, radiusProvider: { r })
+        }
+        let cWin = Self.makePanel(frame: controlBar.frame, ignoresMouse: false, aboveCanvas: true, contentView: wrapGlass(controlBar, RecordingControlBarView.shadowPad, 12.0))
+        let aWin = Self.makePanel(frame: annotationBar.frame, ignoresMouse: false, aboveCanvas: true, contentView: wrapGlass(annotationBar, RecordingAnnotationBarView.shadowPad, 11.0))
         self.borderWindow = bWin; self.drawWindow = dWin; self.controlWindow = cWin; self.annotationBarWindow = aWin
         setupDrawOverlayCallbacks()
         repositionControlWindow(around: screenRect, on: screen)

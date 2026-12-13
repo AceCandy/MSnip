@@ -39,6 +39,7 @@ final class RecordingControlBarView: NSView {
     var isPaused: Bool = false { didSet { refreshLayout() } }
     var isEncoding: Bool = false { didSet { refreshLayout() } }
     var elapsedSeconds: TimeInterval = 0 { didSet { needsDisplay = true } }
+    var isHostedOverGlassBackdrop: Bool = false
 
     private struct HitSlot {
         let rect: CGRect
@@ -234,13 +235,15 @@ final class RecordingControlBarView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let pad = Self.shadowPad
         let barRect = bounds.insetBy(dx: pad, dy: pad)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor.black.withAlphaComponent(0.20).cgColor)
-        ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-        ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 12.0, cornerHeight: 12.0, transform: nil))
-        ctx.fillPath()
-        ctx.restoreGState()
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: barRect, radius: 12.0)
+        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor.black.withAlphaComponent(0.20).cgColor)
+            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
+            ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 12.0, cornerHeight: 12.0, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: barRect, radius: 12.0)
+        }
 
         if isEncoding {
             Self.drawOpticalLabel(L("正在封装 %@…", format.badgeTitle), in: barRect, font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), color: MSnipUITheme.accent)

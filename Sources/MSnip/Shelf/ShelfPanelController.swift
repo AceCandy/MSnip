@@ -29,7 +29,7 @@ final class ShelfPanelController {
     private let edgeWatcher = ShelfEdgeWatcher()
 
     var panel: NSPanel?
-    var effectView: NSVisualEffectView?
+    var effectView: MSnipGlassBackdropView?
     fileprivate var rootView: ShelfClotheslineView?
     var scrollView: ShelfHorizontalScrollView?
     var stripView: GeekFlippedView?
@@ -269,11 +269,14 @@ final class ShelfPanelController {
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true; p.animationBehavior = .none
         p.acceptsMouseMovedEvents = true
 
-        let ev = NSVisualEffectView(frame: initRect)
-        ev.material = .popover; ev.blendingMode = .behindWindow; ev.state = .active
-        ev.wantsLayer = true; ev.layer?.cornerRadius = 14; ev.layer?.cornerCurve = .continuous; ev.layer?.masksToBounds = true; ev.layer?.borderWidth = 0.75
+        let host = NSView(frame: initRect)
+        let ev = MSnipGlassBackdropView(frame: initRect, role: .floatingPanel, cornerRadius: 14, keepClassicVibrancy: true)
+        ev.autoresizingMask = [.width, .height]
+        ev.layer?.borderWidth = 0.75
+        host.addSubview(ev)
 
         let root = ShelfClotheslineView(frame: initRect)
+        root.autoresizingMask = [.width, .height]
         root.onPointerMoved = { [weak self] in self?.syncHoverWithCurrentMouse() }
         root.onPointerExited = { [weak self] in self?.clearAllHoverStates() }
         root.onDropFiles = { [weak self] urls in
@@ -293,7 +296,7 @@ final class ShelfPanelController {
             guard let self else { return }
             if self.store.addText(txt) { self.reloadCards(); ToastHUD.show(message: L("已将文本挂上暂存架")) }
         }
-        ev.addSubview(root)
+        host.addSubview(root)
 
         let sv = ShelfHorizontalScrollView(frame: .zero)
         sv.drawsBackground = false; sv.borderType = .noBorder; sv.hasHorizontalScroller = false; sv.hasVerticalScroller = false
@@ -334,7 +337,7 @@ final class ShelfPanelController {
         let empty = NSTextField(labelWithString: L("暂无条目 · 截图与录屏自动收录于此，或直接拖入文件 / 文字"))
         empty.font = .systemFont(ofSize: 11.5, weight: .regular); empty.alignment = .center; root.addSubview(empty)
 
-        p.contentView = ev
+        p.contentView = host
         panel = p; effectView = ev; rootView = root; scrollView = sv; stripView = strip
         railView = rail; leftNavBtn = lBtn; rightNavBtn = rBtn; emptyLabel = empty
     }
@@ -409,19 +412,20 @@ private final class ShelfClotheslineView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let isDark = GeekTheme.isDark
 
-        // 1) 柔和毛玻璃润色层：浅色下清透乳白不发灰，深色下沉稳深炭有层次
-        let tint = isDark
-            ? NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 0.62)
-            : NSColor(srgbRed: 0.97, green: 0.975, blue: 0.985, alpha: 0.72)
-        ctx.setFillColor(tint.cgColor)
-        ctx.fill(bounds)
+        // 1) 经典模式下保留柔和毛玻璃润色与内圈镜面细边；磨砂/液态玻璃模式由底层 MSnipGlassBackdropView 统一呈现
+        if !GeekTheme.usesGlassSurface {
+            let tint = isDark
+                ? NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 0.62)
+                : NSColor(srgbRed: 0.97, green: 0.975, blue: 0.985, alpha: 0.72)
+            ctx.setFillColor(tint.cgColor)
+            ctx.fill(bounds)
 
-        // 2) 内圈 0.75pt 光学镜面细边（接近 macOS 控制中心 / Raycast 质感）
-        let inner = bounds.insetBy(dx: 0.9, dy: 0.9)
-        let innerPath = CGPath(roundedRect: inner, cornerWidth: 13.2, cornerHeight: 13.2, transform: nil)
-        ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.11) : NSColor.white.withAlphaComponent(0.62)).cgColor)
-        ctx.setLineWidth(0.75)
-        ctx.addPath(innerPath); ctx.strokePath()
+            let inner = bounds.insetBy(dx: 0.9, dy: 0.9)
+            let innerPath = CGPath(roundedRect: inner, cornerWidth: 13.2, cornerHeight: 13.2, transform: nil)
+            ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.11) : NSColor.white.withAlphaComponent(0.62)).cgColor)
+            ctx.setLineWidth(0.75)
+            ctx.addPath(innerPath); ctx.strokePath()
+        }
 
         // 3) 右侧实用工具列精致竖向分割线
         if dividerX > 10 && dividerX < bounds.width - 10 {
@@ -484,10 +488,13 @@ extension ShelfPanelController {
 
     func applyTheme() {
         let isDark = GeekTheme.isDark
+        let glass = GeekTheme.usesGlassSurface
         let app = NSAppearance(named: isDark ? .darkAqua : .aqua)
         panel?.appearance = app
         effectView?.appearance = app
-        effectView?.layer?.borderColor = (isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).cgColor
+        effectView?.syncStyle()
+        effectView?.layer?.borderWidth = glass ? 0 : 0.75
+        effectView?.layer?.borderColor = glass ? nil : (isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).cgColor
         emptyLabel?.textColor = isDark
             ? NSColor(srgbRed: 0.52, green: 0.57, blue: 0.65, alpha: 1.0)
             : NSColor(srgbRed: 0.44, green: 0.49, blue: 0.56, alpha: 1.0)

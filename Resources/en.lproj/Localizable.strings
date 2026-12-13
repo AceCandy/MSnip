@@ -1869,3 +1869,9 @@
 "避开灵动岛" = "Avoid Notch";
 "顶部暂存架悬停热区" = "Top Shelf hover zone";
 "自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发" = "Auto (Recommended): switches to left/right wings when a Dynamic Island app is detected; Center: top-center only; Avoid Notch: always trigger from left/right sides";
+/* 界面质感（经典 / 磨砂 / 液态玻璃） */
+"界面质感" = "Surface style";
+"经典" = "Classic";
+"磨砂" = "Frosted";
+"液态玻璃" = "Liquid Glass";
+"经典：纯色与烤瓷高对比界面；磨砂：微颗粒亚克力毛玻璃（全系统一致）；液态玻璃：macOS 26+ 原生折射玻璃，旧系统自动回退晶透磨砂（系统开启「降低透明度」时自动退回经典）" = "Classic: crisp solid & porcelain UI; Frosted: fine-grain acrylic glass across all macOS versions; Liquid Glass: native refraction on macOS 26+ (crystal frosted fallback on macOS 14–15; auto-reverts to Classic when Reduce Transparency is on)";

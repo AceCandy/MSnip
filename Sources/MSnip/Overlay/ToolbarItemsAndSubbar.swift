@@ -307,7 +307,7 @@ extension ToolbarView {
 // MARK: - 二级属性工具栏视图
 
 /// 二级标注样式悬浮子栏：承载「子形态切换 + 连续可拖拽大小进度条（支持方向键/滚轮同步）+ 预设颜色 + 吸管」
-final class ToolbarSubbarView: NSView {
+final class ToolbarSubbarView: NSView, SurfaceRefreshable {
     var onAction: ((ToolbarView.Action) -> Void)?
 
     var activeTool: ToolKind? { didSet { if oldValue != activeTool { refresh() } } }
@@ -344,6 +344,7 @@ final class ToolbarSubbarView: NSView {
     private var hoveredIndex: Int?
     private var hoveredSlider = false { didSet { if oldValue != hoveredSlider { needsDisplay = true } } }
     private var isDraggingSlider = false { didSet { if oldValue != isDraggingSlider { needsDisplay = true } } }
+    private let glassCompanion = MSnipGlassCompanion(role: .overlayBar, cornerRadius: 8.0)
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -378,7 +379,30 @@ final class ToolbarSubbarView: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     override var isHidden: Bool {
-        didSet { if isHidden { clearHover() } }
+        didSet {
+            if isHidden { clearHover() }
+            _ = glassCompanion.sync(for: self)
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { glassCompanion.detach() } else { _ = glassCompanion.sync(for: self) }
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        _ = glassCompanion.sync(for: self)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        _ = glassCompanion.sync(for: self)
+    }
+
+    func refreshSurfaceAppearance() {
+        _ = glassCompanion.sync(for: self)
+        needsDisplay = true
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -415,7 +439,7 @@ final class ToolbarSubbarView: NSView {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { clearHover() }
+        if newWindow == nil { clearHover(); glassCompanion.detach() }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -607,7 +631,9 @@ final class ToolbarSubbarView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.0)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.0)
+        }
         ctx.saveGState()
         ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)
         for sx in sepXs {

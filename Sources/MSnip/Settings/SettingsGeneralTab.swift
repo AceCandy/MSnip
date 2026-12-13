@@ -12,6 +12,7 @@ final class GeneralModeControls {
     var export1xSwitch: GeekToggleSwitch?
     var terminalAdaptSwitch: GeekToggleSwitch?
     var appearanceSegment: GeekSegmentControl?
+    var surfaceStyleSegment: GeekSegmentControl?
     var languageSegment: GeekSegmentControl?
     var themeToggleBtn: GeekButton?
     var gifPresetSegment: GeekSegmentControl?
@@ -60,9 +61,9 @@ extension TranslationSettingsWindow {
         axPermBtn.onClick = { [weak self] in self?.onOpenPermissionGuide?(.accessibility) }
         permCard.addSubview(axPermBtn)
 
-        // 2) 基础（6 行：外观模式、界面语言、开机自启、快捷键提示、自动识别、保存位置）
+        // 2) 基础（7 行：外观模式、界面质感、界面语言、开机自启、快捷键提示、自动识别、保存位置）
         y = permCard.frame.maxY + sectionGap
-        let baseCard = makeSettingsCard(title: L("基础"), rows: 6, y: y, cardX: cardX, cardW: cardW, in: content)
+        let baseCard = makeSettingsCard(title: L("基础"), rows: 7, y: y, cardX: cardX, cardW: cardW, in: content)
 
         modeControls.appearanceSegment = addSegmentRow(
             L("外观模式"), row: 0, width: 276, items: AppAppearanceMode.allCases.map(\.title),
@@ -72,8 +73,15 @@ extension TranslationSettingsWindow {
             guard AppAppearanceMode.allCases.indices.contains(idx) else { return }
             self?.applyAppearanceMode(AppAppearanceMode.allCases[idx], persist: true)
         }
+        modeControls.surfaceStyleSegment = addSegmentRow(
+            L("界面质感"), row: 1, width: 276, items: AppSurfaceStyle.allCases.map(\.title), selectedIndex: 0,
+            tip: L("经典：纯色与烤瓷高对比界面；磨砂：微颗粒亚克力毛玻璃（全系统一致）；液态玻璃：macOS 26+ 原生折射玻璃，旧系统自动回退晶透磨砂（系统开启「降低透明度」时自动退回经典）"), in: baseCard
+        ) { [weak self] idx in
+            guard AppSurfaceStyle.allCases.indices.contains(idx) else { return }
+            self?.applySurfaceStyle(AppSurfaceStyle.allCases[idx], persist: true)
+        }
         modeControls.languageSegment = addSegmentRow(
-            L("界面语言"), row: 1, width: 276, items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
+            L("界面语言"), row: 2, width: 276, items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
             tip: L("切换 MSnip 的界面语言（重启后生效）；「跟随系统」时按 macOS 首选语言自动选择"), in: baseCard
         ) { idx in
             let all = MSnipInterfaceLanguage.allCases
@@ -83,16 +91,16 @@ extension TranslationSettingsWindow {
                 MSnipRelauncher.relaunch()
             }
         }
-        loginSwitch = addSwitchRow(L("开机自动启动"), row: 2, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
-        tipsSwitch = addSwitchRow(L("截图时显示快捷键提示"), row: 3, in: baseCard) { [weak self] on in self?.onAppConfigMutated? { $0.showShortcutTips = on } }
+        loginSwitch = addSwitchRow(L("开机自动启动"), row: 3, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
+        tipsSwitch = addSwitchRow(L("截图时显示快捷键提示"), row: 4, in: baseCard) { [weak self] on in self?.onAppConfigMutated? { $0.showShortcutTips = on } }
         autoSnapSwitch = addSwitchRow(
-            L("截图时自动识别窗口与控件"), row: 4, isOn: true,
+            L("截图时自动识别窗口与控件"), row: 5, isOn: true,
             tip: L("开启时，鼠标移到窗口、按钮或面板上会自动高亮，单击即可选中；关闭后只能拖拽框选。截图时按「开 / 关自动识别」的单键（默认 U）可临时切换，只对本次截图生效"),
             in: baseCard
         ) { [weak self] on in self?.onAppConfigMutated? { $0.autoSnapEnabled = on } }
 
-        baseCard.addHairline(atY: rowH * 5)
-        addRowLabel(L("截图保存位置"), y: rowH * 5, height: rowH, in: baseCard)
+        baseCard.addHairline(atY: rowH * 6)
+        addRowLabel(L("截图保存位置"), y: rowH * 6, height: rowH, in: baseCard)
         let chooseBtn = GeekButton(title: L("更改"), style: .subtle)
         let openDirBtn = GeekButton(title: L("打开"), style: .subtle)
         let openW = openDirBtn.widthFitting(atLeast: 56), chooseW = chooseBtn.widthFitting(atLeast: 56)
@@ -103,16 +111,16 @@ extension TranslationSettingsWindow {
         saveDirPathLabel.textColor = GeekTheme.inkSecondary
         saveDirPathLabel.lineBreakMode = .byTruncatingMiddle
         saveDirPathLabel.alignment = .right
-        GeekTheme.placeCentered(saveDirPathLabel, x: 156, width: chooseX - 156 - 12, centerY: rowH * 5 + rowH * 0.5)
+        GeekTheme.placeCentered(saveDirPathLabel, x: 156, width: chooseX - 156 - 12, centerY: rowH * 6 + rowH * 0.5)
         saveDirPathLabel.autoresizingMask = [.width]
         baseCard.addSubview(saveDirPathLabel)
 
-        chooseBtn.frame = NSRect(x: chooseX, y: rowH * 5 + segY, width: chooseW, height: segH)
+        chooseBtn.frame = NSRect(x: chooseX, y: rowH * 6 + segY, width: chooseW, height: segH)
         chooseBtn.autoresizingMask = [.minXMargin]
         chooseBtn.onClick = { [weak self] in self?.chooseQuickSaveDirectory() }
         baseCard.addSubview(chooseBtn)
 
-        openDirBtn.frame = NSRect(x: openX, y: rowH * 5 + segY, width: openW, height: segH)
+        openDirBtn.frame = NSRect(x: openX, y: rowH * 6 + segY, width: openW, height: segH)
         openDirBtn.autoresizingMask = [.minXMargin]
         openDirBtn.onClick = { [weak self] in
             NSWorkspace.shared.open(ClipboardAndSave.resolveQuickSaveDirectory(preferred: self?.appConfigProvider?().lastSaveDirectory))
@@ -163,7 +171,8 @@ extension TranslationSettingsWindow {
     func refreshGeneralPageUI() {
         guard loginSwitch != nil else { return }
         let cfg = appConfigProvider?() ?? AppConfig()
-        modeControls.appearanceSegment?.selectedIndex = AppAppearanceMode.allCases.firstIndex(of: cfg.appearanceMode) ?? 0
+        modeControls.appearanceSegment?.selectedIndex = AppAppearanceMode.allCases.firstIndex(of: appConfigProvider?().appearanceMode ?? GeekTheme.currentMode) ?? 0
+        modeControls.surfaceStyleSegment?.selectedIndex = AppSurfaceStyle.allCases.firstIndex(of: appConfigProvider?().surfaceStyle ?? GeekTheme.currentSurfaceStyle) ?? 0
         LaunchAtLoginManager.refreshCache()
         loginSwitch.isOn = LaunchAtLoginManager.isEnabled
         tipsSwitch.isOn = cfg.showShortcutTips
@@ -600,6 +609,7 @@ extension TranslationSettingsWindow {
             guard let imported else { return }
             self.onAppConfigMutated? { $0 = imported }
             self.applyAppearanceMode(imported.appearanceMode, persist: false)
+            self.applySurfaceStyle(imported.surfaceStyle, persist: false)
             self.refreshGeneralPageUI()
         }
         bakCard.addSubview(importBtn)

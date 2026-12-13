@@ -48,6 +48,7 @@ enum ToastHUD {
     static var configuredDurationSeconds: Double = ToastDurationPolicy.defaultSeconds
 
     private static var activePanel: ToastPanel?
+    private static var activeCard: ToastCardView?
     private static var activeTargetFrame: NSRect = .zero
     private static var isHovering = false
     private static var dismissWorkItem: DispatchWorkItem?
@@ -245,7 +246,14 @@ enum ToastHUD {
         activeTargetFrame = targetFrame
         isHovering = false
         let panel = ToastPanel(frame: startFrame, interactive: interactive)
-        panel.contentView = contentView
+        contentView.isHostedOverGlassBackdrop = true
+        let host = MSnipGlassPanelHostView(
+            frame: NSRect(origin: .zero, size: size),
+            content: contentView,
+            cardRectProvider: { [weak contentView] in contentView?.resolvedCardRect() ?? .zero },
+            radiusProvider: { [weak contentView] in contentView?.resolvedCardRadius() ?? 12.0 }
+        )
+        panel.contentView = host
         panel.alphaValue = (screenPoint == nil) ? 0.85 : 1.0
         panel.orderFrontRegardless()
         if screenPoint == nil {
@@ -257,12 +265,13 @@ enum ToastHUD {
             }
         }
         activePanel = panel
+        activeCard = contentView
         if let holdSeconds { startCountdown(duration: holdSeconds, for: panel, view: contentView) }
     }
 
     static func refreshAppearanceIfVisible() {
         activePanel?.appearance = GeekTheme.windowAppearance
-        activePanel?.contentView?.needsDisplay = true
+        if let root = activePanel?.contentView { ResultWindowChrome.invalidateSubtree(root) }
     }
 
     static func dismissImmediate() {
@@ -270,12 +279,12 @@ enum ToastHUD {
         scheduledPending?.isDismissed = true; scheduledPending = nil
         dismissWorkItem?.cancel(); dismissWorkItem = nil
         isHovering = false
-        activePanel?.orderOut(nil); activePanel = nil
+        activePanel?.orderOut(nil); activePanel = nil; activeCard = nil
     }
 
     private static func handleHoverChanged(_ hovering: Bool, holdSeconds: TimeInterval) {
         isHovering = hovering
-        guard let panel = activePanel, let view = panel.contentView as? ToastCardView else { return }
+        guard let panel = activePanel, let view = activeCard else { return }
         if hovering {
             dismissWorkItem?.cancel(); dismissWorkItem = nil
             panel.setFrame(activeTargetFrame, display: true)
@@ -299,7 +308,7 @@ enum ToastHUD {
                     current.animator().setFrame(activeTargetFrame.offsetBy(dx: 0, dy: -10), display: true)
                 } completionHandler: {
                     MainActor.assumeIsolated {
-                        if activePanel === panel, !isHovering { panel.orderOut(nil); activePanel = nil }
+                        if activePanel === panel, !isHovering { panel.orderOut(nil); activePanel = nil; activeCard = nil }
                     }
                 }
             }
@@ -332,7 +341,22 @@ private final class ToastCardView: NSView {
     private let onHoverChanged: ((Bool) -> Void)?
 
     var hasAction: Bool { actionTitle != nil }
+    var isHostedOverGlassBackdrop: Bool = false
     private var cardRect: CGRect = .zero
+
+    func resolvedCardRect() -> CGRect {
+        CGRect(
+            x: Self.shadowPadX,
+            y: Self.shadowPadTop,
+            width: max(0, bounds.width - Self.shadowPadX * 2),
+            height: max(0, bounds.height - Self.shadowPadTop - Self.shadowPadBot)
+        )
+    }
+
+    func resolvedCardRadius() -> CGFloat {
+        let r = resolvedCardRect()
+        return compact ? r.height * 0.5 : (hasAction ? 15.5 : 12.0)
+    }
     private var actionBtnRect: CGRect = .zero
     private var closeBtnRect: CGRect = .zero
     private var hoveredAction = false { didSet { if oldValue != hoveredAction { needsDisplay = true } } }
@@ -530,24 +554,27 @@ private final class ToastCardView: NSView {
         progressTrackLayer?.backgroundColor = MSnipUITheme.accent.withAlphaComponent(0.16).cgColor
         progressBarLayer?.backgroundColor = MSnipUITheme.accent.withAlphaComponent(isProgressMode ? 0.90 : 0.32).cgColor
 
-        // 1) 自适应深浅色投影与立体卡片面
-        ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0, height: -7),
-            blur: 22,
-            color: NSColor(srgbRed: 0.02, green: 0.04, blue: 0.10, alpha: isDark ? 0.52 : 0.28).cgColor
-        )
-        ctx.setFillColor(cardFill.cgColor)
-        ctx.addPath(cardPath); ctx.fillPath()
-        ctx.restoreGState()
+        let useGlassBackdrop = isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface
+        // 1) 自适应深浅色投影与立体卡片面（磨砂/液态玻璃模式由底层 MSnipGlassPanelHostView 承载背板与投影）
+        if !useGlassBackdrop {
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: -7),
+                blur: 22,
+                color: NSColor(srgbRed: 0.02, green: 0.04, blue: 0.10, alpha: isDark ? 0.52 : 0.28).cgColor
+            )
+            ctx.setFillColor(cardFill.cgColor)
+            ctx.addPath(cardPath); ctx.fillPath()
+            ctx.restoreGState()
 
-        ctx.saveGState()
-        ctx.setStrokeColor(borderColor.cgColor); ctx.setLineWidth(1.0)
-        ctx.addPath(CGPath(roundedRect: cardRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.strokePath(); ctx.restoreGState()
+            ctx.saveGState()
+            ctx.setStrokeColor(borderColor.cgColor); ctx.setLineWidth(1.0)
+            ctx.addPath(CGPath(roundedRect: cardRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.strokePath(); ctx.restoreGState()
+        }
 
         // 2) 左侧：真实截图等比填充微缩略图（带状态小圆章）或实心圆角状态章
-        let textX = drawLeadingVisual(in: ctx, cardFill: cardFill, isDark: isDark)
+        let textX = drawLeadingVisual(in: ctx, cardFill: cardFill, isDark: isDark, useGlassBackdrop: useGlassBackdrop)
 
         // 3) 中间主副文案
         let maxTextW = max(40, (hasAction ? actionBtnRect.minX - (compact ? 8 : 14) : cardRect.maxX - (compact ? 12 : 16)) - textX)
@@ -601,7 +628,7 @@ private final class ToastCardView: NSView {
         }
     }
 
-    private func drawLeadingVisual(in ctx: CGContext, cardFill: NSColor, isDark: Bool) -> CGFloat {
+    private func drawLeadingVisual(in ctx: CGContext, cardFill: NSColor, isDark: Bool, useGlassBackdrop: Bool) -> CGFloat {
         if let cg = preview, cg.width > 0, cg.height > 0 {
             let thumbRect = CGRect(x: cardRect.minX + 13, y: round(cardRect.midY - 20), width: 50, height: 40)
             let thumbPath = CGPath(roundedRect: thumbRect, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
@@ -618,7 +645,12 @@ private final class ToastCardView: NSView {
             ctx.setLineWidth(1.0); ctx.addPath(thumbPath); ctx.strokePath()
 
             let dot = CGRect(x: thumbRect.maxX - 9, y: thumbRect.maxY - 9, width: 15, height: 15)
-            ctx.setFillColor(cardFill.cgColor); ctx.fillEllipse(in: dot.insetBy(dx: -1.5, dy: -1.5))
+            if useGlassBackdrop {
+                ctx.setStrokeColor((isDark ? NSColor.black.withAlphaComponent(0.45) : NSColor.white.withAlphaComponent(0.85)).cgColor)
+                ctx.setLineWidth(1.5); ctx.strokeEllipse(in: dot.insetBy(dx: -0.75, dy: -0.75))
+            } else {
+                ctx.setFillColor(cardFill.cgColor); ctx.fillEllipse(in: dot.insetBy(dx: -1.5, dy: -1.5))
+            }
             ctx.setFillColor(badgeColor.cgColor); ctx.fillEllipse(in: dot)
             ToolbarView.drawSymbol("checkmark", in: dot.insetBy(dx: 3.2, dy: 3.2), alpha: 1.0, tint: .white)
             return thumbRect.maxX + 14

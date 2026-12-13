@@ -206,6 +206,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         syncPinButtonAndWindowLevel()
         refreshAvailableUpdate(availableUpdateVersionProvider?(), notes: availableUpdateNotesProvider?())
         applyAppearanceMode(appConfigProvider?().appearanceMode ?? GeekTheme.currentMode, persist: false)
+        applySurfaceStyle(appConfigProvider?().surfaceStyle ?? GeekTheme.currentSurfaceStyle, persist: false)
         testBtn?.isEnabled = true; fetchModelsBtn?.isEnabled = true
         ocrLatex.ocrTestBtn?.isEnabled = true; ocrLatex.latexTestBtn?.isEnabled = true
         cancelInlineHotKeyRecording(restoreHotKeys: false)

@@ -27,6 +27,10 @@ enum DebugSettingsSnapshot {
             MSnipL10n.setOverrideTable(dict)
             suffix = "en"
         }
+        if let sFlag = args.firstIndex(of: "--surface"), sFlag + 1 < args.count,
+           let parsed = AppSurfaceStyle(rawValue: args[sFlag + 1]) {
+            GeekTheme.currentSurfaceStyle = parsed
+        }
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         TruncationAudit.isRecording = true
         _ = NSApplication.shared

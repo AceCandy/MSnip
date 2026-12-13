@@ -294,7 +294,7 @@ final class ProviderRowCellView: NSTableCellView {
 }
 
 /// 极客暗色文本输入壳（即时响应 firstResponder 蓝框焦点反馈 + 悬停显示完整内容提示）
-final class GeekInputBox: NSView, NSViewToolTipOwner {
+final class GeekInputBox: NSView, NSViewToolTipOwner, SurfaceRefreshable {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     let field: NSTextField
@@ -379,9 +379,13 @@ final class GeekInputBox: NSView, NSViewToolTipOwner {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        refreshSurfaceAppearance()
+        if let ph = field.placeholderAttributedString?.string, !ph.isEmpty { field.setGeekPlaceholder(ph) }
+    }
+
+    func refreshSurfaceAppearance() {
         layer?.backgroundColor = GeekTheme.resolvedCGColor(GeekTheme.inputBg, for: self)
         refreshBorder()
-        if let ph = field.placeholderAttributedString?.string, !ph.isEmpty { field.setGeekPlaceholder(ph) }
     }
 
     private func refreshBorder() {
@@ -455,20 +459,36 @@ extension TranslationSettingsWindow {
         }
     }
 
+    func applySurfaceStyle(_ style: AppSurfaceStyle, persist: Bool) {
+        if !AppAppearanceCoordinator.shared.setSurfaceStyle(style, persist: persist) {
+            refreshSettingsWindowAppearance()
+        }
+    }
+
     func refreshSettingsWindowAppearance() {
         let mode = GeekTheme.currentMode
+        let surface = GeekTheme.currentSurfaceStyle
+        let glass = GeekTheme.usesGlassSurface
         HotKeyConflictPopover.shared.closeIfShown()
         ProviderAddAndPresetPopover.shared.closeIfShown()
         LanguagePickerPopover.shared.closeIfShown()
         MSnipOptionPopover.shared.closeIfShown()
         if let win = window {
             win.appearance = GeekTheme.windowAppearance
-            win.backgroundColor = GeekTheme.windowBg
-            if let root = win.contentView { ResultWindowChrome.invalidateSubtree(root) }
+            win.isOpaque = !glass
+            win.backgroundColor = glass ? .clear : GeekTheme.windowBg
+            if let root = win.contentView {
+                (root as? GeekSurfaceView)?.fillColor = glass ? nil : GeekTheme.windowBg
+                MSnipGlassBackdropView.syncWindowBackdrop(in: root, active: glass)
+                ResultWindowChrome.invalidateSubtree(root)
+            }
         }
         tableView?.reloadData()
         if let idx = AppAppearanceMode.allCases.firstIndex(of: mode) {
             modeControls.appearanceSegment?.selectedIndex = idx
+        }
+        if let sIdx = AppSurfaceStyle.allCases.firstIndex(of: surface) {
+            modeControls.surfaceStyleSegment?.selectedIndex = sIdx
         }
         let dark = GeekTheme.isDark
         modeControls.themeToggleBtn?.symbolName = dark ? "sun.max" : "moon"

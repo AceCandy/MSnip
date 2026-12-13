@@ -354,6 +354,22 @@ func testV031Features() {
     check(abs((hotkeyCenteredX + 210) - notchScr.frame.midX) <= 1.0,
           "快捷键呼出或无触发锚点时暂存条仍居中展开")
 
+    // 13d) 界面质感 3 档枚举（经典 / 磨砂 / 液态玻璃）与宽松解码回退
+    check(AppSurfaceStyle.allCases == [.classic, .frosted, .liquidGlass],
+          "界面质感枚举应包含 经典 / 磨砂 / 液态玻璃 3 档")
+    for st in AppSurfaceStyle.allCases {
+        if let data = try? JSONEncoder().encode(st),
+           let back = try? JSONDecoder().decode(AppSurfaceStyle.self, from: data) {
+            check(back == st && !st.title.isEmpty, "界面质感 \(st.rawValue) 应支持编解码与非空标题")
+        } else {
+            check(false, "界面质感 \(st.rawValue) 编解码不应失败")
+        }
+    }
+    if let unknownSurface = "\"futureGlass\"".data(using: .utf8),
+       let decodedSurface = try? JSONDecoder().decode(AppSurfaceStyle.self, from: unknownSurface) {
+        check(decodedSurface == .classic, "未知界面质感值应安全回退至经典实色")
+    } else { check(false, "AppSurfaceStyle 宽松解码不应抛错") }
+
     // 14) 多图网格拼图与透明底导出
     let c1 = makeSolidTestImage(w: 200, h: 120, r: 0.9, g: 0.2, b: 0.2)
     let c2 = makeSolidTestImage(w: 200, h: 120, r: 0.2, g: 0.7, b: 0.3)

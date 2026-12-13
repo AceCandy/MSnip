@@ -428,7 +428,15 @@ extension CollageStudioController {
     }
 
     func applyTheme() {
-        window?.appearance = GeekTheme.windowAppearance; window?.backgroundColor = GeekTheme.windowBg
+        let glass = GeekTheme.usesGlassSurface
+        window?.appearance = GeekTheme.windowAppearance
+        window?.isOpaque = !glass
+        window?.backgroundColor = glass ? .clear : GeekTheme.windowBg
+        if let root = rootView {
+            root.fillColor = glass ? nil : GeekTheme.windowBg
+            MSnipGlassBackdropView.syncWindowBackdrop(in: root, active: glass)
+            ResultWindowChrome.invalidateSubtree(root)
+        }
         titleLabel?.textColor = GeekTheme.inkPrimary
         [layoutHeader, styleSection, labelsSection, exportSection].forEach { $0?.textColor = GeekTheme.inkPrimary }
         [alignLabel, aspectLabel, badgeLabel, watermarkLabel].forEach { $0?.textColor = GeekTheme.inkSecondary }

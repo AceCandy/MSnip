@@ -4,7 +4,7 @@ import Foundation
 import MSnipCore
 
 /// 截图选区下方的浅色紧凑悬浮主工具栏（复刻 PixPin 单行清爽工具条，支持左侧手柄自由拖拽位置）
-final class ToolbarView: NSView {
+final class ToolbarView: NSView, SurfaceRefreshable {
     enum Action {
         case selectTool(ToolKind?)
         case toggleTextCapsule
@@ -90,6 +90,7 @@ final class ToolbarView: NSView {
     private var isDraggingBar = false
     private var dragMouseStart: NSPoint = .zero
     private var dragOriginStart: NSPoint = .zero
+    private let glassCompanion = MSnipGlassCompanion(role: .overlayBar, cornerRadius: 8.5)
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -154,7 +155,10 @@ final class ToolbarView: NSView {
     }
 
     override var isHidden: Bool {
-        didSet { if isHidden { clearHover() } }
+        didSet {
+            if isHidden { clearHover() }
+            _ = glassCompanion.sync(for: self)
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -202,7 +206,27 @@ final class ToolbarView: NSView {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { clearHover() }
+        if newWindow == nil { clearHover(); glassCompanion.detach() }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { glassCompanion.detach() } else { _ = glassCompanion.sync(for: self) }
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        _ = glassCompanion.sync(for: self)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        _ = glassCompanion.sync(for: self)
+    }
+
+    func refreshSurfaceAppearance() {
+        _ = glassCompanion.sync(for: self)
+        needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -263,7 +287,9 @@ final class ToolbarView: NSView {
         ctx.saveGState()
         ctx.clip(to: dirtyRect)
 
-        MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.5)
+        if !glassCompanion.sync(for: self) {
+            MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.5)
+        }
 
         if showsDragHandle {
             Self.drawGripDots(ctx: ctx, in: CGRect(x: 4, y: 0, width: Self.gripWidth - 2, height: Self.barHeight))

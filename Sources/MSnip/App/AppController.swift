@@ -82,11 +82,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DiagnosticLogging.logLaunchEnvironment()
-        AppAppearanceCoordinator.shared.start(initialMode: config.appearanceMode) { [weak self] mode in
-            guard let self else { return }
-            self.config.appearanceMode = mode
-            self.config.scheduleSave()
-        }
+        AppAppearanceCoordinator.shared.start(
+            initialMode: config.appearanceMode,
+            initialSurfaceStyle: config.surfaceStyle,
+            onPersist: { [weak self] mode in
+                guard let self else { return }
+                self.config.appearanceMode = mode
+                self.config.scheduleSave()
+            },
+            onPersistSurfaceStyle: { [weak self] style in
+                guard let self else { return }
+                self.config.surfaceStyle = style
+                self.config.scheduleSave()
+            }
+        )
         SmartClipboardProjectionManager.shared.isAdaptiveEnabled = config.terminalPasteAdaptEnabled
         ToastHUD.configuredDurationSeconds = config.toastDurationSeconds
         pinManager.defaultGlowStrength = config.pinGlowStrength

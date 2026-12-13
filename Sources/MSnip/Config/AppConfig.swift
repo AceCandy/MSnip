@@ -31,6 +31,7 @@ struct AppConfig: Codable {
     var exportImageFormat: CaptureExportFormat = .png
     var exportAt1xScale: Bool = false
     var appearanceMode: AppAppearanceMode = .dark
+    var surfaceStyle: AppSurfaceStyle = .classic
     var terminalPasteAdaptEnabled: Bool = true
     var filenameTemplate: String = SaveFilenameTemplate.defaultTemplate
     var soundFeedbackEnabled: Bool = false
@@ -55,7 +56,7 @@ struct AppConfig: Codable {
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
         case selectionBubbleEnabled, textTranslateShowDictionary
-        case exportImageFormat, exportAt1xScale, appearanceMode, terminalPasteAdaptEnabled
+        case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
         case filenameTemplate, soundFeedbackEnabled, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
         case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone
         case showQuickAccessOverlay, quickAccessMode, toastDurationSeconds, captureHistoryLimit, collageOptions
@@ -108,6 +109,7 @@ struct AppConfig: Codable {
         exportImageFormat = value(CaptureExportFormat.self, .exportImageFormat) ?? .png
         exportAt1xScale = value(Bool.self, .exportAt1xScale) ?? false
         appearanceMode = value(AppAppearanceMode.self, .appearanceMode) ?? .dark
+        surfaceStyle = value(AppSurfaceStyle.self, .surfaceStyle) ?? .classic
         terminalPasteAdaptEnabled = value(Bool.self, .terminalPasteAdaptEnabled) ?? true
         filenameTemplate = value(String.self, .filenameTemplate) ?? SaveFilenameTemplate.defaultTemplate
         soundFeedbackEnabled = value(Bool.self, .soundFeedbackEnabled) ?? false
@@ -165,6 +167,7 @@ struct AppConfig: Codable {
         try c.encode(exportImageFormat, forKey: .exportImageFormat)
         try c.encode(exportAt1xScale, forKey: .exportAt1xScale)
         try c.encode(appearanceMode, forKey: .appearanceMode)
+        try c.encode(surfaceStyle, forKey: .surfaceStyle)
         try c.encode(terminalPasteAdaptEnabled, forKey: .terminalPasteAdaptEnabled)
         try c.encode(filenameTemplate, forKey: .filenameTemplate)
         try c.encode(soundFeedbackEnabled, forKey: .soundFeedbackEnabled)
@@ -423,7 +426,7 @@ enum AppConfigPortability {
     }
 
     private static let knownConfigKeys: Set<String> = """
-    hotKeyPreset colorCopyFormat exportImageFormat appearanceMode recordingOptions ocrPresentation \
+    hotKeyPreset colorCopyFormat exportImageFormat appearanceMode surfaceStyle recordingOptions ocrPresentation \
     preferredRecordingFormat topShelfTriggerMode topShelfTriggerZone pinGlowStrength terminalPasteAdaptEnabled
     """.wordSet
 
@@ -469,7 +472,7 @@ enum AppConfigPortability {
           - Export Format: \(config.exportImageFormat.rawValue) (1xScale=\(config.exportAt1xScale))
           - Recording: \(config.preferredRecordingFormat.rawValue), GIF \(ro.clampedGifFPS)fps/\(ro.clampedGifMaxLongSide)px, MP4 \(ro.mp4Resolution.rawValue)/\(ro.mp4FPSMode.rawValue), cursor=\(ro.showsCursor), audio=\(ro.captureSystemAudio), mic=\(ro.captureMicrophone)
           - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled), dict=\(config.textTranslateShowDictionary)
-          - Appearance: \(config.appearanceMode.rawValue)
+          - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))
           - Top Shelf: \(config.topShelfTriggerMode.rawValue) (zone=\(config.topShelfTriggerZone.rawValue))
           - Terminal Paste Adapt: \(config.terminalPasteAdaptEnabled)
         \(DiagnosticLogging.reportSection())
