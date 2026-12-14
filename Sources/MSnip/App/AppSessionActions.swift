@@ -713,7 +713,7 @@ extension AppController {
     }
 
     func startLongShotSession(screen: NSScreen, rect: CGRect, initialFrame: CGImage?) {
-        let longShot = LongShotSession()
+        let longShot = LongShotSession(snapshot: initialFrame)
         self.activeLongShot = longShot
         longShot.onComplete = { [weak self] outcome in
             guard let self else { return }
@@ -753,7 +753,6 @@ extension AppController {
         longShot.start(
             screen: screen,
             selectionLocalTopLeft: rect,
-            initialCroppedFrame: initialFrame,
             pinHint: config.activeCombo(for: .pin)?.displayString ?? "P"
         )
     }

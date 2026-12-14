@@ -1,7 +1,9 @@
-/// 自动滚动的节奏：滚一步、等画面停稳、看拼接进度再滚；跟丢时先往回找，找不回才交给用户。
+import CoreGraphics
+
+/// 自动滚动的节奏：滚一步、等画面停稳、看拼接进度再滚。四个方向共用同一套恢复逻辑。
 /// 只做决定、不发事件：`AutoScroller` 每 1/60 s 调一次 `next`，按返回的指令发合成滚轮，
 /// 会话把拼接结果用 `note` 告诉它。不同应用一个滚轮单位滚动的距离差别很大（滚轮工具放大、终端按整行跳），
-/// 所以按每一步实际接上的像素估计换算比例，下一步据此定配额，始终让相邻两帧有足够的重叠。
+/// 所以按实际视口位移校准，再按排除固定栏后的正文长度定配额。
 /// 滚动途中一时对不上（随滚动出场的动画、懒加载）很常见：先停止推进、等画面停稳，停稳后仍没对齐才往回找。
 public struct ScrollAutoPilot: Sendable {
     public enum Command: Equatable, Sendable {
@@ -12,8 +14,8 @@ public struct ScrollAutoPilot: Sendable {
     }
 
     public enum End: Equatable, Sendable {
-        /// 滚动过，之后连续两步没有进展
-        case bottom
+        /// 沿选定方向移动过，之后连续两步没有进展。
+        case edge
         /// 从开始就没有滚动
         case notScrolling
         /// 跟丢后两次往回找都没有对齐
@@ -37,39 +39,112 @@ public struct ScrollAutoPilot: Sendable {
     static let minSettle = 0.25, minQuiet = 0.18, maxSettle = 1.2
     /// 连续两步没有进展、且最近 1.5 s 没有移动才算到底：给「滚到底再加载」的列表留出时间
     static let idleSteps = 2, idleTime = 1.5
-    /// 跟丢后往回滚本步已发送量的 70%，每次最多等 1.5 s 对齐，两次不成就放弃
-    static let backRatio = 0.7, recoverWait = 1.5, maxRetries = 2
+    /// 先找回本步的七成，再找剩下的三成，不越过本次发送的总量。
+    static let backRatio = 0.7, recoverWait = 1.5
     /// 滚动途中跟丢后先等 0.8 s：出场动画一般 0.5–1 s 演完，停稳的帧往往能自己对齐
     static let lostSettle = 0.8
 
+    /// 交还控制权时，已发出的滚轮事件仍可能晚几帧才出现在画面里。
+    /// 这段时间有用户滚轮就按它的方向，否则看净位移。停稳后每次折返都可以改变方向。
+    package final class Direction {
+        package private(set) var towardEnd: Bool
+        private var settleUntil = -Double.infinity
+        private var netPx: Int?
+
+        package init(towardEnd: Bool = true) { self.towardEnd = towardEnd }
+
+        package func stopped(at now: Double) {
+            settleUntil = now + ScrollAutoPilot.minSettle
+            netPx = 0
+        }
+
+        package func wheel(towardEnd: Bool, at now: Double) {
+            guard now < settleUntil else { return }
+            self.towardEnd = towardEnd
+            netPx = nil
+        }
+
+        package func moved(_ delta: Int, at now: Double) {
+            guard delta != 0 else { return }
+            if now >= settleUntil {
+                towardEnd = delta > 0
+            } else if let netPx {
+                let total = netPx + delta
+                self.netPx = total
+                if total != 0 { towardEnd = total > 0 }
+            }
+        }
+    }
+
     private enum Phase: Sendable {
-        case moving(sent: Int, quota: Int)
+        case moving(quota: Int)
         case settling(since: Double)
         case backing(left: Int)
         case awaiting(since: Double)
     }
 
-    private let windowPx: Int
+    public let axis: ScrollStitchAxis
+    public let towardEnd: Bool
+    public private(set) var inverted: Bool
+    private var directionChecked = false
+    /// 真实滚轮由会话立即接管。页面直接改变位置时，只在已经按预期移动后核对反向距离。
+    private var reversePx: Int?
+    package var shouldYield: Bool { (reversePx ?? 0) > windowPx / 3 }
+    private var windowPx: Int
+    private let probeCount: Int
     public private(set) var pxPerUnit: Double
-    private var phase: Phase
-    private var quota: Int
-    private var stepStartTotal: Int?
-    private var stepSent = 0, backAmount = 0
+    public private(set) var probeIndex = 0
+    private var phase = Phase.moving(quota: 0)
+    private var quota = 0
+    private var stepSent = 0, backRemaining = 0
+    private var stepMotion = 0
+    private var stepStartPx = 0
     private var lastMotion = -Double.infinity
     private var progressed = false, everMoved = false
     private var lostAt: Double?
-    private var idle = 0, retries = 0
+    private var idle = 0
+    private var recoveryTotal: Int?, stalledRecoveries = 0
 
     /// - Parameters:
-    ///   - windowPx: 采集帧高（像素）
+    ///   - windowPx: 沿滚动轴的采集长度（纵向取高度，横向取宽度）
     ///   - pxPerUnit: 一个滚轮单位预计滚动的像素，通常取屏幕缩放倍数
-    public init(windowPx: Int, pxPerUnit: Double) {
+    ///   - probeCount: 候选落点数；首步完全未触发页面滚动时依次换点探测，全部滚不动再结束
+    public init(windowPx: Int, pxPerUnit: Double, probeCount: Int = 1, axis: ScrollStitchAxis = .vertical,
+                towardEnd: Bool = true, inverted: Bool = false) {
+        self.axis = axis
+        self.towardEnd = towardEnd
+        self.inverted = inverted
         self.windowPx = max(1, windowPx)
+        self.probeCount = max(1, probeCount)
         self.pxPerUnit = min(20, max(0.2, pxPerUnit))
-        quota = 0
-        phase = .moving(sent: 0, quota: 0)
         quota = units(Self.firstTarget)
-        phase = .moving(sent: 0, quota: quota)
+        phase = .moving(quota: quota)
+    }
+
+    /// 正数沿用户选择的方向走，负数仅用来重新定位。Quartz 向下、向右都是负值。
+    public func wheelDeltas(units: Int) -> (x: Int32, y: Int32) {
+        let value = Int32(clamping: units)
+        let delta = towardEnd != inverted ? 0 &- value : value
+        return axis == .horizontal ? (delta, 0) : (0, delta)
+    }
+
+    /// 计算选区内的自动滚轮候选落点（与选区同一左上角逻辑坐标系）：
+    /// - 选区略超所属窗口边缘时先收进窗口内；
+    /// - 首选偏中右正文列 (56%, 55%)，同时避开左侧固定目录 (<28%)、右侧目录/检查器/Minimap/滚动条 (>72%) 与正中播放控件；
+    /// - 备选左半 (30%, 52%) 与右半 (78%, 52%)，兼容可滚区在一侧的分屏窗口。
+    public static func targetPoints(selection: CGRect, window: CGRect? = nil) -> [CGPoint] {
+        var box = selection
+        if let window, ScrollContextGeometry.fits(selection, in: window) {
+            box = selection.intersection(window)
+        }
+        guard box.width >= 120 else {
+            return [CGPoint(x: box.midX, y: box.minY + box.height * 0.55)]
+        }
+        return [
+            CGPoint(x: box.minX + box.width * 0.56, y: box.minY + box.height * 0.55),
+            CGPoint(x: box.minX + box.width * 0.30, y: box.minY + box.height * 0.52),
+            CGPoint(x: box.minX + box.width * 0.78, y: box.minY + box.height * 0.52)
+        ]
     }
 
     private func units(_ fraction: Double) -> Int {
@@ -85,67 +160,110 @@ public struct ScrollAutoPilot: Sendable {
         }
     }
 
-    public mutating func note(_ signal: Signal, now: Double) {
+    public mutating func note(_ signal: Signal, now: Double, movementPx: Int = 0, viewportPx: Int = 0) {
+        if viewportPx > 0 { windowPx = viewportPx }
+        if signal == .moved || (signal == .realigned && movementPx != 0) {
+            lastMotion = now
+            if movementPx != 0 { progressed = true; everMoved = true }
+            // 自动回退前重新对齐，位移仍是相对最后一次锁定的位置。短暂失配不能吞掉用户的折返。
+            if !recovering {
+                let progress = towardEnd ? movementPx : -movementPx
+                if progress > 0 { reversePx = 0 }
+                else if let reversePx { self.reversePx = reversePx - progress }
+            }
+        }
         switch signal {
         case .moved:
-            lastMotion = now; progressed = true; everMoved = true
+            stepMotion += movementPx
+            // 只用第一次主动推进的实际位移检测第三方滚轮反转。找回位置时的反向移动不算。
+            if !directionChecked, stepSent > 0, movementPx != 0 {
+                directionChecked = true
+                if (movementPx > 0) != towardEnd { inverted.toggle() }
+            }
         case .lost:
             guard !recovering else { return }
             if lostAt == nil { lostAt = now }
-            if case .moving = phase { phase = .settling(since: now) }
+            if case .moving = phase {
+                // 悬停或加载动画可能先于本步的首个滚轮事件。只试一次小步，失败只退回试探量。
+                phase = stepSent == 0
+                    ? .moving(quota: min(chunk, quota))
+                    : .settling(since: now)
+            }
         case .realigned:
-            lastMotion = now; everMoved = true; lostAt = nil
-            guard recovering else { progressed = true; return }
+            lostAt = nil
+            guard recovering else { stepMotion += movementPx; return }
             quota = max(1, quota / 2)
-            retries = 0
+            idle = 0
             beginStep()
         }
     }
 
     private mutating func beginStep() {
-        stepStartTotal = nil; stepSent = 0; progressed = false
-        phase = .moving(sent: 0, quota: quota)
+        stepSent = 0; stepMotion = 0; progressed = false
+        phase = .moving(quota: quota)
     }
 
     /// totalPx：长图当前的总像素长度
     public mutating func next(now: Double, totalPx: Int) -> Command {
-        if stepStartTotal == nil { stepStartTotal = totalPx }
         switch phase {
-        case .moving(let sent, let q):
-            guard sent < q else {
+        case .moving(let target):
+            if stepSent == 0 { stepStartPx = totalPx }
+            guard stepSent < target else {
                 phase = .settling(since: now)
                 return .wait
             }
-            let c = min(chunk, q - sent)
-            phase = .moving(sent: sent + c, quota: q)
+            let c = min(chunk, target - stepSent)
             stepSent += c
             return .scroll(c)
         case .settling(let since):
             let settled = now - since >= Self.minSettle && now - lastMotion >= Self.minQuiet
-                && lostAt.map({ now - $0 >= Self.lostSettle }) ?? true
             guard settled || now - since >= Self.maxSettle else { return .wait }
-            if lostAt != nil {
-                lostAt = nil
-                backAmount = max(chunk, Int(Double(stepSent) * Self.backRatio))
-                phase = .backing(left: backAmount)
+            if let lostAt {
+                // 即使接近停稳超时才失步，也等足动画结束的时间。
+                guard now - lostAt >= Self.lostSettle else { return .wait }
+                // 完整一步的视口位移已核准，停住后才出现的变化不应导致整步倒退。
+                // 单独试滚 1/8 屏，保留失步状态。仍对不齐只退回试滚量，短步不能再次触发。
+                let moved = towardEnd ? stepMotion : -stepMotion
+                let expected = Double(stepSent) * pxPerUnit
+                if stepSent == quota, moved >= windowPx / 5, moved <= windowPx / 2,
+                   abs(Double(moved) - expected) <= expected * 0.02 {
+                    quota = units(Self.firstTarget / 2)
+                    beginStep()
+                    self.lostAt = now
+                    return .wait
+                }
+                self.lostAt = nil
+                if let recoveryTotal, totalPx <= recoveryTotal { stalledRecoveries += 1 }
+                else { recoveryTotal = totalPx; stalledRecoveries = 0 }
+                // 同一处反复失步又找回时不无限来回滚。
+                guard stepSent > 0, stalledRecoveries < 2 else { return .finish(.lost) }
+                directionChecked = true
+                reversePx = nil
+                let first = max(1, Int(Double(stepSent) * Self.backRatio))
+                backRemaining = stepSent - first
+                phase = .backing(left: first)
                 return .wait
             }
-            if progressed {
+            // 原位重新锁定不表示页面动过。跨段定位没有可比坐标，但确实接到了新的内容。
+            if progressed || (stepStartPx > 0 && totalPx > stepStartPx) {
+                if !progressed { lastMotion = now }
+                everMoved = true
                 idle = 0
-                let grown = totalPx - (stepStartTotal ?? totalPx)
-                if grown > 0, stepSent > 0 {
-                    let measured = Double(grown) / Double(stepSent)
+                // 跨段、补行和回弹都会改写总长度。只有同一坐标系里的实测位移可以校准滚轮。
+                if stepMotion != 0, stepSent > 0 {
+                    let measured = Double(abs(stepMotion)) / Double(stepSent)
                     pxPerUnit = min(20, max(0.2, (pxPerUnit + measured) / 2))
                 }
                 quota = units(Self.target)
+            } else if !everMoved, probeIndex + 1 < probeCount {
+                probeIndex += 1
             } else {
                 idle += 1
                 if idle >= Self.idleSteps && now - lastMotion >= Self.idleTime {
-                    return .finish(everMoved ? .bottom : .notScrolling)
+                    return .finish(everMoved ? .edge : .notScrolling)
                 }
             }
             beginStep()
-            stepStartTotal = totalPx
             return .wait
         case .backing(let left):
             guard left > 0 else {
@@ -157,9 +275,9 @@ public struct ScrollAutoPilot: Sendable {
             return .scroll(-c)
         case .awaiting(let since):
             guard now - since >= Self.recoverWait else { return .wait }
-            retries += 1
-            if retries >= Self.maxRetries { return .finish(.lost) }
-            phase = .backing(left: backAmount)
+            guard backRemaining > 0 else { return .finish(.lost) }
+            phase = .backing(left: backRemaining)
+            backRemaining = 0
             return .wait
         }
     }

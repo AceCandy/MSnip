@@ -127,6 +127,9 @@ enum DebugSettingsSnapshot {
             }
         }
         formFailures += auditLongShotDelivery()
+        formFailures += auditLongShotSelection()
+        formFailures += LongShotSession.auditEdgeExport()
+        accessibilityFailures += LongShotControlBarView.auditControls()
         formFailures += auditQuickSaveDelivery()
         renderCustomBars(to: outDir, suffix: suffix)
         autoreleasepool {
@@ -343,19 +346,9 @@ enum DebugSettingsSnapshot {
             long.appearance = app
             writePNG(long, named: "\(suffix)-bar-longshot\(modeSuffix)", to: dir, background: bg)
 
-            // 长截图跟丢暂停：取景框中央的「往回滚一点」与方向箭头，另一张是刚好放得下提示的矮选区
-            for (name, size, arrow) in [("longshot-paused", NSSize(width: 720, height: 300), LongShotBorderView.PauseArrow.up),
-                                        ("longshot-paused-short", NSSize(width: 420, height: 90), .left)] {
-                let border = LongShotBorderView(frame: NSRect(origin: .zero, size: size))
-                border.appearance = app
-                border.statusStyle = .warning
-                border.statusText = L("拼接已暂停 · 如有弹窗先关闭，再往回滚")
-                border.pauseArrow = arrow
-                writePNG(border, named: "\(suffix)-\(name)\(modeSuffix)", to: dir, background: bg)
-            }
-            let pausedPreview = LongShotPreviewView.debugMakePaused()
-            pausedPreview.appearance = app
-            writePNG(pausedPreview, named: "\(suffix)-longshot-preview-paused\(modeSuffix)", to: dir, background: bg)
+            long.axis = .horizontal
+            long.isAutoScrolling = true
+            writePNG(long, named: "\(suffix)-bar-longshot-horizontal\(modeSuffix)", to: dir, background: bg)
 
             let bubble = SelectionBubbleView(frame: NSRect(origin: .zero, size: SelectionBubbleView.preferredSize))
             bubble.appearance = app

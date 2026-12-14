@@ -29,6 +29,29 @@ func replaySelfTest() throws {
     try check(geometry([(200, 200, 200, false), (150, 150, 200, false), (30, 150, 200, true)]).status == "reported-gap", "向上缺口以首帧而非轨迹最小值为锚")
     try check(geometry([(200, 200, 200, false), (20, 200, 200, true), (320, 200, 200, false)]).status == "unreported-gap", "两侧缺口只提示一侧")
 
+    func sourceConflict(_ a: Int, _ b: Int, recorded: Int, periodic: Bool = false) -> ReplaySourceMotion.Conflict? {
+        let width = 128, height = 120
+        func image(_ left: Int, _ right: Int) -> Raster {
+            var pixels = [UInt8](repeating: 255, count: 4 * width * height)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let row = y + (x < width / 2 ? left : right)
+                    pixels[4 * (y * width + x)] = UInt8(truncatingIfNeeded: x * 13 + (periodic ? row % 8 : row))
+                }
+            }
+            return Raster(w: width, h: height, px: pixels)
+        }
+        var motion = ReplaySourceMotion()
+        _ = motion.observe(image(0, 0), offset: 100, index: 0, rows: 4..<116)
+        return motion.observe(image(a, b), offset: 100 + recorded, index: 1, rows: 4..<116)
+    }
+    let conflict = sourceConflict(32, 32, recorded: 68)
+    try check(conflict?.observed == 32 && conflict?.recorded == 68 && conflict?.bands == 8, "按原帧区分记录位移与实际移动")
+    try check(sourceConflict(-19, -19, recorded: -48)?.observed == -19, "向上位移冲突应带负号")
+    try check(sourceConflict(32, 32, recorded: 32) == nil && sourceConflict(32, 32, recorded: 33) == nil, "取整误差不单列")
+    try check(sourceConflict(32, 16, recorded: 68) == nil, "两栏实际位移矛盾时不指认录制问题")
+    try check(sourceConflict(32, 32, recorded: 68, periodic: true) == nil, "周期图案不提供录制位移证据")
+
     func meta(_ dpr: Int, _ top: Int, _ h: Int) -> Meta {
         Meta(name: "test", url: "fixture", traj: "fast", dpr: dpr, viewport: .init(w: 1200, h: 800),
              region: .init(topPx: top, heightPx: h), frames: [.init(file: "f000.png", scrollY: 0, offsetPx: 0)], maxScrollY: nil)
@@ -46,9 +69,10 @@ func replaySelfTest() throws {
     try check(pushes([400, 900, 900], max: nil) == [nil, nil, nil], "没有记录页底位置时不判到底")
     let ret = try ReplayCrop(meta: meta(2, 0, 1600), mode: "short")
     let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-    let plan = ScrollContextGeometry.plan(selection: CGRect(x: 0, y: 340, width: 1200, height: 120), within: bounds, scale: 2)
+    let plan = ScrollCapturePlan(selection: CGRect(x: 0, y: 340, width: 1200, height: 120), within: bounds, scale: 2)
     try check(ret.feed.lowerBound == Int(plan.captureRect.minY * 2) && ret.feed.count == Int(plan.captureRect.height * 2)
-              && ret.selection == 680..<920 && ret.selectionInFeed == plan.selectionRows, "2x 选区与扩展行")
+              && ret.selection == 680..<920 && ret.selectionInFeed == plan.selection && ret.feed == 0..<1600
+              && plan.alignment == 100..<1500, "2x 选区、定位带与页端取景")
     let clipped = try ReplayCrop(meta: meta(1, 30, 140), mode: "short")
     try check(clipped.feed.lowerBound == 0 && clipped.selectionInFeed == 40..<160 && clipped.movingFeed == 30..<170,
               "含固定窗口内容的非零滚动区域")

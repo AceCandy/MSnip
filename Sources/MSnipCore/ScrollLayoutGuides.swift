@@ -5,10 +5,7 @@ import CoreGraphics
 enum ScrollLayoutGuides {
     private static let probes = 32, quorum = 23
 
-    private struct Rule {
-        let y: Int
-        let edge: UInt32
-    }
+    private typealias Rule = (y: Int, edge: UInt32)
 
     private static func rules(in frame: ScrollFrameDigest, rows: Range<Int>, xs: [Int]) -> [Rule] {
         let sampler = frame.sampler
@@ -36,7 +33,7 @@ enum ScrollLayoutGuides {
     static func displacement(from ref: ScrollViewTracker.Frame, to frame: ScrollFrameDigest,
                              marks: ScrollLandmarks, mask: ScrollStaticMask, extending: Bool) -> Int? {
         let w = frame.image.width, h = frame.image.height
-        let cols = mask.columns(width: w).clamped(to: 0..<max(0, w - ScrollFrameDigest.scrollerZoneWidth(forWidth: w)))
+        let cols = mask.verificationColumns(width: w)
         let margins = ScrollFrameDigest.detectStaticMargins(a: ref.digest.rows, b: frame.rows, height: h)
         let low = max(mask.top, margins.stickyTop), high = h - max(mask.bottom, margins.stickyBottom)
         guard cols.count >= 64, high - low >= 96 else { return nil }

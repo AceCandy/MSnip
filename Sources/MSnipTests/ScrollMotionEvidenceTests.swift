@@ -38,6 +38,19 @@ private func testFarMotionFallback() {
     let page = vp.frame { vp.ink(x: $0, row: $1) }
     let scrolled = vp.frame { vp.ink(x: $0, row: $1 + travel) }
 
+    // 旧遮罩只露出一小片重复条纹和部分正文。条纹支持两个落点，随页移动的正文只能支持一个。
+    func striped(_ offset: Int) -> PixelSampler {
+        vp.frame { x, y in vp.ink(x: x, row: x < 28 ? (y + offset) % 46 : y + offset) }
+    }
+    let a = striped(0), b = striped(travel)
+    for sign in [1, -1] {
+        var evidence = ScrollMotionEvidence()
+        let dy = evidence.checkedDisplacement(from: sign > 0 ? a : b, to: sign > 0 ? b : a, dy: sign * 24,
+                                              rows: rows, columns: columns, overlays: [(106..<vp.width, rows)],
+                                              recheckOcclusion: { _ in [] }, fallback: { sign * travel })
+        check(dy == sign * travel, "局部旧遮挡不能让周期条纹决定位置，方向 \(sign)")
+    }
+
     // 两组画面的遮罩外逐像素相同，只有 40 px 宽的演示在动。
     let overlay = (x: 108..<200, y: 16..<204)
     func animationFrame(movingOverlay: Bool) -> PixelSampler {
@@ -157,6 +170,18 @@ func testScrollMotionEvidence() {
         }
         check(read(banner, 18) == sign * 18, "横幅以另一速度滑入时，左右露出的正文仍能证明页面位移（方向 \(sign)）")
 
+        // 动画贴近左侧，动画与窄边正文被分进同一格。中途出现一个小浮层，仍可跨列核对两边。
+        let demo = vp.frame(mirrored: mirror) { x, y in
+            let moves = (6..<106).contains(x) && y < 158
+            return vp.ink(x: x, row: y + (moves ? 26 : 18))
+        }
+        for hidden in [104..<115, 0..<12] {
+            var checkMotion = ScrollMotionEvidence()
+            let dy = checkMotion.checkedDisplacement(from: edge, to: demo, dy: sign * 18, rows: rows, columns: columns,
+                                                      overlays: [(hidden, 68..<96)])
+            check(dy == (hidden.lowerBound == 0 ? nil : sign * 18),
+                  "只允许未被浮层遮住的边缘列核准正文，遮挡 \(hidden)，方向 \(sign)")
+        }
         let bannerOnly = vp.frame(mirrored: mirror) { x, y in
             let row = y + 21
             return (63..<151).contains(x) && (147..<183).contains(row) ? vp.ink(x: x, row: row + 26) : 0xffffff

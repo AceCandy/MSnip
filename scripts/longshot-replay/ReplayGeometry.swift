@@ -76,3 +76,58 @@ struct ReplayGeometry {
                       maxJump: maxJump, lost: lostCount, violationFrames: violationFrames, firstViolation: firstViolation)
     }
 }
+
+/// 录制时读出的 scrollY 与取到的图像可能不同步，页面也可能刚好重排。
+/// 仅凭相邻原帧核对这类冲突，不依赖拼接坐标，也不据此豁免任何错行。
+struct ReplaySourceMotion {
+    struct Conflict: Encodable {
+        let index, recorded, observed, bands: Int
+    }
+
+    private var previous: (image: Raster, offset: Int)?
+
+    mutating func observe(_ image: Raster, offset: Int, index: Int, rows: Range<Int>) -> Conflict? {
+        defer { previous = (image, offset) }
+        guard let last = previous, image.w == last.image.w, image.h == last.image.h,
+              image.w >= 64, rows.count >= 48, rows.lowerBound >= 0, rows.upperBound <= image.h else { return nil }
+        let recorded = offset - last.offset
+        var support = [Int: Int]()
+        for band in 0..<8 {
+            let start = image.w * band / 8, end = image.w * (band + 1) / 8
+            let before = uniqueRows(last.image, columns: start..<end, rows: rows)
+            let after = uniqueRows(image, columns: start..<end, rows: rows)
+            var votes = [Int: (count: Int, first: Int, last: Int)]()
+            for (key, y) in after where y >= 0 {
+                guard let prior = before[key], prior >= 0 else { continue }
+                let dy = prior - y, tally = votes[dy] ?? (0, y, y)
+                votes[dy] = (tally.0 + 1, min(y, tally.1), max(y, tally.2))
+            }
+            // 每一列要有足够多的独特行，且纵向分布在至少一半重叠区里。
+            let strong = votes.filter { dy, tally in
+                let overlap = rows.count - abs(dy)
+                return overlap >= rows.count / 4 && tally.count >= max(16, overlap / 8)
+                    && tally.last - tally.first >= overlap / 2
+            }
+            if strong.count == 1, let dy = strong.keys.first { support[dy, default: 0] += 1 }
+        }
+        guard let result = support.first(where: { $0.value >= 5 }),
+              abs(result.key - recorded) > 1,
+              !support.contains(where: { $0.key != result.key && $0.value >= 2 }) else { return nil }
+        return Conflict(index: index, recorded: recorded, observed: result.key, bands: result.value)
+    }
+
+    /// 在每帧内排除重复的行，整列留白、等距表格不能证明移动距离。
+    private func uniqueRows(_ image: Raster, columns: Range<Int>, rows: Range<Int>) -> [Int: Int] {
+        var positions = [Int: Int]()
+        image.px.withUnsafeBytes { bytes in
+            for y in rows {
+                let start = bytes.baseAddress! + 4 * (y * image.w + columns.lowerBound)
+                var hash = Hasher()
+                hash.combine(bytes: UnsafeRawBufferPointer(start: start, count: columns.count * 4))
+                let key = hash.finalize()
+                positions[key] = positions[key] == nil ? y : -1
+            }
+        }
+        return positions
+    }
+}

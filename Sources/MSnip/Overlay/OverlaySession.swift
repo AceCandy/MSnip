@@ -37,6 +37,10 @@ final class OverlaySession {
         lastCaptureTarget = (displayID, rect)
     }
 
+    static func rememberLongShotSelection(_ rect: CGRect, on screen: NSScreen) {
+        if let id = ScreenCapturer.screenDisplayID(screen) { lastSelectionByDisplay[id] = rect }
+    }
+
     var onStyleUpdated: ((Int, CGFloat) -> Void)?
     var onCapsuleUpdated: ((Bool) -> Void)?
     var onPrefsUpdated: ((ColorCopyFormat, Bool) -> Void)?

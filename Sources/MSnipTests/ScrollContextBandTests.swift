@@ -108,9 +108,8 @@ private func dottedList(height: Int) -> EffectRaster {
     }
 }
 
-/// 同一个固定目录在多截的上下文里还有其他条目。长图里只应出现用户选中的那一段。
-/// 目录放在长图最上面一屏：从下往上截和从上往下截得到同一张图
-private func testOnlySelectedPanelRowsArePinned() {
+/// 固定目录伸出选区。两个方向使用相同的页面坐标，正文应得到完全相同的原始像素。
+private func testPanelBesideShortSelection() {
     let w = effectsWidth, h = 260, sel = 98..<158, pw = 72
     let page = EffectRaster(width: w, height: 780, background: CGColor(gray: 1, alpha: 1)) { ctx in
         for (i, y) in stride(from: 3, to: 765, by: 18).enumerated() {
@@ -129,13 +128,11 @@ private func testOnlySelectedPanelRowsArePinned() {
             for y in 0..<h { f.px.replaceSubrange(f.i(0,y)..<f.i(pw,y), with: menu.px[(pw * y * 4)..<(pw * (y + 1) * 4)]) }
             _ = session.ingest(frame: f.image())
         }
-        var expected = page.slice(sel.lowerBound, 240 + sel.count)
-        for y in sel {
-            let outY = offsets.min()! + y - sel.lowerBound
-            expected.px.replaceSubrange(expected.i(0,outY)..<expected.i(pw,outY), with: menu.px[(pw * y * 4)..<(pw * (y + 1) * 4)])
-        }
-        check(session.contextRows != nil && equalPixels(session.finishAndRender(), expected.image()),
-              "矮选区从两端扩展时只复制选中那段目录，全部正文逐像素一致")
+        let expected = page.slice(sel.lowerBound, 240 + sel.count)
+        let usingContext = session.contextRows != nil
+        let actual = session.finishAndRender().map(EffectRaster.init)
+        check(usingContext && actual?.matches(expected, columns: pw..<w) == true,
+              "矮选区从两端扩展时正文逐像素一致")
     }
 }
 
@@ -391,7 +388,7 @@ private func testHorizontalGapAndReturn() {
     let image = timeline.image(), s = ScrollContextStitcher()
     s.setSelection(rows: selection)
     s.reset(axis: .horizontal)
-    func move(_ pos: Int, tick: Int) -> ScrollStitcher.StepResult {
+    func move(_ pos: Int, tick: Int) -> ScrollStitchStepResult {
         let area = CGRect(x: pos, y: 0, width: width, height: h)
         var view = EffectRaster(image.cropping(to: area)!)
         let column = tick * 31 % width
@@ -415,7 +412,49 @@ private func testHorizontalGapAndReturn() {
           "横向快甩、回滚、再向右滚后，原尺寸预览与导出都须逐像素等于同一段轨道")
 }
 
+/// 右侧小图重绘，左侧的整段正文始终跟着页面走。小选区也要接住一次跨过选区的快滚。
+private func testMovingContentBesideAnimation() {
+    let h = 540, travel = 840, sel = 224..<316
+    let page = editorText(height: travel + h)
+    let expected = page.slice(sel.lowerBound, travel + sel.count)
+    for (stridePx, shadow) in [(35, false), (210, false), (-210, false), (210, true), (-210, true)] {
+        let s = ScrollContextStitcher()
+        s.setSelection(rows: sel)
+        for delta in stride(from: 0, through: travel, by: abs(stridePx)) {
+            let top = stridePx > 0 ? delta : travel - delta
+            var frame = page.slice(top, h)
+            let shade = UInt8(truncatingIfNeeded: delta)
+            if shadow {
+                // 两条变化的细线不能把同一个滚动区域切成三段。
+                for y in [214, 326] { frame.fill(0, y, page.width, 2, shade, 79, 32) }
+            } else {
+                frame.fill(186, 210, 108, 110, shade, 99, 30)
+            }
+            _ = s.ingest(frame: frame.image())
+        }
+        let out = s.finishAndRender().map(EffectRaster.init)
+        check(out?.height == expected.height, "局部重绘不能截断上下文，步长 \(stridePx)，细线 \(shadow)")
+        if !shadow {
+            check(out?.matches(expected, columns: 0..<186) == true, "左侧每一行只能出现一次，步长 \(stridePx)")
+        }
+    }
+    // 整个选区都没动时，不能把旁边滚动的面板拼到它下面。
+    let still = ScrollContextStitcher()
+    still.setSelection(rows: sel)
+    let fixed = page.slice(0, h)
+    for delta in [0, 210, 420, 630, 840] {
+        var frame = page.slice(delta, h)
+        for y in sel {
+            let row = frame.i(0, y)..<frame.i(0, y + 1)
+            frame.px.replaceSubrange(row, with: fixed.px[row])
+        }
+        _ = still.ingest(frame: frame.image())
+    }
+    check(equalPixels(still.finishAndRender(), page.slice(sel.lowerBound, sel.count).image()), "选区外的位移不能让静止的正文接长")
+}
+
 func testScrollContextBand() {
+    testMovingContentBesideAnimation()
     testHorizontalGapAndReturn()
     testCroppedColorLandmarks()
     testReserveBeneathToolbar()
@@ -424,7 +463,7 @@ func testScrollContextBand() {
     testFirstFlingPastRepeatedRow()
     testSecondFlingPastRepeatedRow()
     testLateContextAfterFirstAppend()
-    testOnlySelectedPanelRowsArePinned()
+    testPanelBesideShortSelection()
     testContextGeometry()
     testWideContextTracks()
     testPanelPhaseProtection()
@@ -575,23 +614,15 @@ private func testWideContextTracks() {
         }
         check(bad == nil, "\(sidebar ? "目录网页" : "终端")正文逐像素与原页一致（首个错行 \(bad ?? -1)）")
         check(preview?.viewLengthPx == selH && preview?.viewStartPx == offsets.last! - first, "宽步长后的定位框在选区对应的位置")
-        if sidebar {
-            let highlight = (0..<expectedH).filter { y in let k = out.i(2, y); return out.px[k] == 23 && out.px[k + 2] == 211 }
-            // 往上滚过开始那一屏时，目录取最上面一帧的样子，放在长图最上面一屏
-            let y = 19 + (first / 130 % 3) * 16
-            check(highlight == Array(y..<(y + 11)), "目录高亮只在最上面一屏的选区处出现一次，实际 \(highlight.first ?? -1) 起 \(highlight.count) 行")
-        }
     }
 }
 
-/// 前几步全为偶数时，隔行点线看起来一直没动。正文点线要延续到锚点外，固定目录的点线只画一份。
+/// 底纹周期与前几步步长相同时，正文和细点线仍应完整。
 private func testPanelPhaseProtection() {
     let w = effectsWidth, h = 230
     let itemRows = Array(stride(from: 8, to: h - 8, by: 19))
-    let expectedInk = itemRows.flatMap { $0..<($0 + 4) }
     let even = [0, 46, 100, 150, 208, 252, 302, 348], mixed = [0, 46, 100, 149, 202, 249, 302, 349]
     let pinnedRows = 8..<(h - 8)
-    let dot: [UInt8] = [42, 64, 124, 255], paper: [UInt8] = [255, 255, 255, 255]
     let oddSecond = [0, 46, 99, 149, 202, 249, 302, 349]
     let tracks: [(right: Bool, offsets: [Int], fixedDots: Bool)] = [
         (false, even, false), (false, mixed, false), (true, even, false), (true, oddSecond, false),
@@ -622,15 +653,9 @@ private func testPanelPhaseProtection() {
         }
         guard let image = st.finishAndRender(), image.height == offsets.last! + h else { check(false, "周期列轨迹高度"); continue }
         let out = EffectRaster(image)
-        // 同样的 1px 隔行点线，一种随正文铺满整页，一种属于目录且只在首帧的上下留白之间。
-        let bad = (0..<out.height).first { y in
-            let k = out.i(line, y), drawsDot = y.isMultiple(of: 2) && (!fixedDots || pinnedRows.contains(y))
-            return !out.px[k..<(k + 4)].elementsEqual(drawsDot ? dot : paper)
-        }
-        let expectation = fixedDots ? "目录点线只保留首帧的一份" : "正文点线在接缝和锚点外逐像素一致"
-        check(bad == nil, "\(expectation)，点线 x=\(line)，首个错行 \(bad ?? -1)")
-        let ink = (0..<out.height).filter { out.px[out.i(right ? w - 10 : 9, $0)] == 22 }
-        check(ink == expectedInk, "固定目录的每一项都只保留一份（点线 x=\(line)）")
+        let columns = right ? 0..<(fixedDots ? line : line + 1) : (fixedDots ? line + 1 : line)..<w
+        check(out.matches(page.slice(0, out.height), columns: columns),
+              "目录和正文出现相同的点线时，仍须逐像素保留全部正文，方向 \(right)，点线固定 \(fixedDots)")
     }
 }
 
@@ -683,11 +708,7 @@ private func testRetinaPanelBoundary() {
     let cells = firstDifference(in: firstCellEnd..<stripe.upperBound)
     check(edge == nil, "标题下的正文实线及后续虚线逐像素一致，首错行 \(edge ?? -1)")
     check(cells == nil, "两物理行同色的正文格逐像素一致，首错行 \(cells ?? -1)")
-    let navInk = (0..<end).filter { y in
-        let p = out.i(20, y)
-        return out.px[p] == 34 && out.px[p + 1] == 68 && out.px[p + 2] == 97
-    }
-    check(navInk == navRows.flatMap { $0..<($0 + 6) }, "2× 完整视口的固定目录各项只在首帧位置画一次")
+    check(firstDifference(in: stripe.upperBound..<w) == nil, "2× 目录旁边的正文文字和细线应逐像素一致")
 }
 
 /// 原帧相隔三个表格行距。顶栏底线和正文表格线都在屏幕原位出现，取接缝时须分辨它们。

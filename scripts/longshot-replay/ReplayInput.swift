@@ -75,6 +75,7 @@ struct Meta: Decodable {
 }
 
 struct ReplayCrop {
+    let plan: ScrollCapturePlan
     /// 均以原始视口顶边为零点。offsetPx 是滚动区域顶边的页面位置。
     let feed, selection: Range<Int>
     let region: Range<Int>
@@ -98,10 +99,10 @@ struct ReplayCrop {
         // CDP 保存整个窗口视口的像素。和应用一样用窗口作扩展边界，容器外的固定行不提供滚动位置证据。
         let bounds = CGRect(x: 0, y: 0, width: meta.viewport.w, height: meta.viewport.h)
         let rect = CGRect(x: 0, y: CGFloat(selectedTop) / scale, width: bounds.width, height: CGFloat(selectedHeight) / scale)
-        let plan = ScrollContextGeometry.plan(selection: rect, within: bounds, scale: scale)
+        plan = ScrollCapturePlan(selection: rect, within: bounds, scale: scale)
         let y = Int((plan.captureRect.minY * scale).rounded()), h = Int((plan.captureRect.height * scale).rounded())
         feed = y..<(y + h)
-        selectionInFeed = plan.selectionRows
+        selectionInFeed = plan.selection.count == h ? nil : plan.selection
         let relative = selectionInFeed ?? 0..<h
         guard feed.lowerBound >= 0, feed.upperBound <= meta.viewport.h * meta.dpr,
               relative.lowerBound + y == selection.lowerBound, relative.upperBound + y == selection.upperBound else {

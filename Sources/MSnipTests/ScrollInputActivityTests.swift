@@ -81,9 +81,10 @@ private func testInputActivityPolicy() {
     check(A.isActive(secondsSinceInput: 30, secondsSinceStart: 40, autoScrolling: true), "自动滚动期间一律算正在操作")
     check(A.isActive(secondsSinceInput: .infinity, secondsSinceStart: 5, autoScrolling: false)
           && A.isActive(secondsSinceInput: -1, secondsSinceStart: 5, autoScrolling: false), "读数无效时不拦截")
-    check(A.clockAvailable(secondsSinceInputAtStart: 2) && !A.clockAvailable(secondsSinceInputAtStart: 600)
+    check(A.clockAvailable(secondsSinceInputAtStart: 0.2) && !A.clockAvailable(secondsSinceInputAtStart: 600)
           && !A.clockAvailable(secondsSinceInputAtStart: .nan) && !A.clockAvailable(secondsSinceInputAtStart: -3),
           "开始截图时刚有过输入才算读得到输入时间")
+    check(!A.clockAvailable(secondsSinceInputAtStart: 30), "上一轮自动滚动的输入时间不能证明新会话能收到手动输入")
 }
 
 func testScrollInputActivity() {

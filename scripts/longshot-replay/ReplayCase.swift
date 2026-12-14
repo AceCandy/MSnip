@@ -14,6 +14,7 @@ struct CaseReport: Encodable {
     /// 滚到页顶、页底时开头和末尾补上的框外行数
     var edgeRows: [Int]?
     var source: SourceAgreement.Result?
+    var coordinateConflicts: [ReplaySourceMotion.Conflict]?
     var geometry: ReplayGeometry.Result?, pixels: ReplayPixels.Result?, ruler: RulerAudit.Result?, golden: GoldenComparison?
     var fixedCopies: ReplayFixedCopies.Result?
 
@@ -51,6 +52,9 @@ struct CaseReport: Encodable {
             parts.append("严格列 \(p.strictRowCheck) 原帧整行 \(p.coherent)/\(p.rows) 各帧一致 \(p.unanimous) 少数分区未匹配 \(p.narrow) [\(p.narrowRuns)] 跨帧拼行 \(p.mosaic) [\(p.mosaicRuns)]")
         }
         if let ruler { parts.append("刻度错 \(ruler.wrong) 不可读 \(ruler.unreadable) 端部遮挡 \(ruler.edgeOccluded)（其中像素待核 \(ruler.edgeUnverified)）") }
+        if let conflicts = coordinateConflicts, let c = conflicts.first {
+            parts.append("原帧与记录位移冲突 \(conflicts.count) 处，首处 f\(c.index - 1)→f\(c.index) 记录 \(c.recorded) 实测 \(c.observed) px（\(c.bands)/8 列）")
+        }
         if !reasons.isEmpty { parts.append(reasons.joined(separator: ",")) }
         if let golden { parts.append(golden.detail) }
         return parts.joined(separator: "\t")
@@ -62,18 +66,16 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
     let meta = try JSONDecoder().decode(Meta.self, from: Data(contentsOf: dir.appendingPathComponent("meta.json")))
     try meta.validate(name: test.name, trajectory: test.trajectory)
     let crop = try ReplayCrop(meta: meta, mode: test.mode)
-    let stitcher = ScrollContextStitcher()
-    stitcher.setSelection(rows: crop.selectionInFeed)
-    var geometry = ReplayGeometry(first: meta.frames[0].offsetPx, feedHeight: crop.movingFeed.count, selectionHeight: crop.selection.count)
+    let stitcher = ScrollContextStitcher(capture: crop.plan)
+    // 框外页端不能给中途跳过的内容作证。仍按定位带核验相邻帧的重叠。
+    let alignment = (crop.feed.lowerBound + crop.plan.alignment.lowerBound)..<(crop.feed.lowerBound + crop.plan.alignment.upperBound)
+    let tracking = alignment.clamped(to: crop.region)
+    var geometry = ReplayGeometry(first: meta.frames[0].offsetPx, feedHeight: tracking.count, selectionHeight: crop.selection.count)
     var lostOffsets = Set<Int>()
     for (index, f) in meta.frames.enumerated() {
         let lost = try autoreleasepool {
             let frame = try copyRows(meta.image(f, in: dir), crop.feed)
-            switch stitcher.ingest(frame: frame, userScrolling: meta.userScrolling(at: index)) {
-            case .lostWhileScrollingBack, .mismatchLostOverlap: return true
-            case .initialized, .appended, .scrolledBackward, .unchanged, .reachedHeightLimit: return false
-            @unknown default: throw ReplayError("无法解释的拼接器状态")
-            }
+            return stitcher.ingest(frame: frame, userScrolling: meta.userScrolling(at: index)).lostOverlap
         }
         if lost { lostOffsets.insert(f.offsetPx) }
         // 和 App 一样：停在页顶或页底还在往外滚，就在这一端补上框外随正文移动的行
@@ -95,19 +97,27 @@ func replay(_ test: ReplayCase, options: Options) throws -> CaseReport {
     var agreement = SourceAgreement(expected: expectedTop..<(expectedTop + g.expectedHeight + edges.top + edges.bottom))
     var pixels = ReplayPixels(output: output, pageTop: pageTop), ruler: RulerAudit?
     var fixedCopies = ReplayFixedCopies(output: output, pageTop: pageTop)
+    var motion = ReplaySourceMotion(), conflicts: [ReplaySourceMotion.Conflict] = []
     for (i, f) in meta.frames.enumerated() {
         try autoreleasepool {
             let frame = try Raster(meta.image(f, in: dir))
+            if g.violationFrames > 0, let c = motion.observe(frame, offset: f.offsetPx, index: i, rows: crop.region) {
+                conflicts.append(c)
+            }
             if i == 0, let kind = meta.rulerType {
                 ruler = RulerAudit(ruler: try .locate(in: frame, meta: meta), kind: kind, pageTop: pageTop, output: output)
             }
             try ruler?.observe(frame, offset: f.offsetPx, top: g.top, end: g.end, output: output)
             agreement.observe(frame, offset: f.offsetPx, region: crop.region)
-            pixels.observe(frame, offset: f.offsetPx, region: crop.region, movingFeed: crop.movingFeed)
+            // 仅允许对应端点的曝光为新增边缘作证，避免窗口外圈的其他帧掩盖中间错行。
+            let lo = f.offsetPx == g.top ? min(tracking.lowerBound, crop.selection.lowerBound - edges.top) : tracking.lowerBound
+            let hi = f.offsetPx == g.end ? max(tracking.upperBound, crop.selection.upperBound + edges.bottom) : tracking.upperBound
+            pixels.observe(frame, offset: f.offsetPx, region: crop.region, movingFeed: (lo..<hi).clamped(to: crop.movingFeed))
             fixedCopies.observe(frame, offset: f.offsetPx, region: crop.region)
         }
     }
     report.fixedCopies = fixedCopies.finish()
+    if !conflicts.isEmpty { report.coordinateConflicts = conflicts }
     let p = pixels.result(pinned: { fixedCopies.pinned($0, band: $1) })
     report.pixels = p; report.ruler = ruler?.result; report.source = agreement.compare(output, pageTop: pageTop)
     // 在完全相同的输入和输出上再算一次改动前的门槛，便于区分采集几何变化和判定变化。

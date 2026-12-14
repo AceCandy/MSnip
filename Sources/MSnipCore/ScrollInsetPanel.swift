@@ -4,9 +4,9 @@ import CoreGraphics
 /// 再让定位器单独检查卡片外的地标。纯底色上的居中文章没有这圈边。
 enum ScrollInsetPanel {
     /// 选区和上下文带都可能裁掉卡片横边。保留裁剪后的矩形坐标，采集缓冲可以照常释放。
-    static func projected(from image: CGImage, into crop: Range<Int>) -> ScrollPixelRect? {
+    static func projected(from image: CGImage, into crop: Range<Int>, source: Range<Int>? = nil) -> ScrollPixelRect? {
         let columns = 0..<max(0, image.width - ScrollFrameDigest.scrollerZoneWidth(forWidth: image.width))
-        guard let panel = visible(in: PixelSampler(cgImage: image), rows: 0..<image.height, columns: columns),
+        guard let panel = visible(in: PixelSampler(cgImage: image), rows: source ?? 0..<image.height, columns: columns),
               panel.y.overlaps(crop) else { return nil }
         let rows = panel.y.clamped(to: crop)
         return ScrollPixelRect(x: panel.x, y: (rows.lowerBound - crop.lowerBound)..<(rows.upperBound - crop.lowerBound))
@@ -15,9 +15,11 @@ enum ScrollInsetPanel {
     static func permitsWrite(from edge: ScrollViewTracker.Frame, to next: ScrollFrameDigest, marks: ScrollLandmarks,
                              dy: Int, mask: ScrollStaticMask) -> Bool {
         let width = next.image.width, body = mask.top..<(next.image.height - mask.bottom)
-        let columns = mask.columns(width: width).clamped(to: 0..<(width - ScrollFrameDigest.scrollerZoneWidth(forWidth: width)))
+        // 和 projected 一样按原取景判断内嵌区域。确认侧栏后再缩窄取景，会把正文中的普通卡片误判成独立窗口。
+        let viewport = 0..<(width - ScrollFrameDigest.scrollerZoneWidth(forWidth: width))
+        let columns = mask.columns(width: width).clamped(to: viewport)
         func overlappingPanel(_ frame: ScrollFrameDigest, shift: Int) -> ScrollPixelRect? {
-            guard let panel = frame.contextPanel ?? visible(in: frame.sampler, rows: body, columns: columns),
+            guard let panel = frame.contextPanel ?? visible(in: frame.sampler, rows: body, columns: viewport),
                   panel.x.overlaps(columns), panel.y.overlaps(body.clamped(to: (body.lowerBound + shift)..<(body.upperBound + shift))) else { return nil }
             return panel
         }
@@ -37,16 +39,16 @@ enum ScrollInsetPanel {
                   let right = (31...46).reversed().first(where: { samplePixel(sampler, xs[$0], y) != paper }) else { continue }
             let fill = samplePixel(sampler, xs[left], y)
             guard rgbDistance(fill, paper) >= 18, samplePixel(sampler, xs[right], y) == fill else { continue }
-            func side(inner: Int, outer: Int) -> Range<Int> {
-                func matches(_ row: Int) -> Bool {
-                    samplePixel(sampler, inner, row) == fill && samplePixel(sampler, outer, row) == paper
-                }
+            func matches(_ row: Int, _ inner: Int, _ outer: Int) -> Bool {
+                samplePixel(sampler, xs[inner], row) == fill && samplePixel(sampler, xs[outer], row) == paper
+            }
+            func side(_ inner: Int, _ outer: Int) -> Range<Int> {
                 var lo = y, hi = y + 1
-                while lo > rows.lowerBound && matches(lo - 1) { lo -= 1 }
-                while hi < rows.upperBound && matches(hi) { hi += 1 }
+                while lo > rows.lowerBound && matches(lo - 1, inner, outer) { lo -= 1 }
+                while hi < rows.upperBound && matches(hi, inner, outer) { hi += 1 }
                 return lo..<hi
             }
-            let l = side(inner: xs[left], outer: xs[left - 1]), r = side(inner: xs[right], outer: xs[right + 1])
+            let l = side(left, left - 1), r = side(right, right + 1)
             let lo = min(l.lowerBound, r.lowerBound), hi = max(l.upperBound, r.upperBound)
             guard min(l.count, r.count) >= rows.count / 8, hi - lo >= rows.count / 3 else { continue }
             // 一侧边缘可能被浮窗遮住，另一侧仍可量到卡片的末端。跨列核对至少一条真正的横边。
@@ -65,6 +67,14 @@ enum ScrollInsetPanel {
                 return true
             }
             if cap(lo, lo - 1) || cap(hi - 1, hi) {
+                // 上下还有另一段同色、同宽的两条侧边时，这是一列卡片，不能拿其中一项否决列表滚动。
+                var run = 0
+                for row in rows {
+                    if (row < lo || row >= hi) && matches(row, left, left - 1) && matches(row, right, right + 1) {
+                        run += 1
+                        if run >= rows.count / 8 { return nil }
+                    } else { run = 0 }
+                }
                 return ScrollPixelRect(x: xs[left - 1]..<(xs[right + 1] + 1), y: lo..<hi)
             }
         }

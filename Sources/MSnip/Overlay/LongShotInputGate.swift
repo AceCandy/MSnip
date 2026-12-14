@@ -8,7 +8,7 @@ import MSnipCore
 final class LongShotInputGate: @unchecked Sendable {
     /// 触控板和滚轮（含惯性）、键盘翻页、拖动滚动条或点按钮都会让页面移动
     private static let inputTypes: [CGEventType] = [
-        .scrollWheel, .keyDown, .leftMouseDown, .leftMouseDragged,
+        .scrollWheel, .keyDown, .leftMouseDown, .leftMouseDragged, .leftMouseUp,
         .rightMouseDown, .otherMouseDown, .otherMouseDragged,
     ]
 
@@ -16,6 +16,7 @@ final class LongShotInputGate: @unchecked Sendable {
     private var startUptime: TimeInterval = 0
     private var enabled = false
     private var autoScrolling = false
+    private var lastWheel = -Double.infinity
 
     private static func secondsSinceInput() -> Double {
         inputTypes.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? .infinity
@@ -29,6 +30,7 @@ final class LongShotInputGate: @unchecked Sendable {
             startUptime = ProcessInfo.processInfo.systemUptime
             enabled = available
             autoScrolling = false
+            lastWheel = -.infinity
         }
     }
 
@@ -36,11 +38,16 @@ final class LongShotInputGate: @unchecked Sendable {
         lock.withLock { autoScrolling = running }
     }
 
+    /// 转发给应用的滚轮可能没有更新系统输入时间。已收到的手势本身就是操作证据。
+    func noteWheel() {
+        lock.withLock { lastWheel = ProcessInfo.processInfo.systemUptime }
+    }
+
     var userScrolling: Bool {
-        let (start, on, auto) = lock.withLock { (startUptime, enabled, autoScrolling) }
-        guard on else { return true }
+        let (start, on, auto, wheel) = lock.withLock { (startUptime, enabled, autoScrolling, lastWheel) }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard on, now - wheel > ScrollInputActivity.window else { return true }
         return ScrollInputActivity.isActive(secondsSinceInput: Self.secondsSinceInput(),
-                                            secondsSinceStart: ProcessInfo.processInfo.systemUptime - start,
-                                            autoScrolling: auto)
+                                            secondsSinceStart: now - start, autoScrolling: auto)
     }
 }

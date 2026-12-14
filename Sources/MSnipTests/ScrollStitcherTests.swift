@@ -68,7 +68,7 @@ func testScrollStitcherWithStickyChromeAndBackscroll() {
     let bodyViewH = vh - topH - botH // 172px
     let docH = 800
 
-    let stitcher = ScrollStitcher()
+    let stitcher = BidirectionalScrollStitcher()
     let f0 = renderSyntheticScrollViewport(viewportW: vw, viewportH: vh, stickyTopH: topH, stickyBottomH: botH, scrollOffsetY: 0, totalDocBodyH: docH)
     check(stitcher.ingest(frame: f0) == .initialized(widthPx: vw, heightPx: vh), "首帧应正确初始化尺寸")
     check(stitcher.ingest(frame: f0) == .unchanged, "完全静止的重复帧应跳过")
@@ -124,7 +124,7 @@ private func testDeepBackscroll() {
                 stickyBottomH: 32, scrollOffsetY: offset, totalDocBodyH: 1600)
             return axis == .vertical ? image : ImageTransform.rotateCounterClockwise90(image)!
         }
-        let direct = ScrollStitcher(axis: axis), reviewed = ScrollStitcher(axis: axis, undoByteBudget: 1)
+        let direct = BidirectionalScrollStitcher(axis: axis), reviewed = BidirectionalScrollStitcher(axis: axis, undoByteBudget: 1)
         for offset in stride(from: 0, through: 600, by: 50) {
             let image = frame(offset)
             _ = direct.ingest(frame: image)
@@ -167,7 +167,7 @@ private func testBackscrollToSingleLine() {
         }
         return ctx.makeImage()!
     }
-    let stitcher = ScrollStitcher()
+    let stitcher = BidirectionalScrollStitcher()
     for offset in stride(from: 0, through: 240, by: 40) { _ = stitcher.ingest(frame: frame(offset)) }
     let before = stitcher.renderFinalImage()
     _ = stitcher.ingest(frame: frame(0))
@@ -185,7 +185,7 @@ private func testBackscrollToSingleLine() {
 
 /// 固定栏、浮动控件与重复行可能使旧内容看似刚好与末端重叠。
 func checkDeepBackscrollThroughRepeatingRows(_ label: String, height: Int, frame: (Int) -> CGImage) {
-    let stitcher = ScrollStitcher(undoByteBudget: 1)
+    let stitcher = BidirectionalScrollStitcher(undoByteBudget: 1)
     for offset in stride(from: 0, through: 1200, by: 40) { _ = stitcher.ingest(frame: frame(offset)) }
     let before = stitcher.renderFinalImage()
     for offset in [0, 48, 96, 150, 198, 307, 765, 982, 1100] {
@@ -203,7 +203,7 @@ private func testConsumingExportAndUndoBudget() {
         stickyTopH: 36, stickyBottomH: 32, scrollOffsetY: i * 50, totalDocBodyH: 800, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!) }
     for axis in [ScrollStitchAxis.vertical, .horizontal] {
         let input = axis == .vertical ? frames : frames.map { ImageTransform.rotateCounterClockwise90($0)! }
-        let stitcher = ScrollStitcher(axis: axis, undoByteBudget: 1)
+        let stitcher = BidirectionalScrollStitcher(axis: axis, undoByteBudget: 1)
         for frame in input.dropLast() { _ = stitcher.ingest(frame: frame) }
         let before = stitcher.renderFinalImage()
         let result = stitcher.ingest(frame: input[8])
@@ -215,16 +215,17 @@ private func testConsumingExportAndUndoBudget() {
         let out = stitcher.finishAndRender()
         check(equalPixels(out, expected), "一次性合成的内容、色域和方向必须与只读合成完全一致（\(axis)）")
         check(stitcher.finishAndRender() == nil && stitcher.ingest(frame: input[1]) == .unchanged
-              && stitcher.renderPreviewImage() == nil && !stitcher.canUndoAppend, "终结后应拒绝重复导出与迟到帧，并清空预览和撤回状态")
+              && stitcher.renderPreview(crossPx: 120, longPx: 240) == nil && !stitcher.canUndoAppend, "终结后应拒绝重复导出与迟到帧，并清空预览和撤回状态")
         stitcher.reset(axis: axis)
         _ = stitcher.ingest(frame: input[0])
         check(equalPixels(stitcher.finishAndRender(), input[0]), "重置后应可原样导出单个首帧（\(axis)）")
     }
-    let limited = ScrollStitcher(maxOutputPixels: 260 * 313)
+    let limited = BidirectionalScrollStitcher(maxOutputPixels: 260 * 313)
     for frame in frames.prefix(2) { _ = limited.ingest(frame: frame) }
-    let reference = ScrollStitcher()
-    for frame in frames.prefix(3) { _ = reference.ingest(frame: frame) }
-    _ = reference.trimTail(pixels: 27)
+    let reference = BidirectionalScrollStitcher()
+    for frame in frames.prefix(2) { _ = reference.ingest(frame: frame) }
+    _ = reference.ingest(frame: renderSyntheticScrollViewport(viewportW: 260, viewportH: 240,
+        stickyTopH: 36, stickyBottomH: 32, scrollOffsetY: 73, totalDocBodyH: 800, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!))
     let step = limited.ingest(frame: frames[2]), limitedImage = limited.finishAndRender()
     check(step == .reachedHeightLimit && limitedImage?.height == 313, "像素预算不足整段时应恰好在输出上限收尾")
     check(equalPixels(limitedImage, reference.finishAndRender()), "触达上限应保留连续正文和固定底栏，中缝不能跳行")
@@ -306,7 +307,7 @@ private func renderDarkChatViewport(
 
 private func testScrollStitcherDarkModeFloatingDownButtonAndMicroScroll() {
     let w = 420, h = 520, botH = 84
-    let stitcher = ScrollStitcher()
+    let stitcher = BidirectionalScrollStitcher()
     var scrollY = 0
     _ = stitcher.ingest(frame: renderDarkChatViewport(w: w, h: h, stickyBottomH: botH, scrollY: 0, showFloatingButton: true, cursorOn: true))
 
@@ -351,8 +352,22 @@ private func testScrollStitcherDarkModeFloatingDownButtonAndMicroScroll() {
     let unrelated = renderDarkChatViewport(w: w, h: h, stickyBottomH: botH, scrollY: scrollY + 2400, showFloatingButton: true, cursorOn: true)
     check(stitcher.ingest(frame: unrelated) == .mismatchLostOverlap, "暗色模式无重叠跳跃帧应严格拦截为 mismatchLostOverlap")
 
-    // 校验长图实时尾随预览：超长图 (8× 高宽比) 仍保持清晰可读宽度，不压扁成细线
-    let tallPreview = stitcher.renderPreviewImage(maxSidePx: 680)
+    // 整屏跳过后，重复的段落轮廓可能看起来像换图后的边框，也可能只匹配视口的一小段。
+    for (width, height, jump) in [(256, 520, 2951), (320, 520, 2864), (320, 820, 3912), (420, 360, 3576), (600, 820, 4011)] {
+        let session = BidirectionalScrollStitcher()
+        func frame(_ offset: Int, floating: Bool = false) -> CGImage {
+            renderDarkChatViewport(w: width, h: height, stickyBottomH: botH, scrollY: offset,
+                                   showFloatingButton: floating, cursorOn: floating)
+        }
+        for offset in [568, 582, 600] { _ = session.ingest(frame: frame(offset)) }
+        check(session.totalHeightPx == height + 32, "暗色列表正常滚动时应先接长 32 行")
+        let result = session.ingest(frame: frame(600 + jump, floating: true))
+        check(result == .mismatchLostOverlap && session.totalHeightPx == height + 32,
+              "重复段落不代表真实重叠，宽 \(width)，跳过 \(jump) 行，实际 \(result)")
+    }
+
+    // 校验长图实时预览：超长图 (8× 高宽比) 仍保持清晰可读宽度，不压扁成细线
+    let tallPreview = stitcher.renderPreview(crossPx: 220, longPx: 680)?.image
     check(tallPreview != nil && tallPreview!.width >= 200, "长图实时预览应保持清晰可读宽度，实际: \(tallPreview?.width ?? 0)")
 
     checkDeepBackscrollThroughRepeatingRows("暗色聊天及悬浮按钮", height: h) { offset in
@@ -385,8 +400,8 @@ private func testScrollStitcherSparseMicroScrollAndRubberBand() {
         return ctx.makeImage()!
     }
 
-    // 1) 极稀疏页面微滚动（每帧仅 +5px / +6px）绝不能被 isSettledTailRefresh 误吞
-    let s1 = ScrollStitcher()
+    // 1) 极稀疏页面微滚动（每帧仅 +5px / +6px）绝不能被误吞
+    let s1 = BidirectionalScrollStitcher()
     _ = s1.ingest(frame: renderSparseFrame(scrollY: 0, maxDocH: 900))
     var sy = 0
     for step in [5, 6, 5, 6, 6, 5, 6, 5] {
@@ -399,18 +414,21 @@ private func testScrollStitcherSparseMicroScrollAndRubberBand() {
     }
     check(s1.totalHeightPx == h + sy, "极稀疏页面连续微滚总高度应精确等于 \(h + sy)px，实际: \(s1.totalHeightPx)px")
 
-    // 2) macOS 触控板触底橡皮筋回弹：滚到真实底部后多拉出 +54px 纯空白，紧接着弹回真实底部，空白应自动撤消
-    let s2 = ScrollStitcher()
+    // 2) macOS 触控板触底橡皮筋回弹：滚到真实底部后多拉出 +54px 纯空白，紧接着弹回真实底部并认定到头，空白应自动截去
+    let s2 = ScrollContextStitcher()
     let trueDocH = 480
     let trueMaxScroll = trueDocH - h // 120px
     _ = s2.ingest(frame: renderSparseFrame(scrollY: 0, maxDocH: trueDocH))
     _ = s2.ingest(frame: renderSparseFrame(scrollY: 80, maxDocH: trueDocH))
     _ = s2.ingest(frame: renderSparseFrame(scrollY: trueMaxScroll, maxDocH: trueDocH))
     check(s2.totalHeightPx == trueDocH, "滚至真实底部时高度应为 \(trueDocH)px，实际: \(s2.totalHeightPx)px")
+    let edgeMark = s2.edgeMark(atEnd: true)
     // 触控板惯性超滚 +54px（底部拉出 54px 纯空白橡皮筋区）
     _ = s2.ingest(frame: renderSparseFrame(scrollY: trueMaxScroll + 54, maxDocH: trueDocH))
-    // 100ms 后系统自动弹回真实底部 trueMaxScroll
+    // 100ms 后系统自动弹回真实底部 trueMaxScroll，连续核对认定到头后自动裁掉回弹空白
     let bounce = s2.ingest(frame: renderSparseFrame(scrollY: trueMaxScroll, maxDocH: trueDocH))
-    check(bounce == .scrolledBackward && s2.totalHeightPx == trueDocH,
-          "触底橡皮筋纯空白回弹后应自动撤消多余空白并回归真实高度 \(trueDocH)px，实际: \(s2.totalHeightPx)px (\(bounce))")
+    _ = edgeMark.map { s2.checkEdge($0) }
+    let confirmed = edgeMark.map { s2.checkEdge($0) }
+    check(bounce == .scrolledBackward && confirmed == .reached(new: true) && s2.totalHeightPx == trueDocH,
+          "触底橡皮筋纯空白回弹后认定到头应自动裁掉多余空白并回归真实高度 \(trueDocH)px，实际: \(s2.totalHeightPx)px (\(bounce))")
 }

@@ -63,7 +63,7 @@ func testScrollLayoutGuides() {
               "\(label)应以完整首帧初始化")
         let result = stitcher.ingest(frame: second.image())
         let expectedHeight = guideHeight + (joins ? guideStep : 0)
-        let expected: ScrollStitcher.StepResult = joins ? .appended(addedPx: guideStep, totalHeightPx: expectedHeight) : .mismatchLostOverlap
+        let expected: ScrollStitchStepResult = joins ? .appended(addedPx: guideStep, totalHeightPx: expectedHeight) : .mismatchLostOverlap
         check(result == expected, "\(label)的首步应为 \(expected)，实得 \(result)")
         check(stitcher.totalHeightPx == expectedHeight && stitcher.canUndoAppend == joins,
               "\(label)的画布高度和可撤销状态应与首步一致")
@@ -100,7 +100,7 @@ private func testContinuingLayoutGuides() {
               "\(label)第二帧须先锁定边缘")
         let height = beforeHeight + (joins ? guideStep : 0)
         let result = stitcher.ingest(frame: last.image())
-        let expected: ScrollStitcher.StepResult = joins ? .appended(addedPx: guideStep, totalHeightPx: height) : .mismatchLostOverlap
+        let expected: ScrollStitchStepResult = joins ? .appended(addedPx: guideStep, totalHeightPx: height) : .mismatchLostOverlap
         check(result == expected, "\(label)第三帧应为 \(expected)，实得 \(result)")
         let preview = stitcher.renderPreview(crossPx: 32, longPx: 36)
         check(preview != nil && preview?.viewStartPx == (joins ? lastTop : nil), "\(label)预览只标出能核准的位置")

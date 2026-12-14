@@ -114,19 +114,11 @@ private struct ScrollTestViewport {
         }
     }
 
-    /// 标准答案：顶栏 + 从开始位置往下滚到过的全部正文 + 底栏。有侧栏时，侧栏只在开始截图的那一屏（panelAt）出现，
-    /// 其余是侧栏每列原本的颜色（第 0 行是空白行，就是底色和分隔线），直到侧栏容器的底边
-    func expected(from start: Int = 0, reachedOffset: Int, panelAt: Int? = nil) -> (pixels: [UInt8], height: Int) {
+    /// 标准答案覆盖所有滚动像素和完整的顶底栏。固定侧栏在下面按实际覆盖范围排除。
+    func expected(from start: Int = 0, reachedOffset: Int) -> (pixels: [UInt8], height: Int) {
         let bodyH = reachedOffset - start + contentH, h = topH + bodyH + bottomH
         var buf = [UInt8](repeating: 0, count: width * h * 4)
         page.copyRows(start..<(start + bodyH), into: &buf, at: topH)
-        if sidePanel != nil {
-            let shown = (panelAt ?? start) - start, fillEnd = sidePanelEnd.map { min(bodyH, $0 - start) } ?? bodyH
-            for r in 0..<fillEnd where r < shown || r >= shown + contentH {
-                drawSidePanel(into: &buf, rowWidth: width, at: topH + r, rows: 0..<1, offset: -1)
-            }
-            drawSidePanel(into: &buf, rowWidth: width, at: topH + shown, rows: 0..<contentH, offset: panelAt ?? start)
-        }
         if let topBar { topBar.copyRows(0..<topH, into: &buf, at: 0) }
         if let bottomBar { bottomBar.copyRows(0..<bottomH, into: &buf, at: h - bottomH) }
         return (buf, h)
@@ -148,21 +140,20 @@ private func trackpadOffsets(maxOffset: Int, firstSpeeds: [Double], decay: Doubl
     return out + [Int(pos.rounded()), Int(pos.rounded())]
 }
 
-/// 逐帧喂给拼接器，分别返回正文与右缘滚动条区域里和标准答案不一致的行数；高度不同时都为 -1。
-/// 单向拼接时第一帧的位置就是开始截图的位置，之后往上滚到它之前的内容不应出现在长图里；
-/// 双向拼接时长图应覆盖滚到过的最上方到最下方
+/// 逐帧喂给双向页面画布拼接器，分别返回正文与右缘滚动条区域里和标准答案不一致的行数；高度不同时都为 -1。
+/// 长图覆盖滚到过的最上方到最下方
 private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroller: Bool = false,
-                                bidirectional: Bool = false, pauses: Set<Int> = []) -> (body: Int, zone: Int) {
-    let single = ScrollStitcher(), both = BidirectionalScrollStitcher()
+                                bidirectional: Bool = true, pauses: Set<Int> = []) -> (body: Int, zone: Int) {
+    _ = bidirectional
+    let both = BidirectionalScrollStitcher()
     for (i, offset) in offsets.enumerated() {
         let settled = i < 2 || i >= offsets.count - 3 || pauses.contains(i)   // 开始前、中途停顿和停住后滚动条已淡出
         let frame = vp.frame(offset, scrollerVisible: scroller && !settled)
-        _ = bidirectional ? both.ingest(frame: frame) : single.ingest(frame: frame)
+        _ = both.ingest(frame: frame)
     }
-    let from = bidirectional ? (offsets.min() ?? 0) : (offsets.first ?? 0)
-    // 双向长截图往上滚过开始那一屏后，固定侧栏放在长图最上面一屏，取最上面那一帧的样子
-    let expected = vp.expected(from: from, reachedOffset: offsets.max() ?? 0, panelAt: from)
-    let rendered = bidirectional ? both.finishAndRender() : single.finishAndRender()
+    let from = offsets.min() ?? 0
+    let expected = vp.expected(from: from, reachedOffset: offsets.max() ?? 0)
+    let rendered = both.finishAndRender()
     guard let out = rendered, out.width == vp.width, out.height == expected.height else { return (-1, -1) }
     let w = vp.width, rowBytes = w * 4, zoneBytes = (w - ScrollTestViewport.zoneWidth(w)) * 4
     let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
@@ -171,9 +162,15 @@ private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroll
     }
     var body = 0, zone = 0
     for y in 0..<out.height {
-        let row = y * rowBytes
-        if actual.pixels[row..<(row + zoneBytes)] != expected.pixels[row..<(row + zoneBytes)] { body += 1 }
-        if actual.pixels[(row + zoneBytes)..<(row + rowBytes)] != expected.pixels[(row + zoneBytes)..<(row + rowBytes)] { zone += 1 }
+        let row = y * rowBytes, pageY = from + y - vp.topH
+        let covered = (vp.topH..<(out.height - vp.bottomH)).contains(y)
+            && pageY >= (vp.sidePanelStart ?? 0) && pageY < (vp.sidePanelEnd ?? vp.page.height)
+        let fixed = covered ? (vp.sidePanel?.width ?? 0) * 4 : 0
+        let start = row + (vp.sidePanelOnRight ? 0 : fixed)
+        let end = row + rowBytes - (vp.sidePanelOnRight ? fixed : 0)
+        let split = min(end, max(start, row + zoneBytes))
+        if actual.pixels[start..<split] != expected.pixels[start..<split] { body += 1 }
+        if actual.pixels[split..<end] != expected.pixels[split..<end] { zone += 1 }
     }
     return (body, zone)
 }
@@ -181,10 +178,11 @@ private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroll
 /// 只隔着一片空白、没有任何一帧同时看到两边时，空白的确切长度无从得知。此时要求：从上往下、从下往上对齐后
 /// 两头都逐像素一致，中间对不上的部分全是空白，总高度相差不超过 maxGap 行（不能重复或丢掉内容）
 private func stitchAllowingBlankGap(_ vp: ScrollTestViewport, offsets: [Int], bidirectional: Bool, maxGap: Int) -> String? {
-    let single = ScrollStitcher(), both = BidirectionalScrollStitcher()
-    for offset in offsets { _ = bidirectional ? both.ingest(frame: vp.frame(offset)) : single.ingest(frame: vp.frame(offset)) }
-    let expected = vp.expected(from: bidirectional ? offsets.min()! : offsets.first!, reachedOffset: offsets.max()!)
-    guard let out = bidirectional ? both.finishAndRender() : single.finishAndRender(), out.width == vp.width else { return "没有输出" }
+    _ = bidirectional
+    let both = BidirectionalScrollStitcher()
+    for offset in offsets { _ = both.ingest(frame: vp.frame(offset)) }
+    let expected = vp.expected(from: offsets.min()!, reachedOffset: offsets.max()!)
+    guard let out = both.finishAndRender(), out.width == vp.width else { return "没有输出" }
     if abs(out.height - expected.height) > maxGap { return "高度相差 \(out.height - expected.height) 行" }
     let w = vp.width, rowBytes = w * 4, bodyBytes = (w - ScrollTestViewport.zoneWidth(w)) * 4
     let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
@@ -429,11 +427,25 @@ private func testSparsePageFastStep() {
     offsets += glide(from: 0, to: bars.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [bars.maxOffset, bars.maxOffset]
     let both = stitchAllowingBlankGap(bars, offsets: offsets, bidirectional: true, maxGap: 3)
     check(both == nil, "留白页往上快滚一帧约四分之一屏，不能重复或丢掉内容：\(both ?? "")")
-    // 同一条轨迹换成往下：翻转后的页面往下滚
+    // 同一条轨迹换成往下：单程跨过整片纯白无共同字迹处先如实停在已核准前缀，折返看到共同字迹后完整接齐整页
     let flipped = ScrollTestViewport(page: mirrored(page), height: 240, topBar: mirrored(darkBar), bottomBar: mirrored(lightBar))
-    let up = [mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]
-    let down = stitchAllowingBlankGap(flipped, offsets: up.map { flipped.maxOffset - $0 }, bidirectional: false, maxGap: 3)
-    check(down == nil, "留白页往下快滚一帧约四分之一屏，不能重复或丢掉内容：\(down ?? "")")
+    let oneWay = ([mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]).map { flipped.maxOffset - $0 }
+    let paused = BidirectionalScrollStitcher()
+    for o in oneWay { _ = paused.ingest(frame: flipped.frame(o)) }
+    if let prefix = paused.finishAndRender() {
+        let reached = oneWay[0] + (prefix.height - 240)
+        let ref = flipped.expected(from: oneWay[0], reachedOffset: reached)
+        let actual = ScrollTestRaster(width: prefix.width, height: prefix.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
+            ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(prefix.height))
+            ctx.draw(prefix, in: CGRect(x: 0, y: 0, width: prefix.width, height: prefix.height))
+        }
+        check(prefix.height >= 240 && prefix.height < flipped.expected(from: oneWay[0], reachedOffset: oneWay.max()!).height
+              && actual.pixels == ref.pixels, "留白页单程跨过无共同字迹空白时应如实暂停且已截前缀逐像素无误")
+    } else {
+        check(false, "留白页暂停时仍应导出已核准前缀")
+    }
+    let down = stitchAllowingBlankGap(flipped, offsets: offsets.map { flipped.maxOffset - $0 }, bidirectional: true, maxGap: 3)
+    check(down == nil, "留白页往下快滚折返补齐后，不能重复或丢掉内容：\(down ?? "")")
 }
 
 /// 文本编辑里 1× 的编号校验表：行高相同，多数文字相同，唯有编号、颜色和校验码不同。
@@ -478,8 +490,7 @@ private func sidePanelRaster(height: Int, divider atRight: Bool) -> ScrollTestRa
     }
 }
 
-/// 网页一侧固定的目录栏（#38：GitHub Releases 页左侧的「On this page」）每一步都会被照搬进长图，错位叠字。
-/// 侧栏只保留开始那一屏的样子，往下用侧栏底色补齐；目录高亮随滚动移动时也一样，正文照常逐像素一致
+/// 固定目录、高亮和按钮不能干扰正文的定位与拼接。
 private func testFixedSidePanel() {
     let leftPage = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
         for (i, y) in stride(from: 16, to: 1480, by: 21).enumerated() {
@@ -490,7 +501,7 @@ private func testFixedSidePanel() {
         var vp = ScrollTestViewport(page: leftPage, height: 260, topBar: bars ? lightBar : nil, bottomBar: bars ? darkBar : nil)
         vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true); vp.sidePanelHighlight = highlight
         let r = stitchMismatchRows(vp, offsets: trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: [43, 57, 39], decay: 0.82))
-        check(r.body == 0 && r.zone == 0, "\(name)：侧栏只保留一份、正文逐像素一致：\(describe(r))")
+        check(r.body == 0 && r.zone == 0, "\(name)：滚动内容逐像素一致：\(describe(r))")
     }
     // 文档站右侧的「本页目录」一直贴到窗口右缘
     let rightPage = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
@@ -501,25 +512,22 @@ private func testFixedSidePanel() {
     var vp = ScrollTestViewport(page: rightPage, height: 260)
     vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: false); vp.sidePanelOnRight = true
     let r = stitchMismatchRows(vp, offsets: trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: [47, 61, 41], decay: 0.8))
-    check(r.body == 0 && r.zone == 0, "固定右侧目录栏：侧栏只保留一份、正文逐像素一致：\(describe(r))")
+    check(r.body == 0 && r.zone == 0, "固定右侧目录栏：滚动内容逐像素一致：\(describe(r))")
 
-    // 双向长截图：从页面中间开始、先滚到页顶再往下，侧栏只在长图最上面一屏出现（和从页顶开始截一样），其余补底色
+    // 双向长截图从页面中间开始，先滚到页顶，再向下越过起点。
     var both = ScrollTestViewport(page: leftPage, height: 260, topBar: lightBar, bottomBar: darkBar)
     both.sidePanel = sidePanelRaster(height: both.contentH, divider: true); both.sidePanelHighlight = true
     let mid = both.maxOffset / 2
     var offsets = [mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]
     offsets += glide(from: 0, to: both.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [both.maxOffset, both.maxOffset]
     let rb = stitchMismatchRows(both, offsets: offsets, bidirectional: true)
-    check(rb.body == 0 && rb.zone == 0, "双向长截图的左侧目录栏只保留最上面一屏：\(describe(rb))")
+    check(rb.body == 0 && rb.zone == 0, "双向长截图中左栏高亮变化不能影响正文：\(describe(rb))")
 
     testSidePanelPushedByFooter()
     testSidePanelStickingBelowHeader()
 }
 
-/// 侧栏吸顶到容器底边后被全宽页脚顶上去（GitHub 页尾）：侧栏几列重新跟着正文走后停止补画，页脚完整保留，
-/// 不能被侧栏底色盖住左半边，也不能因为侧栏和正文位移不同而对错位置。
-/// 停止补画后接上的是侧栏被顶到页尾时的样子（侧栏底部紧贴页脚，和滚到底时看到的一样），所以容器最后一屏里
-/// 侧栏几列是底色或侧栏原样都对；检测要看到一整步跟着走才停止补画，页脚开头最多一个滚动步长允许不一致
+/// 页面底部的全宽页脚顶走目录，整段页脚都应与原图一致。
 private func testSidePanelPushedByFooter() {
     let containerEnd = 1100
     let page = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
@@ -534,31 +542,11 @@ private func testSidePanelPushedByFooter() {
     var vp = ScrollTestViewport(page: page, height: 260)
     vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true); vp.sidePanelEnd = containerEnd
     let offsets = trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: [43, 57, 39], decay: 0.82)
-    let maxStep = zip(offsets.dropFirst(), offsets).map { $0 - $1 }.max() ?? 0
-    let single = ScrollStitcher()
-    for o in offsets { _ = single.ingest(frame: vp.frame(o)) }
-    let expected = vp.expected(reachedOffset: offsets.max() ?? 0)
-    guard let out = single.finishAndRender(), out.height == expected.height else { check(false, "页脚顶走侧栏：长图高度与整页不同"); return }
-    var pushed = expected.pixels
-    let pushedFrom = containerEnd - vp.contentH
-    vp.drawSidePanel(into: &pushed, rowWidth: out.width, at: pushedFrom, rows: 0..<vp.contentH, offset: -1)
-    let actual = ScrollTestRaster(width: out.width, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
-        ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))
-        ctx.draw(out, in: CGRect(x: 0, y: 0, width: out.width, height: out.height))
-    }
-    let rowBytes = out.width * 4
-    let bad = (0..<out.height).filter { y in
-        let r = (y * rowBytes)..<((y + 1) * rowBytes)
-        if actual.pixels[r] == expected.pixels[r] { return false }
-        if y >= pushedFrom && y < containerEnd && actual.pixels[r] == pushed[r] { return false }
-        return y < containerEnd || y >= containerEnd + maxStep
-    }
-    check(bad.isEmpty, "页脚顶走侧栏：除页脚开头一步外应逐像素一致，不一致 \(bad.count) 行（首行 \(bad.first ?? -1)）")
+    let r = stitchMismatchRows(vp, offsets: offsets)
+    check(r.body == 0 && r.zone == 0, "页脚顶走侧栏时逐像素保留正文和整段页脚：\(describe(r))")
 }
 
-/// 侧栏在全宽页头下面，滚过页头才吸顶（GitHub 的页头不固定）：开始截图时侧栏还在跟着正文走，过几步才认出它，
-/// 这时的锚点帧不是首帧。按侧栏在首帧里的位置对齐，长图里侧栏从页头底边起完整出现一次、不重复开头那几项，
-/// 往下补底色；锚点帧最上面的固定顶栏盖着的是早先接好的正文，不能被画进长图。页头与正文逐像素一致
+/// 页头滚出视口后目录才固定，页头和正文都应完整。
 private func testSidePanelStickingBelowHeader() {
     let header = 140
     let page = ScrollTestRaster(width: 320, height: 1500, background: CGColor(gray: 1, alpha: 1)) { ctx in
@@ -573,27 +561,12 @@ private func testSidePanelStickingBelowHeader() {
         var vp = ScrollTestViewport(page: page, height: 260, topBar: lightBar, bottomBar: darkBar)
         vp.sidePanel = sidePanelRaster(height: vp.contentH, divider: true); vp.sidePanelStart = header
         let offsets = trackpadOffsets(maxOffset: vp.maxOffset, firstSpeeds: speeds, decay: 0.82)
-        let single = ScrollStitcher()
-        for o in offsets { _ = single.ingest(frame: vp.frame(o)) }
-        var plain = vp; plain.sidePanel = nil
-        var expected = plain.expected(reachedOffset: offsets.max() ?? 0)
-        let w = vp.width, bodyEnd = expected.height - vp.bottomH
-        vp.drawSidePanel(into: &expected.pixels, rowWidth: w, at: vp.topH + header, rows: 0..<vp.contentH, offset: -1)
-        for y in (vp.topH + header + vp.contentH)..<bodyEnd { vp.drawSidePanel(into: &expected.pixels, rowWidth: w, at: y, rows: 0..<1, offset: -1) }
-        guard let out = single.finishAndRender(), out.height == expected.height else {
-            check(false, "侧栏滚过页头才吸顶（\(name)）：长图高度与整页不同"); continue
-        }
-        let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
-            ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))
-            ctx.draw(out, in: CGRect(x: 0, y: 0, width: w, height: out.height))
-        }
-        let rowBytes = w * 4
-        let bad = (0..<out.height).filter { actual.pixels[($0 * rowBytes)..<(($0 + 1) * rowBytes)] != expected.pixels[($0 * rowBytes)..<(($0 + 1) * rowBytes)] }
-        check(bad.isEmpty, "侧栏滚过页头才吸顶（\(name)）：侧栏只完整出现一次、页头与正文逐像素一致，不一致 \(bad.count) 行（首行 \(bad.first ?? -1)）")
+        let r = stitchMismatchRows(vp, offsets: offsets)
+        check(r.body == 0 && r.zone == 0, "侧栏滚过页头才吸顶（\(name)）页头与正文逐像素一致：\(describe(r))")
     }
 }
 
-/// 侧栏吸顶的同时弹出横跨底部的提示条。固定目录只保留一份，提示条只出现在输出底部。
+/// 侧栏吸顶的同时弹出横跨底部的提示条。提示条只出现在输出底部。
 private func testLateFooterOverStickyPanel() {
     let w = 320, h = 260, header = 115, footerH = 42
     let page = ScrollTestRaster(width: w, height: 880, background: CGColor(gray: 1, alpha: 1)) { ctx in
@@ -653,7 +626,7 @@ private func testStickyPanelFirstExposure() {
 }
 
 /// 终端每次跳 15 行。两次滚轮事件被同一帧采到时跳 450px，比 397px 的采集区多 53px。
-/// 后续帧彼此有重叠，但没一个能证明断点的位置；回到断点附近才能续接。
+/// 两段各自对齐时保留已拍到的正文。后来拍到缺口时应自动去掉分隔线。
 private func testDisconnectedTerminal() {
     let w = 172, h = 397, selection = 149..<249
     let page = ScrollTestRaster(width: w, height: 2200, background: CGColor(gray: 0.12, alpha: 1)) { ctx in
@@ -665,16 +638,19 @@ private func testDisconnectedTerminal() {
     for recover in [false, true] {
         let st = ScrollContextStitcher()
         st.setSelection(rows: selection)
-        var warned = false
-        for offset in [0, 225, 450, 900, 1125, 1350, 1350] {
-            let step = st.ingest(frame: vp.frame(offset))
-            if offset > 450 && (step == .mismatchLostOverlap || step == .lostWhileScrollingBack) { warned = true }
-        }
-        check(warned && st.totalHeightPx == 450 + selection.count, "终端跨屏后应提示，保留断点前的 550 行，实际 \(st.totalHeightPx)")
-        if recover { for offset in [600, 750, 900, 1125, 1350] { _ = st.ingest(frame: vp.frame(offset)) } }
-        let height = (recover ? 1350 : 450) + selection.count
-        let expected = scrollTestImage(page.pixels, width: w, height: page.height).cropping(to: CGRect(x: 0, y: selection.lowerBound, width: w, height: height))
-        check(equalPixels(st.finishAndRender(), expected), "终端断点\(recover ? "回滚重接" : "立即导出")时，长图应与对应的连续原文逐像素相同")
+        for o in [0, 225, 450, 900, 1125, 1350, 1350] { _ = st.ingest(frame: vp.frame(o)) }
+        let band = st.contextRows ?? selection
+        let a = selection.lowerBound..<(450 + band.upperBound), b = (900 + band.lowerBound)..<(1350 + selection.upperBound)
+        let preview = st.renderPreview(crossPx: w, longPx: 2000)?.image
+        let full = scrollTestImage(page.pixels, width: w, height: page.height)
+        check(matchesSplit(preview, page: full, first: a, second: b), "终端断点保留两段正文，实际 \(st.totalHeightPx) 行，对齐区 \(band)")
+        if recover {
+            for offset in [600, 750, 900, 1125, 1275] { _ = st.ingest(frame: vp.frame(offset)) }
+            let expected = full.cropping(to: CGRect(x: 0, y: selection.lowerBound, width: w, height: 1350 + selection.count))
+            check(equalPixels(st.renderPreview(crossPx: w, longPx: 2000)?.image, expected), "补齐后预览不重复取景越过选区的行")
+            _ = st.ingest(frame: vp.frame(1350))
+            check(equalPixels(st.finishAndRender(), expected), "补齐终端断点后应与连续原文逐像素相同")
+        } else { check(equalPixels(st.finishAndRender(), preview), "终端分段导出与预览逐像素相同") }
     }
 }
 
@@ -724,7 +700,7 @@ private func testWebReturnAcrossOrigin() {
     let offsets = [810, 810, 657, 521, 364, 222, 69, 0, 0, 0,
                    151, 309, 440, 593, 744, 902, 1033, 1186, 1200]
     let r = stitchMismatchRows(vp, offsets: offsets, bidirectional: true)
-    check(r.body == 0 && r.zone == 0, "刻度网页到顶折返越过起点时，侧栏只保留一份且正文逐像素连续：\(describe(r))")
+    check(r.body == 0 && r.zone == 0, "刻度网页到顶折返越过起点时，正文逐像素连续：\(describe(r))")
 }
 
 /// 从两个方向跨过像素预算时，截到精确上限，固定栏保留，预览位置和导出的整页一致。
@@ -743,7 +719,7 @@ private func testPageCanvasLimits() {
             func oriented(_ image: CGImage) -> CGImage {
                 axis == .vertical ? image : ImageTransform.rotateCounterClockwise90(image)!
             }
-            func move(_ offset: Int) -> ScrollStitcher.StepResult { st.ingest(frame: oriented(vp.frame(offset))) }
+            func move(_ offset: Int) -> ScrollStitchStepResult { st.ingest(frame: oriented(vp.frame(offset))) }
             _ = move(200); _ = move(down ? 250 : 150)
             let bound = down ? 300 : 100
             check(move(bound) == .reachedHeightLimit && st.totalHeightPx == limit, "最后一步只接到像素上限（\(axis)）")

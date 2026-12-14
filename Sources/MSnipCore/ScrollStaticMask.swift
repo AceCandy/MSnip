@@ -3,14 +3,16 @@ import CoreGraphics
 /// 所有位置都用原始视口坐标。右缘滑块、固定栏和侧栏不提供正文位移，悬浮物覆盖的像素等干净帧补齐。
 struct ScrollStaticMask {
     var top = 0, bottom = 0
-    // 最上端视口里跨过正文的固定分隔线。侧栏补色也要给这条横线留出原像素。
-    var headDecoration = 0
-    var panels = ScrollSidePanelTracker()
+    var panels = ScrollSidePanels()
     var overlays: [ScrollPixelRect] = []
-    var ignoredBands: UInt16 { panels.sides.reduce(0) { $0 | $1.bandMask } }
+    var ignoredBands: UInt16 { panels.ignoredBands }
 
-    func columns(width: Int) -> Range<Int> {
-        (panels.sides.map(\.left).max() ?? 0)..<(panels.sides.map(\.rightStart).min() ?? width)
+    func columns(width: Int) -> Range<Int> { panels.columns ?? 0..<width }
+
+    /// 严格核对正文时，侧栏和可能出现滚动条的右缘都不参与。
+    func verificationColumns(width: Int) -> Range<Int> {
+        let end = max(0, width - ScrollFrameDigest.scrollerZoneWidth(forWidth: width))
+        return columns(width: width).clamped(to: 0..<end)
     }
 
     /// 找出视口顶部横跨正文的固定分隔线，供接缝和悬浮物补画选择干净的原帧行。
@@ -19,7 +21,7 @@ struct ScrollStaticMask {
         let w = current.image.width, h = current.image.height, sampleCount = 32
         let end = min(h / 5, body.upperBound - dy)
         guard dy > 0, end > body.lowerBound + 1, w >= sampleCount else { return body.lowerBound }
-        let columns = columns(width: w).clamped(to: 0..<(w - ScrollFrameDigest.scrollerZoneWidth(forWidth: w)))
+        let columns = verificationColumns(width: w)
         guard columns.count >= sampleCount else { return body.lowerBound }
         let xs = ScrollFrameDigest.sampleCenters(in: columns, count: sampleCount)
         func fixedEdge(x: Int, y: Int) -> Bool {
@@ -142,7 +144,7 @@ struct ScrollStaticMask {
         return lanes
     }
 
-    /// 暂按地标提供的位移识别视口内的遮挡。这里的侧栏候选只影响对齐证据，改写像素仍须通过侧栏跟踪器的多帧确认。
+    /// 暂按地标提供的位移识别视口内的遮挡。只让跟随正文的区域提供位移证据。
     static func contextBands(previous: ScrollFrameDigest, current: ScrollFrameDigest, dy: Int, moving: UInt16) -> [UInt16] {
         let a = dy > 0 ? previous : current, b = dy > 0 ? current : previous
         let w = b.image.width, h = b.image.height
@@ -153,7 +155,18 @@ struct ScrollStaticMask {
         let left = edges?.left ?? 0, right = edges?.rightStart ?? w
         let active = moving & ~sampledBands(width: w, in: 0..<left) & ~sampledBands(width: w, in: right..<w)
         var masks = [UInt16](repeating: 0, count: h)
-        for y in body { masks[y] = active }
+        // 固定浮窗只遮住一角时，同列的另一半仍会动。从已知固定的外侧往内，
+        // 分别在上下两端查找连续不动的列。中间的静止内容不能单独缩小核验范围。
+        func visible(_ rows: Range<Int>) -> UInt16 {
+            guard moving & 0x8001 != 0x8001 else { return active }
+            let local = movingBands(a: a.rows, b: b.rows, rows: rows)
+            var mask = active
+            if moving & 1 == 0 { mask &= UInt16.max << local.trailingZeroBitCount }
+            if moving & 0x8000 == 0 { mask &= UInt16.max >> local.leadingZeroBitCount }
+            return mask
+        }
+        let upper = visible(0..<(h / 4)), lower = visible((3 * h / 4)..<h)
+        for y in body { masks[y] = y < h / 2 ? upper : lower }
         for rect in ScrollFloatingOverlays.detect(anchor: a, current: b, dy: abs(dy), rows: body, columns: left..<right) {
             let keep = ~sampledBands(width: w, in: rect.x)
             for y in rect.y { masks[y] &= keep }

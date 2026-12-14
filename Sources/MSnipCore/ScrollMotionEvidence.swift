@@ -3,12 +3,18 @@ import CoreGraphics
 /// 条带写入前核对实际画布边缘的彩色笔画。两处内容滚了不同的距离时，
 /// 点数多的一处可能只是密集的动画或重排的段落。各处同意的位移才用来纠正，冲突则留在原边缘。
 package struct ScrollMotionEvidence {
-    private struct Conflict {
+    private final class Conflict {
         weak var edge: PixelSampler?
         let cells: UInt64
         /// 另一片比候选走得少、方向相同时，记下两者相对争议端的位移。
         /// 后来页面多滚了一段，那片却仍停在原位移，说明它滚到位就吸住了（侧栏、顶栏）。
-        var stuck: (step: Int, rival: Int)? = nil
+        let stuck: (step: Int, rival: Int)?
+
+        init(edge: PixelSampler, cells: UInt64, stuck: (step: Int, rival: Int)?) {
+            self.edge = edge
+            self.cells = cells
+            self.stuck = stuck
+        }
     }
     // 当前边缘和即将交给画布的新边缘各最多一项。后者即使没写成，也不会清除当前的争议位置。
     private var upperConflicts: [Conflict] = [], lowerConflicts: [Conflict] = []
@@ -22,15 +28,19 @@ package struct ScrollMotionEvidence {
 
     package init() {}
 
+    func hasConflict(at frame: PixelSampler, down: Bool) -> Bool {
+        (down ? lowerConflicts : upperConflicts).contains { $0.edge === frame }
+    }
+
     mutating func checkedDisplacement(_ edge: ScrollFrameDigest, _ next: ScrollFrameDigest,
-                                      dy: Int, mask: ScrollStaticMask) -> Int? {
+                                      dy: Int, mask: ScrollStaticMask, supportRow: Int? = nil) -> Int? {
         let h = edge.sampler.height, w = edge.sampler.width
         let rows = min(mask.top, h - mask.bottom)..<(h - mask.bottom), columns = mask.columns(width: w)
         return checkedDisplacement(from: edge.sampler, to: next.sampler, dy: dy,
-                                   rows: rows, columns: columns, overlays: mask.overlays.map { ($0.x, $0.y) },
+                                   rows: rows, columns: columns, overlays: mask.overlays, supportRow: supportRow,
                                    recheckOcclusion: { shift in
             let a = shift > 0 ? edge : next, b = shift > 0 ? next : edge
-            return ScrollFloatingOverlays.detect(anchor: a, current: b, dy: abs(shift), rows: rows, columns: columns).map { ($0.x, $0.y) }
+            return ScrollFloatingOverlays.detect(anchor: a, current: b, dy: abs(shift), rows: rows, columns: columns)
         }) {
             ScrollOverlapVerifier.distinctRowDisplacement(anchor: edge, curr: next, mask: mask, direction: dy)
         }
@@ -207,22 +217,19 @@ package struct ScrollMotionEvidence {
         return false
     }
 
-    private struct Miss {
-        let column, y, tile: Int
-        let stroke: Stroke
-    }
+    private typealias Miss = (column: Int, y: Int, tile: Int, stroke: Stroke)
 
     /// 两个位移必须预测出不同颜色，而且两帧的原位置都确实有变化。
     /// 正文里的证据要足够分散，还要有一部分来自悬浮物范围之外。
     @inline(never) private static func confirmsDistantShift(earlier: PixelSampler, later: PixelSampler, proposed: Int, alternative: Int,
-                                              rows: Range<Int>, centers: [Int], visible: (Int, Int) -> Bool) -> Bool {
+                                              rows: Range<Int>, centers: [Int], blocked: [[Range<Int>]]) -> Bool {
         let shared = rows.count - max(proposed, alternative)
         guard shared >= 24 else { return false }
         var tested = 0, matched = 0, outside = 0, stationary = 0, rowBits = 0, columnBits = 0
         for row in 0..<32 {
             let y = rows.lowerBound + (2 * row + 1) * shared / 64
             for (i, x) in centers.enumerated() {
-                let exposed = visible(i, y) && visible(i, y + alternative)
+                let exposed = !blocked[i].contains { $0.contains(y) || $0.contains(y + alternative) }
                 if exposed {
                     // 遮罩外的正文若仍停在原位，局部动画就算横跨遮罩也不能决定页面位移。
                     let stroke = Stroke(later, x: x, y: y)
@@ -251,6 +258,7 @@ package struct ScrollMotionEvidence {
     package mutating func checkedDisplacement(from edge: PixelSampler, to next: PixelSampler, dy: Int,
                                               rows: Range<Int>, columns: Range<Int>,
                                               overlays: [(x: Range<Int>, y: Range<Int>)] = [],
+                                              supportRow: Int? = nil,
                                               recheckOcclusion: ((Int) -> [(x: Range<Int>, y: Range<Int>)])? = nil,
                                               fallback: (() -> Int?)? = nil) -> Int? {
         let w = edge.width, h = edge.height
@@ -268,13 +276,16 @@ package struct ScrollMotionEvidence {
         let nx = min(80, xs.count), strideY = max(1, overlap / 160)
         let centers = ScrollFrameDigest.sampleCenters(in: xs, count: nx)
         // 笔画三点中任何一点碰到悬浮物就跳过，包括搜索邻近位移时落到悬浮物上的点。
-        let blocked: [[Range<Int>]] = centers.map { x in
-            overlays.compactMap { rect in
-                guard rect.x.contains(x), !rect.y.isEmpty else { return nil }
-                let ys = rect.y.clamped(to: 0..<h)
-                return ys.isEmpty ? nil : (ys.lowerBound - Stroke.reach)..<(ys.upperBound + Stroke.reach)
+        @inline(never) func blockedRows(_ rects: [(x: Range<Int>, y: Range<Int>)]) -> [[Range<Int>]] {
+            centers.map { x in
+                rects.compactMap { rect in
+                    guard rect.x.contains(x) else { return nil }
+                    let ys = rect.y.clamped(to: 0..<h)
+                    return ys.isEmpty ? nil : (ys.lowerBound - Stroke.reach)..<(ys.upperBound + Stroke.reach)
+                }
             }
         }
+        let blocked = blockedRows(overlays)
         @inline(never) func visible(_ col: Int, _ y: Int) -> Bool { !blocked[col].contains { $0.contains(y) } }
         func edgeCell(_ x: Int, _ y: Int, _ shift: Int) -> Int {
             ((down ? y + shift : y) * 8 / h) * 8 + x * 8 / w
@@ -302,7 +313,12 @@ package struct ScrollMotionEvidence {
             }
         }
 
-        let original = independent(outside, of: matched) ? dy : nil
+        // 标题曾独自移动时，它本身不能给下一步作证。独立核准的图框边或横移动画
+        // 若完全处于争议行之外，可以像其他未受影响的正文一样复核原位移。
+        let outsideConflict = supportRow.map { y in
+            ((disputed ?? 0) >> edgeCell(0, y, step)) & 255 == 0
+        } ?? false
+        let original = independent(outside, of: matched) || outsideConflict ? dy : nil
         // 页面比争议那帧至少多滚了 16 px，没对上的笔画却大多仍按当初较小的位移对上，并且成片：
         // 那片滚到位就吸住了，是侧栏或顶栏，不是另一处正文。原位移本身也成片对上，才按它接上。
         if original == nil, let stuck = conflict?.stuck, step >= stuck.step + 16,
@@ -315,23 +331,18 @@ package struct ScrollMotionEvidence {
             }
             if 2 * held >= misses.count, Coverage(hits, totals: totals).broad { return dy }
         }
-        // 旧浮层框跨帧合并后可能遮掉全部笔画。逐行独立搜索有不同落点时，以这两帧重测遮挡，
-        // 再在两种位置预期颜色不同的地方核准。正文仍被挡住或两个位置都说得通，就暂停写入。
-        if disputed == nil, matched == 0, misses.isEmpty, !overlays.isEmpty, let recheckOcclusion,
-           let other = fallback?(), other.signum() == dy.signum(), abs(other) < h, abs(other - dy) > 32 {
-            let fresh = recheckOcclusion(other)
-            let confirmed = Self.confirmsDistantShift(earlier: earlier, later: later, proposed: step, alternative: abs(other),
-                                                      rows: low..<high, centers: centers) { col, y in
-                !fresh.contains { $0.x.contains(centers[col]) && $0.y.overlaps((y - Stroke.reach)..<(y + Stroke.reach + 1)) }
-            }
-            return confirmed ? other : nil
+        // 旧遮罩可能只露出一列周期图案。可见笔画多数不符时重测遮挡，
+        // 仍须在重叠区分散的行列中用原色核准另一位移。
+        let canRecheck = !overlays.isEmpty && recheckOcclusion != nil
+        let obscured = canRecheck && matched == 0 && misses.isEmpty
+        let weak = misses.count >= 48 && matched * (canRecheck ? 2 : 4) < misses.count
+        if disputed == nil, obscured || weak, let other = fallback?(),
+           other.signum() == dy.signum(), other > -h, other < h, abs(other - dy) > 32 {
+            let excluded = canRecheck ? blockedRows(recheckOcclusion?(other) ?? overlays) : blocked
+            if Self.confirmsDistantShift(earlier: earlier, later: later, proposed: step, alternative: abs(other),
+                                         rows: low..<high, centers: centers, blocked: excluded) { return other }
+            if obscured { return nil }
         }
-        // 等高色板的行距可能远超笔画的局部搜索半径。候选连两成笔画都解释不了时，按行独立搜索。
-        // 只比较两个位移给出不同颜色的点，接近整片正文都支持新坐标时才采用。
-        if disputed == nil, misses.count >= 48, matched * 5 < matched + misses.count,
-           let other = fallback?(), other.signum() == dy.signum(), other > -h, other < h, abs(other - dy) > 32,
-           Self.confirmsDistantShift(earlier: earlier, later: later, proposed: step, alternative: abs(other),
-                                     rows: low..<high, centers: centers, visible: visible) { return other }
         var unaligned = totals
         for i in unaligned.indices { unaligned[i] -= aligned[i] }
         guard Coverage(unaligned, totals: totals, competing: aligned).broad else { return original }
@@ -360,19 +371,42 @@ package struct ScrollMotionEvidence {
                 runnerUp = max(runnerUp, gained)
             }
         }
-        guard let rival = bestCoverage, rival.broad else { return original }
+        guard let rival = bestCoverage, rival.broad else {
+            if matched == 0, misses.count >= 24 {
+                var incompatibleInk = 0
+                for p in misses {
+                    let x = centers[p.column], ay = p.y + step
+                    if rgbDistance(p.stroke.top, samplePixel(earlier, x, ay - Stroke.reach)) <= 6,
+                       rgbDistance(p.stroke.bottom, samplePixel(earlier, x, ay + Stroke.reach)) <= 6,
+                       rgbDistance(p.stroke.middle, samplePixel(earlier, x, ay)) > 48 {
+                        incompatibleInk += 1
+                        if incompatibleInk >= 16 { return nil }
+                    }
+                }
+            }
+            return original
+        }
         // 过半有效笔画明确支持同一新相位，原解只覆盖局部，且与第二峰拉开距离，才纠正写入坐标。
         if rival.spansBodyWidth, !originalCoverage.broad, best >= 2 * matched,
            2 * best >= matched + misses.count, 3 * best >= 4 * runnerUp {
             return independent(bestOutside, of: best) ? (down ? bestStep : -bestStep) : nil
         }
         guard best * 5 >= matched, best * 4 >= runnerUp * 5 else { return original }
-        if originalCoverage.flanks(rival) || (originalCoverage.separated && !rival.separated) {
+        // 横向移动的图条和图框边已经按另一种方式确认了纵向位置。
+        // 只允许它们在争议标题之外，给同一处未被遮挡的原色笔画补充证据。
+        let separateStrip = supportRow.map { y in
+            let row = (y - low) * 8 / overlap
+            return matched >= 12 && rival.rows & (1 << row) == 0
+        } ?? false
+        // 分格会把动效和旁边的窄栏算到同一格。格子无法区分时，核对重叠区两侧的原始列。
+        if originalCoverage.flanks(rival) || (!rival.separated && (originalCoverage.separated || separateStrip))
+            || (!rival.spansBodyWidth && originalCoverage.broad && columns == 0..<w
+                && ScrollOverlapVerifier.matchesColumns(edge, next, rows: body, dy: dy, overlays: overlays)) {
             // 页面在局部重排的同时仍有独立的正文可接。在新边缘记下按另一个速度走的笔画，
             // 下次若只剩这段文字可比，它单独不能给整页作证。记在采样器上，不保留原帧。
             if original != nil {
                 var localHits = empty
-                for p in misses {
+                for p in misses where rival.rows & (1 << (p.tile / 8)) != 0 {
                     let x = centers[p.column]
                     guard let y = confirmedY(p, x: x, shift: bestStep) else { continue }
                     let nextY = down ? p.y : y

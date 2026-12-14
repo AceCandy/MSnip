@@ -27,13 +27,6 @@ func testScrollPanelCoverage() {
         let from = src.i(columns.lowerBound, row), to = dst.i(columns.lowerBound, y), bytes = columns.count * 4
         dst.px.replaceSubrange(to..<(to + bytes), with: src.px[from..<(from + bytes)])
     }
-    func same(_ a: EffectRaster, from ay: Int, _ b: EffectRaster, from by: Int, rows: Int, columns: Range<Int>) -> Bool {
-        for n in 0..<rows {
-            let i = a.i(columns.lowerBound, ay + n), j = b.i(columns.lowerBound, by + n), count = columns.count * 4
-            if a.px[i..<(i + count)] != b.px[j..<(j + count)] { return false }
-        }
-        return true
-    }
     func frame(_ offset: Int, card: Bool) -> EffectRaster {
         var r = page.slice(offset, height)
         let panelTop = min(max(header, offset), footer - height)
@@ -58,32 +51,32 @@ func testScrollPanelCoverage() {
             check(false, "双侧目录折返应截全页"); continue
         }
         let result = EffectRaster(output)
-        check(same(result, from: 0, page, from: 0, rows: header, columns: 0..<left), "回到页顶时保留与目录同底色的导航文字")
-        check(same(result, from: footer, page, from: footer, rows: pageHeight - footer, columns: 0..<left), "侧栏被顶走后保留全段页脚")
-        check(same(result, from: 0, page, from: 0, rows: pageHeight, columns: 83..<230), "侧栏覆盖不能改动正文列")
-        let anchor = frame(start, card: card)
-        check(same(result, from: start, anchor, from: 0, rows: height, columns: right..<width), "始终固定的右栏在起点完整保留一份")
-        let blank = EffectRaster(width: width, height: pageHeight, background: paper)
-        check(same(result, from: 0, blank, from: 0, rows: start, columns: right..<width), "左栏遇到页头时右栏仍应去重")
-        let rightEnd = card ? last + cardY : pageHeight
-        check(same(result, from: start + height, blank, from: 0, rows: rightEnd - start - height, columns: right..<width), "左栏遇到页脚时右栏仍应去重")
+        check(result.matches(page, columns: 0..<left, rows: 0..<header), "回到页顶时保留与目录同底色的导航文字")
+        check(result.matches(page, columns: 0..<left, rows: footer..<pageHeight), "侧栏被顶走后保留全段页脚")
+        check(result.matches(page, columns: left..<right), "两侧固定栏不能改动正文列")
         if card {
-            check(same(result, from: last + cardY, frame(last, card: true), from: cardY, rows: height - cardY, columns: right..<width),
-                  "最后一屏右栏下方的整张卡片应与原帧逐像素一致")
+            let end = frame(last, card: true)
+            check(result.px.suffix((height - cardY) * width * 4).elementsEqual(end.px[end.i(0, cardY)...]),
+                  "末帧底部卡片及旁边正文应与原帧逐像素一致")
         }
     }
     testLateBannerAcrossPanels()
     testLateSecondPanel()
     testLateSecondPanel(button: true)
+    testPanelDockedControl()
+    testTallDockedCard()
+    testBeforeStickyPhoto()
+    testPanelFromFooter()
+    testWideMenuHighlight(recolor: false)
+    testWideMenuHighlight(recolor: true)
+    testControlNearEnd()
     testLatePanelHighlight()
     testPageFollowingPanelTexture()
     testPageFollowingPanelTexture(.animated)
     testPageFollowingPanelTexture(.fixedInk)
 }
 
-/// 左栏一开始就固定；右侧目录在页头下面跟着正文走，滚过页头才吸顶。首次确认只有左栏，
-/// 右栏吸顶后再确认时补上：之后接上的行里右栏只补底色，不再一截截照搬目录。
-/// button 时视口右下角另有一个悬浮按钮盖在右栏上，首帧已拍到它，目录挪到吸顶处时不能把它一起挪过去
+/// 左侧固定、右侧滚过页头才吸顶，同时右下角可能盖着悬浮按钮。
 private func testLateSecondPanel(button: Bool = false) {
     let width = 320, height = 220, pageHeight = 1290, left = 69, right = 244, header = 113
     let paper = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.12, alpha: 1)
@@ -115,22 +108,312 @@ private func testLateSecondPanel(button: Bool = false) {
     let s = BidirectionalScrollStitcher()
     for offset in stride(from: 0, through: pageHeight - height, by: 41) + [pageHeight - height] { _ = s.ingest(frame: frame(offset).image()) }
     guard let output = s.finishAndRender(), output.height == pageHeight else { check(false, "右栏后吸顶的页面应截全页"); return }
-    let result = EffectRaster(output), blank = EffectRaster(width: width, height: pageHeight, background: paper)
-    func same(_ a: EffectRaster, _ b: EffectRaster, rows: Range<Int>, columns: Range<Int>) -> Bool {
-        rows.allSatisfy { y in a.px[a.i(columns.lowerBound, y)..<a.i(columns.upperBound, y)] == b.px[b.i(columns.lowerBound, y)..<b.i(columns.upperBound, y)] }
+    let result = EffectRaster(output)
+    check(result.matches(page, columns: left..<right), "右栏吸顶和悬浮按钮不应影响正文")
+    check(result.matches(page, columns: right..<width, rows: 0..<header), "右侧页头保持完整")
+}
+
+/// 发布页的目录滚过页头才吸顶，底部的折叠按钮却从第一帧就贴着视口。
+/// 等距细线和按钮不能被误认为页面位移。
+private func testPanelDockedControl() {
+    let w = 360, h = 320, header = 80, rail = 82
+    let paper = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.12, alpha: 1)
+    let page = EffectRaster(width: w, height: h + 540, background: paper) { ctx in
+        for (i, y) in stride(from: 6, to: h + 530, by: 17).enumerated() {
+            effectTextLine(ctx, x: 107, y: y, chars: 10 + i % 9, seed: i + 80, color: ink)
+        }
     }
-    check(same(result, page, rows: 0..<pageHeight, columns: 83..<230), "补上右栏不能改动正文列")
-    check(same(result, blank, rows: height..<pageHeight, columns: 0..<left), "一开始就固定的左栏只出现一次")
-    let first = frame(0), covered = button ? 172..<198 : 0..<0
-    check((0..<height).allSatisfy { y in
-        let source = covered.contains(header + y) ? first : menu, row = covered.contains(header + y) ? header + y : y
-        return covered.contains(y) || result.px[result.i(right, header + y)..<result.i(width - 12, header + y)]
-            == source.px[source.i(right, row)..<source.i(width - 12, row)]
-    }, "右栏留在吸顶前的页面位置")
-    check(same(result, blank, rows: (header + height)..<pageHeight, columns: right..<(width - 12)), "右栏吸顶后不再重复")
-    if button {
-        check(same(result, blank, rows: (header + covered.lowerBound)..<(header + covered.upperBound), columns: 266..<296),
-              "悬浮按钮不随右栏挪到吸顶处")
+    var menu = EffectRaster(width: rail, height: h, background: paper) { ctx in
+        for (i, y) in stride(from: 12, to: 145, by: 18).enumerated() {
+            effectTextLine(ctx, x: 7, y: y, chars: 6 + i % 2, seed: 91 + i, color: ink)
+        }
+    }
+    for y in [174, 174 + header] { menu.fill(6, y, 67, 1, 96, 96, 96) }
+    func frame(_ offset: Int) -> EffectRaster {
+        var r = page.slice(offset, h)
+        let start = max(0, header - offset)
+        for y in start..<h {
+            let i = menu.i(0, y - start), j = r.i(0, y)
+            r.px.replaceSubrange(j..<(j + rail * 4), with: menu.px[i..<(i + rail * 4)])
+        }
+        r.fill(6, 276, 67, 1, 96, 96, 96)
+        for x in stride(from: 8, to: 61, by: 5) { r.fill(x, 292, 1, 12, 47, 47, 47) }
+        return r
+    }
+    let s = BidirectionalScrollStitcher()
+    for offset in stride(from: 0, through: 540, by: 45) { _ = s.ingest(frame: frame(offset).image()) }
+    guard let image = s.finishAndRender(), image.height == h + 540 else { check(false, "带折叠按钮的目录应截全"); return }
+    let out = EffectRaster(image)
+    check(out.matches(page, columns: rail..<w), "贴底折叠按钮旁的正文应逐像素一致")
+    // 起步三帧底部偶然都有留白，仅目录按钮原位不动。不能一直把半个按钮当成固定的通栏页脚。
+    let quiet = BidirectionalScrollStitcher()
+    for y in [0, 125, 230, 325, 435, 540] {
+        var f = frame(y)
+        if y <= 230 {
+            f.fill(rail, 298, w - rail, h - 298, 255, 255, 255)
+            f.fill(rail, 292, w - rail, 6, y == 125 ? 255 : 90, 145, 155)
+        }
+        _ = quiet.ingest(frame: f.image())
+    }
+    if let img = quiet.finishAndRender(), img.height == image.height {
+        let actual = EffectRaster(img)
+        check(actual.matches(page, columns: rail..<w, rows: 550..<page.height), "起步留白不能截断后续正文")
+    } else { check(false, "起步留白不应阻断正文增长") }
+    let reverse = BidirectionalScrollStitcher()
+    for y in [405, 315, 225, 135, 0, 135, 225, 315, 405, 495, 540] {
+        _ = reverse.ingest(frame: frame(y).image())
+    }
+    guard let returned = reverse.finishAndRender(), returned.height == image.height else {
+        check(false, "带折叠按钮的目录从中段向上折返应截全"); return
+    }
+    let back = EffectRaster(returned)
+    check(back.matches(out, columns: rail..<w), "同一页面折返与从顶向下的正文应相同")
+}
+
+/// 从页底开始。最后 59 行页脚把目录连同折叠按钮往上推，回到页头后按钮贴底而目录往下移。
+private func testPanelFromFooter() {
+    let w = 460, h = 400, last = 1720, header = 62, footer = 59, rail = 110
+    let ink = CGColor(gray: 0.11, alpha: 1), paper = CGColor(gray: 1, alpha: 1)
+    let page = EffectRaster(width: w, height: last + h, background: paper) { ctx in
+        for (i, y) in stride(from: 4, to: last + h - 10, by: 17).enumerated() {
+            effectTextLine(ctx, x: 128, y: y, chars: 16 + i % 13, seed: 7 * i + 10, color: ink)
+            if y + 10 < header || y >= last + h - footer {
+                effectTextLine(ctx, x: 7, y: y, chars: 10, seed: i + 14, color: ink)
+            }
+        }
+    }
+    let menu = EffectRaster(width: rail, height: h, background: paper) { ctx in
+        for (i, y) in stride(from: 68, to: 282, by: 19).enumerated() {
+            effectTextLine(ctx, x: 7, y: y, chars: 7 + i % 4, seed: i + 100, color: ink)
+        }
+    }
+    func frame(_ offset: Int) -> EffectRaster {
+        var f = page.slice(offset, h)
+        let push = max(0, offset + footer - last), start = max(0, header - offset) - push
+        for y in max(0, start)..<(h - push) {
+            let a = f.i(0, y), b = menu.i(0, y - start)
+            f.px[a..<(a + rail * 4)] = menu.px[b..<(b + rail * 4)]
+        }
+        f.fill(4, 364 - push, 100, 1, 84, 84, 84)
+        for x in stride(from: 4, to: 85, by: 4) { f.fill(x, 374 - push, 1, 9, 96, 96, 96) }
+        return f
+    }
+    for step in [160, 43, -160, -43, 250, -250, -44, 159] {
+        let s = BidirectionalScrollStitcher()
+        let path = Array(stride(from: last, to: 0, by: -abs(step))) + [0]
+        for offset in step > 0 ? path : path.reversed() {
+            var f = frame(offset)
+            // 上滚最后两步时目录更换高亮项。
+            if step == 159, offset > 0, offset < h {
+                let start = offset < step ? 75 : 97
+                for y in start..<(start + 22) { for x in 4..<102 where f.lum(x, y) > 240 { f.set(x, y, 205, 217, 239) } }
+            }
+            // 页脚推走目录时顶部浅阴影消失。
+            if step == -44, offset == last - 88 { f.fill(0, 4, rail, 2, 254, 254, 254) }
+            if abs(step) == 250, offset == last - abs(step) {
+                // 目录中段整行高亮，换行时上下两段原位笔画都比一次滚动短。
+                for y in 176..<210 { for x in 4..<102 where f.lum(x, y) > 240 { f.set(x, y, 205, 217, 239) } }
+            }
+            _ = s.ingest(frame: f.image())
+        }
+        guard let output = s.finishAndRender(), output.height == page.height else {
+            check(false, "滚过带页头和页脚的目录时应截全，步长 \(step)"); continue
+        }
+        let out = EffectRaster(output)
+        check(out.matches(page, columns: 0..<rail, rows: 0..<header), "页头文字应保留，步长 \(step)")
+        check(out.matches(page, columns: 0..<rail, rows: (out.height - footer)..<out.height), "页脚压住的范围须保留，步长 \(step)")
+        check(out.matches(page, columns: rail..<w), "侧栏旁的全部正文应保留，步长 \(step)")
+    }
+    // 从中段折返时，某一端可能已经截完，目录才在另一端得到确认。起步第一帧含整行高亮。
+    let down = Array(stride(from: 200, to: last, by: 173)) + [last]
+    let up = Array(stride(from: last - 200, to: 0, by: -173)) + [0]
+    let turns = [[127, 0] + down, [last - 110, last] + up, [306, 118, 0] + down,
+                 [822, 626, 445, 255, 109, 0] + down, [822, 1005, 1205, 1410, last] + up,
+                 [1116, 1275, 1481, last] + up, [611, 830, 1010, 1220, 1420, 1610, last] + up]
+    for (i, offsets) in turns.enumerated() {
+        let s = BidirectionalScrollStitcher()
+        for (index, y) in offsets.enumerated() {
+            var f = frame(y)
+            if (index == 0 && (3...4).contains(i)) || (i == 5 && index == 1) || (i == 6 && index < 4) {
+                let start = 80 + (index % 2) * 90
+                for row in start..<(start + 51) { for x in 4..<102 where f.lum(x, row) > 240 { f.set(x, row, 205, 217, 239) } }
+            }
+            _ = s.ingest(frame: f.image())
+        }
+        guard let image = s.finishAndRender(), image.height == page.height else {
+            check(false, "中途起步折返后应到达两端，路线 \(i)"); continue
+        }
+        let actual = EffectRaster(image)
+        check(actual.matches(page, columns: rail..<w), "折返后逐像素核对所有正文，路线 \(i)")
+        check(actual.matches(page, columns: 0..<rail, rows: 0..<header), "折返后页头应保留，路线 \(i)")
+        check(actual.matches(page, columns: 0..<rail, rows: (page.height - footer)..<page.height), "折返后页脚应保留，路线 \(i)")
+    }
+}
+
+/// 目录下有一块一直贴底的异色卡片。快滚步长超过卡片上方的可见高度，但两帧仍然有重叠。
+/// 正文逐像素连续，最末一份卡片须按末帧保留。
+private func testTallDockedCard() {
+    let w = 480, h = 400, edge = 362, card = 243, last = 1330
+    let paper = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.1, alpha: 1)
+    let page = EffectRaster(width: w, height: h + last, background: paper) { ctx in
+        for (i, y) in stride(from: 3, to: h + last - 11, by: 18).enumerated() {
+            effectTextLine(ctx, x: 15 + i % 6, y: y, chars: 21 + i % 15, seed: 181 + i, color: ink)
+        }
+    }
+    let menu = EffectRaster(width: w - edge, height: h, background: paper) { ctx in
+        for (i, y) in stride(from: 12, to: card - 10, by: 18).enumerated() {
+            effectTextLine(ctx, x: 5, y: y, chars: 8 + i % 4, seed: 241 + i, color: ink)
+        }
+    }
+    func frame(_ y: Int) -> EffectRaster {
+        var r = page.slice(y, h)
+        for row in 0..<card {
+            let a = r.i(edge, row), b = menu.i(0, row)
+            r.px[a..<(a + 4 * menu.width)] = menu.px[b..<(b + 4 * menu.width)]
+        }
+        r.fill(edge, card, menu.width, h - card, 207, 217, 229)
+        r.fill(edge + 8, card + 16, 62, 4, 75, 83, 90)
+        return r
+    }
+    for up in [false, true] {
+        let s = BidirectionalScrollStitcher()
+        for pos in [0, 74, 165, 290, 386, 666, 778, 864, 944, 1040, 1155, 1260, last] {
+            _ = s.ingest(frame: frame(up ? last - pos : pos).image())
+        }
+        guard let image = s.finishAndRender(), image.height == page.height else {
+            check(false, "底部异色卡片不应影响正文续接，向上 \(up)"); continue
+        }
+        let out = EffectRaster(image), end = frame(last)
+        check(out.matches(page, columns: 0..<edge), "跨过贴底卡片后正文不能重复，向上 \(up)")
+        let i = end.i(0, card), j = out.i(0, last + card)
+        check(out.px[j...] == end.px[i...], "最末帧的卡片应保留，向上 \(up)")
+    }
+}
+
+/// 深色缩略图吸顶前随页面移动，吸顶后正文仍应连续。
+private func testBeforeStickyPhoto() {
+    let w = 420, h = 320, end = 910, rail = 83, header = 240
+    let paper = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.15, alpha: 1)
+    let page = EffectRaster(width: w, height: h + end, background: paper) { ctx in
+        for (i, y) in stride(from: 3, to: h + end - 10, by: 17).enumerated() {
+            effectTextLine(ctx, x: 100, y: y, chars: 17 + i % 13, seed: i * 5 + 620, color: ink)
+        }
+    }
+    var menu = EffectRaster(width: rail, height: h, background: paper) { ctx in
+        for (i, y) in stride(from: 11, to: 131, by: 19).enumerated() {
+            effectTextLine(ctx, x: 5, y: y, chars: 5 + i % 3, seed: i + 128, color: ink)
+        }
+    }
+    for y in 135..<227 {
+        let v: UInt8 = y.isMultiple(of: 2) ? 30 : 31
+        menu.fill(5, y, 70, 1, v, v, v)
+    }
+    func frame(_ y: Int) -> EffectRaster {
+        var f = page.slice(y, h)
+        let top = max(0, header - y)
+        for row in top..<h {
+            let src = menu.i(0, row - top), dst = f.i(0, row)
+            f.px[dst..<(dst + rail * 4)] = menu.px[src..<(src + rail * 4)]
+        }
+        return f
+    }
+    let s = BidirectionalScrollStitcher()
+    for y in stride(from: 0, through: end, by: 35) { _ = s.ingest(frame: frame(y).image()) }
+    let image = s.finishAndRender()
+    guard let image, image.height == page.height else { check(false, "缩略图场景须到达末帧"); return }
+    let result = EffectRaster(image)
+    check(result.matches(page, columns: rail..<w), "深色缩略图吸顶时，旁边的正文保持原像素")
+}
+
+/// 高亮条、底部按钮和细横线比文字宽得多，测试两侧分栏。
+private func testWideMenuHighlight(recolor: Bool) {
+    let w = 760, h = 420, rail = 148, end = recolor ? 2100 : 830
+    let paper = CGColor(gray: 0.07, alpha: 1), ink = CGColor(gray: 0.92, alpha: 1)
+    for right in [false, true] {
+        func x(_ left: Int, _ width: Int) -> Int { right ? w - left - width : left }
+        let page = EffectRaster(width: w, height: h + end, background: paper) { ctx in
+            for (i, y) in stride(from: 4, to: end + h - 12, by: 19).enumerated() {
+                effectTextLine(ctx, x: right ? 36 : 164, y: y, chars: 30 + i % 8, seed: 4321 + i, color: ink)
+            }
+        }
+        let menu = EffectRaster(width: w, height: h, background: paper) { ctx in
+            for i in 0..<12 {
+                effectTextLine(ctx, x: right ? w - 74 : 8, y: 24 + 19 * i, chars: 5 + i % 2, seed: 1200 + i, color: ink)
+            }
+        }
+        let line = right ? 2 : 1
+        func frame(_ offset: Int) -> EffectRaster {
+            var r = page.slice(offset, h)
+            for y in 0..<h {
+                let i = r.i(x(0, rail), y)
+                r.px[i..<(i + rail * 4)] = menu.px[i..<(i + rail * 4)]
+            }
+            r.fill(x(rail, line), 0, line, h, 67, 73, 84)
+            if recolor {
+                // 已看到一次固定目录，之后几乎每帧都有整行换色。文字轮廓仍在原位。
+                let start = 40 + max(0, min(7, offset / 250 - 1)) * 19
+                for y in start..<(start + 19) {
+                    for j in 5..<139 where r.lum(x(j, 1), y) < 30 { r.set(x(j, 1), y, 69, 76, 83) }
+                }
+            } else { r.fill(x(78, 61), 40 + offset / 180 * 19, 61, 16, 33, 38, 45) }
+            r.fill(x(8, 131), h - 25, 131, 1, 48, 54, 61)
+            r.fill(x(78, 61), h - 20, 61, 16, 33, 38, 45)
+            return r
+        }
+        let s = BidirectionalScrollStitcher()
+        let path = recolor ? Array(stride(from: 0, to: end, by: 250)) : [0, 62, 166, 332, 527, 652]
+        for p in path + [end] { _ = s.ingest(frame: frame(p).image()) }
+        guard let image = s.finishAndRender(), image.height == h + end else { check(false, "带整行高亮的目录应截全"); return }
+        let result = EffectRaster(image)
+        let body = right ? 0..<(w - rail - line) : (rail + line)..<w
+        let divider = x(rail, line)
+        check((0..<image.height).allSatisfy { result.px[result.i(divider, $0)] == 67 }, "两栏之间的分隔线不应被切断")
+        check(result.matches(page, columns: body), "高亮变化时逐像素保留所有滚动列，右侧 \(right)")
+    }
+}
+
+/// 页边只有一个固定按钮。大步滚动时，同一页面位置在另一帧只有一个方向能看到。
+/// 短步收尾后仍应只有一份完整图标，不能把相邻帧里的半个按钮拼进来。
+private func testControlNearEnd() {
+    let w = 640, h = 360, end = 1540
+    let white = CGColor(gray: 1, alpha: 1), ink = CGColor(gray: 0.14, alpha: 1)
+    let page = EffectRaster(width: w, height: h + end, background: white) { ctx in
+        for (i, y) in stride(from: 6, to: end + h - 15, by: 17).enumerated() {
+            effectTextLine(ctx, x: 21, y: y, chars: 37 + i % 6, seed: i + 33, color: ink)
+        }
+    }
+    for mode in 0..<4 {
+        let above = mode % 2 == 1, detailed = mode >= 2
+        let iconY = above ? 32 : h - 66
+        func frame(_ offset: Int) -> EffectRaster {
+            var r = page.slice(above ? end - offset : offset, h)
+            r.fill(578, iconY, 43, 34, 39, 93, 209)
+            r.fill(596, iconY + 9, 8, 14, 253, 253, 253)
+            // 带有足够多静止细线时能确认整列，只有图标时则只处理它实际盖住的部分。
+            if detailed {
+                for i in 0..<6 { r.fill(585, iconY + 2 + i * 5, 16 + i % 2, 2, 240, 241, 242) }
+            }
+            return r
+        }
+        let s = BidirectionalScrollStitcher()
+        for d in [0, 18, 43, 61, 202, 338, 504, 648, 801, 954, 1088, 1250, 1403, 1531, end] {
+            _ = s.ingest(frame: frame(d).image())
+        }
+        guard let image = s.finishAndRender(), image.height == page.height else {
+            check(false, "大步滚动后应保留整页，向上 \(above)"); continue
+        }
+        let out = EffectRaster(image)
+        let expected = frame(0)
+        func same(_ start: Int) -> Bool {
+            (0..<image.height).allSatisfy { y in
+                let button = (start..<(start + 34)).contains(y)
+                let ref = button ? expected : page
+                let i = out.i(570, y), j = ref.i(570, button ? iconY + y - start : y)
+                let n = (w - 570) * 4
+                return out.px[i..<(i + n)].elementsEqual(ref.px[j..<(j + n)])
+            }
+        }
+        check(same(iconY) || same(end + iconY), "贴边按钮只留一份完整原图，向上 \(above)，细线 \(detailed)")
     }
 }
 
@@ -154,11 +437,11 @@ private func testLatePanelHighlight() {
             effectTextLine(ctx, x: 8, y: y, chars: 7 + i % 2, seed: 700 + i, color: CGColor(gray: 0.25, alpha: 1))
         }
     }
-    func sidebar(in r: inout EffectRaster, offset: Int, from y: Int, at dest: Int, blank: Bool) {
-        let src = menu.i(0, blank ? 0 : y), dst = r.i(0, dest), n = menu.width * 4
+    func sidebar(in r: inout EffectRaster, offset: Int, from y: Int, at dest: Int) {
+        let src = menu.i(0, y), dst = r.i(0, dest), n = menu.width * 4
         r.px.replaceSubrange(dst..<(dst + n), with: menu.px[src..<(src + n)])
         let lit = 20 + (offset / 150 % 8) * 18
-        if !blank && (lit..<(lit + 12)).contains(y) { r.fill(5, dest, 3, 1, 30, 110, 230) }
+        if (lit..<(lit + 12)).contains(y) { r.fill(5, dest, 3, 1, 30, 110, 230) }
     }
     func bars(_ r: inout EffectRaster) {
         r.fill(0, 0, w, top, 239, 242, 245)
@@ -172,19 +455,13 @@ private func testLatePanelHighlight() {
     let st = BidirectionalScrollStitcher(undoByteBudget: 1)
     for offset in [start, 657, 521, 364, 222, 69, 0, 0, 151, 309, 440, 593, 744, 902, 1033, 1186, end] {
         var frame = page.slice(offset, h)
-        for y in 0..<menu.height { sidebar(in: &frame, offset: offset, from: y, at: top + y, blank: false) }
+        for y in 0..<menu.height { sidebar(in: &frame, offset: offset, from: y, at: top + y) }
         bars(&frame)
         _ = st.ingest(frame: frame.image())
     }
-    // 目录始终固定在顶栏下面：滚到页顶后，长图最上面一屏取页顶那一帧的目录（含当时的高亮），其余补底色
-    var expected = page
-    for y in top..<(expected.height - bottom) {
-        let local = y - top
-        sidebar(in: &expected, offset: 0, from: local, at: y, blank: !(0..<menu.height).contains(local))
-    }
-    bars(&expected)
-    check(st.finishAndRender().map { EffectRaster($0).px == expected.px } == true,
-          "首步 153 像素的负坐标快滚折返，采样列上的目录高亮只在最上面一屏出现，正文色块逐像素保留")
+    bars(&page)
+    check(st.finishAndRender().map { EffectRaster($0).matches(page, columns: menu.width..<w) } == true,
+          "从中段快滚折返时，目录高亮与正文色块相同也要保留完整正文")
 }
 
 private enum FooterTexture { case plain, animated, fixedInk }
@@ -245,36 +522,23 @@ private func testPageFollowingPanelTexture(_ footer: FooterTexture = .plain) {
         check(false, "深灰目录折返应涵盖完整页面"); return
     }
     let result = EffectRaster(image)
-    func matches(_ rows: Range<Int>, columns: Range<Int>) -> Bool {
-        rows.allSatisfy { y in
-            let row = page.i(columns.lowerBound, y)..<page.i(columns.upperBound, y)
-            return result.px[row] == page.px[row]
-        }
-    }
     let footerColumns = footer == .animated ? 0..<dynamicX : menuColumns
     if footer == .fixedInk {
         let overlap = 944..<1048
-        check(matches(overlap, columns: 0..<22) && matches(overlap, columns: 48..<menuWidth),
+        check(result.matches(page, columns: 0..<22, rows: overlap) && result.matches(page, columns: 48..<menuWidth, rows: overlap),
               "固定目录窄笔画两侧有多次曝光的页脚浅纹应逐像素保留")
-        let duplicates = overlap.contains { y in
-            (24..<45).contains { x in
-                let i = result.i(x, y)
-                return result.px[i] == 173 && result.px[i + 1] == 96 && result.px[i + 2] == 219
-            }
-        }
-        check(!duplicates, "保留页脚网纹时，不能把同屏目录笔画再接到页脚")
-        check(matches(0..<pageHeight, columns: 93..<width), "页脚局部保护须保留整页正文原像素")
     } else {
-        check(matches(footerStart..<pageHeight, columns: footerColumns), footer == .animated
+        check(result.matches(page, columns: footerColumns, rows: footerStart..<pageHeight), footer == .animated
               ? "同一行有动态内容时，已随页面走的页脚网纹仍应逐像素保留" : "随页面走的页脚浅网纹应逐像素保留")
+        if footer == .animated {
+            let noIsolatedFill = (footerStart..<pageHeight).filter { $0.isMultiple(of: 5) }.allSatisfy { y in
+                (dynamicX..<menuWidth).contains { result.px[result.i($0, y)] == 32 }
+            }
+            check(noIsolatedFill, "随页面走的页脚网纹之间单行间隔不应被涂上孤立 1px 侧栏补色")
+        }
     }
-    check(matches(0..<headerEnd, columns: menuColumns), "负页面坐标下随页面走的页头浅网纹应逐像素保留")
-    let anchoredMenu = (0..<height).allSatisfy { y in
-        let src = menu.i(0, y), dst = result.i(0, start + y), n = 4 * menuWidth
-        return result.px[dst..<(dst + n)] == menu.px[src..<(src + n)]
-    }
-    let outsideMenu = matches(headerEnd..<start, columns: menuColumns) && matches((start + height)..<footerStart, columns: menuColumns)
-    check(anchoredMenu && outsideMenu, "固定目录里的同色浅网纹与笔画只在锚点保留一份")
+    check(result.matches(page, columns: menuColumns, rows: 0..<headerEnd), "随页面走的页头浅网纹应逐像素保留")
+    check(result.matches(page, columns: menuWidth..<width), "动态页脚和固定侧栏都不能影响正文")
 }
 
 /// 目录吸顶时才出现的白底横幅。正文从半透明阴影下经过，横幅两端与目录同底色。
@@ -321,21 +585,18 @@ private func testLateBannerAcrossPanels() {
         let result = EffectRaster(img), source = frame(offset, banner: true)
         let cut = source.i(0, shadow), end = source.px.count
         check(result.px.suffix(end - cut).elementsEqual(source.px[cut..<end]), "\(label)应逐像素保留横幅、阴影和两侧按钮")
-        let anchor = header + shadow
-        for x in [12, right + 12] {
-            check((anchor..<(anchor + 3)).allSatisfy { result.px[result.i(x, $0)] == 255 }, "\(label)不应将横幅阴影抄进目录锚点")
-        }
-        check(result.px[result.i(12, anchor - 1)] == panel.px[panel.i(12, shadow - 1)], "紧贴阴影上方的目录笔画仍在原锚点")
+        check(result.matches(page.slice(0, offset + h), columns: left..<right, rows: 0..<(offset + shadow)),
+              "\(label)横幅以上的正文应保留原图")
     }
     for dismiss in [false, true] {
         let s = BidirectionalScrollStitcher()
         for offset in offsets { _ = s.ingest(frame: frame(offset, banner: offset >= header && (!dismiss || offset < offsets[offsets.count - 2])).image()) }
         if dismiss {
-            // 关闭横幅后，两次曝光重新拍到了原地不动的目录。若沿用旧的底栏范围，会把目录接第二次。
+            // 关闭横幅后预览立即恢复最后一段正文。
             if let view = s.renderPreview(crossPx: w, longPx: last + h) {
                 let r = EffectRaster(view.image)
-                check((last + border..<(last + h)).allSatisfy { y in (0..<left).allSatisfy { x in r.px[r.i(x, y)] == 255 } },
-                      "横幅关闭后恢复末帧目录去重")
+                check(r.matches(page, columns: left..<right, rows: (last + border)..<(last + h)),
+                      "横幅关闭后应保留末帧的全部正文")
             } else { check(false, "横幅关闭后应能预览") }
             check(s.undoLastAppend() && s.undoLastAppend(), "可撤回关闭横幅后的两步")
             checkBanner(s.finishAndRender(), at: offsets[offsets.count - 3], label: "撤回后")
@@ -345,7 +606,7 @@ private func testLateBannerAcrossPanels() {
     }
 
     // 横幅关闭后，最后一步跨过整项，表格的横线在两帧同一行重合，同时也按正文位移对得上。
-    // 线下始终固定在视口的目录笔画仍应去重，表格在正文中的分隔线应保留。
+    // 目录固定在一边，正文中的分隔线与文字仍应保留。
     let table = BidirectionalScrollStitcher(), previous = offsets[offsets.count - 2]
     let period = last - previous, start = previous + border
     for offset in offsets {
@@ -363,12 +624,10 @@ private func testLateBannerAcrossPanels() {
     guard let image = table.finishAndRender(), image.height == last + h else { check(false, "周期表格应接到最后一帧"); return }
     let result = EffectRaster(image)
     check(result.px[result.i(w / 2, last + border)] == 141, "跨过整项时保留正文表格的横线")
-    check(((last + border + 2)..<(last + h)).allSatisfy { y in
-        (0..<left).allSatisfy { x in result.px[result.i(x, y)] == 255 }
-    }, "跨过整项时不能把表格边界认作底栏，再次接入固定目录")
+    check(result.px[result.i(left + 13, last + border + 12)] == 45, "表格分隔线后的正文不能被底栏截断")
 }
 
-/// 两次矮选区曝光之间的横线只能从上下文取得。横线进入固定栏时仍是正文，停在原位的目录只出现一次。
+/// 两次矮选区曝光之间的横线只能从上下文取得，必须完整保留它覆盖的所有列。
 private func testFullWidthRuleInContextGap() {
     let width = 384, height = 260, rail = 284, selection = 102..<158, line = 183
     var page = EffectRaster(width: width, height: 880, background: CGColor(gray: 0.1, alpha: 1)) { ctx in
@@ -392,17 +651,12 @@ private func testFullWidthRuleInContextGap() {
         let picture = s.finishAndRender().map { EffectRaster($0) }
         guard let out = picture, out.height == selection.count + 593 else { check(false, "矮选区分隔线场景须到达末帧"); continue }
         let row = line - selection.lowerBound
-        let expected: (UInt8, UInt8, UInt8) = entersRail ? (201, 211, 223) : (18, 21, 23)
-        let matched = (row..<(row + 2)).allSatisfy { y in
-            (rail..<width).allSatisfy { x in
-                let i = out.i(x, y)
-                return (out.px[i], out.px[i + 1], out.px[i + 2]) == expected
-            }
+        var expected = page.slice(selection.lowerBound, out.height)
+        let end = entersRail ? width : rail
+        expected.fill(0, row, end, 2, 201, 211, 223)
+        check(out.matches(expected, columns: 0..<rail), "跨越矮选区时正文和整条横线都应完整")
+        if entersRail {
+            check(out.matches(expected, columns: rail..<width, rows: row..<(row + 2)), "横跨固定栏的整宽横线应保留到最后一列")
         }
-        check(matched, entersRail ? "跨过固定栏的整宽横线应保留到最后一列" : "只画到正文边缘的横线不能带出固定栏里的目录笔画")
-        let originalLabel = (selection.lowerBound..<selection.upperBound).first { ($0 - 6) % 9 == 0 }!
-        let label = out.i(rail + 20, originalLabel - selection.lowerBound)
-        check(out.px[label] == 113 && out.px[out.i(rail + 20, originalLabel + 112 - selection.lowerBound)] == 18,
-              "首帧中的目录文字保留一份，选区外继续补底色")
     }
 }

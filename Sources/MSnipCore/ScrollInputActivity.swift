@@ -3,8 +3,8 @@
 public enum ScrollInputActivity {
     /// 平滑滚动、触控板惯性和多数网页的滚动动画都在这段时间内结束，惯性期间系统还会持续发出滚轮事件
     public static let window: Double = 1.0
-    /// 开始截图时用户刚按过快捷键或点过按钮，最近一次输入应在这个范围内；否则视为拿不到输入时间
-    public static let startupEvidence: Double = 60
+    /// 框选或快捷键刚触发会话。更早的事件可能来自上一轮自动滚动，不能证明本轮输入时间可用。
+    public static let startupEvidence = window
 
     /// 开始截图那一刻是否能读到可信的输入时间。读不到时本次会话不启用闲置判断，行为与以前相同。
     public static func clockAvailable(secondsSinceInputAtStart s: Double) -> Bool {
