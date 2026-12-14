@@ -430,9 +430,9 @@ public enum TranslationProviderKind: String, CaseIterable, Codable, Sendable {
 }
 
 public extension TranslationProviderProfile {
-    /// 界面显示名：内置默认服务（含旧版本按中文保存的默认名）在英文界面下显示译名；用户自己起的名字原样显示，存储值不变
+    /// 界面显示名：内置默认服务（含旧版本按中文保存的默认名）在简体中文以外的界面显示译名；用户自己起的名字原样显示，存储值不变
     var displayName: String {
-        guard MSnipL10n.usesEnglish else { return name }
+        guard MSnipL10n.language != .simplifiedChinese else { return name }
         switch name {
         case "Apple 离线翻译", "macOS 原生离线翻译（免费）": return L("Apple 离线翻译")
         case "Google 翻译":                              return L("Google 翻译")
@@ -528,8 +528,8 @@ public struct TranslationLanguageEntry: Identifiable, Equatable, Sendable {
 
     public var id: String { code }
 
-    /// 当前界面语言下的语种名（英文界面用英文名，否则用中文名）
-    public var localizedName: String { MSnipL10n.usesEnglish ? enName : zhName }
+    /// 当前界面语言下的语种名（英文界面用英文名，否则用中文名，繁体界面转成繁体字）
+    public var localizedName: String { MSnipL10n.usesEnglish ? enName : MSnipL10n.chineseForDisplay(zhName) }
 
     public var displayTitle: String {
         let name = localizedName
@@ -543,6 +543,7 @@ public struct TranslationLanguageEntry: Identifiable, Equatable, Sendable {
         let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return true }
         return zhName.lowercased().contains(q)
+            || localizedName.lowercased().contains(q)
             || enName.lowercased().contains(q)
             || nativeName.lowercased().contains(q)
             || code.lowercased().contains(q)

@@ -1,45 +1,131 @@
 import Foundation
 
-/// 界面文案本地化：源码以简体中文原文作键，`Resources/en.lproj/Localizable.strings` 提供英文译文，
-/// 当前语言没有译文时直接回落中文原文。插值文案写成 `L("已复制 %@ 项", count)`，译文可用 `%1$@` 调整参数顺序。
+/// 界面文案本地化：源码以简体中文原文作键，`Resources/<语言>.lproj/Localizable.strings` 提供英文译文；
+/// 繁体界面在运行时把简体原文转成台湾繁体（`zh-Hant.lproj` 的词组规则加 ICU「Hans-Hant」逐字转换，规则表达不了的键整条译出）。
+/// 当前语言没有译文时回落中文原文。插值文案写成 `L("已复制 %@ 项", count)`，译文可用 `%1$@` 调整参数顺序。
 public enum MSnipL10n {
+    /// 已解析的界面语言（不含「跟随系统」）
+    public enum Language: Sendable, Equatable {
+        case simplifiedChinese, traditionalChinese, english
+
+        init?(identifier: String) {
+            if identifier.hasPrefix("en") { self = .english; return }
+            guard identifier.hasPrefix("zh") else { return nil }
+            let traditional = ["zh-Hant", "zh-TW", "zh-HK", "zh-MO"].contains { identifier.hasPrefix($0) }
+            self = traditional ? .traditionalChinese : .simplifiedChinese
+        }
+
+        var tableLocalization: String? {
+            switch self {
+            case .simplifiedChinese:  return nil
+            case .traditionalChinese: return "zh-Hant"
+            case .english:            return "en"
+            }
+        }
+    }
+
+    private struct Catalog {
+        let language: Language
+        /// 英文是全量译文表；繁体只含词组规则表达不了、需要整条译出的键
+        let table: [String: String]
+        /// 繁体词组规则：简体片段 → 台湾繁体片段，由 `scripts/generate-zh-hant.swift` 按 L() 的键反推；
+        /// 每条规则都是片段单独转换的结果，套在新加的键和语种名上也成立
+        let phrases: [String: String]
+        /// 规则片段的字符数，由长到短
+        let phraseLengths: [Int]
+        /// 键的繁体转换结果；换表时随 Catalog 一起换掉
+        let converted = ConversionCache()
+
+        init(language: Language, table: [String: String], phrases: [String: String] = [:]) {
+            self.language = language
+            self.table = table
+            self.phrases = phrases
+            phraseLengths = Set(phrases.keys.map(\.count)).sorted(by: >)
+        }
+
+        /// 从左到右在每个位置取最长的规则片段替换，规则没覆盖的连续部分交给 ICU 逐字转换
+        func traditional(_ key: String) -> String {
+            let chars = Array(key)
+            var out = "", pending = "", i = 0
+            scan: while i < chars.count {
+                for length in phraseLengths where i + length <= chars.count {
+                    if let to = phrases[String(chars[i..<i + length])] {
+                        out += MSnipL10n.hanzi(pending) + to
+                        pending = ""
+                        i += length
+                        continue scan
+                    }
+                }
+                pending.append(chars[i])
+                i += 1
+            }
+            return out + MSnipL10n.hanzi(pending)
+        }
+    }
+
+    private final class ConversionCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var results: [String: String] = [:]
+
+        func value(for text: String, convert: (String) -> String) -> String {
+            lock.lock()
+            let cached = results[text]
+            lock.unlock()
+            if let cached { return cached }
+            let result = convert(text)
+            lock.lock()
+            results[text] = result
+            lock.unlock()
+            return result
+        }
+    }
+
     private static let lock = NSLock()
-    private static var overrideTable: [String: String]?
+    private static var overrideCatalog: Catalog?
 
-    /// 注入一张固定译文表（单测与调试截图用）；传 nil 恢复为读取主 Bundle 的 `Localizable.strings`
-    public static func setOverrideTable(_ table: [String: String]?) {
+    /// 注入固定译文表、繁体词组规则及其语言（单测与调试截图用）；传 nil 恢复为读取主 Bundle 的译文表
+    public static func setOverrideTable(_ table: [String: String]?, phrases: [String: String] = [:], language: Language = .english) {
         lock.lock()
-        overrideTable = table
+        overrideCatalog = table.map { Catalog(language: language, table: $0, phrases: phrases) }
         lock.unlock()
     }
 
-    /// 界面文案当前是否解析为英文：注入了译文表时按注入表判断，否则看主 Bundle 选中的本地化（进程内固定，切换语言需重启）
-    public static var usesEnglish: Bool {
+    private static var catalog: Catalog {
         lock.lock()
-        let table = overrideTable
+        let injected = overrideCatalog
         lock.unlock()
-        if let table { return !table.isEmpty }
-        return bundleUsesEnglish
+        return injected ?? bundleCatalog
     }
 
-    /// 是否该用英文：由系统按 Bundle 内的 lproj 与用户语言偏好选出的首选本地化决定
-    public static func shouldUseEnglish(preferredLocalizations: [String]) -> Bool {
-        preferredLocalizations.first?.hasPrefix("en") ?? false
+    /// 当前界面语言：注入了译文表时取注入的语言，否则看主 Bundle 选中的本地化（进程内固定，切换语言需重启）
+    public static var language: Language { catalog.language }
+
+    public static var usesEnglish: Bool { language == .english }
+
+    /// 由系统按 Bundle 内的 lproj 与用户语言偏好选出的首选本地化决定界面语言；认不出时用简体中文原文
+    public static func resolveLanguage(preferredLocalizations: [String]) -> Language {
+        preferredLocalizations.first.flatMap(Language.init(identifier:)) ?? .simplifiedChinese
     }
 
-    /// 英文界面时一次性载入的英文译文表；其余语言为 nil，直接显示中文原文。
     /// 不走 `Bundle.localizedString`：zh-Hans.lproj 没有 Localizable.strings 时，系统会回落到开发语言（en）的表，
     /// 导致选了简体中文仍显示英文。
-    private static let englishTable: [String: String]? = {
-        guard shouldUseEnglish(preferredLocalizations: Bundle.main.preferredLocalizations),
-              let url = Bundle.main.url(forResource: "Localizable.strings", withExtension: "lzma", subdirectory: nil, localization: "en")
-                ?? Bundle.main.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: "en") else {
-            return nil
-        }
-        return loadTable(contentsOf: url)
+    private static let bundleCatalog: Catalog = {
+        let language = resolveLanguage(preferredLocalizations: Bundle.main.preferredLocalizations)
+        let table = language.tableLocalization.flatMap { bundleTable("Localizable", localization: $0) }
+        // 单测进程的主 Bundle 没有 lproj，读不到英文表时界面显示的是中文原文
+        if language == .english && table == nil { return Catalog(language: .simplifiedChinese, table: [:]) }
+        let phrases = language == .traditionalChinese ? bundleTable("Phrases", localization: "zh-Hant") : nil
+        return Catalog(language: language, table: table ?? [:], phrases: phrases ?? [:])
     }()
 
-    /// 读取 `.strings` 译文表。`bundle.sh` 打包时用 LZMA 把英文表压成 `Localizable.strings.lzma`（93 KB → 约 29 KB），
+    /// 打包后是 `bundle.sh` 压出的 `<名称>.strings.lzma`，未经打包的开发构建读原始 `.strings`
+    private static func bundleTable(_ name: String, localization: String) -> [String: String]? {
+        (Bundle.main.url(forResource: name + ".strings", withExtension: "lzma", subdirectory: nil, localization: localization)
+            ?? Bundle.main.url(forResource: name, withExtension: "strings", subdirectory: nil, localization: localization))
+            .flatMap(loadTable(contentsOf:))
+    }
+
+    /// 读取 `.strings` 译文表。`bundle.sh` 打包时用 LZMA 把译文表压成 `.strings.lzma`，
     /// 这里按扩展名先解压（连同解析约 3 ms，进程内只做一次）；未压缩的 `.strings` 原样解析
     public static func loadTable(contentsOf url: URL) -> [String: String]? {
         guard var data = try? Data(contentsOf: url) else { return nil }
@@ -50,14 +136,22 @@ public enum MSnipL10n {
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: String]
     }
 
-    private static var bundleUsesEnglish: Bool { englishTable != nil }
-
+    /// 繁体界面：整条译文优先，其余按词组规则加 ICU 转换（结果按键缓存）
     public static func lookup(_ key: String) -> String {
-        lock.lock()
-        let table = overrideTable
-        lock.unlock()
-        if let table { return table[key] ?? key }
-        return englishTable?[key] ?? key
+        let catalog = self.catalog
+        if let translated = catalog.table[key] { return translated }
+        guard catalog.language == .traditionalChinese else { return key }
+        return catalog.converted.value(for: key, convert: catalog.traditional)
+    }
+
+    /// 中文文案按界面字形输出：繁体界面与 L() 的键走同一套转换，其余界面原样返回
+    static func chineseForDisplay(_ text: String) -> String {
+        language == .traditionalChinese ? lookup(text) : text
+    }
+
+    /// ICU「Hans-Hant」逐字简转繁（不改词汇）
+    private static func hanzi(_ text: String) -> String {
+        text.isEmpty ? text : text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text
     }
 
     /// 只识别 `%@`、`%1$@`…`%9$@` 与 `%%`：参数一律先转成字符串，个数不足时留空，
@@ -143,14 +237,15 @@ public enum MSnipL10n {
 
 /// 界面语言偏好：写入本应用域的 `AppleLanguages`（与「系统设置 › 语言与地区 › App」同一机制），重启后生效
 public enum MSnipInterfaceLanguage: String, CaseIterable, Sendable {
-    case system, simplifiedChinese = "zh-Hans", english = "en"
+    case system, simplifiedChinese = "zh-Hans", traditionalChinese = "zh-Hant", english = "en"
 
     /// 语言名称始终用该语言自身书写，任何界面语言下都认得出来
     public var nativeName: String {
         switch self {
-        case .system:            return L("跟随系统")
-        case .simplifiedChinese: return "简体中文"
-        case .english:           return "English"
+        case .system:             return L("跟随系统")
+        case .simplifiedChinese:  return "简体中文"
+        case .traditionalChinese: return "繁體中文"
+        case .english:            return "English"
         }
     }
 
@@ -158,9 +253,12 @@ public enum MSnipInterfaceLanguage: String, CaseIterable, Sendable {
         guard let bundleID,
               let langs = defaults.persistentDomain(forName: bundleID)?["AppleLanguages"] as? [String],
               let first = langs.first else { return .system }
-        if first.hasPrefix("zh") { return .simplifiedChinese }
-        if first.hasPrefix("en") { return .english }
-        return .system
+        switch MSnipL10n.Language(identifier: first) {
+        case .simplifiedChinese:  return .simplifiedChinese
+        case .traditionalChinese: return .traditionalChinese
+        case .english:            return .english
+        case nil:                 return .system
+        }
     }
 
     public static func apply(_ language: MSnipInterfaceLanguage, defaults: UserDefaults = .standard, bundleID: String? = Bundle.main.bundleIdentifier) {
@@ -175,20 +273,19 @@ public enum MSnipInterfaceLanguage: String, CaseIterable, Sendable {
     }
 }
 
-/// 提示文案的语气（决定 Toast 图标与配色）：同时识别中文与英文措辞，界面语言切换后仍一致
+/// 提示文案的语气（决定 Toast 图标与配色）：同时识别简体、繁体与英文措辞，界面语言切换后仍一致
 public enum MessageTone: Sendable, Equatable {
     case warning, success, neutral
 
-    private static let zhWarnPrefixes = ["⚠", "未识别", "未检测", "未能", "未找到", "暂无", "请先"]
+    private static let zhWarnPrefixes = ["⚠", "未识别", "未識別", "未辨識", "未能", "未找到", "请先", "請先"]
+    private static let zhWarnWords = ["失败", "失敗", "冲突", "衝突", "未检测", "未檢測", "未偵測", "暂无", "暫無", "读不到", "讀不到"]
     /// 英文译文的对应措辞：失败类词、「… first」（请先…）、「No …」（未检测到 / 暂无…）
     private static let enWarnWords = ["failed", "couldn't", "could not", "cannot", "can't", "unable", "error", "denied",
                                       "timed out", "not found", "unavailable", "too short", " first", " has no "]
 
     public static func classify(_ message: String) -> MessageTone {
         let lower = message.lowercased()
-        if zhWarnPrefixes.contains(where: { message.hasPrefix($0) })
-            || message.contains("失败") || message.contains("冲突")
-            || message.contains("未检测") || message.contains("暂无") || message.contains("读不到")
+        if zhWarnPrefixes.contains(where: { message.hasPrefix($0) }) || zhWarnWords.contains(where: { message.contains($0) })
             || message.hasPrefix("No ") || message.hasPrefix("Nothing ") || enWarnWords.contains(where: { lower.contains($0) }) {
             return .warning
         }

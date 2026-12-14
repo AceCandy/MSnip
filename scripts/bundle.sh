@@ -154,8 +154,8 @@ swift "$ROOT_DIR/scripts/generate-icon.swift" "$RES_DIR/AppIcon.icns"
 # Resources/<语言>.lproj/*.strings 以 UTF-8 文本打包并去掉整行注释与空行：
 # 二进制 plist 会把含「·」「…」等非 ASCII 字符的英文整串存成 UTF-16，反而比 UTF-8 文本大约 20%。
 # 打包后再校验语法与条目数，与源文件不一致直接中断。
-# Localizable.strings 只由 MSnipL10n 自己读取，再用 LZMA 压成 Localizable.strings.lzma（约省 2/3）；
-# InfoPlist.strings 由系统读取，必须保持原样。
+# 除 InfoPlist.strings 外的表（Localizable.strings、繁体的 Phrases.strings）只由 MSnipL10n 自己读取，
+# 再用 LZMA 压成 <名称>.strings.lzma（约省 2/3）；InfoPlist.strings 由系统读取，必须保持原样。
 for LPROJ in "$ROOT_DIR"/Resources/*.lproj; do
     LPROJ_DEST="$RES_DIR/$(basename "$LPROJ")"
     mkdir -p "$LPROJ_DEST"
@@ -168,7 +168,7 @@ for LPROJ in "$ROOT_DIR"/Resources/*.lproj; do
             echo "  ❌ 本地化文件语法错误或条目丢失: $STRINGS ($SRC_N → $OUT_N)" >&2
             exit 1
         fi
-        if [ "$(basename "$STRINGS")" = "Localizable.strings" ]; then
+        if [ "$(basename "$STRINGS")" != "InfoPlist.strings" ]; then
             compression_tool -encode -a lzma -i "$OUT" -o "$OUT.lzma"
             compression_tool -decode -a lzma -i "$OUT.lzma" -o "$OUT.check"
             if ! cmp -s "$OUT" "$OUT.check"; then
@@ -193,6 +193,7 @@ cat > "$CONTENTS/Info.plist" << EOF
     <array>
         <string>en</string>
         <string>zh-Hans</string>
+        <string>zh-Hant</string>
     </array>
     <key>CFBundleDisplayName</key>
     <string>$APP_NAME</string>
