@@ -4,12 +4,10 @@
 
 # MSnip
 
-**A native macOS screenshot & translation tool in ~3 MB**
+**A ~3 MB pure-native Swift alternative to CleanShot X & Shottr for macOS**
 
-**≈ Snipaste-style capture & pins + Bob-style selection translation + scrolling capture, recording and offline OCR**
-
-Capture & annotate · Pin to desktop · Scrolling capture · Shelf & collage · GIF / MP4 recording · OCR & QR · Offline translation · Math to LaTeX<br/>
-All in one menu bar app with zero third-party dependencies. Captures stay on your Mac by default; source-available and free for personal use.
+Screenshots & annotation · Pin to desktop · Scrolling capture · GIF / MP4 recording · Offline OCR & LaTeX · In-place & selection translation<br/>
+Native macOS 26/27 Liquid Glass · Dynamic Island–aware shelf · Zero third-party dependencies · 0% idle CPU · Free for personal use
 
 <p>
   <a href="https://github.com/xy-tuoren/MSnip/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xy-tuoren/MSnip?style=flat-square&label=release&color=0C6EF3"></a>
@@ -24,7 +22,7 @@ All in one menu bar app with zero third-party dependencies. Captures stay on you
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
-[**🌐 Website**](https://msnip.online/?lang=en) · [**⬇️ Download**](https://github.com/xy-tuoren/MSnip/releases/latest) · [How it compares](#how-it-compares) · [In action](#see-it-in-action) · [Install](#install) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
+[**🌐 Website**](https://msnip.online/?lang=en) · [**⬇️ Install**](#quick-install) · [Compare](#how-it-compares) · [In action](#see-it-in-action) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
 
 </div>
 
@@ -33,6 +31,16 @@ All in one menu bar app with zero third-party dependencies. Captures stay on you
 [![Press ⌥A to snap accurately across editor panels, mark the error with a box and arrow, auto-redact API keys and email offline, translate in place, and paste the PNG file path straight into Terminal](docs/showcase/hero-en.gif)](docs/showcase/README.md)
 
 <p align="center"><sub>8-second workflow: <code>⌥A</code> smart panel snap → box &amp; arrow markup → one-click offline redaction of API key &amp; email → in-place offline translation → <code>⌘V</code> in Terminal pastes the PNG path for Claude Code / Codex (chat apps &amp; docs receive the image). <a href="docs/showcase/README.md">More workflows</a></sub></p>
+
+<a id="quick-install"></a>
+## Quick Install
+
+```bash
+brew tap xy-tuoren/msnip https://github.com/xy-tuoren/MSnip
+brew install --cask xy-tuoren/msnip/msnip
+```
+
+<sub>Recommended — picks Apple silicon or Intel automatically and skips macOS quarantine prompts. Prefer a ZIP? Download from <a href="https://github.com/xy-tuoren/MSnip/releases/latest">GitHub Releases</a> (see <a href="#install">full install &amp; permissions guide</a>).</sub>
 
 <a id="how-it-compares"></a>
 ## How it compares

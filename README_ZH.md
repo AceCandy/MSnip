@@ -6,12 +6,12 @@
 
 <sub>麦截，取「Mac 截图」的谐音</sub>
 
-**约 3 MB 的原生 macOS 截图与翻译工具**
+**约 3 MB 的纯原生 Swift 截图与翻译工具（零第三方依赖）**
 
 **≈ Snipaste 的截图贴图 + Bob 的划词翻译 + 双向长截图、录屏标注与离线识字**
 
-截图标注 · 桌面贴图 · 双向长截图 · 暂存架与拼图 · GIF / MP4 录屏 · OCR 与扫码 · 离线翻译 · 公式识别<br/>
-都在一个菜单栏应用里，没有第三方依赖。截图默认不出本机，源码公开，个人免费。
+截图标注 · 桌面贴图 · 双向长截图 · 灵动岛避让暂存架 · GIF / MP4 录屏 · 离线 OCR / LaTeX · 原位与划词翻译<br/>
+支持经典 / 磨砂 / macOS 26–27 原生液态玻璃 · 0% 静默 CPU · 截图默认不出本机 · 源码公开，个人免费
 
 <p>
   <a href="https://github.com/xy-tuoren/MSnip/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xy-tuoren/MSnip?style=flat-square&label=release&color=0C6EF3"></a>
@@ -26,7 +26,7 @@
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
-[**🌐 官网**](https://msnip.online/) · [**⬇️ 下载最新版**](https://github.com/xy-tuoren/MSnip/releases/latest) · [功能与性能对比](#和常见截图工具比较) · [操作实录](#操作实录) · [安装](#安装) · [核心功能](#核心功能) · [常见问题](#常见问题) · [English](README.md)
+[**🌐 官网**](https://msnip.online/) · [**⬇️ 快速安装**](#快速安装) · [功能对比](#和常见截图工具比较) · [操作实录](#操作实录) · [核心功能](#核心功能) · [常见问题](#常见问题) · [English](README.md)
 
 </div>
 
@@ -35,6 +35,16 @@
 [![按 ⌥A 精准吸附代码与诊断面板，快速红框箭头标注、一键离线打码 API Key 与邮箱、原位离线翻译报错，复制后在终端按 ⌘V 直接贴出 PNG 文件路径](docs/showcase/hero.gif)](docs/showcase/README.md)
 
 <p align="center"><sub>8 秒一镜到底：<code>⌥A</code> 精准吸附面板 → 快速框选加箭头 → 一键离线打码 API Key 与邮箱 → 原位离线翻译报错 → 复制后在终端按 <code>⌘V</code> 直接贴出 PNG 路径供 Claude Code / Codex 读取（聊天与文档里自动贴原图）。<a href="docs/showcase/README.md">查看完整操作实录</a></sub></p>
+
+<a id="快速安装"></a>
+## 快速安装
+
+```bash
+brew tap xy-tuoren/msnip https://github.com/xy-tuoren/MSnip
+brew install --cask xy-tuoren/msnip/msnip
+```
+
+<sub>推荐方式：自动识别 Apple / Intel 芯片并免除首次打开隔离提示。需要手动下载压缩包可前往 <a href="https://github.com/xy-tuoren/MSnip/releases/latest">GitHub Releases</a>（完整安装与权限说明见 <a href="#安装">安装指南</a>）。</sub>
 
 <a id="和常见截图工具比较"></a>
 ## 功能与性能对比
