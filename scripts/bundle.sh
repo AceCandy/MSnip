@@ -106,7 +106,6 @@ else
     BUILD_FLAGS+=(
         -Xswiftc -Xllvm -Xswiftc -homogeneous-prolog-epilog
         -Xswiftc -Xllvm -Xswiftc -enable-global-merge-func
-        -Xswiftc -Xfrontend -Xswiftc -enable-objc-msgsend-class-selector-stubs
         -Xswiftc -Xllvm -Xswiftc -enable-misched=false
         -Xswiftc -Xllvm -Xswiftc -enable-gvn-hoist
         -Xswiftc -Xllvm -Xswiftc -machine-outliner-reruns=2
@@ -115,10 +114,19 @@ else
         -Xswiftc -Xllvm -Xswiftc -enable-gvn-sink
     )
 fi
+# 按当前工具链支持情况按需启用较新的 Swift 前端优化选项（兼容 Swift 6.2 CI 与 Swift 6.3 本机工具链）。
+SWIFT_FRONTEND_HELP="$(swiftc -frontend -help-hidden 2>/dev/null || true)"
+if [ "$TARGET_ARCH" != "x86_64" ] && [[ "$SWIFT_FRONTEND_HELP" == *"-enable-objc-msgsend-class-selector-stubs"* ]]; then
+    BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -enable-objc-msgsend-class-selector-stubs)
+fi
 # 合并相同的运行时检查失败指令，保留越界、溢出等检查。
-BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -mergeable-traps)
+if [[ "$SWIFT_FRONTEND_HELP" == *"-mergeable-traps"* ]]; then
+    BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -mergeable-traps)
+fi
 # 在 -Osize 下减少大型调用方的函数内联，避免把同一段机器码复制到多处。
-BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 5)
+if [[ "$SWIFT_FRONTEND_HELP" == *"-sil-inline-caller-benefit-reduction-factor"* ]]; then
+    BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 5)
+fi
 SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 15.0)"
 
 if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
