@@ -292,6 +292,34 @@ private func testAutoPilotDirectionsAndRetryBudget() {
         if tick == 6 { pilot.note(.lost, now: now) }
     }
     check(end == .lost && advanced > 0 && reversed == advanced, "自动寻回最多退回本步起点，不额外滚过已截内容")
+
+    // 单帧反向惯性/回弹误触发反转时，若下一步验证没有正向推进，应自动恢复正常方向且不确认反转
+    var falseFlip = ScrollAutoPilot(windowPx: 800, pxPerUnit: 1, probeCount: 3)
+    _ = falseFlip.next(now: 0, totalPx: 800)
+    falseFlip.note(.moved, now: 0.02, movementPx: -20)
+    check(falseFlip.inverted && !falseFlip.invertedConfirmed, "首帧反向仅临时试探，尚未核准跨会话反转")
+    var revertedTick: Int?
+    for tick in 1..<400 where revertedTick == nil {
+        _ = falseFlip.next(now: Double(tick) / 60, totalPx: 800)
+        if !falseFlip.inverted { revertedTick = tick }
+    }
+    check(revertedTick != nil && !falseFlip.inverted && !falseFlip.invertedConfirmed, "反转验证步未正向推进时应自动恢复正常方向")
+
+    // 继承自旧会话的反转标记在页顶完全滚不动时，应自动退回正常方向并重新从首点开始探测
+    var staleInv = ScrollAutoPilot(windowPx: 800, pxPerUnit: 1, probeCount: 3, inverted: true)
+    var recoveredNormal = false
+    for tick in 0..<800 {
+        let now = Double(tick) / 60
+        if case .scroll(let u) = staleInv.next(now: now, totalPx: 800) {
+            // 正常方向（向下 delta < 0）才会滚动，反转方向（向上 delta > 0）顶住页顶不动
+            if staleInv.wheelDeltas(units: u).y < 0 {
+                staleInv.note(.moved, now: now, movementPx: u)
+                recoveredNormal = true
+                break
+            }
+        }
+    }
+    check(recoveredNormal && !staleInv.inverted && staleInv.probeIndex == 0, "继承的反转方向在页顶无响应时应自动回退正常方向")
 }
 
 /// 键盘、滚动条或网页自身可能直接改变位置，系统没有发出滚轮事件。

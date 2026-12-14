@@ -131,6 +131,17 @@ final class LongShotSession {
                 self.clearScrollState()
             } else {
                 self.direction.stopped(at: ProcessInfo.processInfo.systemUptime)
+                if self.borderView?.statusStyle == .warning {
+                    self.showStitchingStatus(self.stitcher.progress)
+                }
+            }
+        }
+        autoScroller.onPausedByCursorChanged = { [weak self] paused in
+            guard let self, self.phase == .capturing else { return }
+            if paused {
+                self.setStatus(.warning, L("自动滚动已暂停 · 光标移回框内继续"))
+            } else {
+                self.showStitchingStatus(self.stitcher.progress)
             }
         }
         autoScroller.progress = { [weak self] in self?.latestTotalPx ?? 0 }
@@ -241,13 +252,31 @@ final class LongShotSession {
             let targets = ScrollAutoPilot.targetPoints(selection: captureLocalRect, window: scrollWindow).map {
                 CGPoint(x: screenOriginQuartz.x + $0.x, y: screenOriginQuartz.y + $0.y)
             }
-            let selectionQuartz = CGRect(
-                x: screenOriginQuartz.x + captureLocalRect.minX,
-                y: screenOriginQuartz.y + captureLocalRect.minY,
-                width: captureLocalRect.width,
-                height: captureLocalRect.height
+            let scrollAreaLocal: CGRect = {
+                guard let win = scrollWindow else { return captureLocalRect }
+                if captureAxis == .vertical {
+                    let top = min(captureLocalRect.minY, win.minY)
+                    let bottom = max(captureLocalRect.maxY, win.maxY)
+                    return CGRect(x: captureLocalRect.minX, y: top, width: captureLocalRect.width, height: bottom - top)
+                }
+                let left = min(captureLocalRect.minX, win.minX)
+                let right = max(captureLocalRect.maxX, win.maxX)
+                return CGRect(x: left, y: captureLocalRect.minY, width: right - left, height: captureLocalRect.height)
+            }()
+            let scrollAreaQuartz = CGRect(
+                x: screenOriginQuartz.x + scrollAreaLocal.minX,
+                y: screenOriginQuartz.y + scrollAreaLocal.minY,
+                width: scrollAreaLocal.width,
+                height: scrollAreaLocal.height
             )
-            autoScroller.start(targetQuartzPoints: targets, selectionQuartzRect: selectionQuartz,
+            // 仅排除实际拦截鼠标事件的 controlPanel；previewPanel 已设 ignoresMouseEvents=true，滚轮可直接穿透
+            let excludedQuartz: () -> [CGRect] = { [weak self] in
+                guard let self, let panel = self.controlPanel, panel.isVisible else { return [] }
+                let r = panel.frame
+                return [CGRect(x: r.minX, y: primaryH - r.maxY, width: r.width, height: r.height)]
+            }
+            autoScroller.start(targetQuartzPoints: targets, scrollAreaQuartzRect: scrollAreaQuartz,
+                               excludedQuartzRects: excludedQuartz,
                                windowPx: stitcher.viewportLengthPx, pxPerUnit: Double(scaleFactor), axis: captureAxis, towardEnd: direction.towardEnd) {
                 // 只提示不调起系统授权框：系统框会和这条提示同时出现，还可能被拼进长图
                 ToastHUD.show(message: L("开启「辅助功能」后可用自动滚动，当前可直接手动滚轮"))
@@ -374,7 +403,7 @@ final class LongShotSession {
                 }
             }
             if !autoScroller.isRunning { direction.moved(movement, at: now) }
-            setStatus(.stitching, L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height))
+            showStitchingStatus(progress)
         case .reachedHeightLimit:
             autoScroller.stop()
             setStatus(.finishedBottom, L("已达最大拼接长度 (%@ × %@ px)，请点击完成", sz.width, sz.height))
@@ -382,9 +411,25 @@ final class LongShotSession {
         }
     }
 
+    private func showStitchingStatus(_ progress: ScrollContextStitcher.Progress) {
+        let sz = progress.size
+        guard progress.canUndo || sz.height > 0 && latestTotalPx > 0 else {
+            showReadySize(sz.width, sz.height)
+            return
+        }
+        let tip = progress.hasFixedSidePanel
+            ? L("正在拼接 · %@ × %@ px · 含非滚动区会重复，只框滚动区更干净", sz.width, sz.height)
+            : L("正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成", sz.width, sz.height)
+        setStatus(.stitching, tip)
+    }
+
     private func autoScrollFinished(_ end: ScrollAutoPilot.End) {
         guard phase == .capturing else { return }
         MSnipLog.info(.capture, "Auto-scroll finished: \(end)")
+        if end == .notScrolling {
+            setStatus(.warning, L("当前方向未检测到滚动 · 可先手动轻滚确定方向"))
+            return
+        }
         guard end == .edge else { return }
         let towardEnd = direction.towardEnd
         if case .reached(let new) = stitcher.confirmEdge(atEnd: towardEnd) {

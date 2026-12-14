@@ -15,6 +15,8 @@ import Foundation
 @MainActor
 final class AutoScroller {
     var onStateChanged: ((Bool) -> Void)?
+    /// 光标移出可滚区域（或停在操作栏上）导致自动滚动暂挂/恢复时回调
+    var onPausedByCursorChanged: ((Bool) -> Void)?
     /// 节奏控制器决定结束时调用（在 onStateChanged(false) 之后）
     var onFinished: ((ScrollAutoPilot.End) -> Void)?
     /// 长图当前的总像素长度，由会话按拼接结果缓存，不在定时器里等拼接器的锁
@@ -24,6 +26,13 @@ final class AutoScroller {
     private var pilot: ScrollAutoPilot?
     private var savedCursorQuartz: CGPoint?
     private var warpedCursorQuartz: CGPoint?
+    private var userMovedCursor = false
+    private var initialWarpDone = false
+    private var warpSettled = false
+    private var warpGraceUntil: Double = 0
+    private var pausedDuration: Double = 0
+    private var pausedSince: Double?
+    private var cursorPausedNotified = false
     var isRunning: Bool { pilot != nil }
     private static var inverted = (vertical: false, horizontal: false)
     private static let syntheticTag: Int64 = 0x4D53_6E70
@@ -32,23 +41,35 @@ final class AutoScroller {
         event.cgEvent?.getIntegerValueField(.eventSourceUserData) == syntheticTag
     }
 
+    private func setSavedInverted(_ value: Bool, axis: ScrollStitchAxis) {
+        if axis == .vertical { Self.inverted.vertical = value }
+        else { Self.inverted.horizontal = value }
+    }
+
+    private func pilotNow() -> Double {
+        let now = ProcessInfo.processInfo.systemUptime
+        let activePause = pausedSince.map { max(0, now - $0) } ?? 0
+        return now - pausedDuration - activePause
+    }
+
     func note(_ signal: ScrollAutoPilot.Signal, movementPx: Int = 0, viewportPx: Int = 0) {
         guard var pilot else { return }
-        let previous = pilot.inverted
-        pilot.note(signal, now: ProcessInfo.processInfo.systemUptime, movementPx: movementPx, viewportPx: viewportPx)
+        let wasConfirmed = pilot.invertedConfirmed
+        pilot.note(signal, now: pilotNow(), movementPx: movementPx, viewportPx: viewportPx)
         if pilot.shouldYield {
             stop(restoreCursor: false)
             return
         }
         self.pilot = pilot
-        if pilot.inverted != previous {
-            if pilot.axis == .vertical { Self.inverted.vertical = pilot.inverted }
-            else { Self.inverted.horizontal = pilot.inverted }
-            MSnipLog.info(.capture, "Auto-scroll corrected wheel direction")
+        if pilot.invertedConfirmed && !wasConfirmed {
+            setSavedInverted(pilot.inverted, axis: pilot.axis)
+            MSnipLog.info(.capture, "Auto-scroll confirmed inverted wheel direction")
         }
     }
 
-    func start(targetQuartzPoints: [CGPoint], selectionQuartzRect: CGRect, windowPx: Int, pxPerUnit: Double,
+    func start(targetQuartzPoints: [CGPoint], scrollAreaQuartzRect: CGRect,
+               excludedQuartzRects: @escaping () -> [CGRect] = { [] },
+               windowPx: Int, pxPerUnit: Double,
                axis: ScrollStitchAxis, towardEnd: Bool, onRequireAccessibility: () -> Void) {
         guard !isRunning, let initialPoint = targetQuartzPoints.first else { return }
         guard AXIsProcessTrusted() else {
@@ -56,32 +77,90 @@ final class AutoScroller {
             return
         }
 
-        // 记录原始光标并将光标落入目标可滚区域内部，确保 macOS 将 HID 滚轮事件准确路由到目标滚动视图
+        // 仅在点击松手后一次性将光标移入目标可滚区域，之后绝不通过 ev.location 拉扯硬件鼠标，确保用户随时可自由移动鼠标
+        let now = ProcessInfo.processInfo.systemUptime
         savedCursorQuartz = CGEvent(source: nil)?.location
-        CGWarpMouseCursorPosition(initialPoint)
-        CGAssociateMouseAndMouseCursorPosition(1)
         warpedCursorQuartz = initialPoint
+        userMovedCursor = false
+        warpSettled = false
+        pausedDuration = 0
+        pausedSince = nil
+        cursorPausedNotified = false
+        if NSEvent.pressedMouseButtons == 0 {
+            CGWarpMouseCursorPosition(initialPoint)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            initialWarpDone = true
+            warpGraceUntil = now + 0.12
+        } else {
+            initialWarpDone = false
+            warpGraceUntil = now + 0.50
+        }
 
+        let savedInv = axis == .vertical ? Self.inverted.vertical : Self.inverted.horizontal
+        MSnipLog.info(.capture, "Auto-scroll start axis=\(axis.rawValue) towardEnd=\(towardEnd) inverted=\(savedInv)")
         var activeProbeIndex = 0
         pilot = ScrollAutoPilot(windowPx: windowPx, pxPerUnit: pxPerUnit, probeCount: targetQuartzPoints.count,
-                                axis: axis, towardEnd: towardEnd,
-                                inverted: axis == .vertical ? Self.inverted.vertical : Self.inverted.horizontal)
+                                axis: axis, towardEnd: towardEnd, inverted: savedInv)
         onStateChanged?(true)
 
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, var pilot = self.pilot else { return }
-                let command = pilot.next(now: ProcessInfo.processInfo.systemUptime, totalPx: self.progress())
+                let now = ProcessInfo.processInfo.systemUptime
+                if !self.initialWarpDone {
+                    if self.pausedSince == nil { self.pausedSince = now }
+                    if NSEvent.pressedMouseButtons != 0 && now < self.warpGraceUntil { return }
+                    CGWarpMouseCursorPosition(initialPoint)
+                    CGAssociateMouseAndMouseCursorPosition(1)
+                    self.initialWarpDone = true
+                    self.warpGraceUntil = now + 0.12
+                    return
+                }
+                let cur = CGEvent(source: nil)?.location
+                if !self.warpSettled {
+                    if let cur, let warped = self.warpedCursorQuartz, hypot(cur.x - warped.x, cur.y - warped.y) <= 16.0 {
+                        self.warpSettled = true
+                    } else if now < self.warpGraceUntil {
+                        if self.pausedSince == nil { self.pausedSince = now }
+                        return
+                    } else {
+                        self.warpSettled = true
+                    }
+                }
+                if !self.userMovedCursor, let cur, let warped = self.warpedCursorQuartz,
+                   hypot(cur.x - warped.x, cur.y - warped.y) > 16.0 {
+                    self.userMovedCursor = true
+                }
+                let onOwnUI = cur.map { pt in excludedQuartzRects().contains { $0.contains(pt) } } ?? false
+                let insideTarget = cur.map { scrollAreaQuartzRect.insetBy(dx: 2, dy: 2).contains($0) && !onOwnUI } ?? false
+                guard insideTarget else {
+                    if self.pausedSince == nil { self.pausedSince = now }
+                    if !self.cursorPausedNotified, let since = self.pausedSince, now - since >= 0.25 {
+                        self.cursorPausedNotified = true
+                        self.onPausedByCursorChanged?(true)
+                    }
+                    return
+                }
+                if let since = self.pausedSince {
+                    self.pausedDuration += max(0, now - since)
+                    self.pausedSince = nil
+                }
+                if self.cursorPausedNotified {
+                    self.cursorPausedNotified = false
+                    self.onPausedByCursorChanged?(false)
+                }
+
+                let wasInverted = pilot.inverted
+                let command = pilot.next(now: self.pilotNow(), totalPx: self.progress())
                 let probeIdx = min(pilot.probeIndex, targetQuartzPoints.count - 1)
                 self.pilot = pilot
-                let userMovedCursor: CGPoint? = {
-                    guard let warped = self.warpedCursorQuartz, let cur = CGEvent(source: nil)?.location,
-                          hypot(cur.x - warped.x, cur.y - warped.y) > 18.0 else { return nil }
-                    return selectionQuartzRect.insetBy(dx: 4, dy: 4).contains(cur) ? cur : nil
-                }()
+                if wasInverted && !pilot.inverted {
+                    self.setSavedInverted(false, axis: pilot.axis)
+                    MSnipLog.info(.capture, "Auto-scroll reset wheel direction to normal")
+                }
                 if probeIdx != activeProbeIndex {
                     activeProbeIndex = probeIdx
-                    if userMovedCursor == nil {
+                    if !self.userMovedCursor {
                         let nextPt = targetQuartzPoints[probeIdx]
                         CGWarpMouseCursorPosition(nextPt)
                         CGAssociateMouseAndMouseCursorPosition(1)
@@ -90,9 +169,10 @@ final class AutoScroller {
                 }
                 switch command {
                 case .scroll(let units):
-                    Self.post(pilot.wheelDeltas(units: units), at: userMovedCursor ?? targetQuartzPoints[probeIdx])
+                    Self.post(pilot.wheelDeltas(units: units))
                 case .wait: break
                 case .finish(let end):
+                    if end == .notScrolling { self.setSavedInverted(false, axis: pilot.axis) }
                     self.stop()
                     self.onFinished?(end)
                 }
@@ -102,7 +182,9 @@ final class AutoScroller {
         timer = t
     }
 
-    private static func post(_ delta: (x: Int32, y: Int32), at point: CGPoint) {
+    /// 不改写 `ev.location`：macOS 对带坐标的 HID 滚轮事件会强制把硬件光标拉回该坐标；
+    /// 保持默认当前光标投递，既能准确滚动目标视图，又完全不干扰用户自由移动鼠标。
+    private static func post(_ delta: (x: Int32, y: Int32)) {
         guard let ev = CGEvent(
             scrollWheelEvent2Source: nil,
             units: .pixel,
@@ -113,7 +195,6 @@ final class AutoScroller {
         ) else { return }
         ev.setIntegerValueField(.scrollWheelEventScrollCount, value: 1)
         ev.setIntegerValueField(.eventSourceUserData, value: syntheticTag)
-        ev.location = point
         ev.post(tap: .cghidEventTap)
     }
 
@@ -122,8 +203,8 @@ final class AutoScroller {
         pilot = nil
         timer?.invalidate()
         timer = nil
-        // 仅当用户未自行挪动鼠标时还原光标到原按钮位置，绝不与用户抢光标
-        if restoreCursor, let saved = savedCursorQuartz, let warped = warpedCursorQuartz,
+        // 仅当用户全程未自行挪动鼠标时还原光标到原按钮位置，绝不与用户抢光标
+        if restoreCursor, !userMovedCursor, let saved = savedCursorQuartz, let warped = warpedCursorQuartz,
            let cur = CGEvent(source: nil)?.location,
            hypot(cur.x - warped.x, cur.y - warped.y) <= 18.0 {
             CGWarpMouseCursorPosition(saved)
@@ -131,6 +212,13 @@ final class AutoScroller {
         }
         savedCursorQuartz = nil
         warpedCursorQuartz = nil
+        userMovedCursor = false
+        initialWarpDone = false
+        warpSettled = false
+        warpGraceUntil = 0
+        pausedDuration = 0
+        pausedSince = nil
+        cursorPausedNotified = false
         onStateChanged?(false)
     }
 }

@@ -86,7 +86,11 @@ public struct ScrollAutoPilot: Sendable {
     public let axis: ScrollStitchAxis
     public let towardEnd: Bool
     public private(set) var inverted: Bool
+    /// 反转方向须经实际正向推进核准后才跨会话记忆，避免单帧惯性/回弹误翻后把后续页面卡死在反方向
+    package private(set) var invertedConfirmed = false
     private var directionChecked = false
+    private var verifyInvertedStep = 0
+    private var uninvertTried = false
     /// 真实滚轮由会话立即接管。页面直接改变位置时，只在已经按预期移动后核对反向距离。
     private var reversePx: Int?
     package var shouldYield: Bool { (reversePx ?? 0) > windowPx / 3 }
@@ -175,10 +179,19 @@ public struct ScrollAutoPilot: Sendable {
         switch signal {
         case .moved:
             stepMotion += movementPx
+            let forward = towardEnd ? movementPx > 0 : movementPx < 0
+            if inverted, forward {
+                invertedConfirmed = true
+                verifyInvertedStep = 0
+            }
             // 只用第一次主动推进的实际位移检测第三方滚轮反转。找回位置时的反向移动不算。
             if !directionChecked, stepSent > 0, movementPx != 0 {
                 directionChecked = true
-                if (movementPx > 0) != towardEnd { inverted.toggle() }
+                if !forward {
+                    inverted.toggle()
+                    verifyInvertedStep = inverted ? 1 : 0
+                    if !inverted { invertedConfirmed = false }
+                }
             }
         case .lost:
             guard !recovering else { return }
@@ -200,6 +213,7 @@ public struct ScrollAutoPilot: Sendable {
 
     private mutating func beginStep() {
         stepSent = 0; stepMotion = 0; progressed = false
+        if verifyInvertedStep == 1 { verifyInvertedStep = 2 }
         phase = .moving(quota: quota)
     }
 
@@ -244,6 +258,17 @@ public struct ScrollAutoPilot: Sendable {
                 phase = .backing(left: first)
                 return .wait
             }
+            // 若上一步误判了第三方滚轮反转，验证步没有正向推进时立即恢复正常方向。
+            if verifyInvertedStep == 2 {
+                verifyInvertedStep = 0
+                if inverted, !invertedConfirmed {
+                    inverted = false
+                    uninvertTried = true
+                    idle = 0
+                    beginStep()
+                    return .wait
+                }
+            }
             // 原位重新锁定不表示页面动过。跨段定位没有可比坐标，但确实接到了新的内容。
             if progressed || (stepStartPx > 0 && totalPx > stepStartPx) {
                 if !progressed { lastMotion = now }
@@ -257,6 +282,14 @@ public struct ScrollAutoPilot: Sendable {
                 quota = units(Self.target)
             } else if !everMoved, probeIndex + 1 < probeCount {
                 probeIndex += 1
+            } else if !everMoved, inverted, !uninvertTried {
+                // 继承自上一会话的反转标志若导致全候选点无响应，自动回退正常方向重试
+                inverted = false
+                invertedConfirmed = false
+                uninvertTried = true
+                directionChecked = false
+                probeIndex = 0
+                idle = 0
             } else {
                 idle += 1
                 if idle >= Self.idleSteps && now - lastMotion >= Self.idleTime {

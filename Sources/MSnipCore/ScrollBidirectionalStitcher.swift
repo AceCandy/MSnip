@@ -99,6 +99,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
         }
     }
     public var canUndoAppend: Bool { lock.withLock { chain.visible || canvas?.canUndo == true } }
+    var hasFixedSidePanel: Bool { lock.withLock { canvas?.mask.panels.columns != nil } }
     var firstDigest: ScrollFrameDigest? { lock.withLock { canvas?.first.digest } }
 
     /// 按选区或上下文重拼时，校验同一帧已经由选区认出的页面位置。

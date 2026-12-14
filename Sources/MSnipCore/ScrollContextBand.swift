@@ -334,12 +334,12 @@ public final class ScrollContextStitcher: @unchecked Sendable {
     public var positionPx: Int? { current.confirmedViewTop }
     /// 独立片段里的位移也可用于滚动调速。只有原点相同时，两个坐标才可以相减。
     package typealias Position = (top: Int, origin: ObjectIdentifier?)
-    package typealias Progress = (position: Position?, size: (width: Int, height: Int), axis: ScrollStitchAxis, canUndo: Bool, viewport: Int)
+    package typealias Progress = (position: Position?, size: (width: Int, height: Int), axis: ScrollStitchAxis, canUndo: Bool, viewport: Int, hasFixedSidePanel: Bool)
     /// 与本帧一起投递给主线程，避免下一帧正在拼接时逐项等待画布锁。
     package var progress: Progress {
         lock.withLock {
             let inner = run.inner
-            return (inner.viewPosition(), inner.outputSizePx, inner.axis, inner.canUndoAppend, inner.bodyLength)
+            return (inner.viewPosition(), inner.outputSizePx, inner.axis, inner.canUndoAppend, inner.bodyLength, inner.hasFixedSidePanel)
         }
     }
     /// 初次滚动只能依赖用户选区。核准上下文后才按实际可滚动长度调速。
