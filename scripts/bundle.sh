@@ -170,6 +170,7 @@ cat > "$CONTENTS/Info.plist" << EOF
     <array>
         <string>en</string>
         <string>zh-Hans</string>
+        <string>zh-Hant</string>
     </array>
     <key>CFBundleDisplayName</key>
     <string>$APP_NAME</string>
