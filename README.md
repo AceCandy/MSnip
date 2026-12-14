@@ -51,7 +51,7 @@ brew install --cask xy-tuoren/msnip/msnip
   <img src="docs/showcase/footprint-en-light.svg" width="100%" alt="MSnip ~3 MB macOS app size comparison, bundle breakdown, and measured idle memory" />
 </picture>
 
-MSnip has no third-party dependencies. It relies only on built-in macOS frameworks (AppKit, ScreenCaptureKit, Vision, VideoToolbox, Accelerate, Translation), without bundling Electron, Qt, ONNX, or `ffmpeg`. On Apple silicon (arm64), the unpacked app is around 3 MB (~2 MB zipped): almost all of it is the stripped executable (~96%), plus ~40 KB for the generated icon, ~75 KB for the two LZMA-compressed localization tables (English and Traditional Chinese), and ~25 KB for metadata and signature.
+MSnip has no third-party dependencies. It relies only on built-in macOS frameworks (AppKit, ScreenCaptureKit, Vision, VideoToolbox, Accelerate, Translation), without bundling Electron, Qt, ONNX, or `ffmpeg`. On Apple silicon (arm64), the unpacked app is around 3 MB (~2 MB zipped): almost all of it is the stripped executable (~96%), plus ~40 KB for the generated icon, ~45 KB of LZMA-compressed localization data (the English table and the Traditional Chinese conversion rules), and ~25 KB for metadata and signature.
 
 Release builds use `-Osize`, LLVM Outliner, and symbol stripping, with a size check on every local build and CI run. It starts at about 15 MB of physical memory and stays around 23 MB after everyday captures, at 0% CPU with no background polling. macOS builds font, icon, and color caches the first time each feature is used; after using each feature it measured 51–62 MB, with no growth on repeated use and zero leaks ([memory report](docs/MEMORY.md)). Full-screen bitmaps and temporary buffers are freed as soon as a capture, scroll stitch, or recording ends, and windows such as Settings, Collage, OCR, Math, and the Permission Guide are released when closed. Offline Vision OCR, QR detection, and redaction run in an on-demand helper process. The helper uses 50–140 MB while recognizing, depending on the region size, and exits after 25 seconds of idle time, returning all of it to macOS. MP4 recordings use hardware H.264, and long GIFs stream to disk with LZ4 instead of growing in memory.
 
@@ -372,7 +372,7 @@ They may want the same shortcuts. Settings › Shortcuts can scan for conflicts 
 <details>
 <summary><strong>How is it only ~3 MB?</strong></summary>
 
-Many screenshot tools ship an Electron or Qt runtime, a browser engine, ONNX or `ffmpeg`. MSnip uses only frameworks built into macOS (AppKit, ScreenCaptureKit, Vision, VideoToolbox, Accelerate, Translation), builds with `-Osize`, LLVM Outliner and stripped symbols, generates its ~40 KB palette-optimized icon in code, and compresses its English and Traditional Chinese localization tables to ~39 KB and ~36 KB with LZMA. Packaging and CI refuse any build over the size cap (see [How it compares](#how-it-compares) above).
+Many screenshot tools ship an Electron or Qt runtime, a browser engine, ONNX or `ffmpeg`. MSnip uses only frameworks built into macOS (AppKit, ScreenCaptureKit, Vision, VideoToolbox, Accelerate, Translation), builds with `-Osize`, LLVM Outliner and stripped symbols, generates its ~40 KB palette-optimized icon in code, compresses its English localization table to ~39 KB with LZMA, and converts the Traditional Chinese interface at runtime from ~7 KB of LZMA-compressed phrase rules. Packaging and CI refuse any build over the size cap (see [How it compares](#how-it-compares) above).
 
 </details>
 
@@ -427,7 +427,7 @@ scripts/            # bundle.sh / generate-icon.swift / install.sh / notarize.sh
 | :--- | :--- | :--- |
 | Apple silicon app (arm64) | ~3 MB (~2 MB zipped) | ~97% stripped Mach-O; enforced by packaging &amp; CI size check |
 | Intel app (x86_64) | ~4–5 MB (~2–3 MB zipped) | enforced by packaging &amp; CI size check |
-| Bundled resources | Icon ~40 KB · LZMA l10n ~75 KB | procedural palette-PNG icon set + LZMA-compressed localization |
+| Bundled resources | Icon ~40 KB · LZMA l10n ~45 KB | procedural palette-PNG icon set + LZMA-compressed localization |
 | Launch RAM / CPU / deps | 15 MB / 0.0% / 0 external deps | event-driven zero polling |
 | RAM after everyday captures | ~23 MB | no growth across repeated captures |
 | RAM after using each feature | 51–62 MB | two measured runs; grows only on each feature's first use (system caches), flat on repeated use; `leaks` reports 0; windows dealloc on close; `--vision-worker` uses 50–140 MB while recognizing and exits after 25 s idle, freeing all of it. [Memory report](docs/MEMORY.md) |
