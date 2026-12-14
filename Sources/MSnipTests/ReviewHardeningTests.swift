@@ -24,6 +24,10 @@ func testReviewHardening() {
     check(!MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(origin: .loginItem, menuBarIconVisible: false, launchCommand: nil), "登录自启不应弹出设置")
     check(!MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(origin: .background, menuBarIconVisible: false, launchCommand: nil), "后台拉起不应弹出设置")
     check(!MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(origin: .manual, menuBarIconVisible: false, launchCommand: .ocr), "带命令启动应执行命令而非打开设置")
+    check(
+        !MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(origin: .manual, menuBarIconVisible: false, launchCommand: MSnipLaunchCommand.parse(arguments: ["MSnip", "--tray"])),
+        "LaunchAgent 带 --tray 拉起时不应弹出设置"
+    )
 
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent("msnip_review_\(UUID().uuidString)", isDirectory: true)

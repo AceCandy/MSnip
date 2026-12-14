@@ -334,19 +334,18 @@ enum LaunchAtLoginManager {
         return enabled
     }
 
-    /// 旧版写入的 LaunchAgent 不带 `--tray`，登录自启会被当成手动打开；启动时补上
+    /// 旧版写入的 LaunchAgent 不带 `--tray`，登录自启会被当成手动打开；启动时只在原参数后补上，
+    /// 不改可执行路径（从 DMG、构建目录或 `swift run` 启动时不会把自启改指向临时副本）
     static func upgradeLegacyAgentIfNeeded() {
         guard let data = try? Data(contentsOf: plistURL),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let args = plist["ProgramArguments"] as? [String], !args.contains("--tray")
+              var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let args = plist["ProgramArguments"] as? [String], !args.isEmpty, !args.contains("--tray")
         else { return }
-        _ = writeAgentPlist()
+        plist["ProgramArguments"] = args + ["--tray"]
+        _ = writeAgentPlist(plist)
     }
 
-    private static func writeAgentPlist() -> Bool {
-        guard let execPath = Bundle.main.executablePath else { return false }
-        // 带 `--tray`：launchd 直接拉起时没有真实的启动事件，AppKit 会补一个与手动打开相同的事件，靠参数区分出这是登录自启
-        let plist: [String: Any] = ["Label": agentLabel, "ProgramArguments": [execPath, "--tray"], "RunAtLoad": true]
+    private static func writeAgentPlist(_ plist: [String: Any]) -> Bool {
         try? FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else { return false }
         do {
@@ -376,7 +375,10 @@ enum LaunchAtLoginManager {
             }
         }
         if enabled {
-            guard writeAgentPlist() else { return false }
+            guard let execPath = Bundle.main.executablePath else { return false }
+            // 带 `--tray`：launchd 直接拉起时没有真实的启动事件，AppKit 会补一个与手动打开相同的事件，靠参数区分出这是登录自启
+            let plist: [String: Any] = ["Label": agentLabel, "ProgramArguments": [execPath, "--tray"], "RunAtLoad": true]
+            guard writeAgentPlist(plist) else { return false }
             cachedEnabled = true
             return true
         } else {
@@ -490,6 +492,7 @@ enum AppConfigPortability {
           - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))
           - Top Shelf: \(config.topShelfTriggerMode.rawValue) (zone=\(config.topShelfTriggerZone.rawValue))
           - Terminal Paste Adapt: \(config.terminalPasteAdaptEnabled)
+          - Menu Bar Icon: \(config.showMenuBarIcon ? "Shown" : "Hidden")
         \(DiagnosticLogging.reportSection())
         """
     }
