@@ -24,13 +24,15 @@ struct ScrollRowSig {
     var chroma: SIMD16<Int16>  // 16 个水平分区的平滑色度差
     var energy: SIMD16<Int16>  // 16 个水平分区内部水平边缘能量
 
-    // 不内联：十几处冷路径调用各展开一份 16 路循环会多出好几 KB；匹配打分的热循环直接用 maskedDiff，仍会内联
+    // 冷路径共用整行比较，带掩码的核对直接走同一套分区循环。
     @inline(never)
     func fullDiff(to other: ScrollRowSig) -> Int32 {
         maskedDiff(to: other, activeMask: 0xFFFF, activeCount: 16, huberClamp: false)
     }
 
-    func maskedDiff(to other: ScrollRowSig, activeMask: UInt16, activeCount: Int32, huberClamp: Bool = true) -> Int32 {
+    /// `wholeRowGrad` 为 false 时不比整行边缘强度：它按整行算，屏蔽不掉不随正文滚动、但有字的分区（固定侧栏）
+    @inline(never) func maskedDiff(to other: ScrollRowSig, activeMask: UInt16, activeCount: Int32, huberClamp: Bool = true,
+                    wholeRowGrad: Bool = true) -> Int32 {
         var sum: Int32 = 0
         for i in 0..<16 where (activeMask & (1 << i)) != 0 {
             let db = Int32(abs(bands[i] - other.bands[i]))
@@ -39,32 +41,79 @@ struct ScrollRowSig {
             sum += huberClamp ? min(bandErr, 48) : bandErr
         }
         let denom = max(1, activeCount)
-        let dg = min(abs(grad - other.grad) >> 1, huberClamp ? 24 : 255)
+        let dg = wholeRowGrad ? min(abs(grad - other.grad) >> 1, huberClamp ? 24 : 255) : 0
         return (sum / denom) + dg
     }
 
-    func changedBandCount(to other: ScrollRowSig, threshold: Int32 = 10) -> Int {
-        var changed = 0
+    /// 这些分区里有没有字或边（分区内亮度起伏）
+    @inline(never) func hasTexture(in mask: UInt16) -> Bool {
+        for i in 0..<16 where (mask & (1 << i)) != 0 && energy[i] >= 8 { return true }
+        return false
+    }
+
+    func changedBands(to other: ScrollRowSig, threshold: Int32 = 10) -> UInt16 {
+        var changed: UInt16 = 0
         for i in 0..<16 {
             let db = abs(Int32(bands[i] - other.bands[i]))
             let dc = abs(Int32(chroma[i] - other.chroma[i]))
-            if db > threshold || dc > threshold { changed += 1 }
+            if db > threshold || dc > threshold { changed |= 1 << i }
         }
         return changed
     }
 }
 
-struct ScrollFrameDigest {
+/// 图像、采样器与行特征在构造后只读。视口、画布和暂存队列共享同一份摘要。
+final class ScrollFrameDigest {
+    /// 采集缓冲只能在本次 ingest 内借用。裁剪、旋转和已缓存的位图可以跨帧共享。
+    enum Storage { case borrowed, owned }
+    private let ownsPixels: Bool
     let image: CGImage
     let sampler: PixelSampler
     let rows: [ScrollRowSig]
+    let contextPanel: ScrollPixelRect?
+    var storageBytes: Int { image.bytesPerRow * image.height + rows.count * MemoryLayout<ScrollRowSig>.stride }
 
-    /// 将当前未分离的帧拷贝为独立拥有的位图摘要（复用已算好的行特征，零重复计算）
+    private init(image: CGImage, storage: Storage, sampler: PixelSampler, rows: [ScrollRowSig], contextPanel: ScrollPixelRect?) {
+        self.image = image
+        ownsPixels = storage == .owned
+        self.sampler = sampler
+        self.rows = rows
+        self.contextPanel = contextPanel
+    }
+
+    /// 只分离借来的帧，保留已计算的行特征。
     func detachedCopy() -> ScrollFrameDigest? {
+        if ownsPixels { return self }
         guard let det = ScrollStripCanvas.detachCopy(
             image, rect: CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ) else { return nil }
-        return ScrollFrameDigest(image: det, sampler: PixelSampler(cgImage: det), rows: rows)
+        return ScrollFrameDigest(image: det, storage: .owned, sampler: PixelSampler(cgImage: det), rows: rows, contextPanel: contextPanel)
+    }
+
+    func changedRows(from previous: ScrollFrameDigest, in range: Range<Int>, upTo limit: Int) -> Int {
+        guard image.width == previous.image.width, rows.count == previous.rows.count else { return limit }
+        var count = 0
+        for y in range where rows[y].fullDiff(to: previous.rows[y]) > 6 {
+            count += 1
+            if count >= limit { break }
+        }
+        return count
+    }
+
+    /// 回看条带与补齐断点都要逐像素对上原色，包括地标没有采到的列。
+    func matchesPixels(of reference: PixelSampler, dy: Int, rows: Range<Int>, columns: Range<Int>) -> Bool {
+        guard !rows.isEmpty, !columns.isEmpty else { return false }
+        for y in rows {
+            let oldY = y + dy
+            for x in columns where samplePixel(sampler, x, y) != samplePixel(reference, x, oldY) { return false }
+        }
+        return true
+    }
+
+    /// 等宽分区的中心像素。各路核对共用一套取整和采样位置。
+    @inline(never)
+    static func sampleCenters(in columns: Range<Int>, count: Int) -> [Int] {
+        (0..<count).map { columns.lowerBound + (2 * $0 + 1) * columns.count / (2 * count) }
     }
 
     /// 右缘滚动条区域宽度：行特征与像素核对都避开它，拼接时在这里去掉浮层滑块
@@ -83,28 +132,33 @@ struct ScrollFrameDigest {
         return false
     }
 
-    static func build(for image: CGImage, detach: Bool = false) -> ScrollFrameDigest {
-        let owned = detach
-            ? (ScrollStripCanvas.detachCopy(image, rect: CGRect(x: 0, y: 0, width: image.width, height: image.height)) ?? image)
-            : image
-        let sampler = PixelSampler(cgImage: owned)
-        let w = sampler.width, h = sampler.height
-        let rightMargin = scrollerZoneWidth(forWidth: w)
-        let x0 = min(4, w / 16)
-        let x1 = max(x0 + 16, w - rightMargin)
-        let span = max(16, x1 - x0)
-
-        var sampleX = [Int](repeating: 0, count: 64)
-        for idx in 0..<64 {
-            sampleX[idx] = min(w - 1, x0 + (span * (idx * 2 + 1)) / 128)
+    /// 显示或隐藏整条滚动条时，沿右缘会有大段同步变色。只用它触发一次原位核对。
+    func trackChanged(from prior: ScrollFrameDigest) -> Bool {
+        let x = max(0, sampler.width - 4)
+        var same = 0
+        for i in 0..<8 {
+            let y = (2 * i + 1) * sampler.height / 16
+            if rgbDistance(samplePixel(sampler, x, y), samplePixel(prior.sampler, x, y)) <= 24 {
+                same += 1
+                if same > 1 { return false }
+            }
         }
+        return true
+    }
 
-        var rawBands = [SIMD16<Int16>](repeating: .zero, count: h)
-        var rawChroma = [SIMD16<Int16>](repeating: .zero, count: h)
-        var rawEnergy = [SIMD16<Int16>](repeating: .zero, count: h)
-        var rawGrad = [Int32](repeating: 0, count: h)
-        var rawLuma = [Int32](repeating: 0, count: h)
+    static func build(for image: CGImage, storage: Storage = .borrowed, contextPanel: ScrollPixelRect? = nil) -> ScrollFrameDigest {
+        let sampler = PixelSampler(cgImage: image)
+        return ScrollFrameDigest(image: image, storage: storage, sampler: sampler, rows: rowSignatures(sampler, smooth: true), contextPanel: contextPanel)
+    }
 
+    /// 定位时平滑相邻行。核对正文与固定区域的边界时，只能使用本行像素。
+    static func rowSignatures(_ sampler: PixelSampler, smooth: Bool) -> [ScrollRowSig] {
+        let w = sampler.width, h = sampler.height
+        let x0 = min(4, w / 16)
+        let x1 = max(x0 + 16, w - scrollerZoneWidth(forWidth: w))
+        let sampleX = sampleCenters(in: x0..<x1, count: 64)
+        var rows: [ScrollRowSig] = []
+        rows.reserveCapacity(h)
         for y in 0..<h {
             var bVec = SIMD16<Int16>()
             var cVec = SIMD16<Int16>()
@@ -120,7 +174,7 @@ struct ScrollFrameDigest {
                 var bMax: Int32 = 0
                 let base = b << 2
                 for s in 0..<4 {
-                    let (r, g, bl) = sampler.sampleRGB(px: sampleX[base + s], py: y)
+                    let (r, g, bl) = sampler.sampleRGB(px: min(w - 1, sampleX[base + s]), py: y)
                     let l = Int32(r + (g << 1) + bl)
                     bSum += l
                     cSum += Int32(r - bl) + Int32(g - bl)
@@ -134,32 +188,24 @@ struct ScrollFrameDigest {
                 cVec[b] = Int16(clamping: cSum >> 2)
                 eVec[b] = Int16(clamping: (bMax - bMin) >> 2)
             }
-            rawBands[y] = bVec
-            rawChroma[y] = cVec
-            rawEnergy[y] = eVec
-            rawLuma[y] = lumaSum >> 6
-            rawGrad[y] = gradSum / 63
+            rows.append(ScrollRowSig(luma: lumaSum >> 6, grad: gradSum / 63, bands: bVec, chroma: cVec, energy: eVec))
         }
-
-        var sigs: [ScrollRowSig] = []
-        sigs.reserveCapacity(h)
-        for y in 0..<h {
-            let ym = max(0, y - 1), yp = min(h - 1, y + 1)
-            var sb = SIMD16<Int16>()
-            var sc = SIMD16<Int16>()
-            var se = SIMD16<Int16>()
+        guard smooth, var previous = rows.first else { return rows }
+        // 只需多留一份上一行的原值，直接在同一个数组里完成平滑。
+        for y in rows.indices {
+            let current = rows[y], next = rows[min(h - 1, y + 1)]
+            var result = current
             for k in 0..<16 {
-                let bm = Int32(rawBands[ym][k]), bc = Int32(rawBands[y][k]), bp = Int32(rawBands[yp][k])
-                sb[k] = Int16(clamping: (bm + (bc << 1) + bp) >> 2)
-                let cm = Int32(rawChroma[ym][k]), cc = Int32(rawChroma[y][k]), cp = Int32(rawChroma[yp][k])
-                sc[k] = Int16(clamping: (cm + (cc << 1) + cp) >> 2)
-                se[k] = max(rawEnergy[y][k], max(rawEnergy[ym][k], rawEnergy[yp][k]))
+                result.bands[k] = (previous.bands[k] + 2 * current.bands[k] + next.bands[k]) >> 2
+                result.chroma[k] = (previous.chroma[k] + 2 * current.chroma[k] + next.chroma[k]) >> 2
+                result.energy[k] = max(current.energy[k], previous.energy[k], next.energy[k])
             }
-            let sl = (rawLuma[ym] + (rawLuma[y] << 1) + rawLuma[yp]) >> 2
-            let sg = (rawGrad[ym] + (rawGrad[y] << 1) + rawGrad[yp]) >> 2
-            sigs.append(ScrollRowSig(luma: sl, grad: sg, bands: sb, chroma: sc, energy: se))
+            result.luma = (previous.luma + 2 * current.luma + next.luma) >> 2
+            result.grad = (previous.grad + 2 * current.grad + next.grad) >> 2
+            rows[y] = result
+            previous = current
         }
-        return ScrollFrameDigest(image: owned, sampler: sampler, rows: sigs)
+        return rows
     }
 
     /// 识别在两帧之间发生实际滚动变化的 16 水平分区掩码（自动排除左/右固定侧边栏、Minimap 与纯空白边栏）
@@ -197,7 +243,7 @@ struct ScrollFrameDigest {
     ) -> (matchTop: Int, matchBottom: Int, stickyTop: Int, stickyBottom: Int) {
         let limit = height * 30 / 100
 
-        func scanEdge(fromBottom: Bool) -> (span: Int, sticky: Int) {
+        @inline(never) func scanEdge(fromBottom: Bool) -> (span: Int, sticky: Int) {
             var strictSpan = 0
             var strictTextured = 0
             var totalTextured = 0
@@ -207,7 +253,7 @@ struct ScrollFrameDigest {
             var unconfirmed = false
             for offset in 0..<limit {
                 let y = fromBottom ? (height - 1 - offset) : offset
-                let changed = a[y].changedBandCount(to: b[y], threshold: 10)
+                let changed = a[y].changedBands(to: b[y]).nonzeroBitCount
                 let isTex = a[y].grad >= 3
                 if changed == 0 && a[y].fullDiff(to: b[y]) <= 6 {
                     flickerRun = 0
@@ -289,289 +335,32 @@ struct ScrollFrameDigest {
         return (top, bottom, m.stickyTop > 0 && m.stickyTop == m.matchTop ? top : m.stickyTop,
                 m.stickyBottom > 0 && m.stickyBottom == m.matchBottom ? bottom : m.stickyBottom)
     }
-
-    /// 根据已知位移 `dy > 0` 探测视口内的局部悬浮静态障碍行（如 ChatGPT 的悬浮 `↓` 置底键、角落 FAB），
-    /// 并优先在视口中上部无悬浮障碍的洁净带内选定内部切割缝 `seamY`。
-    static func pickCleanSeamY(
-        anchor: [ScrollRowSig],
-        curr: [ScrollRowSig],
-        dy: Int,
-        workTop: Int,
-        workBottom: Int
-    ) -> Int {
-        let workH = workBottom - workTop
-        let preferred = workTop + (workH * 43 / 100)
-        guard workH >= 96, dy > 0 else { return preferred }
-
-        var blocked = [Bool](repeating: false, count: workH)
-        for relY in 0..<workH {
-            let y = workTop + relY
-            let ay = y + dy
-            guard ay < workBottom else { continue }
-            for b in 0..<16 {
-                let staticDiff = abs(Int32(anchor[y].bands[b] - curr[y].bands[b]))
-                    + abs(Int32(anchor[y].chroma[b] - curr[y].chroma[b]))
-                guard staticDiff <= 10 else { continue }
-                let hasDetail = curr[y].energy[b] >= 8 || anchor[y].energy[b] >= 8
-                guard hasDetail else { continue }
-                let scrollDiff = abs(Int32(anchor[ay].bands[b] - curr[y].bands[b]))
-                    + abs(Int32(anchor[ay].chroma[b] - curr[y].chroma[b]))
-                if scrollDiff >= 36 {
-                    blocked[relY] = true
-                    break
-                }
-            }
-        }
-
-        // 上下各膨胀 10px 安全缓冲
-        var padded = blocked
-        for i in 0..<workH where blocked[i] {
-            let lo = max(0, i - 10), hi = min(workH - 1, i + 10)
-            for j in lo...hi { padded[j] = true }
-        }
-
-        let minRel = max(20, workH * 24 / 100)
-        let maxRel = min(workH - 24, workH * 58 / 100)
-        guard minRel <= maxRel else { return preferred }
-        let prefRel = min(max(preferred - workTop, minRel), maxRel)
-
-        func isBandClean(at rel: Int) -> Bool {
-            let lo = max(0, rel - 20), hi = min(workH - 1, rel + 8)
-            for j in lo...hi where padded[j] { return false }
-            return true
-        }
-
-        for delta in 0...(maxRel - minRel) {
-            if prefRel - delta >= minRel && isBandClean(at: prefRel - delta) { return workTop + prefRel - delta }
-            if delta > 0 && prefRel + delta <= maxRel && isBandClean(at: prefRel + delta) { return workTop + prefRel + delta }
-        }
-        return workTop + prefRel
-    }
-
-    /// 检测可滚区最底端 `depth` 像素是否为几乎无纹理的纯色空白带（用于精准识别 macOS 触控板触底橡皮筋回弹空白）
-    static func isBlankRubberBand(rows: [ScrollRowSig], workBottom: Int, depth: Int) -> Bool {
-        guard depth >= 4, workBottom > depth, workBottom <= rows.count else { return false }
-        let startY = workBottom - depth
-        var uniformRows = 0
-        for y in startY..<workBottom {
-            let r = rows[y]
-            var maxEnergy: Int16 = 0
-            for b in 0..<16 { if r.energy[b] > maxEnergy { maxEnergy = r.energy[b] } }
-            let flatRow = r.grad <= 2 && maxEnergy <= 4
-            let smoothNext = (y + 1 >= workBottom) || (r.fullDiff(to: rows[y + 1]) <= 3)
-            if flatRow && smoothNext { uniformRows += 1 }
-        }
-        return uniformRows * 100 >= depth * 90
-    }
 }
 
-// MARK: - 长截图动态拼接画布缓冲
+// MARK: - 长截图条带存储与无损像素切片
 
-/// 撤回上一段关键帧所需的完整画布与锚点快照
-struct ScrollUndoSnapshot {
-    let stripCount: Int
-    let bodyHeightPx: Int
-    let seamY: Int
-    let lockedTopFixed: Int
-    let lockedBottomFixed: Int
-    // 撤回时才重建像素采样器和尾部切片，滚动过程中只持有一张锚点图。
-    let anchorImage: CGImage
-    let rows: [ScrollRowSig]
-}
-
-/// 滚动长截图无损切片画布存储（维护已提交洁净条带 + 动态可替换尾段，全程保留源帧 Display P3 / ICC 色域）
+/// 已提交的条带保留源帧的 Display P3 / ICC 色域。原图与逐行签名一起写入、一起撤回。
 struct ScrollStripCanvas {
-    private(set) var revisitIndex = ScrollRevisitIndex()
-    /// 浮层滑块让下面的内容变亮（深色页面上的浅色滑块）记正，变暗记负。从右缘是纯底色的行里学到，
-    /// 用来判断文字一直写到右边缘、压在滑块下面的行
-    private var scrollerPolarity = 0
-    /// 量到的滑块高度。拼接步长小于它时，两帧的滑块会盖住同一批正文行，哪一份都不干净
-    private(set) var scrollerThumbHeight = 0
-    var strips: [CGImage] = []
-    var previewStrips: [CGImage] = []
+    struct Strip {
+        let image: CGImage
+        var ink: [Int]  // 分段封存后可单独释放。
+    }
+
+    var strips: [Strip] = []
     var bodyHeightPx: Int = 0
-    var liveTailStrip: CGImage?
-    var previewTailStrip: CGImage?
-
-    var isEmpty: Bool { strips.isEmpty }
-    var totalHeightPx: Int { bodyHeightPx + (liveTailStrip?.height ?? 0) }
-
-    mutating func removeAll() {
-        revisitIndex = ScrollRevisitIndex()
-        scrollerPolarity = 0
-        scrollerThumbHeight = 0
-        strips.removeAll()
-        previewStrips.removeAll()
-        bodyHeightPx = 0
-        liveTailStrip = nil
-        previewTailStrip = nil
-    }
-
-    /// `alternate` 是同一段正文在另一帧里的样子：本帧第 y 行对应它的第 `y + alternateShift` 行，只取 `alternateBody` 范围内的行。
-    /// 滚动时浮层滚动条的滑块盖在右缘内容上，两帧里滑块位置不同，逐行改用没被盖住的那一份
-    mutating func appendBodyStrip(from frame: ScrollFrameDigest, y: Int, height: Int, width: Int,
-                                  alternate: ScrollFrameDigest? = nil, alternateShift: Int = 0, alternateBody: Range<Int> = 0..<0) {
-        guard height > 0, let s = Self.detachStrip(frame, y: y, height: height, width: width, alternate: alternate,
-                                                   shift: alternateShift, alternateBody: alternateBody,
-                                                   polarity: &scrollerPolarity, thumbHeight: &scrollerThumbHeight) else { return }
-        revisitIndex.append(frame.rows[y..<(y + s.height)])
-        strips.append(s)
-        previewStrips.append(Self.makePreviewSlice(s))
-        bodyHeightPx += s.height
-    }
-
-    mutating func updateLiveTail(from frame: CGImage, topY: Int, width: Int, frameHeight: Int) {
-        let clampedY = min(max(0, topY), frameHeight - 1)
-        let tailH = frameHeight - clampedY
-        let tail = Self.detachCopy(frame, rect: CGRect(x: 0, y: clampedY, width: width, height: tailH))
-        liveTailStrip = tail
-        previewTailStrip = tail.map { Self.makePreviewSlice($0) }
-    }
-
-    mutating func restore(_ snapshot: ScrollUndoSnapshot) {
-        let stripCount = snapshot.stripCount
-        if strips.count > stripCount {
-            strips.removeLast(strips.count - stripCount)
-            previewStrips.removeLast(previewStrips.count - stripCount)
-        }
-        bodyHeightPx = snapshot.bodyHeightPx
-        revisitIndex.truncate(to: bodyHeightPx)
-        liveTailStrip = nil
-        previewTailStrip = nil
-        if stripCount > 0 {
-            let image = snapshot.anchorImage
-            updateLiveTail(from: image, topY: snapshot.seamY, width: image.width, frameHeight: image.height)
-        }
-    }
-
-    /// 裁剪正文尾部指定像素（保留底栏不动，优先从动态尾段裁剪，再从已提交条带裁剪）
-    mutating func trimTail(pixels: Int, width: Int, frameHeight: Int, lockedBottomFixed: Int) -> Bool {
-        guard pixels > 0, !strips.isEmpty else { return false }
-        let minKeep = max(32, frameHeight / 2)
-        var remaining = min(pixels, max(0, totalHeightPx - lockedBottomFixed - minKeep))
-        guard remaining > 0 else { return false }
-
-        if let tail = liveTailStrip {
-            let tailBodyH = max(0, tail.height - lockedBottomFixed)
-            let cutTail = min(remaining, tailBodyH)
-            if cutTail > 0 {
-                let keepBody = tailBodyH - cutTail
-                if lockedBottomFixed == 0 {
-                    if keepBody > 0, let cropped = Self.detachCopy(tail, rect: CGRect(x: 0, y: 0, width: width, height: keepBody)) {
-                        liveTailStrip = cropped; previewTailStrip = Self.makePreviewSlice(cropped)
-                    } else {
-                        liveTailStrip = nil; previewTailStrip = nil
-                    }
-                } else {
-                    let topPart = keepBody > 0 ? Self.detachCopy(tail, rect: CGRect(x: 0, y: 0, width: width, height: keepBody)) : nil
-                    let footPart = Self.detachCopy(tail, rect: CGRect(x: 0, y: tailBodyH, width: width, height: lockedBottomFixed))
-                    let merged = Self.composeStrips(
-                        widthPx: width, totalHeightPx: keepBody + lockedBottomFixed,
-                        strips: topPart.map { [$0] } ?? [], previewStrips: [],
-                        tail: footPart, previewTail: nil, scaleDownToMaxSide: nil, usePreviewSlices: false
-                    )
-                    liveTailStrip = merged; previewTailStrip = merged.map { Self.makePreviewSlice($0) }
-                }
-                remaining -= cutTail
-            }
-        }
-        while remaining > 0, let last = strips.last {
-            if last.height <= remaining, strips.count > 1 {
-                strips.removeLast(); previewStrips.removeLast()
-                bodyHeightPx -= last.height; remaining -= last.height
-            } else {
-                let keepH = max(16, last.height - remaining)
-                if let cropped = Self.detachCopy(last, rect: CGRect(x: 0, y: 0, width: last.width, height: keepH)) {
-                    strips[strips.count - 1] = cropped
-                    previewStrips[previewStrips.count - 1] = Self.makePreviewSlice(cropped)
-                    bodyHeightPx -= (last.height - keepH)
-                }
-                break
-            }
-        }
-        revisitIndex.truncate(to: bodyHeightPx)
-        return true
-    }
-
-    func compose(widthPx: Int, scaleDownToMaxSide: Int?, usePreviewSlices: Bool) -> CGImage? {
-        Self.composeStrips(
-            widthPx: widthPx, totalHeightPx: totalHeightPx,
-            strips: strips, previewStrips: previewStrips,
-            tail: liveTailStrip, previewTail: previewTailStrip,
-            scaleDownToMaxSide: scaleDownToMaxSide, usePreviewSlices: usePreviewSlices
-        )
-    }
-
-    /// 面向实时预览栏的智能尾部跟随合成：
-    /// 当长图高宽比超过 `maxAspectRatio`（默认 2.8×）时，仅以 O(1) 开销合成最新底部视窗，避免预览缩成不可读细线。
-    func composeTailPreview(widthPx: Int, maxSidePx: Int, maxAspectRatio: CGFloat = 2.8) -> CGImage? {
-        let fullH = totalHeightPx
-        guard widthPx > 0, fullH > 0 else { return nil }
-        let maxWindowH = max(widthPx, Int((CGFloat(widthPx) * maxAspectRatio).rounded()))
-        guard fullH > maxWindowH else {
-            return compose(widthPx: widthPx, scaleDownToMaxSide: maxSidePx, usePreviewSlices: true)
-        }
-
-        let targetW = min(widthPx, min(320, maxSidePx))
-        let scale = CGFloat(targetW) / CGFloat(widthPx)
-        let outH = max(1, Int((CGFloat(maxWindowH) * scale).rounded()))
-        guard let ctx = CGContext(
-            data: nil, width: targetW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
-            space: Self.resolvedColorSpace(for: liveTailStrip ?? strips.last),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-
-        ctx.interpolationQuality = .medium
-        let windowTopPx = fullH - maxWindowH
-        var cursorTopPx = 0
-
-        func drawSlice(fullSliceH: Int, tex: CGImage) {
-            let sliceBotPx = cursorTopPx + fullSliceH
-            defer { cursorTopPx = sliceBotPx }
-            guard sliceBotPx > windowTopPx else { return }
-            let localTop = cursorTopPx - windowTopPx
-            let dstY = CGFloat(maxWindowH - localTop - fullSliceH) * scale
-            ctx.draw(tex, in: CGRect(x: 0, y: dstY, width: CGFloat(targetW), height: CGFloat(fullSliceH) * scale))
-        }
-
-        for i in strips.indices {
-            let tex = previewStrips.indices.contains(i) ? previewStrips[i] : strips[i]
-            drawSlice(fullSliceH: strips[i].height, tex: tex)
-        }
-        if let tail = liveTailStrip {
-            drawSlice(fullSliceH: tail.height, tex: previewTailStrip ?? tail)
-        }
-        return ctx.makeImage()
-    }
 
     // MARK: - Lossless Pixel Helpers
 
-    /// 条带按从上到下排列。自底向上取出并绘制，输出缓冲逐行写入的同时释放已用条带。
-    static func consumeStrips(_ strips: inout [CGImage], width: Int, height: Int, axis: ScrollStitchAxis) -> CGImage? {
-        guard !strips.isEmpty, width > 0, height > 0 else { return nil }
-        let horizontal = axis == .horizontal
-        guard let ctx = CGContext(data: nil, width: horizontal ? height : width, height: horizontal ? width : height,
-                                  bitsPerComponent: 8, bytesPerRow: 0, space: resolvedColorSpace(for: strips.first),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .none
-        if horizontal {
-            // 直接画到最终横向画布，避免先合成整张纵图、再分配一整张旋转副本。
-            ctx.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(height), ty: 0))
-        }
-        var bottom = 0
-        while let strip = strips.popLast() {
-            ctx.draw(strip, in: CGRect(x: 0, y: bottom, width: width, height: strip.height))
-            bottom += strip.height
-        }
-        return ctx.makeImage()
-    }
-
-    private static func resolvedColorSpace(for image: CGImage?) -> CGColorSpace {
+    static func resolvedColorSpace(for image: CGImage?) -> CGColorSpace {
         if let cs = image?.colorSpace, cs.model == .rgb { return cs }
         return ColorSpaces.sRGB
     }
 
     static func detachCopy(_ src: CGImage, rect: CGRect) -> CGImage? {
+        copyContext(src, rect: rect)?.makeImage()
+    }
+
+    private static func copyContext(_ src: CGImage, rect: CGRect) -> CGContext? {
         guard let cropped = src.cropping(to: rect), cropped.width > 0, cropped.height > 0 else { return nil }
         let w = cropped.width, h = cropped.height
         guard let ctx = CGContext(
@@ -580,150 +369,155 @@ struct ScrollStripCanvas {
         ) else { return nil }
         ctx.interpolationQuality = .none
         ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return ctx.makeImage()
+        return ctx
     }
 
     /// 复制正文条带，并把右缘滚动条区域里被浮层滑块盖住的行换成另一帧里干净的同一行
     static func detachStrip(_ frame: ScrollFrameDigest, y: Int, height: Int, width: Int,
-                            alternate: ScrollFrameDigest?, shift: Int, alternateBody: Range<Int>,
+                            alternate alt: ScrollFrameDigest, shift: Int, alternateBody: Range<Int>,
                             polarity: inout Int, thumbHeight: inout Int) -> CGImage? {
-        guard let alt = alternate, alt.image.width == frame.image.width, !alternateBody.isEmpty else {
-            return detachCopy(frame.image, rect: CGRect(x: 0, y: y, width: width, height: height))
-        }
-        guard let cropped = frame.image.cropping(to: CGRect(x: 0, y: y, width: width, height: height)),
-              cropped.width > 0, cropped.height > 0 else { return nil }
-        let w = cropped.width, h = cropped.height
-        guard let ctx = CGContext(
-            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-            space: resolvedColorSpace(for: frame.image), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .none
-        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
-
+        guard let ctx = copyContext(frame.image, rect: CGRect(x: 0, y: y, width: width, height: height)) else { return nil }
+        guard alt.image.width == frame.image.width, !alternateBody.isEmpty else { return ctx.makeImage() }
+        let w = ctx.width, h = ctx.height
         let zoneW = ScrollFrameDigest.scrollerZoneWidth(forWidth: w), x0 = w - zoneW
-        var checks = [ScrollerRowCheck?](repeating: nil, count: h)
+        var checks = [ScrollerRow](repeating: (false, nil, false, false, x0, 0), count: h)
         for r in 0..<h {
             let ay = y + r + shift
             guard alternateBody.contains(ay), ay < alt.sampler.height else { continue }
-            let c = ScrollerRowCheck(frame.sampler, row: y + r, other: alt.sampler, row: ay, x0: x0, width: w)
-            if c.differs { checks[r] = c }
-        }
-        // 一份是纯底色的行能确定谁盖着滑块，顺便学滑块的明暗方向
-        var covered = [Bool?](repeating: nil, count: h)
-        for r in 0..<h {
-            guard let c = checks[r], let sure = c.confidentFrameCovered else { continue }
-            covered[r] = sure
-            polarity += (c.frameBrighter > 0) == sure ? 1 : -1
+            let check = scrollerRow(frame.sampler, row: y + r, other: alt.sampler, row: ay, x0: x0, width: w)
+            checks[r] = check
+            if let sure = check.covered { polarity += check.brighter == sure ? 1 : -1 }
         }
         polarity = max(-64, min(64, polarity))
-        // 压着文字的行分不出谁干净：同一个滑块在一帧里是连续的一段，沿用这段不同行里最近的确定结论；
-        // 整段都没有底色行时才看明暗方向
-        func nearestConfident(_ r: Int) -> Bool? {
-            var d = 1, upOpen = true, downOpen = true
-            while upOpen || downOpen {
-                if upOpen {
-                    if r - d < 0 || checks[r - d] == nil { upOpen = false } else if let v = checks[r - d]?.confidentFrameCovered { return v }
+
+        // 滑块压在文字上时，整段只找一次上下两端的确定行。等距时沿用上方的判断。
+        // 相同的行切断传播。两端都没有确定行时才用滑块明暗或边缘差。
+        var r = 0
+        while r < h {
+            guard checks[r].differs, checks[r].covered == nil else { r += 1; continue }
+            let start = r
+            repeat { r += 1 } while r < h && checks[r].differs && checks[r].covered == nil
+            let upper = start > 0 ? checks[start - 1].covered : nil
+            let lower = r < h ? checks[r].covered : nil
+            for row in start..<r {
+                let near = row - start + 1 <= r - row ? upper ?? lower : lower ?? upper
+                let check = checks[row]
+                checks[row].covered = near ?? (polarity == 0 ? check.sharper : check.brighter == (polarity > 0))
+            }
+        }
+
+        markEdgeButtons(frame.sampler, other: alt.sampler, start: y, shift: shift, x0: x0, primary: true, checks: &checks)
+        markEdgeButtons(alt.sampler, other: frame.sampler, start: y + shift, shift: -shift, x0: x0, primary: false, checks: &checks)
+        // 同一段只量一次滑块高度，也只裁一次替换图。
+        r = 0
+        while r < h {
+            guard let replace = checks[r].covered else { r += 1; continue }
+            let start = r
+            repeat { r += 1 } while r < h && checks[r].covered == replace && checks[r].left == checks[start].left
+            let n = r - start
+            thumbHeight = max(thumbHeight, min(n, frame.sampler.height / 2))
+            guard replace else { continue }
+            var lo = start, hi = r
+            let a = frame.sampler, b = alt.sampler
+            let left = checks[start].left < x0 ? checks[start].left : repairStart(a, other: b, rows: (y + lo)..<(y + hi), shift: shift, x0: x0)
+            if left < x0 {
+                // 首尾保留视口中的完整按钮。步长小于按钮时，另一帧同样受遮挡，替换会把它截短。
+                if y == 0 || y + h == a.height { continue }
+                // 按钮旁的细线可能打断滚动条判定。只补同一轮廓连续覆盖的相邻几行。
+                func crosses(_ row: Int) -> Bool {
+                    let v = row + y
+                    guard alternateBody.contains(v + shift) else { return false }
+                    let p = samplePixel(a, x0, v)
+                    return rgbDistance(p, samplePixel(b, x0, v)) <= 12 && rgbDistance(p, samplePixel(b, x0, v + shift)) > 4
                 }
-                if downOpen {
-                    if r + d >= h || checks[r + d] == nil { downOpen = false } else if let v = checks[r + d]?.confidentFrameCovered { return v }
-                }
-                d += 1
+                while lo > max(0, start - 8), crosses(lo - 1) { lo -= 1 }
+                while hi < min(h, r + 8), crosses(hi) { hi += 1 }
             }
-            return nil
-        }
-        for r in 0..<h where checks[r] != nil && covered[r] == nil {
-            covered[r] = nearestConfident(r) ?? checks[r]?.frameCovered(polarity: polarity)
-        }
-        // 连续被同一帧滑块盖住的行数就是滑块高度（条带比滑块短时只量到条带高，之后的条带会逐步变长）
-        var run = 0, previous: Bool?
-        for r in 0..<h {
-            if let v = covered[r] { run = v == previous ? run + 1 : 1; previous = v; thumbHeight = max(thumbHeight, min(run, frame.sampler.height / 2)) }
-            else { run = 0; previous = nil }
-        }
-        var runStart = -1
-        func flush(until r: Int) {
-            guard runStart >= 0 else { return }
-            let n = r - runStart
-            if let piece = alt.image.cropping(to: CGRect(x: x0, y: y + runStart + shift, width: zoneW, height: n)) {
-                ctx.draw(piece, in: CGRect(x: x0, y: h - r, width: zoneW, height: n))
-            }
-            runStart = -1
-        }
-        for r in 0..<h {
-            if covered[r] == true {
-                if runStart < 0 { runStart = r }
-            } else {
-                flush(until: r)
+            if let piece = alt.image.cropping(to: CGRect(x: left, y: y + lo + shift, width: w - left, height: hi - lo)) {
+                ctx.draw(piece, in: CGRect(x: left, y: h - hi, width: w - left, height: hi - lo))
             }
         }
-        flush(until: h)
         return ctx.makeImage()
     }
 
-    static func makePreviewSlice(_ src: CGImage, maxWidthPx: Int = 480) -> CGImage {
-        guard src.width > maxWidthPx else { return src }
-        let ratio = CGFloat(maxWidthPx) / CGFloat(src.width)
-        let ph = max(1, Int((CGFloat(src.height) * ratio).rounded()))
-        guard let ctx = CGContext(
-            data: nil, width: maxWidthPx, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
-            space: resolvedColorSpace(for: src), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return src }
-        ctx.interpolationQuality = .medium
-        ctx.draw(src, in: CGRect(x: 0, y: 0, width: maxWidthPx, height: ph))
-        return ctx.makeImage() ?? src
+    /// 检测区边界的五列里至少四列有原位笔画，且沿页面位移比较不相同。两帧相同的留白不算按钮。
+    static func stationaryButton(_ a: PixelSampler, other b: PixelSampler, row y: Int, shift: Int, x0: Int) -> Bool {
+        guard x0 >= 3, x0 + 2 < a.width, a.width == b.width, a.height == b.height,
+              y >= 0, y < a.height else { return false }
+        // 两帧在同一位置都要与旁边形成轮廓。一帧里恰好经过的文字不能把另一帧的空白变成按钮。
+        let x = max(0, x0 - (a.width - x0) / 2)
+        guard rgbDistance(samplePixel(a, x0, y), samplePixel(a, x, y)) > 84,
+              rgbDistance(samplePixel(b, x0, y), samplePixel(b, x, y)) > 84 else { return false }
+        // 页面对应行在另一帧外时，只用于否决补画，不能据此替换像素。
+        let paired = (0..<b.height).contains(y + shift)
+        var same = 0
+        for x in (x0 - 2)...(x0 + 2) {
+            let p = samplePixel(a, x, y)
+            if rgbDistance(p, samplePixel(b, x, y)) <= 12, !paired || rgbDistance(p, samplePixel(b, x, y + shift)) > 24 { same += 1 }
+        }
+        return same >= 4
     }
 
-    static func composeStrips(
-        widthPx fullW: Int,
-        totalHeightPx fullH: Int,
-        strips: [CGImage],
-        previewStrips: [CGImage],
-        tail: CGImage?,
-        previewTail: CGImage?,
-        scaleDownToMaxSide: Int?,
-        usePreviewSlices: Bool
-    ) -> CGImage? {
-        guard fullW > 0, fullH > 0 else { return nil }
-        var scale: CGFloat = 1.0
-        if let maxSide = scaleDownToMaxSide, max(fullW, fullH) > maxSide {
-            scale = CGFloat(maxSide) / CGFloat(max(fullW, fullH))
+    /// 按钮和滑块可在同一高度，甚至明暗相反。滑块只在最右侧，跨过检测区左边界的连续原位
+    /// 笔画另行核准。两帧对称检查，既要补被挡住的正文，也要防止把另一帧的按钮拷贝过来。
+    private static func markEdgeButtons(_ a: PixelSampler, other b: PixelSampler, start: Int, shift: Int, x0: Int,
+                                        primary: Bool, checks: inout [ScrollerRow]) {
+        guard x0 >= 3, abs(shift) >= 8 else { return }
+        // 接缝有时只切到按钮末梢，向条带外各多核对八行。写入仍限于这块条带。
+        let lower = max(0, -shift, start - 8), upper = min(a.height, b.height - shift, start + checks.count + 8)
+        guard lower < upper else { return }
+        var lo = -1, end = 0, hits = 0
+        func flush() {
+            defer { lo = -1; hits = 0 }
+            guard hits >= 6, end - lo <= min(abs(shift), a.height / 4) else { return }
+            let left = repairStart(a, other: b, rows: lo..<end, shift: shift, x0: x0)
+            guard left <= x0 - 2 else { return }
+            let band = (lo - start - 4)..<(end - start + 4)
+            for i in band.clamped(to: checks.indices) where checks[i].differs && hits > checks[i].support {
+                checks[i].covered = primary
+                checks[i].left = left; checks[i].support = hits
+            }
         }
-        let outW = max(1, Int((CGFloat(fullW) * scale).rounded()))
-        let outH = max(1, Int((CGFloat(fullH) * scale).rounded()))
-        guard let ctx = CGContext(
-            data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
-            space: resolvedColorSpace(for: strips.first ?? tail), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-
-        ctx.interpolationQuality = scale < 1.0 ? .medium : .none
-        var cursorTopPx = 0
-        for i in strips.indices {
-            let ph = strips[i].height
-            let tex = (usePreviewSlices && previewStrips.indices.contains(i)) ? previewStrips[i] : strips[i]
-            let dstY = CGFloat(fullH - cursorTopPx - ph) * scale
-            ctx.draw(tex, in: CGRect(x: 0, y: dstY, width: CGFloat(outW), height: CGFloat(ph) * scale))
-            cursorTopPx += ph
+        for i in lower..<upper {
+            if checks.indices.contains(i - start), !checks[i - start].differs { continue }
+            if lo >= 0, i - end > 5 { flush() }
+            if stationaryButton(a, other: b, row: i, shift: shift, x0: x0) {
+                if lo < 0 { lo = i }
+                end = i + 1; hits += 1
+            }
         }
-        if let tail {
-            let ph = tail.height
-            let tex = (usePreviewSlices ? previewTail : nil) ?? tail
-            let dstY = CGFloat(fullH - cursorTopPx - ph) * scale
-            ctx.draw(tex, in: CGRect(x: 0, y: dstY, width: CGFloat(outW), height: CGFloat(ph) * scale))
-        }
-        return ctx.makeImage()
+        flush()
     }
-}
 
-/// 同一行正文在两帧里右缘区域的比较：哪一份被浮层滚动条的滑块盖住
-struct ScrollerRowCheck {
-    let differs: Bool
-    /// 横向相邻像素差之和：滑块会多出左右两条边
-    let frameEdges: Int
-    let otherEdges: Int
-    /// 不一样的像素上，本帧比另一帧亮多少（各通道差之和）
-    let frameBrighter: Int
+    /// 贴边按钮可能横跨滚动条检测区。只沿原位相同、按页面位移却不同的连续像素向内延伸，
+    /// 遇到干净列即止。与正文冲突，或再查一个滚动条宽度仍看不到边界时，保留原范围。
+    private static func repairStart(_ a: PixelSampler, other b: PixelSampler, rows: Range<Int>, shift: Int, x0: Int) -> Int {
+        guard rows.upperBound <= b.height, rows.count <= a.height / 4 else { return x0 }
+        for x in stride(from: x0, through: max(0, x0 - (a.width - x0)), by: -1) {
+            var stationary = 0, conflict = 0, previous = -1
+            for y in rows {
+                let p = samplePixel(a, x, y)
+                guard rgbDistance(p, samplePixel(b, x, y + shift)) > 4 else { continue }
+                if rgbDistance(p, samplePixel(b, x, y)) <= 12 { stationary += 1 }
+                else {
+                    guard conflict == 0 || y == previous + 1 else { return x0 }
+                    previous = y
+                    conflict += 1
+                }
+            }
+            // 阴影下的细线或圆角会透出至多两行连续变化。没有固定像素的相邻列
+            // 留给正文，不能因那一列上单独一行不同就放弃已核准的整块按钮。
+            if stationary == 0 && conflict <= 1 { return min(x0, x + 1) }
+            if conflict > 2 || conflict * 8 > stationary { return x0 }
+        }
+        return x0
+    }
 
-    init(_ a: PixelSampler, row ay: Int, other b: PixelSampler, row by: Int, x0: Int, width: Int) {
+    /// 只记判定结果。整行的边缘和色差计数在采样结束后就能释放。
+    private typealias ScrollerRow = (differs: Bool, covered: Bool?, brighter: Bool, sharper: Bool, left: Int, support: Int)
+
+    private static func scrollerRow(_ a: PixelSampler, row ay: Int, other b: PixelSampler, row by: Int,
+                                    x0: Int, width: Int) -> ScrollerRow {
         var pa = samplePixel(a, max(0, x0 - 2), ay), pb = samplePixel(b, max(0, x0 - 2), by)
         var differs = false, edgesA = 0, edgesB = 0, brighter = 0
         for x in x0..<width {
@@ -734,19 +528,12 @@ struct ScrollerRowCheck {
             edgesB += rgbDistance(qb, pb)
             pa = qa; pb = qb
         }
-        self.differs = differs; frameEdges = edgesA; otherEdges = edgesB; frameBrighter = brighter
-    }
-
-    /// 一份是纯底色、另一份多出明显的边时能确定谁盖着滑块；都有文字时为 nil
-    var confidentFrameCovered: Bool? {
-        if otherEdges <= 24, frameEdges > otherEdges + 48 { return true }
-        if frameEdges <= 24, otherEdges > frameEdges + 48 { return false }
-        return nil
-    }
-
-    func frameCovered(polarity: Int) -> Bool {
-        if let sure = confidentFrameCovered { return sure }
-        if polarity != 0 { return (frameBrighter > 0) == (polarity > 0) }
-        return otherEdges + 24 < frameEdges
+        // 一份是纯底色，另一份多出两条明显的边时能确定谁盖着滑块。
+        let covered: Bool?
+        if !differs { covered = nil }
+        else if edgesB <= 24, edgesA > edgesB + 48 { covered = true }
+        else if edgesA <= 24, edgesB > edgesA + 48 { covered = false }
+        else { covered = nil }
+        return (differs, covered, brighter > 0, edgesB + 24 < edgesA, x0, 0)
     }
 }

@@ -78,7 +78,6 @@ BUILD_FLAGS=(
     -Xswiftc -Xllvm -Xswiftc -enable-merge-functions
     -Xswiftc -Xllvm -Xswiftc -mergefunc-use-aliases
     -Xswiftc -Xllvm -Xswiftc -swiftmergefunc-threshold=6
-    -Xswiftc -Xllvm -Xswiftc -machine-outliner-reruns=1
     # 只在打包时禁用 LLVM 增量代码生成，避免沿用启用上述选项之前的目标文件。
     -Xswiftc -Xfrontend -Xswiftc -disable-incremental-llvm-codegen
     -Xswiftc -Xfrontend -Xswiftc -internalize-at-link
@@ -96,14 +95,30 @@ if [ "$TARGET_ARCH" = "x86_64" ]; then
     # x86_64 默认不开启 Machine Outliner，直接开启会因大量小函数回退到 DWARF .eh_frame 抵消收益；
     # 设 20 字节门槛并配合共用二次扫描，仅在无法生成 Compact Unwind 时才写 .eh_frame，可净减约 140 KB。
     BUILD_FLAGS+=(
+        -Xswiftc -Xllvm -Xswiftc -machine-outliner-reruns=1
         -Xswiftc -Xllvm -Xswiftc -enable-machine-outliner=always
         -Xswiftc -Xllvm -Xswiftc -outliner-benefit-threshold=20
         -Xswiftc -Xllvm -Xswiftc -emit-dwarf-unwind=no-compact-unwind
     )
 else
-    # arm64 共用保存与恢复寄存器的函数序言、尾声，减少重复机器码。
-    BUILD_FLAGS+=(-Xswiftc -Xllvm -Xswiftc -homogeneous-prolog-epilog)
+    # arm64 共用函数序言、尾声及 ObjC 类消息桩，合并相同的机器码。
+    # 对长截图的逐帧核验，限制重复内联并合并分支中的公共计算。保留反射信息及运行时检查。
+    BUILD_FLAGS+=(
+        -Xswiftc -Xllvm -Xswiftc -homogeneous-prolog-epilog
+        -Xswiftc -Xllvm -Xswiftc -enable-global-merge-func
+        -Xswiftc -Xfrontend -Xswiftc -enable-objc-msgsend-class-selector-stubs
+        -Xswiftc -Xllvm -Xswiftc -enable-misched=false
+        -Xswiftc -Xllvm -Xswiftc -enable-gvn-hoist
+        -Xswiftc -Xllvm -Xswiftc -machine-outliner-reruns=2
+        -Xswiftc -Xllvm -Xswiftc -tail-merge-size=1
+        -Xswiftc -Xllvm -Xswiftc -inline-threshold=0
+        -Xswiftc -Xllvm -Xswiftc -enable-gvn-sink
+    )
 fi
+# 合并相同的运行时检查失败指令，保留越界、溢出等检查。
+BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -mergeable-traps)
+# 在 -Osize 下减少大型调用方的函数内联，避免把同一段机器码复制到多处。
+BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 5)
 SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 15.0)"
 
 if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then

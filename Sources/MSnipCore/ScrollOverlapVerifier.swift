@@ -1,299 +1,248 @@
 import CoreGraphics
 import Foundation
 
-// MARK: - 滚动重叠区二次精度校验器
+/// 相邻原帧或实际写入端的逐行核验。原帧与采样器只在当前比较中借用。
+struct ScrollOverlapVerifier {
+    private let previous: ScrollFrameDigest, current: ScrollFrameDigest
+    private let extending: Bool
+    private var a: [ScrollRowSig] { previous.rows }
+    private var b: [ScrollRowSig] { current.rows }
 
-/// 滚动长截图位移搜索与 2D 纹理像素精确验证引擎（抗暗色模式纯背景误配、重复表格干扰及局部悬浮按钮干扰）
-enum ScrollOverlapVerifier {
-    struct MatchResult {
-        let dy: Int
-        let margins: (matchTop: Int, matchBottom: Int, stickyTop: Int, stickyBottom: Int)
-        /// 纹理像素逐点核对的平均误差（每通道 0–255），0 表示重叠区逐像素吻合
-        let exactError: Double
-        /// 逐行特征的加权差异，越小越吻合
-        let score: Double
-
-        func isMoreAccurate(than other: MatchResult) -> Bool {
-            exactError + 0.05 < other.exactError || (abs(exactError - other.exactError) <= 0.05 && score < other.score)
-        }
+    init(_ previous: ScrollFrameDigest, _ current: ScrollFrameDigest, extending: Bool = true) {
+        self.extending = extending
+        self.previous = previous
+        self.current = current
     }
 
-    static func matchDisplacement(
-        anchor: ScrollFrameDigest,
-        curr: ScrollFrameDigest,
-        width w: Int,
-        height h: Int,
-        lockedTop: Int,
-        lockedBottom: Int,
-        searchBothWays: Bool
-    ) -> MatchResult? {
-        let margins = ScrollFrameDigest.refineStaticMargins(
-            ScrollFrameDigest.detectStaticMargins(a: anchor.rows, b: curr.rows, height: h), a: anchor, b: curr, height: h
-        )
-        let workTop = min(h * 32 / 100, max(lockedTop, margins.matchTop))
-        let workBottom = h - min(h * 32 / 100, max(lockedBottom, margins.matchBottom))
-        let workH = workBottom - workTop
-        guard workH >= 32 else { return nil }
+    /// 两帧共同露出的正文范围。中途吸顶的工具栏只影响本次定位。
+    var body: Range<Int> {
+        let margin = ScrollFrameDigest.detectStaticMargins(a: a, b: b, height: a.count)
+        return margin.stickyTop..<(a.count - margin.stickyBottom)
+    }
 
-        let minOverlap = max(20, workH * 12 / 100)
-        let maxForwardDy = workH - minOverlap
-        let minBackwardDy = searchBothWays ? -maxForwardDy : -min(workH / 2, 260)
-        guard maxForwardDy >= 2 else { return nil }
+    /// 当前帧的 y 与参考帧的 y + dy 都须在正文内。
+    static func overlappingRows(_ rows: Range<Int>, dy: Int) -> Range<Int> {
+        dy >= 0 ? rows.dropLast(dy) : rows.dropFirst(-dy)
+    }
 
-        let activeBands = ScrollFrameDigest.detectActiveBands(
-            a: anchor.rows, b: curr.rows, workTop: workTop, workBottom: workBottom
-        )
+    /// 按逐行特征独立核准地标或横线提议的滚动方向。
+    private struct RowSearch {
+        let anchor: ScrollFrameDigest, curr: ScrollFrameDigest
+        let rows: Range<Int>
+        let active: UInt16
+        let sidePanelText: Bool
 
-        // 不内联：粗扫、精扫与核对三处调用各展开一份会多出 1KB 左右，函数调用开销相对逐行循环可以忽略
-        @inline(never) func score1D(at dy: Int, rowStep: Int) -> Double {
-            let ovS = max(workTop, workTop - dy), ovE = min(workBottom, workBottom - dy)
-            if ovE - ovS < minOverlap { return .greatestFiniteMagnitude }
-            var wDiff = 0.0, wSum = 0.0, textured = 0, cy = ovS
-            while cy < ovE {
-                let ra = anchor.rows[cy + dy], rc = curr.rows[cy]
-                let d = Double(ra.maskedDiff(to: rc, activeMask: activeBands.mask, activeCount: activeBands.count))
-                let isTex = ra.grad >= 3 || rc.grad >= 3
-                let wgt = isTex ? 4.0 : 0.18
-                if isTex { textured += 1 }
-                wDiff += d * wgt
-                wSum += wgt
-                cy += rowStep
-            }
-            // 重叠区几乎没有文字和边缘时，任何位移都能对上，不能作为证据；
-            // 否则留白多的页面会选中一个空白对空白的随意位移，把同一行文字拼两遍。隔 3 行粗扫时细线只采到一两行，门槛相应放低
-            guard wSum > 0, textured >= (rowStep >= 3 ? 2 : 3) else { return .greatestFiniteMagnitude }
-            return (wDiff / wSum) * (1.0 + Double(abs(dy)) / Double(workH * 10))
-        }
+        init?(anchor: ScrollFrameDigest, curr: ScrollFrameDigest, mask: ScrollStaticMask) {
+            self.anchor = anchor
+            self.curr = curr
+            let h = curr.rows.count
+            let margins = ScrollFrameDigest.refineStaticMargins(
+                ScrollFrameDigest.detectStaticMargins(a: anchor.rows, b: curr.rows, height: h), a: anchor, b: curr, height: h
+            )
+            let top = min(h * 32 / 100, max(mask.top, margins.matchTop))
+            let bottom = h - min(h * 32 / 100, max(mask.bottom, margins.matchBottom))
+            rows = top..<bottom
+            guard rows.count >= 32 else { return nil }
 
-        // 粗扫保留前 5 个候选波谷，避免重复表格分隔线干扰主峰。每个波谷只留一个代表（相距至少 8px）：
-        // 留白多的页面上，一个错误的宽波谷能占满全部名额；真实位移为奇数时粗扫差 1px，细字错开得分偏高，会被挤出候选
-        var coarse: [(dy: Int, sc: Double)] = []
-        var cDy = minBackwardDy
-        while cDy <= maxForwardDy {
-            let sc = score1D(at: cDy, rowStep: 3)
-            if sc < .greatestFiniteMagnitude { coarse.append((cDy, sc)) }
-            cDy += 1
-        }
-        coarse.compactSort { $0.sc < $1.sc }
-        var topCands: [(dy: Int, sc: Double)] = []
-        for cand in coarse where !topCands.contains(where: { abs($0.dy - cand.dy) < 8 }) {
-            topCands.append(cand)
-            if topCands.count == 5 { break }
-        }
-
-        // 围绕候选峰进行逐像素 1D 精扫，保留前 2 个独立峰交由 2D 纹理验证最终裁决
-        var fineCands: [(dy: Int, sc: Double)] = []
-        for cand in topCands {
-            var localBestDy = cand.dy, localBestSc = Double.greatestFiniteMagnitude
-            for dy in max(minBackwardDy, cand.dy - 3)...min(maxForwardDy, cand.dy + 3) {
-                let sc = score1D(at: dy, rowStep: 1)
-                if sc < localBestSc { localBestSc = sc; localBestDy = dy }
-            }
-            if localBestSc <= 20.0 && !fineCands.contains(where: { abs($0.dy - localBestDy) <= 2 }) {
-                fineCands.append((localBestDy, localBestSc))
-            }
-        }
-        fineCands.compactSort { $0.sc < $1.sc }
-        guard !fineCands.isEmpty else { return nil }
-
-        // 2D 纹理像素精校：用 ±1px 亚像素容差做准入核验，再用无模糊精确误差 exactErr（辅以全行 1D 分数破平）锁定 0px 峰值
-        var verifiedDy: Int?
-        var verifiedExact = Double.greatestFiniteMagnitude
-        var verified1D = Double.greatestFiniteMagnitude
-        for cand in fineCands.prefix(3) {
-            let lo = max(minBackwardDy, cand.dy - 1)
-            let hi = min(maxForwardDy, cand.dy + 1)
-            for dy in lo...hi {
-                if let exactErr = verify2DTextured(
-                    anchor: anchor, curr: curr, width: w, height: h,
-                    workTop: workTop, workBottom: workBottom, dy: dy, activeMask: activeBands.mask
-                ) {
-                    let s1d = score1D(at: dy, rowStep: 1)
-                    let isBetter = exactErr + 0.05 < verifiedExact
-                        || (abs(exactErr - verifiedExact) <= 0.05 && s1d < verified1D)
-                    if isBetter {
-                        verifiedExact = exactErr
-                        verified1D = s1d
-                        verifiedDy = dy
-                    }
+            let detected = ScrollFrameDigest.detectActiveBands(a: anchor.rows, b: curr.rows, workTop: top, workBottom: bottom).mask
+            let kept = detected & ~mask.ignoredBands
+            active = kept == 0 ? detected : kept
+            // 固定侧栏也有字时，整行梯度会把正文留白误判为笔画，只在活动分区取证。
+            var staticTextured = 0
+            if active != .max {
+                for y in rows where anchor.rows[y].hasTexture(in: ~active) || curr.rows[y].hasTexture(in: ~active) {
+                    staticTextured += 1
                 }
             }
+            sidePanelText = staticTextured * 25 >= rows.count
         }
-        guard let bestDy = verifiedDy else { return nil }
-        return MatchResult(dy: bestDy, margins: margins, exactError: verifiedExact, score: verified1D)
+
+        func textured(_ r: ScrollRowSig) -> Bool { sidePanelText ? r.hasTexture(in: active) : r.grad >= 3 }
+
+        @inline(never) func score(at dy: Int, rowStep: Int) -> Double {
+            let overlap = ScrollOverlapVerifier.overlappingRows(rows, dy: dy)
+            let count = Int32(active.nonzeroBitCount)
+            var sum = 0.0, weight = 0.0, ink = 0
+            for y in stride(from: overlap.lowerBound, to: overlap.upperBound, by: rowStep) {
+                let a = anchor.rows[y + dy], b = curr.rows[y]
+                let diff = a.maskedDiff(to: b, activeMask: active, activeCount: count, wholeRowGrad: !sidePanelText)
+                let hasInk = textured(a) || textured(b)
+                let w = hasInk ? 4.0 : 0.18
+                if hasInk { ink += 1 }
+                sum += Double(diff) * w
+                weight += w
+            }
+            // 留白不能作证。隔三行粗扫时，细线能被采到的次数更少。
+            guard ink >= (rowStep >= 3 ? 2 : 3) else { return .infinity }
+            return (sum / weight) * (1.0 + Double(abs(dy)) / Double(rows.count * 10))
+        }
     }
 
-    /// 严格逐行校验上洁净区 `[workTop ..< seamY]` 是否纹丝不动、且仅下尾段发生局部渐隐变化：
-    /// - 只要上区存在任何纹理行移动（即便是极稀疏页面上仅 2 行文字微滚 4px），立即返回 false，绝不误吞滚动；
-    /// - 仅当上区静止且下区有局部变化（如 ChatGPT `↓` 按钮或系统滚动条淡出）时返回 true。
-    static func isSettledTailRefresh(
-        a: ScrollFrameDigest,
-        b: ScrollFrameDigest,
-        workTop: Int,
-        seamY: Int,
-        height: Int
-    ) -> Bool {
-        guard seamY - workTop >= 16, height > seamY else { return false }
-        var upperChanged = 0, hasStationaryDetail = false
-        for y in workTop..<seamY {
-            let d = a.rows[y].fullDiff(to: b.rows[y])
-            if d > 3 {
-                upperChanged += 1
-                if a.rows[y].grad >= 3 || b.rows[y].grad >= 3 || upperChanged > 1 { return false }
-            } else if a.rows[y].grad >= 3 {
-                hasStationaryDetail = true
+    /// 粗扫只取五个相距至少 8 像素的低谷。同分先取较小位移，保持原有稳定顺序。
+    static func distinctRowDisplacement(anchor: ScrollFrameDigest, curr: ScrollFrameDigest, mask: ScrollStaticMask, direction: Int) -> Int? {
+        guard let search = RowSearch(anchor: anchor, curr: curr, mask: mask) else { return nil }
+        let height = search.rows.count, limit = height - max(20, height * 12 / 100)
+        let shifts = direction > 0 ? 0...limit : -limit...0
+        var scores = shifts.map { search.score(at: $0, rowStep: 3) }
+        var refined: [Int] = []
+        var best = Double.infinity, runner = Double.infinity, selected = 0
+        for _ in 0..<5 {
+            guard let i = scores.indices.min(by: { scores[$0] < scores[$1] }), scores[i].isFinite else { break }
+            for j in max(0, i - 7)...min(limit, i + 7) { scores[j] = .infinity }
+
+            // 每个低谷附近逐行细查。相差不到三像素的落点只参与一次比较。
+            let center = shifts.lowerBound + i
+            var local = Double.infinity, step = center
+            for dy in max(shifts.lowerBound, center - 3)...min(shifts.upperBound, center + 3) {
+                let score = search.score(at: dy, rowStep: 1)
+                if score < local { local = score; step = dy }
             }
+            guard local.isFinite, !refined.contains(where: { abs($0 - step) <= 2 }) else { continue }
+            refined.append(step)
+            if local < best { runner = best; best = local; selected = step }
+            else { runner = min(runner, local) }
         }
-        guard hasStationaryDetail else { return false }
-        let tailSpan = height - seamY
-        var lowerChanged = 0
-        for y in seamY..<height where a.rows[y].fullDiff(to: b.rows[y]) > 3 {
-            lowerChanged += 1
-        }
-        return lowerChanged > 0 && lowerChanged * 100 <= tailSpan * 48
+        return best <= 8 && runner >= best * 1.5 + 1 ? selected : nil
     }
 
-    /// 二维纹理像素鲁棒验证（直方图 85% 截断均值）：
-    /// - 重点考核具备局部边缘/对比度的纹理像素，杜绝暗色模式 88% 纯黑底稀释误差导致的错行误配；
-    /// - 截断最差 15% 离群点，天然吸收 ChatGPT 悬浮 `↓` 按钮、闪烁光标或动图引起的局部差异。
-    private static func verify2DTextured(
-        anchor: ScrollFrameDigest,
-        curr: ScrollFrameDigest,
-        width: Int,
-        height: Int,
-        workTop: Int,
-        workBottom: Int,
-        dy: Int,
-        activeMask: UInt16
-    ) -> Double? {
-        let startY = max(workTop, workTop - dy)
-        let endY = min(workBottom, workBottom - dy)
-        guard endY - startY >= 16 else { return nil }
+    /// 对齐后相符的分区里，只有两幅画面都能排除「原位没动」的笔画才能证明位移。
+    func alignedBands(old: Int, row: Int, active: UInt16, tolerance: Int32, motion: Int32) -> (matching: Int, moving: Int) {
+        let same = active & ~b[row].changedBands(to: a[old], threshold: tolerance)
+        let moved = same & b[row].changedBands(to: a[row], threshold: motion) & a[old].changedBands(to: b[old], threshold: motion)
+        return (same.nonzeroBitCount, b[row].hasTexture(in: moved) ? moved.nonzeroBitCount : 0)
+    }
 
-        let rightMargin = ScrollFrameDigest.scrollerZoneWidth(forWidth: width)
-        let x0 = min(4, width / 16)
-        let span = max(16, max(x0 + 16, width - rightMargin) - x0)
-
-        var xs: [Int] = []
-        xs.reserveCapacity(32)
-        for b in 0..<16 where (activeMask & (1 << b)) != 0 {
-            let cx = min(width - 2, x0 + (span * (b * 2 + 1)) / 32)
-            xs.append(cx)
-            if activeMask.nonzeroBitCount <= 8 {
-                xs.append(min(width - 2, cx + max(2, span / 48)))
-            }
+    /// 图片加载后原色可能完全改变。用图框外三行同色背景和内侧轮廓核对候选。
+    /// 至少两处横边相距三分之一屏，只统计同一行、同一朝向且连续可见的边，避免累加零散笔画。
+    /// dy 为零时只用来判断缓存帧和原视口的边界有没有变化，不能单独决定位置。
+    func matchesBoundaries(_ dy: Int, rows: Range<Int>) -> Bool {
+        let overlap = Self.overlappingRows(rows, dy: dy)
+        guard overlap.count >= 96, abs(dy) <= rows.count / 3 else { return false }
+        let a = previous.sampler, b = current.sampler, third = overlap.count / 3
+        let xs = ScrollFrameDigest.sampleCenters(in: 0..<a.width, count: 32)
+        // 连续六列（约五分之一屏宽）才算横边。
+        func connected(_ mask: Int) -> Int {
+            let adjacent = mask & (mask >> 1)
+            let runs = adjacent & (adjacent >> 2) & (adjacent >> 4)
+            let pairs = runs | (runs << 1)
+            return pairs | (pairs << 2) | (pairs << 4)
         }
-        if xs.isEmpty { xs = [width * 30 / 100, width * 50 / 100, width * 70 / 100] }
-
-        // 优先采样真实包含文字/边缘的纹理行（绝不被固定步长跳过 5px 细字行），不足时再用均匀网格补足
-        var sampleYs: [Int] = []
-        sampleYs.reserveCapacity(52)
-        var texRows: [Int] = []
-        for y in startY..<endY where curr.rows[y].grad >= 2 || anchor.rows[y + dy].grad >= 2 {
-            texRows.append(y)
-        }
-        if !texRows.isEmpty {
-            let tStep = max(1, texRows.count / 44)
-            var idx = 0
-            while idx < texRows.count { sampleYs.append(texRows[idx]); idx += tStep }
-        }
-        if sampleYs.count < 24 {
-            let stepY = max(1, (endY - startY) / 32)
-            var y = startY
-            while y < endY { sampleYs.append(y); y += stepY }
-        }
-
-        // 三张 256 档直方图首尾相接：纹理点 ±1px 误差（texBase）、纹理点逐像素误差（exactBase）、全部点 ±1px 误差（allBase）
-        let texBase = 0, exactBase = 256, allBase = 512
-        typealias Tally = (hist: [Int], exactAllSum: Int, texTotal: Int, texAgreed: Int, allTotal: Int)
-        let dxProbe = max(1, min(3, span / 64))
-        func tally(xs: [Int], ys: [Int]) -> Tally {
-            var t: Tally = ([Int](repeating: 0, count: 768), 0, 0, 0, 0)
-            for cy in ys {
-                let ay = cy + dy
-                let ayPrev = max(0, ay - 1)
-                let ayNext = min(height - 1, ay + 1)
-                for x in xs {
-                    let pc = samplePixel(curr.sampler, x, cy)
-                    let p0 = samplePixel(anchor.sampler, x, ay)
-                    let e0 = rgbDistance(p0, pc)
-
-                    let err3: Int
-                    if e0 <= 9 {
-                        err3 = e0
-                    } else {
-                        let pPrev = samplePixel(anchor.sampler, x, ayPrev)
-                        let pNext = samplePixel(anchor.sampler, x, ayNext)
-                        let ePrev = rgbDistance(pPrev, pc) + 3
-                        let eNext = rgbDistance(pNext, pc) + 3
-                        let eMid = abs(((p0.0 + pNext.0) >> 1) - pc.0)
-                            + abs(((p0.1 + pNext.1) >> 1) - pc.1)
-                            + abs(((p0.2 + pNext.2) >> 1) - pc.2) + 2
-                        err3 = min(min(e0, eMid), min(ePrev, eNext))
-                    }
-                    let perCh = min(255, err3 / 3)
-                    let exactCh = min(255, e0 / 3)
-                    t.hist[allBase + perCh] += 1
-                    t.exactAllSum += exactCh
-                    t.allTotal += 1
-
-                    let pcR = samplePixel(curr.sampler, min(width - 1, x + dxProbe), cy)
-                    let p0R = samplePixel(anchor.sampler, min(width - 1, x + dxProbe), ay)
-                    let cGrad = rgbDistance(pc, pcR)
-                    let aGrad = rgbDistance(p0, p0R)
-                    let p0D = samplePixel(anchor.sampler, x, ayNext)
-                    let vGrad = rgbDistance(p0, p0D)
-                    if cGrad >= 24 || aGrad >= 24 || vGrad >= 24 {
-                        t.hist[texBase + perCh] += 1
-                        t.hist[exactBase + exactCh] += 1
-                        t.texTotal += 1
-                        if perCh <= 22 { t.texAgreed += 1 }
-                    }
+        var first = overlap.upperBound, last = overlap.lowerBound, columns = 0, repainted = 0
+        for y in overlap.dropFirst(2).dropLast(2) {
+            let j = y + dy
+            var upper = 0, lower = 0, different = 0
+            column: for (i, x) in xs.enumerated() {
+                let p = samplePixel(b, x, y)
+                guard p == samplePixel(a, x, j) else { different += 1; continue }
+                guard dy == 0 || p != samplePixel(a, x, y) || p != samplePixel(b, x, j) else { continue }
+                let d = p == samplePixel(b, x, y + 1) ? -1 : 1
+                for k in 1...2 {
+                    let offset = k * d
+                    guard p != samplePixel(a, x, j + offset), p != samplePixel(b, x, y + offset),
+                          p == samplePixel(a, x, j - offset), p == samplePixel(b, x, y - offset) else { continue column }
                 }
+                if d > 0 { upper |= 1 << i } else { lower |= 1 << i }
             }
-            return t
+            if different >= xs.count / 4 { repainted += 1 }
+            let edges = connected(upper) | connected(lower)
+            if edges != 0 { columns |= edges; first = min(y, first); last = y }
         }
+        // 重复列表的文字也会排成横边。只在至少半数行有大块像素换过时，允许用图框补证位移。
+        return (dy == 0 || repainted * 2 >= overlap.count) && last - first >= third && columns.nonzeroBitCount >= 16
+    }
 
-        func trimmedMean(_ hist: [Int], base: Int, total: Int, keepPercent: Int) -> Double {
-            let keep = max(1, total * keepPercent / 100)
-            var rem = keep, acc = 0
-            for v in 0..<256 where hist[base + v] > 0 {
-                let take = min(rem, hist[base + v])
-                acc += take * v
-                rem -= take
-                if rem == 0 { break }
+    /// 逐列核对重叠区原色。至少半幅全部对齐，通常须两侧都有移动笔画。
+    /// 唯一贯穿正文的位移可由未遮挡的一侧作证，要求更密的笔画。
+    static func matchesColumns(_ a: PixelSampler, _ b: PixelSampler, rows: Range<Int>, dy: Int,
+                                 overlays: [ScrollPixelRect] = [], allowOneSide: Bool = false) -> Bool {
+        let end = a.width
+        let overlap = Self.overlappingRows(rows, dy: dy)
+        guard overlap.count >= 64, end >= 128 else { return false }
+        var lanes: UInt64 = 0, matched = 0
+        let strideY = max(1, overlap.count / 96)
+        column: for (i, x) in ScrollFrameDigest.sampleCenters(in: 0..<end, count: 128).enumerated() {
+            if overlays.contains(where: { $0.x.contains(x) }) { continue }
+            var changes = 0, prior = (-1, -1, -1)
+            for y in stride(from: overlap.lowerBound, to: overlap.upperBound, by: strideY) {
+                let p = samplePixel(b, x, y)
+                guard p == samplePixel(a, x, y + dy) else { continue column }
+                if p != prior, rgbDistance(p, samplePixel(a, x, y)) > 32 { changes += 1 }
+                prior = p
             }
-            return Double(acc) / Double(keep)
+            matched += 1
+            if changes >= 5 { lanes |= 1 << (i / 2) }
         }
+        return matched >= 64 && lanes.nonzeroBitCount >= 16 && (lanes & 0x0000_ffff_ffff_0000).nonzeroBitCount >= 6
+            && (allowOneSide && lanes.nonzeroBitCount >= 24 || (lanes & 255).nonzeroBitCount >= 2 && (lanes >> 56).nonzeroBitCount >= 2)
+    }
 
-        var t = tally(xs: xs, ys: sampleYs)
-        guard t.allTotal > 0 else { return nil }
-        var minTextured = 20
-        // 文字很少时（如 1x 屏上只有一两个字的短行），每个分区只抽一两列几乎碰不到笔画，错开几像素也会「通过」：
-        // 在有文字的行上按列加密再核对一次，笔画对不上就否决
-        if t.texTotal < minTextured, !texRows.isEmpty {
-            var denseXs: [Int] = [], denseYs: [Int] = []
-            var x = x0, i = 0
-            while x < x0 + span { denseXs.append(x); x += max(2, span / 320) }
-            while i < texRows.count { denseYs.append(texRows[i]); i += max(1, texRows.count / 48) }
-            let dense = tally(xs: denseXs, ys: denseYs)
-            if dense.texTotal >= 8 { t = dense; minTextured = 8 }
+    /// 比较分布在不同列的两个滚动位置。只有一个位移贯穿重叠区，且有足够多行能整行接合时，
+    /// 才允许另一部分内容在滚动中加载或重排。两列各自整段滚动则保留原来的长图。
+    func resolveMotion(_ votes: [ScrollLandmarks.Votes], rows: Range<Int>, ignoring bands: UInt16,
+                       hasInk: (Int, UInt16) -> Bool) -> ScrollLandmarks.Location? {
+        let zero = rows.count - 1
+        var first = 0, last = 0, candidates = 0
+        var spanning = 0, dy = 0, broad = 0
+        var local = true
+        for (i, v) in votes.enumerated() where v.isMotion(i - zero, in: rows.count) {
+            let step = i - zero
+            if first == 0 { first = step }
+            last = step
+            candidates += 1
+            if (v.high - v.low) * 3 >= (rows.count - abs(step)) * 2 {
+                spanning += 1
+                if v.lanes.nonzeroBitCount >= 8 {
+                    broad += 1
+                    dy = step
+                } else if dy == 0 { dy = step }
+            } else if v.lanes.nonzeroBitCount >= 8 { local = false }
         }
-        let allTrim = trimmedMean(t.hist, base: allBase, total: t.allTotal, keepPercent: 85)
-        if t.texTotal >= minTextured {
-            let texTrim = trimmedMean(t.hist, base: texBase, total: t.texTotal, keepPercent: 85)
-            let agreeRatio = Double(t.texAgreed) / Double(t.texTotal)
-            let exactShare = Double(t.hist[exactBase] + t.hist[exactBase + 1] + t.hist[exactBase + 2] + t.hist[exactBase + 3]) / Double(t.texTotal)
-            guard texTrim <= 18.0 && agreeRatio >= 0.66 && allTrim <= 16.0 else { return nil }
-            // 逐像素吻合的纹理点不到六成时，只有误差都在 ±1px 以内（亚像素渲染差异）才算数，
-            // 否则多半是横向色块边缘碰巧对上；真实位移超出搜索范围时，范围边上的位移常这样蒙混过关
-            guard exactShare >= 0.6 || (texTrim <= 6 && agreeRatio >= 0.9) else { return nil }
-            let exact = trimmedMean(t.hist, base: exactBase, total: t.texTotal, keepPercent: 95)
-            // 只有零星几行文字或边时，±1px 的容差会让色块横边错开一行也「对上」：这时须逐像素吻合
-            if (minTextured < 20 || texRows.count < 6) && exact > 6 { return nil }
-            return exact
+        guard candidates >= 2 else { return nil }
+        let opposed = first < 0 && last > 0
+        // 一块动画的边缘和内部可能有多个速度。若其他位移都局限在半幅以内，
+        // 允许动画逆向播放。仅靠一侧核准时，半幅以上须逐列对齐、八分之三须有移动笔画。
+        local = local && spanning == 1
+        if bands == 0, broad == 1, local || !opposed,
+           Self.matchesColumns(previous.sampler, current.sampler, rows: rows, dy: dy, allowOneSide: local) { return .found(dy) }
+        guard extending, candidates == 2 else { return nil }
+        if spanning == 2, opposed {
+            let x = votes[zero + first].lanes, y = votes[zero + last].lanes
+            guard min((x & ~y).nonzeroBitCount, (y & ~x).nonzeroBitCount) >= 4 else { return nil }
+            // 等高缩略图的边框会给出反向位移。窄列里的笔画也要能按这个方向对上才算分屏。
+            let other = dy == first ? last : first, lanes = votes[zero + other].lanes
+            if broad == 1, lanes.nonzeroBitCount <= 6, !hasInk(other, lanes) { return nil }
+            return .ambiguous
         }
-        guard allTrim <= 12.0 else { return nil }
-        return Double(t.exactAllSum) / Double(t.allTotal)
+        guard spanning == 1 else { return nil }
+        let overlap = Self.overlappingRows(rows, dy: dy), active = ~bands
+        var count = 0, run = 0, longest = 0
+        for y in overlap {
+            let match = alignedBands(old: y + dy, row: y, active: active, tolerance: 12, motion: 10)
+            if match.matching * 8 >= active.nonzeroBitCount * 7, match.moving >= 2 {
+                count += 1; run += 1; longest = max(longest, run)
+            } else { run = 0 }
+        }
+        return count >= overlap.count / 10 && longest >= 12 ? .found(dy) : nil
+    }
+
+    /// 从指定边缘找第一段共同可见的笔画。上帧底部和下帧顶部分别可能被工具栏挡住。
+    func unfollowedRows(dy: Int, in body: Range<Int>, mask: UInt16, sidePanelText: Bool, fromBottom: Bool = false) -> Int {
+        let limit = fromBottom ? b.count - body.lowerBound : body.upperBound
+        guard dy > 0, limit > dy else { return 0 }
+        var band = 0, agreeing = 0
+        for y in 0..<min(limit - dy, b.count * 32 / 100) {
+            let row = fromBottom ? b.count - y - dy - 1 : y
+            let rc = b[row], ra = a[row + dy]
+            let same = rc.maskedDiff(to: ra, activeMask: mask, activeCount: Int32(mask.nonzeroBitCount), wholeRowGrad: false) <= 6
+            let tc = sidePanelText ? rc.hasTexture(in: mask) : rc.grad >= 3
+            let ta = sidePanelText ? ra.hasTexture(in: mask) : ra.grad >= 3
+            if !tc && !ta { if !same { band = y + 1 } }
+            else if same {
+                // 一侧是平底时对上不能说明跟着正文走：毛玻璃顶栏的平底行会碰巧对上正文里侧栏以外的空白
+                if tc && ta { agreeing += 1; if agreeing >= 4 { break } }
+            }
+            else { agreeing = 0; band = y + 1 }
+        }
+        return band
     }
 }

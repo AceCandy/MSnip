@@ -47,6 +47,9 @@ let package = Package(
                 .linkedFramework("WebKit")
             ]
         ),
+        // 离线回放工具，网页素材与基准图保存在仓库外，不随 App 打包。
+        .executableTarget(name: "Replay", dependencies: ["MSnipCore"], path: "scripts/longshot-replay",
+                          exclude: ["compare-historical.py"]),
         .executableTarget(
             name: "MSnipTests",
             dependencies: ["MSnipCore"],

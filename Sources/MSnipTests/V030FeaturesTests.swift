@@ -183,9 +183,9 @@ func testV030Features() {
     ])
     check(indented.count == 1, "段首缩进两字的中文段落不应被拆开，实际=\(indented.map(\.text))")
 
-    // 5) ScrollStitcher：撤回上一段、尾部裁剪与横向向右长截图
+    // 5) BidirectionalScrollStitcher：撤回上一段与横向向右长截图
     let tallCanvas = makeTexturedStripCanvas(width: 240, height: 500)
-    let vStitcher = ScrollStitcher(axis: .vertical)
+    let vStitcher = BidirectionalScrollStitcher(axis: .vertical)
     let vf0 = tallCanvas.cropping(to: CGRect(x: 0, y: 0, width: 240, height: 220))!
     let vf1 = tallCanvas.cropping(to: CGRect(x: 0, y: 90, width: 240, height: 220))!
     let vf2 = tallCanvas.cropping(to: CGRect(x: 0, y: 180, width: 240, height: 220))!
@@ -195,11 +195,9 @@ func testV030Features() {
     _ = vStitcher.ingest(frame: vf2)
     check(vStitcher.canUndoAppend && vStitcher.outputSizePx.height > hAfter1, "追加第二段后总高度应增长且支持撤回")
     check(vStitcher.undoLastAppend() && vStitcher.outputSizePx.height == hAfter1, "undoLastAppend 应精确回退至上一段高度")
-    let beforeTrim = vStitcher.outputSizePx.height
-    check(vStitcher.trimTail(pixels: 40) && vStitcher.outputSizePx.height == beforeTrim - 40, "trimTail 应精确裁去指定尾部像素")
 
     let wideCanvas = makeHorizontalTexturedCanvas(width: 520, height: 200)
-    let hStitcher = ScrollStitcher(axis: .horizontal)
+    let hStitcher = BidirectionalScrollStitcher(axis: .horizontal)
     _ = hStitcher.ingest(frame: wideCanvas.cropping(to: CGRect(x: 0, y: 0, width: 240, height: 200))!)
     _ = hStitcher.ingest(frame: wideCanvas.cropping(to: CGRect(x: 110, y: 0, width: 240, height: 200))!)
     _ = hStitcher.ingest(frame: wideCanvas.cropping(to: CGRect(x: 220, y: 0, width: 240, height: 200))!)

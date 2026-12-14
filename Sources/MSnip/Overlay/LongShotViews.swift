@@ -3,24 +3,7 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
-/// 采集线程轻量节流闸门：保证 60Hz 高帧率拼接不被缩略图重绘阻塞导致 SCStream 丢帧
-final class PreviewThrottleGate: @unchecked Sendable {
-    private let minInterval: TimeInterval
-    private var lastRenderUptime: TimeInterval = 0
-
-    init(minInterval: TimeInterval) { self.minInterval = minInterval }
-
-    func shouldRender(force: Bool) -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        if force || (now - lastRenderUptime) >= minInterval {
-            lastRenderUptime = now
-            return true
-        }
-        return false
-    }
-}
-
-/// 长截图镂空穿透取景框视图（完全鼠标穿透 `ignoresMouseEvents = true`，不遮挡下方窗口滚轮）
+/// 长截图和录屏共用的取景框。仅在长截图开始滚动前允许调整。
 final class LongShotBorderView: NSView, SurfaceRefreshable {
     enum StatusStyle {
         case ready
@@ -33,10 +16,24 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
     static let sidePad: CGFloat = 6
     static let topBadgeSpace: CGFloat = 32
 
+    weak var editor: LongShotSession?
+    var compactStatusIfNeeded = false
+    var mouseTap: CFMachPort?
+    var hoverMonitor: Any?
+    deinit {
+        if let mouseTap { CFMachPortInvalidate(mouseTap) }
+        if let hoverMonitor { NSEvent.removeMonitor(hoverMonitor) }
+    }
+    var drag: (start: CGPoint, rect: CGRect, handle: ResizeHandle?)?
+    var captureRect: CGRect {
+        CGRect(x: Self.sidePad, y: Self.topBadgeSpace, width: bounds.width - Self.sidePad * 2,
+               height: bounds.height - Self.topBadgeSpace - Self.sidePad)
+    }
+
     private let statusBackdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingPanel, cornerRadius: 6.5, isInteractiveGlass: false)
     private let statusOverlay = LongShotStatusPillOverlayView()
 
-    var statusText: String = L("长截图 · 请在框内向下滚动滚轮") { didSet { syncStatusPill(); needsDisplay = true } }
+    var statusText: String = L("纵向长截图 · 在框内上下滚动拼接") { didSet { syncStatusPill(); needsDisplay = true } }
     var statusStyle: StatusStyle = .ready { didSet { syncStatusPill(); needsDisplay = true } }
     var countdownNumber: Int? { didSet { needsDisplay = true } }
     var countdownProgress: CGFloat = 1.0 { didSet { needsDisplay = true } }
@@ -77,18 +74,17 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
         needsDisplay = true
     }
 
+    func statusPillContains(_ point: CGPoint) -> Bool {
+        guard let window else { return false }
+        return statusOverlay.frame.contains(convert(window.convertPoint(fromScreen: point), from: nil))
+    }
+
     private func resolvedStatusPillRect() -> CGRect {
-        let captureRect = CGRect(
-            x: Self.sidePad,
-            y: Self.topBadgeSpace,
-            width: bounds.width - Self.sidePad * 2,
-            height: bounds.height - Self.topBadgeSpace - Self.sidePad
-        )
         guard captureRect.width > 8, captureRect.height > 8 else { return .zero }
         let frameRect = captureRect.insetBy(dx: -1.5, dy: -1.5)
         let statusFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         let tW = GeekTheme.measureTextWidth(statusText, font: statusFont)
-        let pillW = min(bounds.width - 8, ceil(tW) + 32)
+        let pillW = compactStatusIfNeeded && ceil(tW) + 32 > bounds.width - 8 ? 24 : min(bounds.width - 8, ceil(tW) + 32)
         let pillH: CGFloat = 24
         let pillY = pinPillInsideTop ? round(frameRect.minY + 8) : max(2, frameRect.minY - pillH - 5)
         let pillX = pinPillInsideTop ? round(frameRect.minX + 8) : frameRect.minX
@@ -121,12 +117,6 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        let captureRect = CGRect(
-            x: Self.sidePad,
-            y: Self.topBadgeSpace,
-            width: bounds.width - Self.sidePad * 2,
-            height: bounds.height - Self.topBadgeSpace - Self.sidePad
-        )
         guard captureRect.width > 8, captureRect.height > 8 else { return }
 
         let accent = Self.accent(for: statusStyle)
@@ -139,27 +129,31 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
         ctx.setLineDash(phase: 0, lengths: statusStyle == .warning ? [6, 4] : [])
         ctx.stroke(frameRect)
 
-        let arm: CGFloat = min(14, min(frameRect.width, frameRect.height) * 0.2)
-        ctx.setLineDash(phase: 0, lengths: [])
-        ctx.setLineWidth(3.2)
-        ctx.setLineCap(.round)
-        let corners: [(CGPoint, CGFloat, CGFloat)] = [
-            (CGPoint(x: frameRect.minX, y: frameRect.minY), 1, 1),
-            (CGPoint(x: frameRect.maxX, y: frameRect.minY), -1, 1),
-            (CGPoint(x: frameRect.minX, y: frameRect.maxY), 1, -1),
-            (CGPoint(x: frameRect.maxX, y: frameRect.maxY), -1, -1)
-        ]
-        for (pt, sx, sy) in corners {
-            ctx.move(to: CGPoint(x: pt.x + sx * arm, y: pt.y))
-            ctx.addLine(to: pt)
-            ctx.addLine(to: CGPoint(x: pt.x, y: pt.y + sy * arm))
+        if editor != nil {
+            OverlayView.drawSelectionHandles(ctx: ctx, sel: captureRect, cornerRadius: 0, borderCol: accent)
+        } else {
+            let arm: CGFloat = min(14, min(frameRect.width, frameRect.height) * 0.2)
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.setLineWidth(3.2)
+            ctx.setLineCap(.round)
+            let corners: [(CGPoint, CGFloat, CGFloat)] = [
+                (CGPoint(x: frameRect.minX, y: frameRect.minY), 1, 1),
+                (CGPoint(x: frameRect.maxX, y: frameRect.minY), -1, 1),
+                (CGPoint(x: frameRect.minX, y: frameRect.maxY), 1, -1),
+                (CGPoint(x: frameRect.maxX, y: frameRect.maxY), -1, -1)
+            ]
+            for (pt, sx, sy) in corners {
+                ctx.move(to: CGPoint(x: pt.x + sx * arm, y: pt.y))
+                ctx.addLine(to: pt)
+                ctx.addLine(to: CGPoint(x: pt.x, y: pt.y + sy * arm))
+            }
+            ctx.strokePath()
         }
-        ctx.strokePath()
         ctx.restoreGState()
 
         // 2) 顶部状态胶囊由子视图 `statusBackdrop` + `statusOverlay` 承载，随经典/磨砂/液态玻璃实时切换
 
-        // 3) 录屏开始前 3-2-1 居中商业级毛玻璃进度圆环倒计时徽章
+        // 3) 录屏开始前的倒计时
         if let n = countdownNumber {
             let rawSide = min(94, max(54, min(captureRect.width, captureRect.height) * 0.45))
             let side = floor(rawSide / 2.0) * 2.0
@@ -222,6 +216,7 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
             ctx.restoreGState()
         }
     }
+
 }
 
 /// 长截图 / 录屏取景框顶部状态胶囊前景层（玻璃模式下跳过不透明白底，由下方 `MSnipGlassBackdropView` 承接磨砂/液态玻璃）
@@ -248,6 +243,7 @@ private final class LongShotStatusPillOverlayView: NSView {
             ctx.strokePath()
         }
         MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 11.5, y: bounds.midY), color: accent, halo: true)
+        guard bounds.width > 24 else { return }
         GeekTheme.drawText(
             statusText,
             in: CGRect(x: 21, y: 0, width: max(20, bounds.width - 29), height: bounds.height),
@@ -255,15 +251,6 @@ private final class LongShotStatusPillOverlayView: NSView {
             color: MSnipUITheme.inkPrimary
         )
     }
-}
-
-/// 预览面板尺寸在主线程决定，采集线程按它渲染预览窗口
-final class LongShotPreviewSpec: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cross = 0, long = 0
-
-    func update(crossPx: Int, longPx: Int) { lock.lock(); cross = crossPx; long = longPx; lock.unlock() }
-    var dims: (crossPx: Int, longPx: Int) { lock.lock(); defer { lock.unlock() }; return (cross, long) }
 }
 
 /// 实时拼接预览卡片：长图按固定宽度显示（不随长图变长而缩窄），自动跟随当前画面，
@@ -382,6 +369,7 @@ final class LongShotPreviewView: NSView {
         let dst = CGRect(x: area.minX + (area.width - w) * 0.5, y: area.minY, width: w, height: h)
         NSImage(cgImage: img, size: dst.size).draw(in: dst, from: .zero, operation: .copy, fraction: 1.0, respectFlipped: true, hints: nil)
     }
+
 }
 
 // MARK: - 长截图底部悬浮控制栏
@@ -403,21 +391,53 @@ final class LongShotControlBarView: NSView {
     }
 
     var onAction: ((Action) -> Void)?
-    var isAutoScrolling = false { didSet { needsDisplay = true } }
     var isHostedOverGlassBackdrop = false
-    var axis: ScrollStitchAxis = .vertical { didSet { needsDisplay = true } }
-    var canUndoLast = false { didSet { needsDisplay = true } }
-    var pinHint: String = "⌘2"
+    var isAutoScrolling = false { didSet { if oldValue != isAutoScrolling { refreshSlots() } } }
+    var axis: ScrollStitchAxis = .vertical { didSet { if oldValue != axis { refreshSlots() } } }
+    var canUndoLast = false { didSet { if oldValue != canUndoLast { refreshSlots() } } }
+    var pinHint: String = "⌘2" { didSet { refreshSlots() } }
 
-    private struct ButtonSlot {
-        let rect: CGRect
-        let tip: String
-        let action: Action
-        let render: (CGContext, CGRect, Bool) -> Void
-    }
+    private typealias ButtonSlot = (rect: CGRect, tip: String, action: Action,
+                                    render: (CGContext, CGRect, Bool) -> Void)
 
     private var slots: [ButtonSlot] = []
     private var hoveredIdx: Int?
+    private lazy var buttons = slots.indices.map { AccessibleButton(self, index: $0) }
+    weak var captureGroup: LongShotBorderView?
+
+    /// 控制条和取景框分属两个不抢焦点的面板，旁白从同一个长截图组访问所有操作。
+    private final class AccessibleButton: NSAccessibilityElement {
+        weak var bar: LongShotControlBarView?
+        let index: Int
+
+        init(_ bar: LongShotControlBarView, index: Int) {
+            self.bar = bar
+            self.index = index
+            super.init()
+        }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityParent() -> Any? { bar }
+        override func accessibilityLabel() -> String? { bar?.slots[index].tip }
+        override func isAccessibilityEnabled() -> Bool { bar?.enabled(index) == true }
+        override func accessibilityFrame() -> NSRect {
+            guard let bar, let window = bar.window else { return .zero }
+            return window.convertToScreen(bar.convert(bar.slots[index].rect, to: nil))
+        }
+        override func accessibilityPerformPress() -> Bool {
+            guard let bar, bar.enabled(index), let perform = bar.onAction else { return false }
+            perform(bar.slots[index].action)
+            return true
+        }
+    }
+
+    private func enabled(_ index: Int) -> Bool { slots[index].action != .undoLast || canUndoLast }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .toolbar }
+    override func accessibilityLabel() -> String? { L("滚动长截图") }
+    override func accessibilityParent() -> Any? { captureGroup ?? super.accessibilityParent() }
+    override func accessibilityChildren() -> [Any]? { buttons }
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -426,7 +446,7 @@ final class LongShotControlBarView: NSView {
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.barSize))
-        rebuildSlots()
+        refreshSlots()
     }
 
     @available(*, unavailable)
@@ -474,7 +494,8 @@ final class LongShotControlBarView: NSView {
     override func mouseDown(with event: NSEvent) {
         FloatingTooltipHUD.hide(for: self)
         let p = convert(event.locationInWindow, from: nil)
-        if let slot = slots.first(where: { $0.rect.contains(p) }) {
+        if let index = slots.firstIndex(where: { $0.rect.contains(p) }), enabled(index) {
+            let slot = slots[index]
             if slot.action == .save && event.modifierFlags.contains(.option) {
                 onAction?(.saveAs)
             } else {
@@ -484,7 +505,6 @@ final class LongShotControlBarView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        rebuildSlots()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.5)
@@ -494,7 +514,24 @@ final class LongShotControlBarView: NSView {
         }
     }
 
-    private func rebuildSlots() {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshSlots()
+    }
+
+    private static func drawLabel(_ label: String, symbol: String, in r: CGRect, color: NSColor,
+                                  gap: CGFloat, alpha: CGFloat = 1) {
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let symW = GeekTheme.symbolEntry(symbol, pointSize: 11, weight: .semibold)?.pointSize.width ?? 10
+        let textW = GeekTheme.measureTextWidth(label, font: font)
+        let sx = GeekTheme.snap(r.midX - (symW + gap + textW) * 0.5)
+        GeekTheme.drawSymbol(symbol, pointSize: 11, weight: .semibold,
+                             in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: alpha, tint: color)
+        GeekTheme.drawText(label, in: CGRect(x: sx + symW + gap, y: r.minY, width: textW + 2, height: r.height),
+                           font: font, color: color)
+    }
+
+    private func refreshSlots() {
         var list: [ButtonSlot] = []
         let y: CGFloat = 5, h: CGFloat = 30
         var x: CGFloat = 7
@@ -504,20 +541,13 @@ final class LongShotControlBarView: NSView {
         let running = isAutoScrolling
         list.append(ButtonSlot(
             rect: autoRect,
-            tip: running ? L("停止自动滚动") : L("平滑自动向下滚动（需辅助功能权限）"),
+            tip: running ? L("停止自动滚动") : L("沿当前方向自动滚动，手动滚动即可接管"),
             action: .toggleAutoScroll,
             render: { ctx, r, hov in
                 ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: running, hovered: hov)
                 let sym = running ? "pause.fill" : "play.fill"
                 let fg = running ? MSnipUITheme.accent : MSnipUITheme.inkPrimary
-                let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-                let label = running ? L("停止滚动") : L("自动滚动")
-                let symW = GeekTheme.symbolEntry(sym, pointSize: 11.0, weight: .semibold)?.pointSize.width ?? 10
-                let textW = GeekTheme.measureTextWidth(label, font: font)
-                let gap: CGFloat = 5.5
-                let sx = GeekTheme.snap(r.midX - (symW + gap + textW) * 0.5)
-                GeekTheme.drawSymbol(sym, pointSize: 11.0, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.95, tint: fg)
-                GeekTheme.drawText(label, in: CGRect(x: sx + symW + gap, y: r.minY, width: textW + 2, height: r.height), font: font, color: fg)
+                Self.drawLabel(running ? L("停止滚动") : L("自动滚动"), symbol: sym, in: r, color: fg, gap: 5.5, alpha: 0.95)
             }
         ))
         x += autoW + 8
@@ -547,40 +577,48 @@ final class LongShotControlBarView: NSView {
         let okRect = CGRect(x: x + 2, y: y, width: 76, height: h)
         list.append(ButtonSlot(rect: okRect, tip: L("完成并复制长图到剪贴板 (⌘↩ / ↩)"), action: .finishCopy) { ctx, r, hov in
             MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: 6.5, hovered: hov)
-            let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-            let txt = L("完成")
-            let symW = GeekTheme.symbolEntry("checkmark", pointSize: 11.5, weight: .bold)?.pointSize.width ?? 11
-            let textW = GeekTheme.measureTextWidth(txt, font: font)
-            let gap: CGFloat = 5.0
-            let sx = GeekTheme.snap(r.midX - (symW + gap + textW) * 0.5)
-            GeekTheme.drawSymbol("checkmark", pointSize: 11.5, weight: .bold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 1.0, tint: .white)
-            GeekTheme.drawText(txt, in: CGRect(x: sx + symW + gap, y: r.minY, width: textW + 2, height: r.height), font: font, color: .white)
+            Self.drawLabel(L("完成"), symbol: "checkmark", in: r, color: .white, gap: 5)
         })
         slots = list
+        needsDisplay = true
     }
+
+    #if DEBUG
+    /// 用真实的辅助功能按钮调用控制条，不发送系统滚轮，也不启动采集。
+    static func auditControls() -> [String] {
+        let bar = LongShotControlBarView()
+        let window = NSPanel(contentRect: bar.bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = bar
+        guard let items = bar.accessibilityChildren() as? [NSAccessibilityElement], items.count == 10,
+              items.allSatisfy({ $0.accessibilityRole() == .button && $0.accessibilityLabel()?.isEmpty == false
+                  && !$0.accessibilityFrame().isEmpty }) else { return ["Long screenshot toolbar has unlabeled or missing controls"] }
+        var calls: [LongShotControlBarView.Action] = []
+        bar.onAction = { [weak bar] action in
+            calls.append(action)
+            if action == .toggleAxis { bar?.axis = .horizontal }
+            if action == .toggleAutoScroll { bar?.isAutoScrolling = true }
+        }
+        let axis = items[1].accessibilityLabel(), auto = items[0].accessibilityLabel()
+        guard !items[2].accessibilityPerformPress(), items[1].accessibilityPerformPress(), items[0].accessibilityPerformPress(),
+              axis != items[1].accessibilityLabel(), auto != items[0].accessibilityLabel() else {
+            return ["Long screenshot axis, auto-scroll or disabled undo is stale"]
+        }
+        bar.canUndoLast = true
+        for item in items.dropFirst(2) where !item.accessibilityPerformPress() { return ["Long screenshot action unavailable"] }
+        return calls == [.toggleAxis, .toggleAutoScroll, .undoLast, .annotate, .extractText, .translateText, .pin, .save, .cancel, .finishCopy]
+            ? [] : ["Long screenshot accessibility action mismatch"]
+    }
+    #endif
 }
 
 // MARK: - LongShotSession Panel Construction & Layout
 
 extension LongShotSession {
-    func setupPanels(screen: NSScreen, localRect: CGRect, pinHint: String) {
-        let appKitSel = NSRect(
-            x: screen.frame.minX + localRect.minX,
-            y: screen.frame.maxY - localRect.maxY,
-            width: localRect.width,
-            height: localRect.height
-        )
-
-        let pad = LongShotBorderView.sidePad
-        let topSpace = LongShotBorderView.topBadgeSpace
-        let borderFrame = NSRect(
-            x: appKitSel.minX - pad,
-            y: appKitSel.minY - pad,
-            width: appKitSel.width + pad * 2,
-            height: appKitSel.height + pad + topSpace
-        )
-        let bp = makeLongShotPanel(frame: borderFrame, ignoresMouse: true)
-        let bv = LongShotBorderView(frame: NSRect(origin: .zero, size: borderFrame.size))
+    func setupPanels(pinHint: String) {
+        let bp = makeLongShotPanel(frame: .zero, ignoresMouse: true)
+        let bv = LongShotBorderView(frame: .zero)
+        bv.editor = self
+        bv.compactStatusIfNeeded = true
         bp.contentView = bv
         self.borderPanel = bp
         self.borderView = bv
@@ -599,13 +637,7 @@ extension LongShotSession {
         self.previewView = pv
 
         let barSz = LongShotControlBarView.barSize
-        let barX = min(max(screen.frame.minX + 8, appKitSel.maxX - barSz.width), screen.frame.maxX - barSz.width - 8)
-        let belowY = appKitSel.minY - barSz.height - 10
-        let aboveY = borderFrame.maxY + 8
-        let barY = (belowY >= screen.visibleFrame.minY + 6)
-            ? belowY
-            : (aboveY + barSz.height <= screen.visibleFrame.maxY ? aboveY : screen.visibleFrame.minY + 12)
-        let cp = makeLongShotPanel(frame: NSRect(x: round(barX), y: round(barY), width: barSz.width, height: barSz.height), ignoresMouse: false)
+        let cp = makeLongShotPanel(frame: NSRect(origin: .zero, size: barSz), ignoresMouse: false)
         let cv = LongShotControlBarView()
         cv.isHostedOverGlassBackdrop = true
         cv.pinHint = pinHint
@@ -615,21 +647,54 @@ extension LongShotSession {
             cardRectProvider: { [weak cv] in cv?.bounds ?? .zero },
             radiusProvider: { 9.5 }
         )
+        cv.captureGroup = bv
+        bv.setAccessibilityElement(true)
+        bv.setAccessibilityRole(.group)
+        bv.setAccessibilityLabel(L("滚动长截图"))
+        bv.setAccessibilityChildren([cv])
         self.controlPanel = cp
         self.controlView = cv
 
-        layoutPreviewPanel(axis: .vertical)
-        bp.orderFrontRegardless()
-        pp.orderFrontRegardless()
-        cp.orderFrontRegardless()
+        layoutSelection()
+    }
+
+    func layoutSelection() {
+        guard let screen = targetScreen else { return }
+        let localRect = captureLocalRect
+        let appKitSel = NSRect(
+            x: screen.frame.minX + localRect.minX,
+            y: screen.frame.maxY - localRect.maxY,
+            width: localRect.width,
+            height: localRect.height
+        )
+
+        let pad = LongShotBorderView.sidePad
+        let topSpace = LongShotBorderView.topBadgeSpace
+        let borderFrame = NSRect(
+            x: appKitSel.minX - pad,
+            y: appKitSel.minY - pad,
+            width: appKitSel.width + pad * 2,
+            height: appKitSel.height + pad + topSpace
+        )
+        borderPanel?.setFrame(borderFrame, display: false)
+        let inside = borderFrame.maxY > screen.visibleFrame.maxY
+        if borderView?.pinPillInsideTop != inside { borderView?.pinPillInsideTop = inside }
+        let barSz = LongShotControlBarView.barSize
+        let barX = min(max(screen.frame.minX + 8, appKitSel.maxX - barSz.width), screen.frame.maxX - barSz.width - 8)
+        let belowY = appKitSel.minY - barSz.height - 10
+        let aboveY = borderFrame.maxY + 8
+        let barY = (belowY >= screen.visibleFrame.minY + 6)
+            ? belowY
+            : (aboveY + barSz.height <= screen.visibleFrame.maxY ? aboveY : screen.visibleFrame.minY + 12)
+        controlPanel?.setFrameOrigin(NSPoint(x: round(barX), y: round(barY)))
+        layoutPreviewPanel(beside: appKitSel, on: screen, axis: captureAxis)
+        previewSelection()
     }
 
     /// 纵向时预览放在选区左右两侧、与选区同高；横向时放在选区上方或下方、与选区同宽。
-    /// 预览面板不进入采集画面（会话只采集选区，且自己的窗口已排除在外），但仍尽量不压住选区和操作栏
-    func layoutPreviewPanel(axis: ScrollStitchAxis) {
-        guard let panel = previewPanel, let view = previewView, let screen = targetScreen else { return }
-        let sel = NSRect(x: screen.frame.minX + captureLocalRect.minX, y: screen.frame.maxY - captureLocalRect.maxY,
-                         width: captureLocalRect.width, height: captureLocalRect.height)
+    /// 预览面板不进入采集画面（自己的窗口已排除在外），但仍尽量不压住选区和操作栏
+    private func layoutPreviewPanel(beside sel: CGRect, on screen: NSScreen, axis: ScrollStitchAxis) {
+        guard let panel = previewPanel, let view = previewView else { return }
         let vis = screen.visibleFrame
         let bar = controlPanel?.frame ?? .zero
         var frame: NSRect
@@ -649,6 +714,10 @@ extension LongShotSession {
                 ?? (vis.minY + 10)
             frame = NSRect(x: round(x), y: round(y), width: round(w), height: h)
         }
+        if view.axis == axis, panel.frame.size == frame.size, previewSize.crossPx > 0 {
+            panel.setFrameOrigin(frame.origin)
+            return
+        }
         panel.setFrame(frame, display: false)
         panel.contentView?.frame = NSRect(origin: .zero, size: frame.size)
         view.frame = NSRect(origin: .zero, size: frame.size)
@@ -656,7 +725,7 @@ extension LongShotSession {
         view.axis = axis
         let backing = max(1, screen.backingScaleFactor), area = view.imageArea
         let crossPt = axis == .vertical ? area.width : area.height, longPt = axis == .vertical ? area.height : area.width
-        previewSpec.update(crossPx: Int((crossPt * backing).rounded(.down)), longPx: Int((longPt * backing).rounded(.down)))
+        previewSize = (Int((crossPt * backing).rounded(.down)), Int((longPt * backing).rounded(.down)))
         view.needsDisplay = true
     }
 

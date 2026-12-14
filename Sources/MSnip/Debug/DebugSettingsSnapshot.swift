@@ -127,6 +127,9 @@ enum DebugSettingsSnapshot {
             }
         }
         formFailures += auditLongShotDelivery()
+        formFailures += auditLongShotSelection()
+        formFailures += LongShotSession.auditEdgeExport()
+        accessibilityFailures += LongShotControlBarView.auditControls()
         formFailures += auditQuickSaveDelivery()
         renderCustomBars(to: outDir, suffix: suffix)
         autoreleasepool {
@@ -342,6 +345,10 @@ enum DebugSettingsSnapshot {
             let long = LongShotControlBarView()
             long.appearance = app
             writePNG(long, named: "\(suffix)-bar-longshot\(modeSuffix)", to: dir, background: bg)
+
+            long.axis = .horizontal
+            long.isAutoScrolling = true
+            writePNG(long, named: "\(suffix)-bar-longshot-horizontal\(modeSuffix)", to: dir, background: bg)
 
             let bubble = SelectionBubbleView(frame: NSRect(origin: .zero, size: SelectionBubbleView.preferredSize))
             bubble.appearance = app

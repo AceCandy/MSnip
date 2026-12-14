@@ -311,6 +311,12 @@ extension OverlayView {
             ctx.stroke(sel)
         }
 
+        Self.drawSelectionHandles(ctx: ctx, sel: sel, cornerRadius: cornerRadius, borderCol: borderCol)
+        ctx.restoreGState()
+    }
+
+    static func drawSelectionHandles(ctx: CGContext, sel: CGRect, cornerRadius: CGFloat, borderCol: NSColor) {
+        ctx.saveGState()
         for handle in ResizeHandle.allCases {
             let p = handle.point(in: sel, cornerRadius: cornerRadius)
             let hr = CGRect(x: p.x - 4.75, y: p.y - 4.75, width: 9.5, height: 9.5)

@@ -184,7 +184,7 @@ func testTranslationConfigAndModels() {
         ctx.setFillColor(CGColor(colorSpace: p3, components: [0.95, 0.2, 0.1, 1.0])!)
         ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 96))
         if let f1 = ctx.makeImage() {
-            let p3Stitcher = ScrollStitcher()
+            let p3Stitcher = BidirectionalScrollStitcher()
             _ = p3Stitcher.ingest(frame: f1)
             let finalP3 = p3Stitcher.renderFinalImage()
             check(

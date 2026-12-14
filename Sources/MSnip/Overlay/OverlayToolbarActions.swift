@@ -120,13 +120,8 @@ extension OverlayView {
             ToastHUD.show(message: L("长截图区域至少需 48 × 64 pt"))
             return
         }
-        let s = snapshot.scaleFactor
-        let pxRect = CGRect(
-            x: round(rect.minX * s), y: round(rect.minY * s),
-            width: CGFloat(max(24, Int((rect.width * s).rounded()))),
-            height: CGFloat(max(32, Int((rect.height * s).rounded())))
-        )
-        onStartLongShot?(snapshot.screen, rect, snapshot.cgImage.cropping(to: pxRect).map(ImageTransform.detachedCopy))
+        // 长截图滚动前仍可移动选区，交给会话按最终范围取首帧。
+        onStartLongShot?(snapshot.screen, rect, snapshot.cgImage)
     }
 
     func toggleSaveDirectoryMenu() {

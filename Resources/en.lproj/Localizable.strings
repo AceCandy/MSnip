@@ -1218,7 +1218,6 @@
 
 /* Overlay/LongShotSession.swift */
 "长截图 · 在框内上下滚动 (%@ × %@)" = "Scrolling capture · Scroll up or down inside the frame (%@ × %@)";
-"横向长截图请手动按住 ⇧+滚轮 或双指横向滑动" = "For horizontal capture, hold ⇧ while scrolling or swipe sideways with two fingers";
 "开启「辅助功能」后可用自动滚动，当前可直接手动滚轮" = "Auto-scroll needs Accessibility permission · You can scroll manually now";
 "横向长截图 · 在框内左右滑动页面拼接" = "Horizontal capture · Scroll left or right inside the frame";
 "纵向长截图 · 在框内上下滚动拼接" = "Vertical capture · Scroll up or down inside the frame";
@@ -1226,17 +1225,17 @@
 "已撤回上一段 · %@ × %@ px · 可继续滚动" = "Undid the last segment · %@ × %@ px · Keep scrolling";
 "横向长截图 · 在框内左右滚动 (%@ × %@)" = "Horizontal capture · Scroll left or right inside the frame (%@ × %@)";
 "正在拼接 · %@ × %@ px · ⌘Z 撤回 · ⌘↩ 完成" = "Stitching · %@ × %@ px · ⌘Z undo · ⌘↩ finish";
-"⚠ 跨屏略快：往回滚可对齐，继续滚动自动续接" = "⚠ Scrolled a bit fast: scroll back to realign, or keep going";
 "已达最大拼接长度 (%@ × %@ px)，请点击完成" = "Reached the maximum length (%@ × %@ px). Click Done";
 "✓ 已滚动到底部 · %@ × %@ px" = "✓ Reached the bottom · %@ × %@ px";
-"⚠ 未检测到页面滚动：请确认窗口焦点或手动在框内滚轮" = "⚠ The page didn't scroll: check the window has focus, or scroll inside the frame";
+"✓ 已滚动到顶部 · %@ × %@ px" = "✓ Reached the top · %@ × %@ px";
+"✓ 已滚动到最左侧 · %@ × %@ px" = "✓ Reached the left edge · %@ × %@ px";
+"✓ 已滚动到最右侧 · %@ × %@ px" = "✓ Reached the right edge · %@ × %@ px";
 
 /* Overlay/LongShotViews.swift */
-"长截图 · 请在框内向下滚动滚轮" = "Scrolling capture · Scroll down inside the frame";
 "长图预览" = "Preview";
 "等待画面…" = "Waiting…";
 "停止自动滚动" = "Stop auto-scroll";
-"平滑自动向下滚动（需辅助功能权限）" = "Scroll down automatically (needs Accessibility)";
+"沿当前方向自动滚动，手动滚动即可接管" = "Auto-scroll in the current direction. Scroll manually to take over.";
 "停止滚动" = "Stop";
 "自动滚动" = "Auto";
 "当前纵向长截图 · 点击切换为横向长截图" = "Vertical capture · Click to switch to horizontal";
