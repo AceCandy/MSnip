@@ -119,13 +119,7 @@ final class RecordingTimelineView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -223,10 +217,8 @@ final class RecordingTimelineView: NSView {
         let rects = clipCardRects()
 
         // 1) 轻柔轨道底座槽（显示磁吸切口缝隙）
-        let slotPath = CGPath(roundedRect: tr.insetBy(dx: -2, dy: -2), cornerWidth: 8, cornerHeight: 8, transform: nil)
-        ctx.setFillColor((GeekTheme.isDark ? NSColor.white.withAlphaComponent(0.05) : NSColor.black.withAlphaComponent(0.06)).cgColor)
-        ctx.addPath(slotPath)
-        ctx.fillPath()
+        ctx.fillRoundedRect(tr.insetBy(dx: -2, dy: -2), radius: 8,
+                            color: (GeekTheme.isDark ? MSnipUITheme.rgba(0xFFFFFF0D) : MSnipUITheme.rgba(0x0000000F)).cgColor)
 
         // 2) 逐张渲染独立圆角胶片片段卡片
         let srcDur = max(0.1, totalSourceDuration)
@@ -239,7 +231,7 @@ final class RecordingTimelineView: NSView {
 
             ctx.saveGState()
             ctx.addPath(cardPath); ctx.clip()
-            ctx.setFillColor(NSColor(srgbRed: 0.11, green: 0.13, blue: 0.17, alpha: 1).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x1C212BFF).cgColor)
             ctx.fill(card)
 
             // 按当前卡片自己的 [clip.start, clip.end] 映射源缩略图
@@ -275,9 +267,7 @@ final class RecordingTimelineView: NSView {
             let bw = ceil(GeekTheme.measureTextWidth(durLabel, font: badgeFont)) + 8
             if card.width >= bw + 22 {
                 let br = CGRect(x: card.minX + (isSelected ? 10 : 4), y: card.minY + 4, width: bw, height: 14)
-                ctx.setFillColor(NSColor.black.withAlphaComponent(0.62).cgColor)
-                ctx.addPath(CGPath(roundedRect: br, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil))
-                ctx.fillPath()
+                ctx.fillRoundedRect(br, radius: 3.5, color: MSnipUITheme.rgba(0x0000009E).cgColor)
                 GeekTheme.drawText(durLabel, in: br, font: badgeFont, color: .white, align: .center)
             }
             ctx.restoreGState()
@@ -285,41 +275,29 @@ final class RecordingTimelineView: NSView {
             // 卡片描边与选中态左右粗边缘拖柄（剪映式标志交互）
             if isSelected {
                 ctx.saveGState()
-                ctx.setStrokeColor(MSnipUITheme.accent.cgColor)
-                ctx.setLineWidth(2.2)
-                ctx.addPath(CGPath(roundedRect: card.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6, cornerHeight: 6, transform: nil))
-                ctx.strokePath()
+                ctx.strokeRoundedRect(card.insetBy(dx: 0.5, dy: 0.5), radius: 6, color: MSnipUITheme.accent.cgColor, lineWidth: 2.2)
 
                 let handleW: CGFloat = min(9, card.width * 0.24)
                 let leftHandle = CGRect(x: card.minX, y: card.minY, width: handleW, height: card.height)
                 let rightHandle = CGRect(x: card.maxX - handleW, y: card.minY, width: handleW, height: card.height)
                 for hr in [leftHandle, rightHandle] {
-                    ctx.setFillColor(MSnipUITheme.accent.cgColor)
-                    ctx.addPath(CGPath(roundedRect: hr, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil))
-                    ctx.fillPath()
-                    ctx.setFillColor(NSColor.white.withAlphaComponent(0.92).cgColor)
+                    ctx.fillRoundedRect(hr, radius: 3.5, color: MSnipUITheme.accent.cgColor)
+                    ctx.setFillColor(MSnipUITheme.rgba(0xFFFFFFEB).cgColor)
                     ctx.fill(CGRect(x: round(hr.midX - 0.8), y: round(hr.midY - 6), width: 1.6, height: 12))
                 }
                 ctx.restoreGState()
             } else {
-                ctx.setStrokeColor(NSColor.white.withAlphaComponent(isHovered ? 0.45 : 0.18).cgColor)
-                ctx.setLineWidth(1.0)
-                ctx.addPath(CGPath(roundedRect: card.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6, cornerHeight: 6, transform: nil))
-                ctx.strokePath()
+                ctx.strokeRoundedRect(card.insetBy(dx: 0.5, dy: 0.5), radius: 6,
+                                      color: MSnipUITheme.rgba(isHovered ? 0xFFFFFF73 : 0xFFFFFF2E).cgColor)
             }
         }
 
         // 3) 贯穿全轨的白色播放指针（顶部带清晰圆角帽，易看易抓）
         let px = xPosition(forTimelineSec: playheadTimelineSec)
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 3.5, color: NSColor.black.withAlphaComponent(0.65).cgColor)
-        ctx.setFillColor(NSColor.white.cgColor)
-        let cap = CGRect(x: round(px - 4.5), y: tr.minY - 6, width: 9, height: 6)
-        ctx.addPath(CGPath(roundedRect: cap, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
-        ctx.fillPath()
-        let needle = CGRect(x: round(px - 1.15), y: tr.minY - 1, width: 2.3, height: tr.height + 3)
-        ctx.addPath(CGPath(roundedRect: needle, cornerWidth: 1.15, cornerHeight: 1.15, transform: nil))
-        ctx.fillPath()
+        ctx.setShadow(offset: .zero, blur: 3.5, color: MSnipUITheme.rgba(0x000000A6).cgColor)
+        ctx.fillRoundedRect(CGRect(x: round(px - 4.5), y: tr.minY - 6, width: 9, height: 6), radius: 2.5, color: NSColor.white.cgColor)
+        ctx.fillRoundedRect(CGRect(x: round(px - 1.15), y: tr.minY - 1, width: 2.3, height: tr.height + 3), radius: 1.15, color: NSColor.white.cgColor)
         ctx.restoreGState()
 
         // 4) 顶部实时时间气泡（拖动边缘或拖擦指针时显示）
@@ -340,9 +318,7 @@ final class RecordingTimelineView: NSView {
             let pw = ceil(sz.width) + 12, ph: CGFloat = 17
             let pillX = min(max(tr.minX, round(info.x - pw * 0.5)), tr.maxX - pw)
             let pillR = CGRect(x: pillX, y: 1, width: pw, height: ph)
-            ctx.setFillColor(MSnipUITheme.accent.cgColor)
-            ctx.addPath(CGPath(roundedRect: pillR, cornerWidth: 5, cornerHeight: 5, transform: nil))
-            ctx.fillPath()
+            ctx.fillRoundedRect(pillR, radius: 5, color: MSnipUITheme.accent.cgColor)
             (info.text as NSString).draw(
                 at: NSPoint(x: round(pillR.midX - sz.width * 0.5), y: round(pillR.midY - sz.height * 0.5)),
                 withAttributes: attrs
@@ -403,12 +379,12 @@ final class EditorPreviewStageView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(srgbRed: 0.055, green: 0.065, blue: 0.085, alpha: 1.0).cgColor
+        layer?.backgroundColor = MSnipUITheme.rgba(0x0E1116FF).cgColor
         layer?.cornerRadius = 9
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
+        layer?.borderColor = MSnipUITheme.rgba(0xFFFFFF14).cgColor
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -433,15 +409,15 @@ final class EditorStageMetaPill: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard !text.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let p = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.78).cgColor)
+        ctx.setFillColor(MSnipUITheme.rgba(0x141A24C7).cgColor)
         ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.16).cgColor)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF29).cgColor)
         ctx.setLineWidth(1); ctx.addPath(p); ctx.strokePath()
         GeekTheme.drawText(
             text,
             in: bounds.insetBy(dx: 6, dy: 0),
             font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
-            color: NSColor.white.withAlphaComponent(0.92),
+            color: MSnipUITheme.rgba(0xFFFFFFEB),
             align: .center
         )
     }

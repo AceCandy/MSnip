@@ -45,6 +45,7 @@ extension AppController {
         c.editorFontSize = textTranslateFontSize
         c.onFontSizeChanged = { [weak self] sz in self?.textTranslateFontSize = sz }
         c.showDictionaryProvider = { [weak self] in self?.config.textTranslateShowDictionary ?? true }
+        c.windowPlacementProvider = { [weak self] in self?.config.textTranslatePlacement ?? .followCursor }
         c.textTranslateHotKeyProvider = { [weak self] in
             guard let self, self.config.hotKeysEnabled else { return nil }
             return self.config.activeCombo(for: .textTranslate)?.displayString
@@ -167,7 +168,6 @@ extension AppController {
         c.onCopyCollage = { [weak self] img, scale in
             guard let self else { return }
             ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale)
-            ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
             self.recordHistoryAndRefresh(img: img, scale: scale, isCollage: true)
             ToastHUD.show(message: L("✓ 已复制高清拼图到剪贴板 · %@ × %@ px", img.width, img.height), preview: img)
         }
@@ -194,7 +194,6 @@ extension AppController {
         s.onCopyHistory = { [weak self] entry in
             guard let self, let cg = self.historyRing.loadCGImage(for: entry) else { NSSound.beep(); return }
             ClipboardAndSave.copyToClipboard(cgImage: cg, scaleFactor: entry.scaleFactor)
-            ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
             ToastHUD.show(message: L("已复制暂存截图 · %@ × %@", entry.pixelWidth, entry.pixelHeight))
         }
         s.onEditHistory = { [weak self] entry in
@@ -481,7 +480,6 @@ extension AppController {
         selectionBubbleController.dismissImmediate()
         InputReplacementService.trigger(
             preferredFrontApp: frontApp,
-            soundEnabled: config.soundFeedbackEnabled,
             onRecordHistory: { [weak self] item in self?.textTranslationHistory.record(item) }
         ) { [weak self] in
             self?.permissionGuide.show(opening: .accessibility)
@@ -532,7 +530,6 @@ extension AppController {
             guard let rawCropped = snap.cgImage.cropping(to: pxRect) else { return }
             let cropped = ImageTransform.detachedCopy(rawCropped)
             ClipboardAndSave.copyToClipboard(cgImage: cropped, scaleFactor: s)
-            ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
             let entry = self.recordHistoryAndRefresh(img: cropped, scale: s)
             self.presentScreenshotFeedback(
                 entry: entry, img: cropped, scale: s, triggerKind: .blindCapture, statusPrefix: L("重截已复制"),
@@ -563,7 +560,6 @@ extension AppController {
         enqueueQuickSave(img: img, scale: scale, directoryPath: directoryPath) { [weak self] url in
             guard let self else { return }
             guard let url else { ToastHUD.show(message: L("保存图片失败")); return }
-            ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
             if let directoryPath { self.config.recordSaveDirectory(directoryPath); self.config.save(); self.rebuildMenu() }
             self.presentScreenshotFeedback(
                 entry: historyEntry, img: img, scale: scale, savedURL: url, triggerKind: .fileOrRecording, statusPrefix: L("已保存"),
@@ -582,7 +578,6 @@ extension AppController {
             format: config.exportImageFormat, exportAt1x: config.exportAt1xScale,
             filenameTemplate: config.filenameTemplate
         ) else { return }
-        ClipboardAndSave.playFeedbackSound(enabled: config.soundFeedbackEnabled)
         config.recordSaveDirectory(res.dir); config.save(); rebuildMenu()
         let folderName = URL(fileURLWithPath: res.dir).lastPathComponent
         let shortPath = res.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
@@ -619,7 +614,6 @@ extension AppController {
                 ToastHUD.show(message: L("已将纯净独立窗口贴到桌面"))
             } else {
                 ClipboardAndSave.copyToClipboard(cgImage: winImg, scaleFactor: scale)
-                ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
                 self.presentScreenshotFeedback(
                     entry: entry, img: winImg, scale: scale, triggerKind: .blindCapture,
                     statusPrefix: L("独立窗已复制"),
@@ -657,7 +651,6 @@ extension AppController {
         rec.onSnapshotCopy = { [weak self] cgImage, scale in
             guard let self else { return }
             ClipboardAndSave.copyToClipboard(cgImage: cgImage, scaleFactor: scale)
-            ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
             _ = self.recordHistoryAndRefresh(img: cgImage, scale: scale)
         }
         rec.onSnapshotPin = { [weak self] cgImage, scale, scr in
@@ -721,7 +714,6 @@ extension AppController {
             switch outcome {
             case .copied(let img, let scale):
                 ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale)
-                ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
                 let entry = self.recordHistoryAndRefresh(img: img, scale: scale)
                 self.presentScreenshotFeedback(
                     entry: entry, img: img, scale: scale, triggerKind: .interactiveCopy,

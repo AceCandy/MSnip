@@ -571,7 +571,7 @@ extension OverlayView {
             field.textColor = luma > 195.0 ? .black : .white
             field.layer?.cornerRadius = 7
         } else {
-            field.backgroundColor = NSColor.black.withAlphaComponent(0.48)
+            field.backgroundColor = MSnipUITheme.rgba(0x0000007A)
             field.textColor = NSColor(cgColor: style.color.cgColor) ?? .systemRed
             field.layer?.cornerRadius = 4
         }

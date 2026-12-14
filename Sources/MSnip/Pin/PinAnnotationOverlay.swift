@@ -160,17 +160,16 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
         if activeTool == .eraser, let pt = lastHoverPoint {
             let r = style.eraserRadius
             let circle = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
-            ctx.setFillColor(NSColor.white.withAlphaComponent(0.16).cgColor); ctx.fillEllipse(in: circle)
-            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor); ctx.setLineWidth(2.0 / z); ctx.strokeEllipse(in: circle)
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor); ctx.setLineWidth(1.2 / z); ctx.setLineDash(phase: 0, lengths: [3 / z, 2.5 / z]); ctx.strokeEllipse(in: circle)
+            ctx.setFillColor(MSnipUITheme.rgba(0xFFFFFF29).cgColor); ctx.fillEllipse(in: circle)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0x0000008C).cgColor); ctx.setLineWidth(2.0 / z); ctx.strokeEllipse(in: circle)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFF2).cgColor); ctx.setLineWidth(1.2 / z); ctx.setLineDash(phase: 0, lengths: [3 / z, 2.5 / z]); ctx.strokeEllipse(in: circle)
         }
         ctx.restoreGState()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect])
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -677,7 +676,7 @@ extension PinAnnotationCanvasView {
         let tf = NSTextField(frame: NSRect(x: origin.x * z, y: origin.y * z, width: max(120, bounds.width - origin.x * z - 6), height: max(26, style.fontSize * z * 1.4)))
         tf.stringValue = text
         tf.isBordered = true; tf.drawsBackground = true
-        tf.backgroundColor = NSColor.black.withAlphaComponent(0.65)
+        tf.backgroundColor = MSnipUITheme.rgba(0x000000A6)
         tf.textColor = .white
         tf.font = .systemFont(ofSize: style.fontSize * z, weight: .semibold)
         tf.focusRingType = .none; tf.delegate = self

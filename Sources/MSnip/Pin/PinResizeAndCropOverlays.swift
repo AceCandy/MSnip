@@ -178,9 +178,9 @@ private final class PinResizeChromeView: NSView {
             let pillW = ceil(sz.width + 16), pillH: CGFloat = 22
             let pill = CGRect(x: round(img.midX - pillW * 0.5), y: img.minY + 10, width: pillW, height: pillH)
             let path = CGPath(roundedRect: pill, cornerWidth: 11, cornerHeight: 11, transform: nil)
-            ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.80).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x14171FCC).cgColor)
             ctx.addPath(path); ctx.fillPath()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.18).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF2E).cgColor)
             ctx.setLineWidth(0.8); ctx.addPath(path); ctx.strokePath()
             ns.draw(at: CGPoint(x: round(pill.midX - sz.width * 0.5), y: round(pill.midY - sz.height * 0.5 - 0.5)), withAttributes: attrs)
         }
@@ -243,7 +243,7 @@ private final class PinResizeChromeView: NSView {
             }
         }
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor); ctx.setLineWidth(3.8); ctx.addPath(p); ctx.strokePath()
+        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFF2).cgColor); ctx.setLineWidth(3.8); ctx.addPath(p); ctx.strokePath()
         ctx.setStrokeColor(MSnipUITheme.accent.cgColor); ctx.setLineWidth(2.2); ctx.addPath(p); ctx.strokePath()
     }
 }
@@ -389,8 +389,7 @@ final class PinCropOverlayView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(options: [.mouseMoved, .activeAlways, .inVisibleRect])
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -487,7 +486,7 @@ final class PinCropOverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.54).cgColor)
+        ctx.setFillColor(MSnipUITheme.rgba(0x0000008A).cgColor)
         if let r = cropRect, r.width >= 2, r.height >= 2 {
             ctx.addRect(bounds)
             ctx.addRect(r)
@@ -522,7 +521,7 @@ final class PinCropOverlayView: NSView {
             let bx = round((bounds.width - bw) * 0.5)
             let by = r.minY >= bh + 8 ? round(r.minY - bh - 5) : round(min(bounds.height - bh - 6, r.minY + 6))
             let bgR = CGRect(x: bx, y: by, width: bw, height: bh)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(0.76).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x000000C2).cgColor)
             ctx.addPath(CGPath(roundedRect: bgR, cornerWidth: 6, cornerHeight: 6, transform: nil)); ctx.fillPath()
             tip.draw(at: CGPoint(x: round(bgR.midX - sz.width * 0.5), y: round(bgR.midY - sz.height * 0.5)), withAttributes: attrs)
         } else {

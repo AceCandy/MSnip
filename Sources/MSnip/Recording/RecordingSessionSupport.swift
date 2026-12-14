@@ -247,13 +247,7 @@ final class RecordingFrameAdjustView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     private func hitMode(at p: CGPoint) -> DragMode? {
@@ -363,7 +357,7 @@ final class RecordingFrameAdjustView: NSView {
         if r.width > tw + 20 && r.height > 40 {
             let badge = CGRect(x: r.minX + 8, y: r.maxY - 26, width: tw, height: 18)
             let bp = CGPath(roundedRect: badge, cornerWidth: 5, cornerHeight: 5, transform: nil)
-            ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 0.80).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x141A26CC).cgColor)
             ctx.addPath(bp); ctx.fillPath()
             GeekTheme.drawText(text, in: badge, font: font, color: .white, align: .center)
         }

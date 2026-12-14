@@ -550,4 +550,60 @@ public enum WindowPlacementGeometry {
         let h = min(current.height, vf.height)
         return CGRect(x: round(vf.midX - w * 0.5), y: round(vf.midY - h * 0.5), width: w, height: h).integral
     }
+
+    /// 弹性高度浮窗的「固定位置」落位：同屏有记忆时锁住顶边 (`maxY`) 与左缘，避免短词/长段切换时上下漂移；
+    /// 首次打开或跨屏时保留习惯宽度并在目标屏视觉偏中央落位（向下延展后仍居中）。
+    public static func resolveTopAnchoredFrame(
+        saved: CGRect?,
+        defaultSize: CGSize,
+        minSize: CGSize,
+        targetVisibleFrame vf: CGRect
+    ) -> CGRect {
+        let maxW = max(minSize.width, vf.width - 24)
+        let maxH = max(minSize.height, vf.height - 24)
+        let h = min(max(minSize.height, defaultSize.height), maxH)
+        if let saved, saved.width >= minSize.width, saved.height >= minSize.height {
+            let w = min(max(minSize.width, saved.width), maxW)
+            let inter = vf.intersection(saved)
+            let onTarget = !inter.isNull && inter.width >= min(120, saved.width * 0.5) && inter.height >= min(80, saved.height * 0.5)
+            if onTarget {
+                let x = min(max(vf.minX + 12, saved.origin.x), max(vf.minX + 12, vf.maxX - w - 12))
+                let minTopY = vf.minY + h + 12
+                let maxTopY = max(minTopY, vf.maxY - 12)
+                let topY = min(max(minTopY, saved.maxY), maxTopY)
+                return CGRect(x: x, y: topY - h, width: w, height: h).integral
+            }
+            return centeredTopBiasedFrame(width: w, height: h, in: vf)
+        }
+        let w = min(max(minSize.width, defaultSize.width), maxW)
+        return centeredTopBiasedFrame(width: w, height: h, in: vf)
+    }
+
+    /// 弹性高度浮窗的「跟随鼠标」落位：贴近锚点右下弹出并夹紧在目标屏安全边距内。
+    public static func resolveCursorAnchoredFrame(
+        near point: CGPoint,
+        savedWidth: CGFloat?,
+        defaultSize: CGSize,
+        minSize: CGSize,
+        targetVisibleFrame vf: CGRect
+    ) -> CGRect {
+        let maxW = max(minSize.width, vf.width - 24)
+        let maxH = max(minSize.height, vf.height - 24)
+        let w = min(max(minSize.width, savedWidth ?? defaultSize.width), maxW)
+        let h = min(max(minSize.height, defaultSize.height), maxH)
+        let x = min(max(vf.minX + 12, point.x + 14), max(vf.minX + 12, vf.maxX - w - 12))
+        let y = min(max(vf.minY + 12, point.y - h - 14), max(vf.minY + 12, vf.maxY - h - 12))
+        return CGRect(x: round(x), y: round(y), width: round(w), height: round(h))
+    }
+
+    private static func centeredTopBiasedFrame(width w: CGFloat, height h: CGFloat, in vf: CGRect) -> CGRect {
+        let x = round(vf.midX - w * 0.5)
+        let opticalLift = min(56, vf.height * 0.06)
+        let rawY = round(vf.midY - h * 0.5 + opticalLift)
+        let minY = vf.minY + 12
+        let maxY = max(minY, vf.maxY - h - 12)
+        return CGRect(x: min(max(vf.minX + 12, x), max(vf.minX + 12, vf.maxX - w - 12)),
+                      y: min(max(minY, rawY), maxY),
+                      width: w, height: h).integral
+    }
 }

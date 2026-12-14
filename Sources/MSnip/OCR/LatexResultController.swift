@@ -298,14 +298,12 @@ extension LatexResultController {
         }
         root.addSubview(enginePill)
 
-        retryButton = OCRPillButton(title: L("重识"), symbol: "arrow.clockwise")
-        retryButton.onClick = { [weak self] in self?.runRecognition() }
-        root.addSubview(retryButton)
+        retryButton = ResultWindowChrome.addPill(L("重识"), symbol: "arrow.clockwise", height: 28, in: root) { [weak self] in self?.runRecognition() }
 
-        configButton = OCRPillButton(title: L("设置"), symbol: "slider.horizontal.3")
-        configButton.toolTip = L("前往「设置 → 识字与翻译」配置公式引擎与密钥")
-        configButton.onClick = { [weak self] in self?.onOpenLatexSettings?() }
-        root.addSubview(configButton)
+        configButton = ResultWindowChrome.addPill(
+            L("设置"), symbol: "slider.horizontal.3", height: 28,
+            tip: L("前往「设置 → 识字与翻译」配置公式引擎与密钥"), in: root
+        ) { [weak self] in self?.onOpenLatexSettings?() }
 
         themeButton = ResultWindowChrome.makeThemeButton { [weak self] dark in self?.applyWindowTheme(dark: dark) }
         root.addSubview(themeButton)
@@ -334,17 +332,12 @@ extension LatexResultController {
         noticeLabel = makeLabel("", size: 11, weight: .medium, color: ResultTheme.inkPrimary)
         noticeLabel.lineBreakMode = .byTruncatingTail
         noticeBanner.addSubview(noticeLabel)
-        noticeActionBtn = OCRPillButton(title: L("去设置"))
-        noticeActionBtn.onClick = { [weak self] in self?.onOpenLatexSettings?() }
-        noticeBanner.addSubview(noticeActionBtn)
+        noticeActionBtn = ResultWindowChrome.addPill(L("去设置"), height: 28, in: noticeBanner) { [weak self] in self?.onOpenLatexSettings?() }
         noticeBanner.isHidden = true
         rightCard.addSubview(noticeBanner)
 
         formatButtons = LatexWrapFormat.allCases.map { fmt in
-            let btn = OCRPillButton(title: fmt.shortTitle)
-            btn.onClick = { [weak self] in self?.copyFormula(as: fmt) }
-            rightCard.addSubview(btn)
-            return btn
+            ResultWindowChrome.addPill(fmt.shortTitle, height: 28, in: rightCard) { [weak self] in self?.copyFormula(as: fmt) }
         }
 
         codeScrollView = NSScrollView(); codeScrollView.drawsBackground = false; codeScrollView.borderType = .noBorder
@@ -363,18 +356,14 @@ extension LatexResultController {
 
         statsLabel = makeLabel(L("0 字符"), size: 11.5, weight: .medium, color: ResultTheme.inkSecondary)
         root.addSubview(statsLabel)
-        pinButton = OCRPillButton(title: L("贴原图到桌面"), symbol: "pin")
-        pinButton.onClick = { [weak self] in
+        pinButton = ResultWindowChrome.addPill(L("贴原图到桌面"), symbol: "pin", height: 28, in: root) { [weak self] in
             guard let self, let img = self.currentImage, let scr = self.currentScreen ?? NSScreen.main ?? NSScreen.screens.first else { return }
             self.onPinImage?(img, self.currentScale, scr)
         }
-        root.addSubview(pinButton)
-        copyButton = OCRPillButton(title: L("复制公式 (⌘↩)"), symbol: "doc.on.doc", primary: true)
-        copyButton.onClick = { [weak self] in
+        copyButton = ResultWindowChrome.addPill(L("复制公式 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 28, in: root) { [weak self] in
             guard let self else { return }
             self.copyFormula(as: self.config.preferredWrap)
         }
-        root.addSubview(copyButton)
     }
 
     func relayout() {

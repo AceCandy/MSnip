@@ -67,8 +67,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -123,15 +122,12 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let isDark = GeekTheme.isDark
         let cardR = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = CGPath(roundedRect: cardR, cornerWidth: 8.5, cornerHeight: 8.5, transform: nil)
-
         ctx.saveGState()
         let bg: NSColor = (textSnippet != nil)
-            ? (isDark ? NSColor(srgbRed: 0.21, green: 0.20, blue: 0.16, alpha: 0.94) : NSColor(srgbRed: 0.99, green: 0.975, blue: 0.93, alpha: 0.98))
+            ? (isDark ? MSnipUITheme.rgba(0x363329F0) : MSnipUITheme.rgba(0xFCF9EDFA))
             : (isDark ? NSColor(white: 0.16, alpha: 0.94) : NSColor(white: 0.96, alpha: 0.98))
-        ctx.setFillColor(bg.cgColor); ctx.addPath(path); ctx.fillPath()
-        ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.11) : NSColor.black.withAlphaComponent(0.10)).cgColor)
-        ctx.setLineWidth(0.8); ctx.addPath(path); ctx.strokePath()
+        ctx.drawRoundedRect(cardR, radius: 8.5, fill: bg.cgColor,
+                            stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x0000001A)).cgColor, lineWidth: 0.8)
         ctx.restoreGState()
 
         let mediaR = CGRect(x: 3.5, y: 3.5, width: bounds.width - 7, height: 61)
@@ -162,7 +158,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         ctx.restoreGState()
 
         ctx.saveGState()
-        ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.09)).cgColor)
+        ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0xFFFFFF1A) : MSnipUITheme.rgba(0x00000017)).cgColor)
         ctx.setLineWidth(0.6); ctx.addPath(mediaClip); ctx.strokePath()
         ctx.restoreGState()
 
@@ -220,16 +216,13 @@ private final class ShelfCardOverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard hovered || selectionOrder != nil, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let cardR = bounds.insetBy(dx: 0.7, dy: 0.7)
-        let path = CGPath(roundedRect: cardR, cornerWidth: 8.5, cornerHeight: 8.5, transform: nil)
-
         ctx.saveGState()
-        if hovered {
-            ctx.setFillColor((GeekTheme.isDark ? NSColor.white.withAlphaComponent(0.045) : NSColor.white.withAlphaComponent(0.30)).cgColor)
-            ctx.addPath(path); ctx.fillPath()
-        }
-        ctx.setStrokeColor(GeekTheme.accent.cgColor)
-        ctx.setLineWidth(selectionOrder != nil ? 1.8 : 1.45)
-        ctx.addPath(path); ctx.strokePath()
+        ctx.drawRoundedRect(
+            cardR, radius: 8.5,
+            fill: hovered ? MSnipUITheme.rgba(GeekTheme.isDark ? 0xFFFFFF0B : 0xFFFFFF4C).cgColor : nil,
+            stroke: GeekTheme.accent.cgColor,
+            lineWidth: selectionOrder != nil ? 1.8 : 1.45
+        )
         ctx.restoreGState()
 
         if let order = selectionOrder {
@@ -242,17 +235,13 @@ private final class ShelfCardOverlayView: NSView {
 
         if hovered {
             let (pill, slots) = actionSlots()
-            let pillPath = CGPath(roundedRect: pill, cornerWidth: 6, cornerHeight: 6, transform: nil)
             ctx.saveGState()
-            ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.82).cgColor)
-            ctx.addPath(pillPath); ctx.fillPath()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.20).cgColor)
-            ctx.setLineWidth(0.6); ctx.addPath(pillPath); ctx.strokePath()
+            ctx.drawRoundedRect(pill, radius: 6, fill: MSnipUITheme.rgba(0x14171FD1).cgColor,
+                                stroke: MSnipUITheme.rgba(0xFFFFFF33).cgColor, lineWidth: 0.6)
             for btn in slots {
                 if hoveredBtn == btn.tag {
-                    let hi = CGPath(roundedRect: btn.rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 4.5, cornerHeight: 4.5, transform: nil)
-                    ctx.setFillColor((btn.danger ? NSColor.systemRed : GeekTheme.accent).withAlphaComponent(0.94).cgColor)
-                    ctx.addPath(hi); ctx.fillPath()
+                    ctx.fillRoundedRect(btn.rect.insetBy(dx: 0.5, dy: 0.5), radius: 4.5,
+                                        color: (btn.danger ? NSColor.systemRed : GeekTheme.accent).withAlphaComponent(0.94).cgColor)
                 }
                 ToolbarView.drawSymbol(btn.sym, in: btn.rect.insetBy(dx: 1.5, dy: 1.5), alpha: 0.98, tint: .white)
             }
@@ -326,8 +315,7 @@ final class ShelfEdgeArrowButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -397,8 +385,7 @@ final class ShelfActionRailView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -461,7 +448,7 @@ final class ShelfActionRailView: NSView {
             L("%@ 项", itemCount),
             in: countRect,
             font: .monospacedDigitSystemFont(ofSize: 11.2, weight: .semibold),
-            color: isDark ? NSColor.white.withAlphaComponent(0.76) : NSColor(white: 0.24, alpha: 0.88)
+            color: isDark ? MSnipUITheme.rgba(0xFFFFFFC2) : NSColor(white: 0.24, alpha: 0.88)
         )
 
         // Row 1 右侧：原生 SF Symbol 幽灵图标按钮（钉住 / 关闭）
@@ -500,7 +487,6 @@ final class ShelfActionRailView: NSView {
         in ctx: CGContext, rect r: CGRect, symbol: String,
         active: Bool, hovered: Bool, pressed: Bool, danger: Bool, isDark: Bool
     ) {
-        let path = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
         if active || hovered || pressed {
             let fill: NSColor
             if active {
@@ -512,12 +498,11 @@ final class ShelfActionRailView: NSView {
                     ? NSColor.white.withAlphaComponent(pressed ? 0.18 : 0.11)
                     : NSColor.black.withAlphaComponent(pressed ? 0.12 : 0.065)
             }
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(path); ctx.fillPath()
+            ctx.fillRoundedRect(r, radius: 6, color: fill.cgColor)
         }
         let tint: NSColor = active
             ? .white
-            : (danger && hovered ? .systemRed : (isDark ? NSColor.white.withAlphaComponent(0.80) : NSColor(white: 0.22, alpha: 0.86)))
+            : (danger && hovered ? .systemRed : (isDark ? MSnipUITheme.rgba(0xFFFFFFCC) : NSColor(white: 0.22, alpha: 0.86)))
         GeekTheme.drawSymbol(symbol, pointSize: 10.5, weight: .semibold, in: r, alpha: 0.96, tint: tint)
     }
 
@@ -525,7 +510,6 @@ final class ShelfActionRailView: NSView {
         in ctx: CGContext, rect r: CGRect, symbol: String, title: String,
         accented: Bool, hovered: Bool, pressed: Bool, isDark: Bool
     ) {
-        let p = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 7, cornerHeight: 7, transform: nil)
         let fill: NSColor
         let stroke: NSColor
         let fg: NSColor
@@ -540,12 +524,11 @@ final class ShelfActionRailView: NSView {
             stroke = isDark
                 ? NSColor.white.withAlphaComponent(hovered ? 0.18 : 0.10)
                 : NSColor.black.withAlphaComponent(hovered ? 0.14 : 0.08)
-            fg = isDark ? NSColor.white.withAlphaComponent(0.92) : NSColor(white: 0.14, alpha: 0.94)
+            fg = isDark ? MSnipUITheme.rgba(0xFFFFFFEB) : NSColor(white: 0.14, alpha: 0.94)
         }
 
         ctx.saveGState()
-        ctx.setFillColor(fill.cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor(stroke.cgColor); ctx.setLineWidth(0.75); ctx.addPath(p); ctx.strokePath()
+        ctx.drawRoundedRect(r.insetBy(dx: 0.5, dy: 0.5), radius: 7, fill: fill.cgColor, stroke: stroke.cgColor, lineWidth: 0.75)
         ctx.restoreGState()
 
         let iconR = CGRect(x: r.minX + 7, y: r.minY, width: 13, height: r.height)

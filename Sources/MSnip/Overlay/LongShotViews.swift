@@ -163,22 +163,22 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
                 width: side,
                 height: side
             )
-            let coral = NSColor(srgbRed: 0.96, green: 0.25, blue: 0.37, alpha: 1.0)
+            let coral = MSnipUITheme.rgba(0xF5405EFF)
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -5), blur: 16, color: NSColor.black.withAlphaComponent(0.32).cgColor)
-            ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 0.90).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: -5), blur: 16, color: MSnipUITheme.rgba(0x00000052).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x141A26E6).cgColor)
             ctx.fillEllipse(in: badgeRect)
             ctx.restoreGState()
 
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF24).cgColor)
             ctx.setLineWidth(1.0)
             ctx.strokeEllipse(in: badgeRect.insetBy(dx: 0.5, dy: 0.5))
 
             let ringInset: CGFloat = max(4.5, round(side * 0.068))
             let ringW: CGFloat = side >= 76 ? 3.5 : 2.8
             let ringR = (side - ringInset * 2) * 0.5
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF24).cgColor)
             ctx.setLineWidth(ringW)
             ctx.strokeEllipse(in: badgeRect.insetBy(dx: ringInset, dy: ringInset))
 
@@ -204,7 +204,7 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
             if side >= 78 {
                 let capAttrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold),
-                    .foregroundColor: NSColor.white.withAlphaComponent(0.62)
+                    .foregroundColor: MSnipUITheme.rgba(0xFFFFFF9E)
                 ]
                 let cNs = countdownFormatBadge as NSString
                 let cSz = cNs.size(withAttributes: capAttrs)
@@ -229,19 +229,12 @@ private final class LongShotStatusPillOverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, bounds.width > 8, bounds.height > 8 else { return }
         let pillRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
         let glass = GeekTheme.usesGlassSurface
-        if !glass {
-            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-            ctx.addPath(pillPath)
-            ctx.fillPath()
-        }
-        if !MSnipGlassBackdropView.usesNativeLiquidGlass() {
-            ctx.setStrokeColor(accent.withAlphaComponent(glass ? 0.35 : 0.45).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(pillPath)
-            ctx.strokePath()
-        }
+        ctx.drawRoundedRect(
+            pillRect, radius: 6.5,
+            fill: glass ? nil : MSnipUITheme.cardBg.cgColor,
+            stroke: MSnipGlassBackdropView.usesNativeLiquidGlass() ? nil : accent.withAlphaComponent(glass ? 0.35 : 0.45).cgColor
+        )
         MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 11.5, y: bounds.midY), color: accent, halo: true)
         guard bounds.width > 24 else { return }
         GeekTheme.drawText(
@@ -334,10 +327,7 @@ final class LongShotPreviewView: NSView {
             if !box.isNull, box.width > 2, box.height > 2 {
                 ctx.setFillColor(accent.withAlphaComponent(0.12).cgColor)
                 ctx.fill(box)
-                ctx.setStrokeColor(accent.cgColor)
-                ctx.setLineWidth(2)
-                ctx.addPath(CGPath(roundedRect: box, cornerWidth: 3, cornerHeight: 3, transform: nil))
-                ctx.strokePath()
+                ctx.strokeRoundedRect(box, radius: 3, color: accent.cgColor, lineWidth: 2)
             }
         }
         // 长图超出预览时，侧边细条显示所见部分（与当前画面）在整张长图中的位置
@@ -352,13 +342,10 @@ final class LongShotPreviewView: NSView {
             return vertical ? CGRect(x: track.minX, y: track.minY + min(a, span - l), width: track.width, height: l)
                             : CGRect(x: track.minX + min(a, span - l), y: track.minY, width: l, height: track.height)
         }
-        ctx.setFillColor(MSnipUITheme.inkSecondary.withAlphaComponent(0.18).cgColor)
-        ctx.addPath(CGPath(roundedRect: track, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); ctx.fillPath()
-        ctx.setFillColor(MSnipUITheme.inkSecondary.withAlphaComponent(0.45).cgColor)
-        ctx.addPath(CGPath(roundedRect: seg(p.windowStartPx, p.windowLengthPx), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); ctx.fillPath()
+        ctx.fillRoundedRect(track, radius: 1.5, color: MSnipUITheme.inkSecondary.withAlphaComponent(0.18).cgColor)
+        ctx.fillRoundedRect(seg(p.windowStartPx, p.windowLengthPx), radius: 1.5, color: MSnipUITheme.inkSecondary.withAlphaComponent(0.45).cgColor)
         if let v = p.viewStartPx {
-            ctx.setFillColor(accent.cgColor)
-            ctx.addPath(CGPath(roundedRect: seg(v, p.viewLengthPx), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); ctx.fillPath()
+            ctx.fillRoundedRect(seg(v, p.viewLengthPx), radius: 1.5, color: accent.cgColor)
         }
     }
 
@@ -456,13 +443,7 @@ final class LongShotControlBarView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {

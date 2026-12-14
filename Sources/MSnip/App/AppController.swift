@@ -358,7 +358,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch outcome {
         case .copied(let img, let scale):
             ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale)
-            ClipboardAndSave.playFeedbackSound(enabled: config.soundFeedbackEnabled)
             let entry = recordHistoryAndRefresh(img: img, scale: scale)
             presentScreenshotFeedback(
                 entry: entry, img: img, scale: scale, triggerKind: .interactiveCopy,
@@ -366,7 +365,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         case .copiedWithPath(let img, let scale):
             ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale, forceIncludePath: true)
-            ClipboardAndSave.playFeedbackSound(enabled: config.soundFeedbackEnabled)
             let entry = recordHistoryAndRefresh(img: img, scale: scale)
             presentScreenshotFeedback(
                 entry: entry, img: img, scale: scale, triggerKind: .interactiveCopy,
@@ -487,7 +485,6 @@ extension AppController {
                 self.performQuickSave(img: img, scale: scale, historyEntry: entry)
             } else {
                 ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale)
-                ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
                 self.presentScreenshotFeedback(
                     entry: entry, img: img, scale: scale, triggerKind: .blindCapture, statusPrefix: L("已截全屏"),
                     fallbackMessage: L("✓ 已截取当前全屏并复制"), fallbackSubtitle: "\(img.width) × \(img.height) px",

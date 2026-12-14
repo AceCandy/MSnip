@@ -49,7 +49,7 @@ final class OverlayQRBannerView: GlassOverlayBarView {
         super.init(frame: NSRect(x: 0, y: 0, width: 148, height: Self.barHeight), cornerRadius: Self.barHeight * 0.5)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
+        layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
         layer?.shadowOpacity = 0.16
         layer?.shadowRadius = 7
         layer?.shadowOffset = CGSize(width: 0, height: 2)
@@ -63,13 +63,7 @@ final class OverlayQRBannerView: GlassOverlayBarView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override var isHidden: Bool {
@@ -242,9 +236,7 @@ final class OverlayQRBannerView: GlassOverlayBarView {
             case .primary:
                 let tintAlpha: CGFloat = hov ? (isDark ? 0.28 : 0.17) : (isDark ? 0.15 : 0.09)
                 ctx.saveGState()
-                ctx.setFillColor(MSnipUITheme.accent.withAlphaComponent(tintAlpha).cgColor)
-                ctx.addPath(CGPath(roundedRect: slot.rect, cornerWidth: slot.rect.height * 0.5, cornerHeight: slot.rect.height * 0.5, transform: nil))
-                ctx.fillPath()
+                ctx.fillRoundedRect(slot.rect, radius: slot.rect.height * 0.5, color: MSnipUITheme.accent.withAlphaComponent(tintAlpha).cgColor)
                 ctx.restoreGState()
 
                 ToolbarView.drawToolbarIcon(parsed.symbolName, in: iconRect, baseSize: 10.6, alpha: 0.96, tint: MSnipUITheme.accent)
@@ -284,7 +276,7 @@ final class OverlayQRBannerView: GlassOverlayBarView {
 
         if let dx = dividerX {
             ctx.saveGState()
-            ctx.setFillColor((isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).cgColor)
+            ctx.setFillColor((isDark ? MSnipUITheme.rgba(0xFFFFFF24) : MSnipUITheme.rgba(0x0000001A)).cgColor)
             ctx.fill(CGRect(x: dx, y: round((Self.barHeight - 10) * 0.5), width: 1, height: 10))
             ctx.restoreGState()
         }
@@ -357,7 +349,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         super.init(frame: NSRect(origin: .zero, size: Self.panelSize), cornerRadius: 9.0)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
+        layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
         layer?.shadowOpacity = 0.18
         layer?.shadowRadius = 8
         layer?.shadowOffset = CGSize(width: 0, height: 3)
@@ -430,13 +422,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override var isHidden: Bool {
@@ -607,17 +593,15 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
 
         let segFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         // 1) 模式三段胶囊（关 / 角标 / 平铺；「关」选中时用中性深灰而非高亮蓝，与开启态一目了然区分）
-        let offSelectedFill = NSColor(srgbRed: 0.36, green: 0.41, blue: 0.49, alpha: 1.0)
+        let offSelectedFill = MSnipUITheme.rgba(0x5C697DFF)
         for (style, rect, label) in modeRects {
             let active = (activeStyle == style)
             let hov = (hoveredMode == style)
-            ctx.saveGState()
             let fill: NSColor = active
                 ? (style == .none ? offSelectedFill : MSnipUITheme.accent)
                 : (hov ? MSnipUITheme.subtleFill : MSnipUITheme.sidebarBg)
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil))
-            ctx.fillPath()
+            ctx.saveGState()
+            ctx.fillRoundedRect(rect, radius: 5.5, color: fill.cgColor)
             ctx.restoreGState()
             GeekTheme.drawText(label, in: rect, font: segFont, color: active ? .white : MSnipUITheme.inkPrimary, align: .center)
         }
@@ -627,14 +611,9 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         let dateFill: NSColor = includeDate
             ? MSnipUITheme.accent.withAlphaComponent(0.16)
             : (hoveredDate ? MSnipUITheme.subtleFill : MSnipUITheme.sidebarBg)
-        ctx.setFillColor(dateFill.cgColor)
-        let dp = CGPath(roundedRect: dateRect, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-        ctx.addPath(dp); ctx.fillPath()
+        ctx.fillRoundedRect(dateRect, radius: 5.5, color: dateFill.cgColor)
         if includeDate {
-            ctx.setStrokeColor(MSnipUITheme.accent.withAlphaComponent(0.65).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(CGPath(roundedRect: dateRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil))
-            ctx.strokePath()
+            ctx.strokeRoundedRect(dateRect.insetBy(dx: 0.5, dy: 0.5), radius: 5.5, color: MSnipUITheme.accent.withAlphaComponent(0.65).cgColor, lineWidth: 1.0)
         }
         ctx.restoreGState()
         GeekTheme.drawText(
@@ -647,21 +626,17 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
 
         // 2.5) 深浅统一的圆角输入凹槽（聚焦时带柔和蓝色焦点环）
         let focused = isEditingInput
-        let wellPath = CGPath(roundedRect: inputWellRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
+        let wellRect = inputWellRect.insetBy(dx: 0.5, dy: 0.5)
         ctx.saveGState()
         if focused {
-            ctx.setStrokeColor(MSnipUITheme.accent.withAlphaComponent(0.20).cgColor)
-            ctx.setLineWidth(3.0)
-            ctx.addPath(wellPath)
-            ctx.strokePath()
+            ctx.strokeRoundedRect(wellRect, radius: 6.0, color: MSnipUITheme.accent.withAlphaComponent(0.20).cgColor, lineWidth: 3.0)
         }
-        ctx.setFillColor(MSnipUITheme.inputWellBg.cgColor)
-        ctx.addPath(wellPath)
-        ctx.fillPath()
-        ctx.setStrokeColor((focused ? MSnipUITheme.accent.withAlphaComponent(0.85) : MSnipUITheme.borderStrong).cgColor)
-        ctx.setLineWidth(focused ? 1.2 : 0.9)
-        ctx.addPath(wellPath)
-        ctx.strokePath()
+        ctx.drawRoundedRect(
+            wellRect, radius: 6.0,
+            fill: MSnipUITheme.inputWellBg.cgColor,
+            stroke: (focused ? MSnipUITheme.accent.withAlphaComponent(0.85) : MSnipUITheme.borderStrong).cgColor,
+            lineWidth: focused ? 1.2 : 0.9
+        )
         ctx.restoreGState()
 
         // 3) 大小（1–100）与透明度（15%–100%）双微滑块
@@ -700,21 +675,15 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         let fillW = max(0, min(trackW, trackW * norm))
 
         ctx.saveGState()
-        let bgTrack = CGPath(roundedRect: trackRect, cornerWidth: 2.0, cornerHeight: 2.0, transform: nil)
-        ctx.setFillColor(MSnipUITheme.sidebarBg.cgColor)
-        ctx.addPath(bgTrack); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.borderHairline.cgColor)
-        ctx.setLineWidth(0.8); ctx.addPath(bgTrack); ctx.strokePath()
+        ctx.drawRoundedRect(trackRect, radius: 2.0, fill: MSnipUITheme.sidebarBg.cgColor, stroke: MSnipUITheme.borderHairline.cgColor, lineWidth: 0.8)
         if fillW > 1.0 {
-            ctx.setFillColor(MSnipUITheme.accent.cgColor)
-            ctx.addPath(CGPath(roundedRect: CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH), cornerWidth: 2.0, cornerHeight: 2.0, transform: nil))
-            ctx.fillPath()
+            ctx.fillRoundedRect(CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH), radius: 2.0, color: MSnipUITheme.accent.cgColor)
         }
         let thumbR: CGFloat = highlighted ? 5.6 : 4.8
         let thumbX = trackMinX + fillW
         let thumbRect = CGRect(x: thumbX - thumbR, y: cy - thumbR, width: thumbR * 2, height: thumbR * 2)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1.0), blur: 2.5, color: NSColor.black.withAlphaComponent(0.20).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1.0), blur: 2.5, color: MSnipUITheme.rgba(0x00000033).cgColor)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fillEllipse(in: thumbRect)
         ctx.restoreGState()

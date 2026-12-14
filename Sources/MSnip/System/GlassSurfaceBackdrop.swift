@@ -315,9 +315,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         guard dark else { return nil }
         switch role {
         case .window, .floatingReadable:
-            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.24)
+            return MSnipUITheme.rgba(0x0A0D143D)
         case .floatingPanel, .overlayBar:
-            return NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 0.28)
+            return MSnipUITheme.rgba(0x0A0D1447)
         }
     }
 
@@ -444,7 +444,7 @@ final class MSnipGlassCompanion {
         let drawLayerShadow = (host.window?.isOpaque ?? true)
         if drawLayerShadow {
             let dark = GeekTheme.isDark
-            layer.shadowColor = NSColor(srgbRed: 0.02, green: 0.04, blue: 0.10, alpha: 1.0).cgColor
+            layer.shadowColor = MSnipUITheme.rgba(0x050A1AFF).cgColor
             layer.shadowOpacity = dark ? 0.34 : 0.18
             layer.shadowRadius = 8
             layer.shadowOffset = CGSize(width: 0, height: -2)
@@ -549,7 +549,7 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         let dark = (window != nil)
             ? (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
             : GeekTheme.isDark
-        shadowHolder.layer?.shadowColor = NSColor(srgbRed: 0.02, green: 0.04, blue: 0.10, alpha: 1.0).cgColor
+        shadowHolder.layer?.shadowColor = MSnipUITheme.rgba(0x050A1AFF).cgColor
         shadowHolder.layer?.shadowOpacity = dark ? 0.44 : 0.20
         shadowHolder.layer?.shadowRadius = 16
         shadowHolder.layer?.shadowOffset = CGSize(width: 0, height: -6)
@@ -636,6 +636,11 @@ private final class GlassPolishOverlayView: NSView {
         }
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if style == .frosted { needsDisplay = true }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, bounds.width > 2, bounds.height > 2 else { return }
         let r = cornerRadius > 0 ? bounds.insetBy(dx: 0.5, dy: 0.5) : bounds
@@ -651,49 +656,33 @@ private final class GlassPolishOverlayView: NSView {
             break
         case .frosted:
             // 哑光丝绒喷砂亚克力：柔和均匀雾面 + 细腻颗粒，无折射耀光，与液态玻璃形成鲜明材质反差
-            let wash: NSColor = {
-                switch role {
-                case .window:
-                    return isDark
-                        ? NSColor(srgbRed: 0.072, green: 0.085, blue: 0.114, alpha: 0.28)
-                        : NSColor(srgbRed: 0.980, green: 0.984, blue: 0.992, alpha: 0.34)
-                case .floatingReadable, .floatingPanel, .overlayBar:
-                    return isDark
-                        ? NSColor(srgbRed: 0.082, green: 0.096, blue: 0.126, alpha: 0.26)
-                        : NSColor(srgbRed: 0.984, green: 0.988, blue: 0.996, alpha: 0.32)
-                }
-            }()
+            let wash = MSnipUITheme.rgba(role == .window
+                ? (isDark ? 0x12161D47 : 0xFAFBFD57)
+                : (isDark ? 0x15182042 : 0xFBFCFE52))
             ctx.setFillColor(wash.cgColor)
             ctx.fill(r)
 
-            // 1px Retina 物理像素喷砂微颗粒（128px 图平铺进 64pt 格子）
+            // 1px 物理像素喷砂微颗粒（按当前窗口 backingScaleFactor 自适应，兼容 1× 外接屏与 2× Retina 屏）
+            let backingScale = max(1.0, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+            let noiseTile = 128.0 / backingScale
             ctx.saveGState()
             ctx.setAlpha(role == .window ? (isDark ? 0.50 : 0.40) : (isDark ? 0.56 : 0.46))
-            ctx.draw(MSnipGlassBackdropView.acrylicNoiseImage, in: CGRect(x: 0, y: 0, width: 64, height: 64), byTiling: true)
+            ctx.draw(MSnipGlassBackdropView.acrylicNoiseImage, in: CGRect(x: 0, y: 0, width: noiseTile, height: noiseTile), byTiling: true)
             ctx.restoreGState()
 
             if cr > 0 {
                 let inner = r.insetBy(dx: 0.9, dy: 0.9)
                 let innerPath = CGPath(roundedRect: inner, cornerWidth: max(1, cr - 0.9), cornerHeight: max(1, cr - 0.9), transform: nil)
-                ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.white.withAlphaComponent(0.70)).cgColor)
+                ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0xFFFFFFB2)).cgColor)
                 ctx.setLineWidth(0.85)
                 ctx.addPath(innerPath)
                 ctx.strokePath()
             }
         case .liquidGlass:
             // macOS 14–15 回退晶透镜面玻璃：零颗粒、极薄通透 + 顶部镜面反光渐变与亮高光边
-            let wash: NSColor = {
-                switch role {
-                case .window, .floatingReadable:
-                    return isDark
-                        ? NSColor(srgbRed: 0.055, green: 0.068, blue: 0.096, alpha: 0.11)
-                        : NSColor(srgbRed: 0.994, green: 0.997, blue: 1.000, alpha: 0.10)
-                case .floatingPanel, .overlayBar:
-                    return isDark
-                        ? NSColor(srgbRed: 0.060, green: 0.075, blue: 0.108, alpha: 0.08)
-                        : NSColor(srgbRed: 0.996, green: 0.998, blue: 1.000, alpha: 0.07)
-                }
-            }()
+            let wash = MSnipUITheme.rgba(role == .window || role == .floatingReadable
+                ? (isDark ? 0x0E11181C : 0xFEFEFF1A)
+                : (isDark ? 0x0F131B14 : 0xFEFEFF12))
             ctx.setFillColor(wash.cgColor)
             ctx.fill(r)
 
@@ -701,7 +690,7 @@ private final class GlassPolishOverlayView: NSView {
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: [
                     NSColor.white.withAlphaComponent(isDark ? 0.14 : 0.44).cgColor,
-                    NSColor.white.withAlphaComponent(0.0).cgColor
+                    MSnipUITheme.rgba(0xFFFFFF00).cgColor
                 ] as CFArray,
                 locations: [0.0, 0.42]
             ) {
@@ -711,7 +700,7 @@ private final class GlassPolishOverlayView: NSView {
             if cr > 0 {
                 let inner = r.insetBy(dx: 0.85, dy: 0.85)
                 let innerPath = CGPath(roundedRect: inner, cornerWidth: max(1, cr - 0.85), cornerHeight: max(1, cr - 0.85), transform: nil)
-                ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.36) : NSColor.white.withAlphaComponent(0.95)).cgColor)
+                ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0xFFFFFF5C) : MSnipUITheme.rgba(0xFFFFFFF2)).cgColor)
                 ctx.setLineWidth(1.05)
                 ctx.addPath(innerPath)
                 ctx.strokePath()
@@ -720,7 +709,7 @@ private final class GlassPolishOverlayView: NSView {
         ctx.restoreGState()
 
         if cr > 0 && style != .classic {
-            let border = isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.12)
+            let border = isDark ? MSnipUITheme.rgba(0xFFFFFF2E) : MSnipUITheme.rgba(0x0000001F)
             ctx.setStrokeColor(border.cgColor)
             ctx.setLineWidth(0.9)
             ctx.addPath(path)

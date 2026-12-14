@@ -35,7 +35,6 @@ enum InputReplacementService {
 
     static func trigger(
         preferredFrontApp: NSRunningApplication? = nil,
-        soundEnabled: Bool,
         onRecordHistory: ((TextTranslationHistoryItem) -> Void)? = nil,
         onRequestAccessibility: @escaping @MainActor () -> Void
     ) {
@@ -69,14 +68,13 @@ enum InputReplacementService {
         let pid = frontApp.processIdentifier
         activeTask = Task { @MainActor in
             defer { if activeToken == token { activeTask = nil } }
-            await run(pid: pid, token: token, soundEnabled: soundEnabled, onRecordHistory: onRecordHistory)
+            await run(pid: pid, token: token, onRecordHistory: onRecordHistory)
         }
     }
 
     private static func run(
         pid: pid_t,
         token: UInt64,
-        soundEnabled: Bool,
         onRecordHistory: ((TextTranslationHistoryItem) -> Void)?
     ) async {
         // 1) 在后台线程读取目标进程 AX 焦点输入框与文本快照，避免跨进程 IPC 阻塞主线程
@@ -175,7 +173,6 @@ enum InputReplacementService {
                 providerName: res.providerName,
                 profileID: res.profileID
             ))
-            ClipboardAndSave.playFeedbackSound(enabled: soundEnabled)
             ToastHUD.show(
                 message: L("✓ 已原地替换"),
                 subtitle: res.skippedDefault?.localizedMessage(using: res.providerName),

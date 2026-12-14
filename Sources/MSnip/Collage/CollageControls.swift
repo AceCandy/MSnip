@@ -40,8 +40,7 @@ final class CollageFineSliderRow: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -82,21 +81,17 @@ final class CollageFineSliderRow: NSView {
         let knobX = round(tr.minX + tr.width * min(1, max(0, t)))
 
         ctx.saveGState()
-        let bgPath = CGPath(roundedRect: tr, cornerWidth: 2, cornerHeight: 2, transform: nil)
-        ctx.setFillColor((GeekTheme.isDark ? NSColor(white: 1, alpha: 0.11) : NSColor(white: 0, alpha: 0.09)).cgColor)
-        ctx.addPath(bgPath); ctx.fillPath()
-
+        ctx.fillRoundedRect(tr, radius: 2, color: MSnipUITheme.rgba(GeekTheme.isDark ? 0xFFFFFF1C : 0x00000017).cgColor)
         if knobX > tr.minX + 1 {
-            let fp = CGPath(roundedRect: CGRect(x: tr.minX, y: tr.minY, width: knobX - tr.minX, height: tr.height), cornerWidth: 2, cornerHeight: 2, transform: nil)
-            ctx.setFillColor(GeekTheme.accent.cgColor); ctx.addPath(fp); ctx.fillPath()
+            ctx.fillRoundedRect(CGRect(x: tr.minX, y: tr.minY, width: knobX - tr.minX, height: tr.height), radius: 2, color: GeekTheme.accent.cgColor)
         }
 
         let r: CGFloat = (hovered || dragging) ? 6.5 : 5.5
         let knobRect = CGRect(x: knobX - r, y: GeekTheme.snap(bounds.midY - r), width: r * 2, height: r * 2)
-        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: NSColor.black.withAlphaComponent(0.28).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: MSnipUITheme.rgba(0x00000047).cgColor)
         ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: knobRect)
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        ctx.setStrokeColor((dragging ? GeekTheme.accent : NSColor.black.withAlphaComponent(0.18)).cgColor)
+        ctx.setStrokeColor((dragging ? GeekTheme.accent : MSnipUITheme.rgba(0x0000002E)).cgColor)
         ctx.setLineWidth(dragging ? 1.5 : 0.7); ctx.strokeEllipse(in: knobRect)
         ctx.restoreGState()
     }
@@ -125,8 +120,7 @@ final class CollageInlinePresetBar: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -148,14 +142,12 @@ final class CollageInlinePresetBar: NSView {
         let gap: CGFloat = 4, w = (bounds.width - gap * CGFloat(items.count - 1)) / CGFloat(items.count)
         for (i, title) in items.enumerated() {
             let r = CGRect(x: CGFloat(i) * (w + gap), y: 0.5, width: w, height: bounds.height - 1)
-            let p = CGPath(roundedRect: r, cornerWidth: r.height * 0.46, cornerHeight: r.height * 0.46, transform: nil)
             let active = (i == selectedIndex)
             ctx.saveGState()
             if active {
-                ctx.setFillColor(GeekTheme.accentSoft.cgColor); ctx.addPath(p); ctx.fillPath()
-                ctx.setStrokeColor(GeekTheme.accent.withAlphaComponent(0.55).cgColor); ctx.setLineWidth(0.9); ctx.addPath(p); ctx.strokePath()
+                ctx.drawRoundedRect(r, radius: r.height * 0.46, fill: GeekTheme.accentSoft.cgColor, stroke: GeekTheme.accent.withAlphaComponent(0.55).cgColor, lineWidth: 0.9)
             } else if hoveredIdx == i {
-                ctx.setFillColor(GeekTheme.hoverSoft.cgColor); ctx.addPath(p); ctx.fillPath()
+                ctx.fillRoundedRect(r, radius: r.height * 0.46, color: GeekTheme.hoverSoft.cgColor)
             }
             GeekTheme.drawText(title, in: r, font: .systemFont(ofSize: 10.2, weight: active ? .semibold : .medium),
                                color: active ? GeekTheme.accent : GeekTheme.inkMuted, align: .center)
@@ -183,8 +175,7 @@ final class CollageMiniTogglePill: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -193,12 +184,13 @@ final class CollageMiniTogglePill: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let p = CGPath(roundedRect: r, cornerWidth: r.height * 0.48, cornerHeight: r.height * 0.48, transform: nil)
         ctx.saveGState()
-        ctx.setFillColor((isOn ? GeekTheme.accentSoft : (hovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg)).cgColor)
-        ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor((isOn ? GeekTheme.accent.withAlphaComponent(0.55) : GeekTheme.border).cgColor)
-        ctx.setLineWidth(0.9); ctx.addPath(p); ctx.strokePath()
+        ctx.drawRoundedRect(
+            r, radius: r.height * 0.48,
+            fill: (isOn ? GeekTheme.accentSoft : (hovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg)).cgColor,
+            stroke: (isOn ? GeekTheme.accent.withAlphaComponent(0.55) : GeekTheme.border).cgColor,
+            lineWidth: 0.9
+        )
         let dotR = CGRect(x: r.minX + 7, y: GeekTheme.snap(r.midY - 2.5), width: 5.0, height: 5.0)
         ctx.setFillColor((isOn ? GeekTheme.accent : GeekTheme.inactiveDot).cgColor); ctx.fillEllipse(in: dotR)
         GeekTheme.drawText(title, in: CGRect(x: dotR.maxX + 4, y: 0, width: r.maxX - dotR.maxX - 7, height: bounds.height),
@@ -218,8 +210,7 @@ final class CollageAddTileView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -427,7 +418,7 @@ private final class CollageSVSquareView: NSView {
         ctx.setStrokeColor(GeekTheme.border.cgColor); ctx.setLineWidth(1.0); ctx.addPath(path); ctx.strokePath()
         let kx = r.minX + CGFloat(sat) * r.width, ky = r.minY + CGFloat(1.0 - val) * r.height
         let ring = CGRect(x: kx - 6, y: ky - 6, width: 12, height: 12)
-        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: NSColor.black.withAlphaComponent(0.55).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: MSnipUITheme.rgba(0x0000008C).cgColor)
         ctx.setStrokeColor(NSColor.white.cgColor); ctx.setLineWidth(2.0); ctx.strokeEllipse(in: ring)
         ctx.restoreGState()
     }
@@ -459,10 +450,10 @@ private final class CollageHueBarView: NSView {
         let kx = r.minX + CGFloat(min(1, max(0, hue / 360.0))) * r.width
         let knob = CGRect(x: kx - 6, y: round(bounds.midY - 6), width: 12, height: 12)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2, color: MSnipUITheme.rgba(0x00000059).cgColor)
         ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: knob)
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.22).cgColor); ctx.setLineWidth(0.8); ctx.strokeEllipse(in: knob)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0x00000038).cgColor); ctx.setLineWidth(0.8); ctx.strokeEllipse(in: knob)
         ctx.restoreGState()
     }
 }
@@ -508,7 +499,7 @@ private final class CollageSwatchPopoverGrid: NSView {
                 ctx.setFillColor(c.cgColor); ctx.fill(dot)
             }
             ctx.restoreGState()
-            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.20).cgColor); ctx.setLineWidth(0.75); ctx.strokeEllipse(in: dot)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0x00000033).cgColor); ctx.setLineWidth(0.75); ctx.strokeEllipse(in: dot)
             if sel == currentSelection {
                 ctx.setStrokeColor(GeekTheme.accent.cgColor); ctx.setLineWidth(1.6); ctx.strokeEllipse(in: dot.insetBy(dx: -2.5, dy: -2.5))
             }

@@ -40,6 +40,9 @@ extension TextTranslateWindowController {
     func togglePin() {
         isPinned.toggle()
         ResultWindowKind.textTranslate.isAlwaysOnTop = isPinned
+        if isPinned, let f = window?.frame {
+            ResultWindowKind.textTranslate.saveFixedFrame(f)
+        }
         syncPinButton()
     }
 

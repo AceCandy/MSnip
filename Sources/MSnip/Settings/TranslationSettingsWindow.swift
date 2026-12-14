@@ -543,22 +543,17 @@ extension TranslationSettingsWindow {
         let ctrlW = fw - ctrlX - 18
 
         // 卡片顶栏（60px）：服务名称 + 简明副标题 + 设为当前
-        detailHeaderTitle = NSTextField(labelWithString: "")
-        detailHeaderTitle.font = .systemFont(ofSize: 15.0, weight: .semibold); detailHeaderTitle.textColor = GeekTheme.inkPrimary
-        detailHeaderTitle.lineBreakMode = .byTruncatingTail; cv.addSubview(detailHeaderTitle)
+        detailHeaderTitle = .msnipLabel(size: 15.0, weight: .semibold, color: GeekTheme.inkPrimary, truncate: .byTruncatingTail)
+        cv.addSubview(detailHeaderTitle)
 
-        detailHeaderSubtitle = NSTextField(labelWithString: "")
-        detailHeaderSubtitle.font = .systemFont(ofSize: 11.5, weight: .regular); detailHeaderSubtitle.textColor = GeekTheme.inkMuted
-        detailHeaderSubtitle.lineBreakMode = .byTruncatingTail; cv.addSubview(detailHeaderSubtitle)
+        detailHeaderSubtitle = .msnipLabel(size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
+        cv.addSubview(detailHeaderSubtitle)
         GeekTheme.placeTwoLineStack(detailHeaderTitle, detailHeaderSubtitle, x: 18, width: fw - 138, centerY: 30.0, gap: 2.0)
         detailHeaderTitle.autoresizingMask = [.width]
         detailHeaderSubtitle.autoresizingMask = [.width]
 
-        setDefaultBtn = GeekButton(title: L("设为当前"), style: .accent)
-        setDefaultBtn.frame = NSRect(x: fw - 110, y: 15, width: 92, height: 30)
-        setDefaultBtn.autoresizingMask = [.minXMargin]
-        setDefaultBtn.onClick = { [weak self] in self?.onSetAsPrimaryClicked() }
-        cv.addSubview(setDefaultBtn); cv.addHairline(atY: 60, insetX: 0)
+        setDefaultBtn = addDetailBtn(L("设为当前"), style: .accent, frame: NSRect(x: fw - 110, y: 15, width: 92, height: 30), in: cv) { [weak self] in self?.onSetAsPrimaryClicked() }
+        cv.addHairline(atY: 60, insetX: 0)
 
         let footerY = fh - 58
         let bodyRect = NSRect(x: 0, y: 61, width: fw, height: footerY - 61)
@@ -573,19 +568,13 @@ extension TranslationSettingsWindow {
         // 传统云翻译指引条 + 官方「获取 Key ↗」直达按钮
         guideCard = makeSubCard(frame: NSRect(x: 18, y: 14, width: fw - 36, height: 42))
         guideCard.autoresizingMask = [.width]
-        guideLabel = NSTextField(labelWithString: "")
-        guideLabel.font = .systemFont(ofSize: 12.0, weight: .medium)
-        guideLabel.textColor = GeekTheme.inkSecondary
-        guideLabel.lineBreakMode = .byTruncatingTail
+        guideLabel = .msnipLabel(size: 12.0, weight: .medium, color: GeekTheme.inkSecondary, truncate: .byTruncatingTail)
         GeekTheme.placeCentered(guideLabel, x: 14, width: fw - 152, centerY: 21.0)
         guideLabel.autoresizingMask = [.width]
         guideCard.addSubview(guideLabel)
 
-        getKeyBtn = GeekButton(title: L("获取 Key"), symbol: "arrow.up.right", style: .accent)
-        getKeyBtn.frame = NSRect(x: fw - 36 - 96, y: 7, width: 88, height: 28)
-        getKeyBtn.autoresizingMask = [.minXMargin]
-        getKeyBtn.onClick = { [weak self] in self?.onOpenConsoleURLClicked() }
-        guideCard.addSubview(getKeyBtn)
+        getKeyBtn = addDetailBtn(L("获取 Key"), symbol: "arrow.up.right", style: .accent,
+                                 frame: NSRect(x: fw - 36 - 96, y: 7, width: 88, height: 28), in: guideCard) { [weak self] in self?.onOpenConsoleURLClicked() }
         content.addSubview(guideCard)
 
         // Apple 离线开箱即用状态卡
@@ -623,53 +612,27 @@ extension TranslationSettingsWindow {
         apiKeyPlainBox.isHidden = true
         apiKeyRow.addSubview(apiKeyPlainBox)
 
-        pasteKeyBtn = GeekButton(title: L("粘贴"), style: .subtle)
-        pasteKeyBtn.toolTip = L("一键从剪贴板粘贴 API 密钥")
-        pasteKeyBtn.frame = NSRect(x: ctrlX + keyW + 6, y: 4, width: 50, height: 30)
-        pasteKeyBtn.autoresizingMask = [.minXMargin]
-        pasteKeyBtn.onClick = { [weak self] in self?.onPasteAPIKeyClicked() }
-        apiKeyRow.addSubview(pasteKeyBtn)
+        pasteKeyBtn = addDetailBtn(L("粘贴"), frame: NSRect(x: ctrlX + keyW + 6, y: 4, width: 50, height: 30),
+                                   tip: L("一键从剪贴板粘贴 API 密钥"), in: apiKeyRow) { [weak self] in self?.onPasteAPIKeyClicked() }
+        eyeToggleBtn = addDetailBtn("", symbol: "eye", frame: NSRect(x: ctrlX + keyW + 62, y: 4, width: 32, height: 30),
+                                    tip: L("显示 / 隐藏明文密钥"), in: apiKeyRow) { [weak self] in self?.toggleAPIKeyVisibility() }
 
-        eyeToggleBtn = GeekButton(title: "", symbol: "eye", style: .subtle)
-        eyeToggleBtn.toolTip = L("显示 / 隐藏明文密钥")
-        eyeToggleBtn.frame = NSRect(x: ctrlX + keyW + 62, y: 4, width: 32, height: 30)
-        eyeToggleBtn.autoresizingMask = [.minXMargin]
-        eyeToggleBtn.onClick = { [weak self] in self?.toggleAPIKeyVisibility() }
-        apiKeyRow.addSubview(eyeToggleBtn)
-
-        llmProtocolRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: fw, height: 38))
-        llmProtocolRow.autoresizingMask = [.width]
-        addRowCaption(L("接口格式"), rowHeight: 38, in: llmProtocolRow)
-        llmProtocolPill = GeekDropdownPill(symbol: "network", items: TranslationProviderKind.llmProtocolCases.map(\.llmFormatTitle))
-        llmProtocolPill.frame = NSRect(x: ctrlX, y: 4, width: ctrlW, height: 30)
-        llmProtocolPill.autoresizingMask = [.width]
-        llmProtocolPill.onSelect = { [weak self] idx in self?.onSelectLLMProtocolIndex(idx) }
-        llmProtocolRow.addSubview(llmProtocolPill)
-
-        presetRowView = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: fw, height: 38))
-        presetRowView.autoresizingMask = [.width]
-        addRowCaption(L("服务预设"), rowHeight: 38, in: presetRowView)
-        llmPresetPill = GeekDropdownPill(symbol: "sparkles")
-        llmPresetPill.customDisplayTitle = L("自定义 / 中转站")
-        llmPresetPill.frame = NSRect(x: ctrlX, y: 4, width: ctrlW, height: 30)
-        llmPresetPill.autoresizingMask = [.width]
-        llmPresetPill.onCustomClick = { [weak self] anchor in self?.popLLMPresetMenu(from: anchor) }
-        presetRowView.addSubview(llmPresetPill)
-        presetGetKeyBtn = GeekButton(title: L("获取 Key"), symbol: "arrow.up.right", style: .accent)
-        presetGetKeyBtn.frame = NSRect(x: fw - 18 - 88, y: 4, width: 88, height: 30)
-        presetGetKeyBtn.autoresizingMask = [.minXMargin]
-        presetGetKeyBtn.onClick = { [weak self] in self?.onOpenConsoleURLClicked() }
-        presetRowView.addSubview(presetGetKeyBtn)
+        (llmProtocolRow, llmProtocolPill) = makeDropdownRow(
+            label: L("接口格式"), symbol: "network", items: TranslationProviderKind.llmProtocolCases.map(\.llmFormatTitle),
+            width: fw, onSelect: { [weak self] idx in self?.onSelectLLMProtocolIndex(idx) }
+        )
+        (presetRowView, llmPresetPill) = makeDropdownRow(
+            label: L("服务预设"), symbol: "sparkles", customTitle: L("自定义 / 中转站"),
+            width: fw, onCustomClick: { [weak self] anchor in self?.popLLMPresetMenu(from: anchor) }
+        )
+        presetGetKeyBtn = addDetailBtn(L("获取 Key"), symbol: "arrow.up.right", style: .accent,
+                                       frame: NSRect(x: fw - 18 - 88, y: 4, width: 88, height: 30), in: presetRowView) { [weak self] in self?.onOpenConsoleURLClicked() }
 
         (nameRow, _, nameField) = makeDynamicRow(label: L("显示名称"), placeholder: L("自定义显示名称"), mono: false, width: fw)
-        kindRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: fw, height: 38))
-        kindRow.autoresizingMask = [.width]
-        addRowCaption(L("服务类型"), rowHeight: 38, in: kindRow)
-        kindPill = GeekDropdownPill(symbol: "network", items: TranslationProviderKind.allCases.map(\.displayName))
-        kindPill.frame = NSRect(x: ctrlX, y: 4, width: ctrlW, height: 30)
-        kindPill.autoresizingMask = [.width]
-        kindPill.onSelect = { [weak self] idx in self?.onSelectKindIndex(idx) }
-        kindRow.addSubview(kindPill)
+        (kindRow, kindPill) = makeDropdownRow(
+            label: L("服务类型"), symbol: "network", items: TranslationProviderKind.allCases.map(\.displayName),
+            width: fw, onSelect: { [weak self] idx in self?.onSelectKindIndex(idx) }
+        )
 
         (endpointRow, endpointLabel, endpointField) = makeDynamicRow(label: L("接口地址"), placeholder: L("https://your-api.com（自动补全协议路径）"), mono: true, width: fw)
         endpointField.delegate = self
@@ -682,48 +645,63 @@ extension TranslationSettingsWindow {
         modelInputBox = GeekInputBox(frame: NSRect(x: ctrlX, y: 4, width: modelW, height: 30), field: modelField, placeholder: L("如 deepseek-chat，或点右侧拉取"), mono: true)
         modelInputBox.autoresizingMask = [.width]
         modelRow.addSubview(modelInputBox)
-        pickCachedModelBtn = GeekButton(title: "", symbol: "chevron.down", style: .subtle)
-        pickCachedModelBtn.setAccessibilityLabel(L("选择已拉取的模型"))
-        pickCachedModelBtn.frame = NSRect(x: ctrlX + modelW + 6, y: 4, width: 32, height: 30)
-        pickCachedModelBtn.autoresizingMask = [.minXMargin]
-        pickCachedModelBtn.onClick = { [weak self] in self?.onPickCachedModelClicked() }
-        modelRow.addSubview(pickCachedModelBtn)
-        fetchModelsBtn = GeekButton(title: L("拉取"), symbol: "arrow.clockwise", style: .subtle)
-        fetchModelsBtn.toolTip = L("从当前接口地址重新拉取 /v1/models 可用模型列表")
-        fetchModelsBtn.frame = NSRect(x: ctrlX + modelW + 44, y: 4, width: 68, height: 30)
-        fetchModelsBtn.autoresizingMask = [.minXMargin]
-        fetchModelsBtn.onClick = { [weak self] in self?.onFetchModelsClicked() }
-        modelRow.addSubview(fetchModelsBtn)
+        pickCachedModelBtn = addDetailBtn("", symbol: "chevron.down", frame: NSRect(x: ctrlX + modelW + 6, y: 4, width: 32, height: 30),
+                                          a11y: L("选择已拉取的模型"), in: modelRow) { [weak self] in self?.onPickCachedModelClicked() }
+        fetchModelsBtn = addDetailBtn(L("拉取"), symbol: "arrow.clockwise", frame: NSRect(x: ctrlX + modelW + 44, y: 4, width: 68, height: 30),
+                                      tip: L("从当前接口地址重新拉取 /v1/models 可用模型列表"), in: modelRow) { [weak self] in self?.onFetchModelsClicked() }
 
         (extra1Row, extraLabel1, extraField1) = makeDynamicRow(label: L("提示词"), placeholder: "", mono: false, width: fw)
         (extra2Row, extraLabel2, extraField2) = makeDynamicRow(label: L("请求头"), placeholder: "", mono: true, width: fw)
 
-        advancedToggleBtn = GeekButton(title: L("高级设置（显示名称 / 提示词 / 请求头）"), symbol: "chevron.right", style: .ghost)
-        advancedToggleBtn.contentAlignment = .left
-        advancedToggleBtn.frame = NSRect(x: 88, y: 0, width: fw - 106, height: 28)
-        advancedToggleBtn.autoresizingMask = [.width]
-        advancedToggleBtn.onClick = { [weak self] in
+        advancedToggleBtn = addDetailBtn(L("高级设置（显示名称 / 提示词 / 请求头）"), symbol: "chevron.right", style: .ghost,
+                                         frame: NSRect(x: 88, y: 0, width: fw - 106, height: 28), mask: [.width], in: content) { [weak self] in
             guard let self, self.draft.profiles.indices.contains(self.selectedIndex) else { return }
             self.commitCurrentFormEdits(); self.isAdvancedExpanded.toggle()
             self.updateFieldVisibility(for: self.draft.profiles[self.selectedIndex])
         }
-        content.addSubview(advancedToggleBtn)
+        advancedToggleBtn.contentAlignment = .left
         for r in [llmProtocolRow!, presetRowView!, appIdRow!, apiKeyRow!, endpointRow!, modelRow!, nameRow!, kindRow!, extra1Row!, extra2Row!] { content.addSubview(r) }
 
         let footDiv = cv.addHairline(atY: footerY, insetX: 0)
         footDiv.autoresizingMask = [.width, .minYMargin]
-        testBtn = GeekButton(title: L("测试并启用"), symbol: "bolt.horizontal", style: .accent)
-        testBtn.frame = NSRect(x: 18, y: footerY + 14, width: 124, height: 30)
-        testBtn.autoresizingMask = [.minYMargin]
-        testBtn.onClick = { [weak self] in self?.onTestClicked() }
-        cv.addSubview(testBtn)
+        testBtn = addDetailBtn(L("测试并启用"), symbol: "bolt.horizontal", style: .accent,
+                               frame: NSRect(x: 18, y: footerY + 14, width: 124, height: 30), mask: [.minYMargin], in: cv) { [weak self] in self?.onTestClicked() }
 
-        testStatusLabel = NSTextField(labelWithString: "")
-        testStatusLabel.font = .monospacedSystemFont(ofSize: 12.0, weight: .medium); testStatusLabel.textColor = GeekTheme.inkSecondary
-        testStatusLabel.lineBreakMode = .byTruncatingTail
+        testStatusLabel = .msnipLabel(size: 12.0, weight: .medium, color: GeekTheme.inkSecondary, mono: true, truncate: .byTruncatingTail)
         GeekTheme.placeCentered(testStatusLabel, x: 152, width: fw - 170, centerY: footerY + 29.0)
         testStatusLabel.autoresizingMask = [.width, .minYMargin]
         cv.addSubview(testStatusLabel)
+    }
+
+    @inline(never)
+    private func addDetailBtn(
+        _ title: String, symbol: String? = nil, style: GeekButton.Style = .subtle,
+        frame: NSRect, mask: NSView.AutoresizingMask = [.minXMargin],
+        tip: String? = nil, a11y: String? = nil, in parent: NSView, onClick: @escaping () -> Void
+    ) -> GeekButton {
+        let btn = GeekButton(title: title, symbol: symbol, style: style)
+        btn.frame = frame; btn.autoresizingMask = mask
+        if let tip { btn.toolTip = tip }
+        if let a11y { btn.setAccessibilityLabel(a11y) }
+        btn.onClick = onClick; parent.addSubview(btn)
+        return btn
+    }
+
+    @inline(never)
+    private func makeDropdownRow(
+        label: String, symbol: String, items: [String] = [], customTitle: String? = nil, width: CGFloat,
+        onSelect: ((Int) -> Void)? = nil, onCustomClick: ((NSView) -> Void)? = nil
+    ) -> (GeekFlippedView, GeekDropdownPill) {
+        let row = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 38))
+        row.autoresizingMask = [.width]
+        addRowCaption(label, rowHeight: 38, in: row)
+        let pill = GeekDropdownPill(symbol: symbol, items: items)
+        if let customTitle { pill.customDisplayTitle = customTitle }
+        pill.frame = NSRect(x: 96, y: 4, width: width - 114, height: 30)
+        pill.autoresizingMask = [.width]
+        pill.onSelect = onSelect; pill.onCustomClick = onCustomClick
+        row.addSubview(pill)
+        return (row, pill)
     }
 
     private func makeSubCard(frame: NSRect) -> GeekFlippedView {

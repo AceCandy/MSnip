@@ -332,13 +332,7 @@ final class PinContentView: NSView, NSDraggingSource {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseEntered(with event: NSEvent) { isMouseInside = true; onHoverChanged?(true) }
@@ -494,13 +488,7 @@ final class PinHoverBarView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -665,7 +653,7 @@ final class PinGlowContainerView: NSView {
 
         // 为外沿 4pt 缩放热区铺一层肉眼不可见的非零 alpha 捕获带，确保即使关掉光晕 WindowServer 也能路由缩放光标
         if !isGhostMode && !isAnnotating {
-            ctx.setFillColor(NSColor.white.withAlphaComponent(0.008).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0xFFFFFF02).cgColor)
             ctx.addPath(outerStrokePath(outset: Self.outerResizeReach))
             ctx.fillPath()
         }
@@ -685,7 +673,7 @@ final class PinGlowContainerView: NSView {
                 blur: outerBlur,
                 color: NSColor(srgbRed: 0.14, green: 0.50, blue: 1.0, alpha: 0.58 + 0.34 * eff).cgColor
             )
-            ctx.setFillColor(NSColor(srgbRed: 0.18, green: 0.54, blue: 1.0, alpha: 1.0).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x2E8AFFFF).cgColor)
             ctx.addPath(shapePath); ctx.fillPath()
             // 2) 贴边高亮蓝光核心层
             ctx.setShadow(
@@ -698,7 +686,7 @@ final class PinGlowContainerView: NSView {
 
             // 3) 精致 1pt 亮蓝外描边（与圆角同心贴合）
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor(srgbRed: 0.32, green: 0.66, blue: 1.0, alpha: 0.92).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0x52A8FFEB).cgColor)
             ctx.setLineWidth(1.0)
             ctx.addPath(outerStrokePath(outset: 0.5)); ctx.strokePath()
             ctx.restoreGState()
@@ -710,13 +698,13 @@ final class PinGlowContainerView: NSView {
             ctx.setShadow(
                 offset: .zero,
                 blur: blur,
-                color: NSColor(srgbRed: 0.20, green: 0.54, blue: 1.0, alpha: 0.45).cgColor
+                color: MSnipUITheme.rgba(0x338AFF73).cgColor
             )
             ctx.setFillColor(NSColor.white.cgColor)
             ctx.addPath(shapePath); ctx.fillPath()
             ctx.restoreGState()
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor(srgbRed: 0.30, green: 0.62, blue: 1.0, alpha: 0.55).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0x4C9EFF8C).cgColor)
             ctx.setLineWidth(1.0)
             ctx.addPath(outerStrokePath(outset: 0.5)); ctx.strokePath()
             ctx.restoreGState()

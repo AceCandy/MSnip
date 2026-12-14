@@ -6,51 +6,64 @@ import QuartzCore
 
 /// MSnip 统一双模语义设计令牌（浅色 Daylight Porcelain / 深色 Carbon Dark，随窗口 `effectiveAppearance` 实时切换）
 enum MSnipUITheme {
-    private static func dyn(light: NSColor, dark: NSColor) -> NSColor {
-        NSColor(name: nil) { app in
-            app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-        }
+    @inline(never)
+    static func rgba(_ h: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((h >> 24) & 0xFF) / 255, green: CGFloat((h >> 16) & 0xFF) / 255,
+                blue: CGFloat((h >> 8) & 0xFF) / 255, alpha: CGFloat(h & 0xFF) / 255)
     }
 
+    /// 紧凑双模色表（浅色 Daylight Porcelain / 深色 Carbon Dark）
+    private static let palette: [NSColor] = {
+        let s: [UInt32] = [
+            0xF5F6F9FF, 0x111317FF, //  0 canvasBg
+            0xEDEFF4FF, 0x272D37FF, //  1 sidebarBg
+            0xFDFDFFF7, 0x1B1F26F5, //  2 cardBg
+            0xFFFFFFFF, 0x1B1F27FF, //  3 cardSolid
+            0xF1F4F8FF, 0x272C36FF, //  4 subtleFill
+            0x0F1C3811, 0xFFFFFF17, //  5 hoverFill
+            0x0C6EF321, 0x4790FF33, //  6 activeSoftFill
+            0x141F331C, 0xFFFFFF1A, //  7 borderHairline
+            0x141F3829, 0xFFFFFF29, //  8 borderStrong
+            0xFFFFFFFF, 0x252932FF, //  9 porcelainTop
+            0xF4F7FAFF, 0x1A1D25FF, // 10 porcelainBottom
+            0xFFFFFFF2, 0xFFFFFF24, // 11 porcelainSpecular
+            0xFFFFFFFF, 0x11141AFF, // 12 inputWellBg
+            0x141923FF, 0xF2F5FAFF, // 13 inkPrimary
+            0x515B6DFF, 0xA3AFC2FF, // 14 inkSecondary
+            0x798395FF, 0x7A8699FF, // 15 inkMuted
+            0x0E2E5CFF, 0xD0E4FFFF, // 16 inkTrans
+            0x0C6EF3FF, 0x4A96FFFF, // 17 accent
+            0x095DD5FF, 0x3882F2FF, // 18 accentHover
+            0x0D9468FF, 0x34D399FF, // 19 success
+            0xD87706FF, 0xF59E0BFF, // 20 warning
+            0xDC2626FF, 0xF65D61FF  // 21 danger
+        ]
+        return stride(from: 0, to: s.count, by: 2).map { i in
+            let light = rgba(s[i]), dark = rgba(s[i + 1])
+            return NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+        }
+    }()
+
     // MARK: - Core Palette Tokens
-    static let canvasBg       = dyn(light: NSColor(srgbRed: 0.961, green: 0.965, blue: 0.978, alpha: 1.0), dark: NSColor(srgbRed: 0.067, green: 0.075, blue: 0.090, alpha: 1.0))
-    static let sidebarBg      = dyn(light: NSColor(srgbRed: 0.929, green: 0.938, blue: 0.957, alpha: 1.0), dark: NSColor(srgbRed: 0.153, green: 0.176, blue: 0.216, alpha: 1.0))
-    static let cardBg         = dyn(light: NSColor(srgbRed: 0.992, green: 0.994, blue: 1.000, alpha: 0.97), dark: NSColor(srgbRed: 0.106, green: 0.120, blue: 0.149, alpha: 0.96))
-    static let cardSolid      = dyn(light: NSColor.white, dark: NSColor(srgbRed: 0.106, green: 0.122, blue: 0.153, alpha: 1.0))
-    static let subtleFill     = dyn(light: NSColor(srgbRed: 0.945, green: 0.955, blue: 0.973, alpha: 1.0), dark: NSColor(srgbRed: 0.153, green: 0.173, blue: 0.212, alpha: 1.0))
+    static var canvasBg: NSColor { palette[0] };          static var sidebarBg: NSColor { palette[1] }
+    static var cardBg: NSColor { palette[2] };            static var cardSolid: NSColor { palette[3] }
+    static var subtleFill: NSColor { palette[4] };        static var hoverFill: NSColor { palette[5] }
+    static var activeSoftFill: NSColor { palette[6] };    static var borderHairline: NSColor { palette[7] }
+    static var borderStrong: NSColor { palette[8] };      static var porcelainTop: NSColor { palette[9] }
+    static var porcelainBottom: NSColor { palette[10] };  static var porcelainSpecular: NSColor { palette[11] }
+    static var inputWellBg: NSColor { palette[12] };      static var inkPrimary: NSColor { palette[13] }
+    static var inkSecondary: NSColor { palette[14] };     static var inkMuted: NSColor { palette[15] }
+    static var inkTrans: NSColor { palette[16] };         static var accent: NSColor { palette[17] }
+    static var accentHover: NSColor { palette[18] };      static var success: NSColor { palette[19] }
+    static var warning: NSColor { palette[20] };          static var danger: NSColor { palette[21] }
+
     static let transWellFill  = NSColor(name: nil) { app in
         let isDark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if GeekTheme._effectiveGlassActive {
-            return isDark
-                ? NSColor(srgbRed: 0.10, green: 0.22, blue: 0.40, alpha: 0.30)
-                : NSColor(srgbRed: 0.92, green: 0.96, blue: 1.00, alpha: 0.52)
+            return rgba(isDark ? 0x1A38664D : 0xEBF5FF85)
         }
-        return isDark
-            ? NSColor(srgbRed: 0.094, green: 0.125, blue: 0.180, alpha: 1.0)
-            : NSColor(srgbRed: 0.953, green: 0.973, blue: 1.000, alpha: 1.0)
+        return rgba(isDark ? 0x18202EFF : 0xF3F8FFFF)
     }
-    static let hoverFill      = dyn(light: NSColor(srgbRed: 0.060, green: 0.110, blue: 0.220, alpha: 0.065), dark: NSColor.white.withAlphaComponent(0.09))
-    static let activeSoftFill = dyn(light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 0.13), dark: NSColor(srgbRed: 0.280, green: 0.565, blue: 1.000, alpha: 0.20))
-
-    static let borderHairline = dyn(light: NSColor(srgbRed: 0.080, green: 0.120, blue: 0.200, alpha: 0.11), dark: NSColor.white.withAlphaComponent(0.10))
-    static let borderStrong   = dyn(light: NSColor(srgbRed: 0.080, green: 0.120, blue: 0.220, alpha: 0.16), dark: NSColor.white.withAlphaComponent(0.16))
-
-    // 立体烤瓷浮层（样式 B：零模糊微渐变 + 顶部 1px 折光高光）与深浅统一输入槽令牌
-    static let porcelainTop      = dyn(light: NSColor(srgbRed: 1.000, green: 1.000, blue: 1.000, alpha: 1.0), dark: NSColor(srgbRed: 0.145, green: 0.161, blue: 0.198, alpha: 1.0))
-    static let porcelainBottom   = dyn(light: NSColor(srgbRed: 0.958, green: 0.967, blue: 0.982, alpha: 1.0), dark: NSColor(srgbRed: 0.100, green: 0.114, blue: 0.145, alpha: 1.0))
-    static let porcelainSpecular = dyn(light: NSColor.white.withAlphaComponent(0.95), dark: NSColor.white.withAlphaComponent(0.14))
-    static let inputWellBg       = dyn(light: NSColor.white, dark: NSColor(srgbRed: 0.068, green: 0.078, blue: 0.102, alpha: 1.0))
-
-    static let inkPrimary     = dyn(light: NSColor(srgbRed: 0.078, green: 0.098, blue: 0.137, alpha: 1.0), dark: NSColor(srgbRed: 0.949, green: 0.961, blue: 0.980, alpha: 1.0))
-    static let inkSecondary   = dyn(light: NSColor(srgbRed: 0.318, green: 0.357, blue: 0.427, alpha: 1.0), dark: NSColor(srgbRed: 0.640, green: 0.686, blue: 0.761, alpha: 1.0))
-    static let inkMuted       = dyn(light: NSColor(srgbRed: 0.475, green: 0.514, blue: 0.584, alpha: 1.0), dark: NSColor(srgbRed: 0.480, green: 0.525, blue: 0.600, alpha: 1.0))
-    static let inkTrans       = dyn(light: NSColor(srgbRed: 0.055, green: 0.180, blue: 0.360, alpha: 1.0), dark: NSColor(srgbRed: 0.815, green: 0.895, blue: 1.000, alpha: 1.0))
-
-    static let accent         = dyn(light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1.0), dark: NSColor(srgbRed: 0.290, green: 0.588, blue: 1.000, alpha: 1.0))
-    static let accentHover    = dyn(light: NSColor(srgbRed: 0.035, green: 0.365, blue: 0.835, alpha: 1.0), dark: NSColor(srgbRed: 0.220, green: 0.510, blue: 0.950, alpha: 1.0))
-    static let success        = dyn(light: NSColor(srgbRed: 0.051, green: 0.580, blue: 0.408, alpha: 1.0), dark: NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 1.0))
-    static let warning        = dyn(light: NSColor(srgbRed: 0.847, green: 0.467, blue: 0.024, alpha: 1.0), dark: NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1.0))
-    static let danger         = dyn(light: NSColor(srgbRed: 0.863, green: 0.149, blue: 0.149, alpha: 1.0), dark: NSColor(srgbRed: 0.965, green: 0.365, blue: 0.380, alpha: 1.0))
 
     // MARK: - CoreGraphics Primitives
 
@@ -158,16 +171,12 @@ enum MSnipUITheme {
         let top: NSColor
         let bot: NSColor
         if color === danger {
-            top = NSColor(srgbRed: 0.906, green: 0.275, blue: 0.341, alpha: 1.0)
-            bot = NSColor(srgbRed: 0.808, green: 0.184, blue: 0.255, alpha: 1.0)
+            top = rgba(0xE74657FF)
+            bot = rgba(0xCE2F41FF)
         } else if color === accent {
             // Linear / Stripe 丝缎钴蓝微浮雕：窄明度落差、去塑料泛白，兼顾深浅模式辨识度
-            top = isDark
-                ? NSColor(srgbRed: 0.212, green: 0.478, blue: 0.945, alpha: 1.0)
-                : NSColor(srgbRed: 0.145, green: 0.435, blue: 0.935, alpha: 1.0)
-            bot = isDark
-                ? NSColor(srgbRed: 0.149, green: 0.392, blue: 0.855, alpha: 1.0)
-                : NSColor(srgbRed: 0.094, green: 0.353, blue: 0.843, alpha: 1.0)
+            top = rgba(isDark ? 0x367AF1FF : 0x256FEFFF)
+            bot = rgba(isDark ? 0x2664DAFF : 0x185AD7FF)
         } else {
             top = color
             bot = color.blended(withFraction: 0.10, of: .black) ?? color
@@ -228,14 +237,14 @@ enum MSnipUITheme {
         ctx.clip()
         let ringColors: [CGColor] = pressed
             ? [
-                NSColor.black.withAlphaComponent(0.24).cgColor,
-                NSColor.black.withAlphaComponent(0.04).cgColor,
-                NSColor.white.withAlphaComponent(0.10).cgColor
+                MSnipUITheme.rgba(0x0000003D).cgColor,
+                MSnipUITheme.rgba(0x0000000A).cgColor,
+                MSnipUITheme.rgba(0xFFFFFF1A).cgColor
             ]
             : [
                 NSColor.white.withAlphaComponent(hovered ? 0.30 : 0.24).cgColor,
                 NSColor.white.withAlphaComponent(hovered ? 0.08 : 0.05).cgColor,
-                NSColor.black.withAlphaComponent(0.18).cgColor
+                MSnipUITheme.rgba(0x0000002E).cgColor
             ]
         let ringLocs: [CGFloat] = pressed ? [0.0, 0.45, 1.0] : [0.0, 0.38, 1.0]
         if let ringGrad = CGGradient(colorsSpace: cs, colors: ringColors as CFArray, locations: ringLocs) {
@@ -281,7 +290,7 @@ enum MSnipUITheme {
 
             // 3) 右上角标志性快门星点（呼应 AppIcon 珊瑚指示灯；录屏中与镜头中心同步点亮珊瑚红）
             if recording {
-                let coral = NSColor(srgbRed: 0.98, green: 0.24, blue: 0.35, alpha: 1.0)
+                let coral = MSnipUITheme.rgba(0xFA3D59FF)
                 ctx.setFillColor(coral.cgColor)
                 ctx.fillEllipse(in: CGRect(x: cardRect.midX - 1.9, y: cardRect.midY - 1.9, width: 3.8, height: 3.8))
                 ctx.fillEllipse(in: CGRect(x: 13.1, y: 13.4, width: 3.1, height: 3.1))
@@ -451,13 +460,7 @@ final class LightDropdownPill: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea()
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -669,5 +672,60 @@ final class AppAppearanceCoordinator {
             if let root = win.contentView { ResultWindowChrome.invalidateSubtree(root) }
         }
         NotificationCenter.default.post(name: .msnipAppearanceDidChange, object: nil)
+    }
+}
+
+// MARK: - 公共绘图与视图样板收束（消除各模块重复的圆角路径、追踪区与标签创建代码）
+
+extension CGContext {
+    @inline(never)
+    func fillRoundedRect(_ rect: CGRect, radius: CGFloat, color: CGColor) {
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        setFillColor(color); addPath(path); fillPath()
+    }
+
+    @inline(never)
+    func strokeRoundedRect(_ rect: CGRect, radius: CGFloat, color: CGColor, lineWidth: CGFloat = 1.0) {
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        setStrokeColor(color); setLineWidth(lineWidth); addPath(path); strokePath()
+    }
+
+    @inline(never)
+    func drawRoundedRect(_ rect: CGRect, radius: CGFloat, fill: CGColor?, stroke: CGColor?, lineWidth: CGFloat = 1.0) {
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if let fill { setFillColor(fill); addPath(path); fillPath() }
+        if let stroke { setStrokeColor(stroke); setLineWidth(lineWidth); addPath(path); strokePath() }
+    }
+}
+
+extension NSView {
+    /// 替换全视图范围的鼠标追踪区，避免各自定义控件重复编写 `updateTrackingAreas` 样板
+    @inline(never)
+    func refreshBoundsTrackingArea(mouseMoved: Bool = false) {
+        refreshBoundsTrackingArea(options: mouseMoved
+            ? [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+            : [.mouseEnteredAndExited, .activeAlways, .inVisibleRect])
+    }
+
+    @inline(never)
+    func refreshBoundsTrackingArea(options: NSTrackingArea.Options) {
+        trackingAreas.forEach { removeTrackingArea($0) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
+    }
+}
+
+extension NSTextField {
+    @MainActor @inline(never)
+    static func msnipLabel(
+        _ text: String = "", size: CGFloat, weight: NSFont.Weight = .regular,
+        color: NSColor, align: NSTextAlignment? = nil,
+        mono: Bool = false, truncate: NSLineBreakMode? = nil
+    ) -> NSTextField {
+        let f = NSTextField(labelWithString: text)
+        f.font = mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+        f.textColor = color
+        if let align { f.alignment = align }
+        if let truncate { f.lineBreakMode = truncate }
+        return f
     }
 }

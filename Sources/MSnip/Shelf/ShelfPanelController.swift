@@ -415,21 +415,21 @@ private final class ShelfClotheslineView: NSView {
         // 1) 经典模式下保留柔和毛玻璃润色与内圈镜面细边；磨砂/液态玻璃模式由底层 MSnipGlassBackdropView 统一呈现
         if !GeekTheme.usesGlassSurface {
             let tint = isDark
-                ? NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 0.62)
-                : NSColor(srgbRed: 0.97, green: 0.975, blue: 0.985, alpha: 0.72)
+                ? MSnipUITheme.rgba(0x1C1F269E)
+                : MSnipUITheme.rgba(0xF7F9FBB8)
             ctx.setFillColor(tint.cgColor)
             ctx.fill(bounds)
 
             let inner = bounds.insetBy(dx: 0.9, dy: 0.9)
             let innerPath = CGPath(roundedRect: inner, cornerWidth: 13.2, cornerHeight: 13.2, transform: nil)
-            ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.11) : NSColor.white.withAlphaComponent(0.62)).cgColor)
+            ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0xFFFFFF9E)).cgColor)
             ctx.setLineWidth(0.75)
             ctx.addPath(innerPath); ctx.strokePath()
         }
 
         // 3) 右侧实用工具列精致竖向分割线
         if dividerX > 10 && dividerX < bounds.width - 10 {
-            ctx.setFillColor((isDark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.08)).cgColor)
+            ctx.setFillColor((isDark ? MSnipUITheme.rgba(0xFFFFFF1A) : MSnipUITheme.rgba(0x00000014)).cgColor)
             ctx.fill(CGRect(x: floor(dividerX) + 0.5, y: 11, width: 1, height: bounds.height - 22))
         }
 
@@ -494,10 +494,10 @@ extension ShelfPanelController {
         effectView?.appearance = app
         effectView?.syncStyle()
         effectView?.layer?.borderWidth = glass ? 0 : 0.75
-        effectView?.layer?.borderColor = glass ? nil : (isDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).cgColor
+        effectView?.layer?.borderColor = glass ? nil : (isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0x0000001F)).cgColor
         emptyLabel?.textColor = isDark
-            ? NSColor(srgbRed: 0.52, green: 0.57, blue: 0.65, alpha: 1.0)
-            : NSColor(srgbRed: 0.44, green: 0.49, blue: 0.56, alpha: 1.0)
+            ? MSnipUITheme.rgba(0x8591A6FF)
+            : MSnipUITheme.rgba(0x707D8FFF)
         if let rootView { ResultWindowChrome.invalidateSubtree(rootView) }
     }
 

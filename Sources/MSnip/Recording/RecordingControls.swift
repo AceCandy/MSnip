@@ -27,7 +27,7 @@ final class RecordingControlBarView: NSView {
     private static let outerPad: CGFloat = 7
     private static let btnH: CGFloat = 30
     private static let btnRadius: CGFloat = 7.5
-    private static let coral = NSColor(srgbRed: 0.93, green: 0.21, blue: 0.31, alpha: 1.0)
+    private static let coral = MSnipUITheme.rgba(0xED364FFF)
 
     var onAction: ((Action) -> Void)?
     var format: RecordingFormat = .gif { didSet { refreshLayout() } }
@@ -71,13 +71,7 @@ final class RecordingControlBarView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -237,7 +231,7 @@ final class RecordingControlBarView: NSView {
         let barRect = bounds.insetBy(dx: pad, dy: pad)
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor.black.withAlphaComponent(0.20).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: MSnipUITheme.rgba(0x00000033).cgColor)
             ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
             ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 12.0, cornerHeight: 12.0, transform: nil))
             ctx.fillPath()

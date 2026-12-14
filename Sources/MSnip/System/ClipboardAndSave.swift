@@ -162,16 +162,6 @@ enum ClipboardAndSave {
         return result
     }
 
-    /// 播放 macOS 系统内置轻量提示音（零外部音频资源文件）
-    @MainActor
-    static func playFeedbackSound(enabled: Bool) {
-        guard enabled else { return }
-        if let snd = NSSound(named: NSSound.Name("Tink")) ?? NSSound(named: NSSound.Name("Pop")) {
-            snd.volume = 0.45
-            snd.play()
-        }
-    }
-
     enum QuickSaveDirectory: Sendable {
         case selected(String), preferred(String?)
 

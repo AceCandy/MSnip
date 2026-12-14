@@ -52,6 +52,7 @@ final class OCRLatexSettingsControls {
     // 3) 翻译（聚合截图翻译 + 划词与词典偏好）
     var transHeaderLabel: NSTextField?; var transCard: GeekCardView?
     var transModeSegment: GeekSegmentControl?
+    var textPlacementSegment: GeekSegmentControl?; var textPlacementResetBtn: GeekButton?
     var transEnginePill: GeekDropdownPill?
     var textTransHotKeyBtn: GeekButton?
     var selectionBubbleSwitch: GeekToggleSwitch?; var selectionAXHintRow: GeekFlippedView?
@@ -71,8 +72,8 @@ final class OCRLatexSettingsControls {
 extension TranslationSettingsWindow {
     func buildOCRAndLatexPage(in page: GeekFlippedView) {
         let cardX: CGFloat = 28, cardW = page.bounds.width - 56, insetX: CGFloat = 16, headerX = cardX + insetX
-        let rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8, switchH: CGFloat = 22, switchY: CGFloat = 11
-        let switchX = cardW - insetX - 38, ctrlW: CGFloat = 396, ctrlX = cardW - insetX - ctrlW
+        let rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
+        let ctrlW: CGFloat = 396, ctrlX = cardW - insetX - ctrlW
 
         let scroll = NSScrollView(frame: page.bounds)
         scroll.autoresizingMask = [.width, .height]
@@ -230,37 +231,29 @@ extension TranslationSettingsWindow {
                 self?.applyOCRAutoChars(OCRAutoOpenPolicy.parseLimit(raw, range: OCRAutoOpenPolicy.charLimitRange, fallback: fb))
             }
         )
-        let tblRow = makeOCRLatexDynRow(
-            L("识别出表格时打开双栏"), cardW: cardW, in: ocrCard,
-            tip: L("自动模式下，离线识字检测到表格结构时自动打开双栏对照（支持一键导出 TSV / Markdown）")
-        )
-        let tblSw = GeekToggleSwitch(isOn: true)
-        tblSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
-        tblSw.autoresizingMask = [.minXMargin]
-        tblSw.onToggle = { [weak self] on in
+        (ocrLatex.ocrAutoTableRow, ocrLatex.ocrAutoTableSwitch) = addDynSwitchRow(
+            L("识别出表格时打开双栏"), cardW: cardW,
+            tip: L("自动模式下，离线识字检测到表格结构时自动打开双栏对照（支持一键导出 TSV / Markdown）"),
+            in: ocrCard
+        ) { [weak self] on in
             self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnTable = on }
             if let p = self?.appConfigProvider?().ocrAutoPolicy { self?.syncOCRAutoRulesToggle(with: p) }
         }
-        tblRow.addSubview(tblSw); ocrLatex.ocrAutoTableSwitch = tblSw; ocrLatex.ocrAutoTableRow = tblRow
 
-        let largeRow = makeOCRLatexDynRow(
-            L("大区域或长截图直接双栏"), cardW: cardW, in: ocrCard,
-            tip: L("自动模式下，选区高度超过 400 点、面积超过屏幕 1/3 或滚动长截图时，直接打开双栏对照；关闭后先静默识别，再按上方行数/字数规则决定是否打开")
-        )
-        let largeSw = GeekToggleSwitch(isOn: true)
-        largeSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
-        largeSw.autoresizingMask = [.minXMargin]
-        largeSw.onToggle = { [weak self] on in
+        (ocrLatex.ocrAutoLargeRegionRow, ocrLatex.ocrAutoLargeRegionSwitch) = addDynSwitchRow(
+            L("大区域或长截图直接双栏"), cardW: cardW,
+            tip: L("自动模式下，选区高度超过 400 点、面积超过屏幕 1/3 或滚动长截图时，直接打开双栏对照；关闭后先静默识别，再按上方行数/字数规则决定是否打开"),
+            in: ocrCard
+        ) { [weak self] on in
             self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnLargeRegion = on }
             if let p = self?.appConfigProvider?().ocrAutoPolicy { self?.syncOCRAutoRulesToggle(with: p) }
         }
-        largeRow.addSubview(largeSw); ocrLatex.ocrAutoLargeRegionSwitch = largeSw; ocrLatex.ocrAutoLargeRegionRow = largeRow
 
         (ocrLatex.ocrTestRow, ocrLatex.ocrTestBtn, ocrLatex.ocrTestStatusLabel) = makeTestDynRow(
             title: L("测试识字"), cardW: cardW, in: ocrCard
         ) { [weak self] in self?.onTestOCRClicked() }
 
-        buildLatexAndTranslateSections(in: content, cardX: cardX, cardW: cardW, headerX: headerX, ctrlX: ctrlX, ctrlW: ctrlW, switchX: switchX)
+        buildLatexAndTranslateSections(in: content, cardX: cardX, cardW: cardW, headerX: headerX, ctrlX: ctrlX, ctrlW: ctrlW)
         syncOCRAutoPolicyControls(with: .defaultPolicy)
     }
 
@@ -460,7 +453,7 @@ extension TranslationSettingsWindow {
 extension TranslationSettingsWindow {
     func buildLatexAndTranslateSections(
         in content: GeekFlippedView, cardX: CGFloat, cardW: CGFloat, headerX: CGFloat,
-        ctrlX: CGFloat, ctrlW: CGFloat, switchX: CGFloat
+        ctrlX: CGFloat, ctrlW: CGFloat
     ) {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
 
@@ -527,7 +520,7 @@ extension TranslationSettingsWindow {
         ) { [weak self] in self?.onTestLatexClicked() }
 
         buildTranslateAndSelectionSections(
-            in: content, cardX: cardX, cardW: cardW, headerX: headerX, ctrlX: ctrlX, ctrlW: ctrlW, switchX: switchX
+            in: content, cardX: cardX, cardW: cardW, headerX: headerX, ctrlX: ctrlX, ctrlW: ctrlW
         )
     }
 
@@ -540,6 +533,10 @@ extension TranslationSettingsWindow {
         if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: appCfg.ocrPresentation) { ocrLatex.ocrModeSegment?.selectedIndex = oIdx }
         syncOCRAutoPolicyControls(with: appCfg.ocrAutoPolicy)
         ocrLatex.selectionBubbleSwitch?.isOn = appCfg.selectionBubbleEnabled
+        if let pIdx = TextTranslateWindowPlacement.allCases.firstIndex(of: appCfg.textTranslatePlacement) {
+            ocrLatex.textPlacementSegment?.selectedIndex = pIdx
+        }
+        refreshTextPlacementResetButton(for: appCfg.textTranslatePlacement)
         ocrLatex.textAutoMergeSwitch?.isOn = draft.autoMergeLineBreaks
         ocrLatex.textDictSwitch?.isOn = appCfg.textTranslateShowDictionary
         refreshTextTranslateHotKeyBadge()

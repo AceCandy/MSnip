@@ -210,10 +210,10 @@ private final class CollageEditorBackdropWellView: NSView {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let p = CGPath(roundedRect: r, cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
         ctx.saveGState()
-        let bg = isDark ? NSColor(srgbRed: 0.088, green: 0.098, blue: 0.120, alpha: 1) : NSColor(srgbRed: 0.925, green: 0.936, blue: 0.956, alpha: 1)
+        let bg = isDark ? MSnipUITheme.rgba(0x16191FFF) : MSnipUITheme.rgba(0xECEFF4FF)
         ctx.setFillColor(bg.cgColor); ctx.addPath(p); ctx.fillPath()
         ctx.addPath(p); ctx.clip()
-        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : NSColor(srgbRed: 0.1, green: 0.16, blue: 0.28, alpha: 0.065)).cgColor)
+        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : MSnipUITheme.rgba(0x1A294711)).cgColor)
         var gy: CGFloat = 12
         while gy < bounds.height - 6 {
             var gx: CGFloat = 12
@@ -223,7 +223,7 @@ private final class CollageEditorBackdropWellView: NSView {
         if imageFrame.width > 4 && imageFrame.height > 4 {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: 5), blur: 18, color: NSColor.black.withAlphaComponent(isDark ? 0.50 : 0.16).cgColor)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(0.2).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x00000033).cgColor)
             ctx.fill(imageFrame)
             ctx.restoreGState()
         }

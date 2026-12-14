@@ -11,31 +11,16 @@ extension TextTranslateWindowController {
         modeBar.onSelectMode = { [weak self] mode in self?.selectMode(mode) }
         root.addSubview(modeBar)
 
-        pinBtn = OCRPillButton(title: "", symbol: isPinned ? "pin.fill" : "pin", height: 20)
-        pinBtn.setAccessibilityLabel(L("固定窗口"))
-        pinBtn.onClick = { [weak self] in self?.togglePin() }
-        root.addSubview(pinBtn)
-
-        themeBtn = OCRPillButton(title: "", symbol: ResultWindowChrome.prefersDarkAppearance ? "sun.max" : "moon", height: 20)
+        pinBtn = ResultWindowChrome.addPill(symbol: isPinned ? "pin.fill" : "pin", a11y: L("固定窗口"), in: root) { [weak self] in self?.togglePin() }
+        themeBtn = ResultWindowChrome.addPill(symbol: ResultWindowChrome.prefersDarkAppearance ? "sun.max" : "moon", a11y: L("切换深浅外观"), in: root) {
+            AppAppearanceCoordinator.shared.toggleDarkLight()
+        }
         ResultWindowChrome.syncThemeButton(themeBtn, dark: ResultWindowChrome.prefersDarkAppearance)
-        themeBtn.setAccessibilityLabel(L("切换深浅外观"))
-        themeBtn.onClick = { AppAppearanceCoordinator.shared.toggleDarkLight() }
-        root.addSubview(themeBtn)
-
-        historyBtn = OCRPillButton(title: "", symbol: "clock", height: 20)
-        historyBtn.toolTip = L("查看本次启动后的最近翻译记录")
-        historyBtn.setAccessibilityLabel(L("翻译历史"))
-        historyBtn.onClick = { [weak self] in self?.showHistoryMenu() }
-        root.addSubview(historyBtn)
-
-        settingsBtn = OCRPillButton(title: "", symbol: "slider.horizontal.3", height: 20)
-        settingsBtn.toolTip = L("前往「设置 → 模型与服务」配置翻译引擎")
-        settingsBtn.setAccessibilityLabel(L("翻译设置"))
-        settingsBtn.onClick = { [weak self] in
+        historyBtn = ResultWindowChrome.addPill(symbol: "clock", tip: L("查看本次启动后的最近翻译记录"), a11y: L("翻译历史"), in: root) { [weak self] in self?.showHistoryMenu() }
+        settingsBtn = ResultWindowChrome.addPill(symbol: "slider.horizontal.3", tip: L("前往「设置 → 模型与服务」配置翻译引擎"), a11y: L("翻译设置"), in: root) { [weak self] in
             self?.isSuppressingAutoClose = true
             self?.onOpenSettings?()
         }
-        root.addSubview(settingsBtn)
 
         // 语种与引擎单行控制条（22pt 高，左右与卡片边界齐平）
         sourceLangPill = LightDropdownPill()
@@ -55,11 +40,7 @@ extension TextTranslateWindowController {
         }
         root.addSubview(sourceLangPill)
 
-        swapLangBtn = OCRPillButton(title: "", symbol: "arrow.left.arrow.right", height: 22)
-        swapLangBtn.toolTip = L("互换源语种与目标语种")
-        swapLangBtn.setAccessibilityLabel(L("互换语种"))
-        swapLangBtn.onClick = { [weak self] in self?.swapLanguages() }
-        root.addSubview(swapLangBtn)
+        swapLangBtn = ResultWindowChrome.addPill(symbol: "arrow.left.arrow.right", height: 22, tip: L("互换源语种与目标语种"), a11y: L("互换语种"), in: root) { [weak self] in self?.swapLanguages() }
 
         targetLangPill = LightDropdownPill()
         targetLangPill.fontSize = 11
@@ -105,14 +86,14 @@ extension TextTranslateWindowController {
         }
         root.addSubview(enginePill)
 
-        compareBtn = OCRPillButton(title: "", symbol: "square.split.1x2", height: 22)
-        compareBtn.toolTip = L("多引擎并行对照：勾选 2–%@ 个已启用服务同屏对比结果", CompareEngineSelection.maxParallelCount)
-        compareBtn.setAccessibilityLabel(L("多引擎并行对照"))
-        compareBtn.onClick = { [weak self] in
+        compareBtn = ResultWindowChrome.addPill(
+            symbol: "square.split.1x2", height: 22,
+            tip: L("多引擎并行对照：勾选 2–%@ 个已启用服务同屏对比结果", CompareEngineSelection.maxParallelCount),
+            a11y: L("多引擎并行对照"), in: root
+        ) { [weak self] in
             guard let self else { return }
             self.showCompareProfilesMenu(anchoredTo: self.compareBtn)
         }
-        root.addSubview(compareBtn)
 
         // 辅助功能权限轻提醒栏
         axBanner = NSView()
@@ -123,12 +104,10 @@ extension TextTranslateWindowController {
         axBannerLabel = ResultWindowChrome.makeLabel(L("开启「辅助功能」后支持自动划词取词与一键回填"), size: 10.5, weight: .medium, color: ResultTheme.inkPrimary)
         axBannerLabel.lineBreakMode = .byTruncatingTail
         axBanner.addSubview(axBannerLabel)
-        axGrantBtn = OCRPillButton(title: L("前往授权 ›"), height: 20, fontSize: 10.5)
-        axGrantBtn.onClick = { [weak self] in
+        axGrantBtn = ResultWindowChrome.addPill(L("前往授权 ›"), height: 20, fontSize: 10.5, in: axBanner) { [weak self] in
             self?.isSuppressingAutoClose = true
             self?.onOpenAccessibilityGuide?()
         }
-        axBanner.addSubview(axGrantBtn)
         root.addSubview(axBanner)
 
         // 原文卡片（内置 1px 分割线、12pt 统一左轴线与朗读/合行/拆词小按钮）
@@ -141,21 +120,17 @@ extension TextTranslateWindowController {
         sourceCountLabel = ResultWindowChrome.makeLabel("", size: 10, weight: .regular, color: ResultTheme.inkMuted)
         sourceCard.addSubview(sourceCountLabel)
 
-        mergeLinesBtn = OCRPillButton(title: L("合并断行"), symbol: "text.alignleft", height: 18, fontSize: 10.5)
-        mergeLinesBtn.toolTip = L("智能合并 PDF 与终端复制产生的硬换行")
-        mergeLinesBtn.onClick = { [weak self] in self?.toggleMergeLineBreaks() }
-        sourceCard.addSubview(mergeLinesBtn)
-
-        splitCodeBtn = OCRPillButton(title: "", symbol: "curlybraces", height: 18)
-        splitCodeBtn.toolTip = L("拆分驼峰与下划线标识符（便于查代码词义）")
-        splitCodeBtn.setAccessibilityLabel(L("拆分代码标识符"))
-        splitCodeBtn.onClick = { [weak self] in self?.applySplitCodeIdentifiers() }
-        sourceCard.addSubview(splitCodeBtn)
-
-        sourceSpeakBtn = OCRPillButton(title: "", symbol: "speaker.wave.2", height: 18)
-        sourceSpeakBtn.toolTip = L("朗读原文")
-        sourceSpeakBtn.setAccessibilityLabel(L("朗读原文"))
-        sourceSpeakBtn.onClick = { [weak self] in
+        mergeLinesBtn = ResultWindowChrome.addPill(
+            L("合并断行"), symbol: "text.alignleft", height: 18, fontSize: 10.5,
+            tip: L("智能合并 PDF 与终端复制产生的硬换行"), in: sourceCard
+        ) { [weak self] in self?.toggleMergeLineBreaks() }
+        splitCodeBtn = ResultWindowChrome.addPill(
+            symbol: "curlybraces", height: 18, tip: L("拆分驼峰与下划线标识符（便于查代码词义）"),
+            a11y: L("拆分代码标识符"), in: sourceCard
+        ) { [weak self] in self?.applySplitCodeIdentifiers() }
+        sourceSpeakBtn = ResultWindowChrome.addPill(
+            symbol: "speaker.wave.2", height: 18, tip: L("朗读原文"), a11y: L("朗读原文"), in: sourceCard
+        ) { [weak self] in
             guard let self else { return }
             self.speechPronouncer.toggleSpeak(
                 text: self.sourceTextView.string,
@@ -163,24 +138,15 @@ extension TextTranslateWindowController {
                 preferredLanguageCode: self.selectedSourceLang.isAuto ? nil : self.selectedSourceLang.rawValue
             )
         }
-        sourceCard.addSubview(sourceSpeakBtn)
 
-        clearBtn = OCRPillButton(title: "", symbol: "xmark.circle", height: 18)
-        clearBtn.toolTip = L("清空原文")
-        clearBtn.setAccessibilityLabel(L("清空原文"))
-        clearBtn.onClick = { [weak self] in self?.clearInput() }
-        sourceCard.addSubview(clearBtn)
+        clearBtn = ResultWindowChrome.addPill(symbol: "xmark.circle", height: 18, tip: L("清空原文"), a11y: L("清空原文"), in: sourceCard) { [weak self] in self?.clearInput() }
 
         let translateSymbol: String = {
             if #available(macOS 15.0, *) { return "translate" }
             return "character.bubble"
         }()
-        translateNowBtn = OCRPillButton(title: "", symbol: translateSymbol, height: 18)
+        translateNowBtn = ResultWindowChrome.addPill(symbol: translateSymbol, height: 18, tip: L("立即翻译 (↩)"), a11y: L("立即翻译"), in: sourceCard) { [weak self] in self?.triggerTranslation() }
         translateNowBtn.isToggledOn = true
-        translateNowBtn.toolTip = L("立即翻译 (↩)")
-        translateNowBtn.setAccessibilityLabel(L("立即翻译"))
-        translateNowBtn.onClick = { [weak self] in self?.triggerTranslation() }
-        sourceCard.addSubview(translateNowBtn)
 
         let (srcScroll, srcTV) = makeSourceEditor()
         srcTV.delegate = self
@@ -231,15 +197,15 @@ extension TextTranslateWindowController {
         hintLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(hintLabel)
 
-        pasteBackBtn = OCRPillButton(title: L("回填 (⌥↩)"), symbol: "return", height: 24, fontSize: 11)
-        pasteBackBtn.toolTip = L("将译文直接粘贴回呼出前的应用选区或光标处")
-        pasteBackBtn.onClick = { [weak self] in self?.performPasteBack() }
-        root.addSubview(pasteBackBtn)
+        pasteBackBtn = ResultWindowChrome.addPill(
+            L("回填 (⌥↩)"), symbol: "return", height: 24, fontSize: 11,
+            tip: L("将译文直接粘贴回呼出前的应用选区或光标处"), in: root
+        ) { [weak self] in self?.performPasteBack() }
 
-        copyBtn = OCRPillButton(title: L("复制 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 24, fontSize: 11)
-        copyBtn.toolTip = L("复制当前译文到剪贴板 (⌘↩)")
-        copyBtn.onClick = { [weak self] in self?.copyActiveResult(closeAfterIfUnpinned: false) }
-        root.addSubview(copyBtn)
+        copyBtn = ResultWindowChrome.addPill(
+            L("复制 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 24, fontSize: 11,
+            tip: L("复制当前译文到剪贴板 (⌘↩)"), in: root
+        ) { [weak self] in self?.copyActiveResult(closeAfterIfUnpinned: false) }
     }
 
     func rebuildResultCards() {

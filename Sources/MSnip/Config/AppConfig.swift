@@ -28,13 +28,13 @@ struct AppConfig: Codable {
     var translateAutoOpenDualPane: Bool = false
     var selectionBubbleEnabled: Bool = true
     var textTranslateShowDictionary: Bool = true
+    var textTranslatePlacement: TextTranslateWindowPlacement = .followCursor
     var exportImageFormat: CaptureExportFormat = .png
     var exportAt1xScale: Bool = false
     var appearanceMode: AppAppearanceMode = .dark
     var surfaceStyle: AppSurfaceStyle = .classic
     var terminalPasteAdaptEnabled: Bool = true
     var filenameTemplate: String = SaveFilenameTemplate.defaultTemplate
-    var soundFeedbackEnabled: Bool = false
     var backdropAspectRatio: BackdropAspectRatio = .auto
     var backdropWatermark: String = ""
     var captureWatermark: CaptureWatermarkConfig = CaptureWatermarkConfig()
@@ -55,9 +55,9 @@ struct AppConfig: Codable {
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
-        case selectionBubbleEnabled, textTranslateShowDictionary
+        case selectionBubbleEnabled, textTranslateShowDictionary, textTranslatePlacement
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
-        case filenameTemplate, soundFeedbackEnabled, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
+        case filenameTemplate, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
         case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone
         case showQuickAccessOverlay, quickAccessMode, toastDurationSeconds, captureHistoryLimit, collageOptions
     }
@@ -106,13 +106,13 @@ struct AppConfig: Codable {
         translateAutoOpenDualPane = value(Bool.self, .translateAutoOpenDualPane) ?? false
         selectionBubbleEnabled = value(Bool.self, .selectionBubbleEnabled) ?? true
         textTranslateShowDictionary = value(Bool.self, .textTranslateShowDictionary) ?? true
+        textTranslatePlacement = value(TextTranslateWindowPlacement.self, .textTranslatePlacement) ?? .followCursor
         exportImageFormat = value(CaptureExportFormat.self, .exportImageFormat) ?? .png
         exportAt1xScale = value(Bool.self, .exportAt1xScale) ?? false
         appearanceMode = value(AppAppearanceMode.self, .appearanceMode) ?? .dark
         surfaceStyle = value(AppSurfaceStyle.self, .surfaceStyle) ?? .classic
         terminalPasteAdaptEnabled = value(Bool.self, .terminalPasteAdaptEnabled) ?? true
         filenameTemplate = value(String.self, .filenameTemplate) ?? SaveFilenameTemplate.defaultTemplate
-        soundFeedbackEnabled = value(Bool.self, .soundFeedbackEnabled) ?? false
         backdropAspectRatio = value(BackdropAspectRatio.self, .backdropAspectRatio) ?? .auto
         backdropWatermark = value(String.self, .backdropWatermark) ?? ""
         let rawGlow = value(CGFloat.self, .pinGlowStrength) ?? 0.45
@@ -164,13 +164,13 @@ struct AppConfig: Codable {
         try c.encode(translateAutoOpenDualPane, forKey: .translateAutoOpenDualPane)
         try c.encode(selectionBubbleEnabled, forKey: .selectionBubbleEnabled)
         try c.encode(textTranslateShowDictionary, forKey: .textTranslateShowDictionary)
+        try c.encode(textTranslatePlacement, forKey: .textTranslatePlacement)
         try c.encode(exportImageFormat, forKey: .exportImageFormat)
         try c.encode(exportAt1xScale, forKey: .exportAt1xScale)
         try c.encode(appearanceMode, forKey: .appearanceMode)
         try c.encode(surfaceStyle, forKey: .surfaceStyle)
         try c.encode(terminalPasteAdaptEnabled, forKey: .terminalPasteAdaptEnabled)
         try c.encode(filenameTemplate, forKey: .filenameTemplate)
-        try c.encode(soundFeedbackEnabled, forKey: .soundFeedbackEnabled)
         try c.encode(backdropAspectRatio, forKey: .backdropAspectRatio)
         try c.encode(backdropWatermark, forKey: .backdropWatermark)
         try c.encode(captureWatermark, forKey: .captureWatermark)
@@ -471,7 +471,7 @@ enum AppConfigPortability {
           - Pin Glow: \(Int((config.pinGlowStrength * 100).rounded()))%
           - Export Format: \(config.exportImageFormat.rawValue) (1xScale=\(config.exportAt1xScale))
           - Recording: \(config.preferredRecordingFormat.rawValue), GIF \(ro.clampedGifFPS)fps/\(ro.clampedGifMaxLongSide)px, MP4 \(ro.mp4Resolution.rawValue)/\(ro.mp4FPSMode.rawValue), cursor=\(ro.showsCursor), audio=\(ro.captureSystemAudio), mic=\(ro.captureMicrophone)
-          - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled), dict=\(config.textTranslateShowDictionary)
+          - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled), dict=\(config.textTranslateShowDictionary), placement=\(config.textTranslatePlacement.rawValue)
           - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))
           - Top Shelf: \(config.topShelfTriggerMode.rawValue) (zone=\(config.topShelfTriggerZone.rawValue))
           - Terminal Paste Adapt: \(config.terminalPasteAdaptEnabled)

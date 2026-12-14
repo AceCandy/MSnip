@@ -627,11 +627,11 @@ extension OverlayView {
         let r = style.eraserRadius
         let circle = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
         ctx.saveGState()
-        ctx.setFillColor(NSColor.white.withAlphaComponent(0.16).cgColor)
+        ctx.setFillColor(MSnipUITheme.rgba(0xFFFFFF29).cgColor)
         ctx.fillEllipse(in: circle)
-        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0x0000008C).cgColor)
         ctx.setLineWidth(2.0); ctx.strokeEllipse(in: circle)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFF2).cgColor)
         ctx.setLineWidth(1.2); ctx.setLineDash(phase: 0, lengths: [3, 2.5]); ctx.strokeEllipse(in: circle)
         ctx.restoreGState()
     }

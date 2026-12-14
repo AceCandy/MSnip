@@ -41,6 +41,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var onOpenAccessibilityGuide: (() -> Void)?
     var onFontSizeChanged: ((CGFloat) -> Void)?
     var showDictionaryProvider: (() -> Bool)?
+    var windowPlacementProvider: (() -> TextTranslateWindowPlacement)?
     var textTranslateHotKeyProvider: (() -> String?)?
     var historyItemsProvider: (() -> [TextTranslationHistoryItem])?
     var onRecordHistory: ((TextTranslationHistoryItem) -> Void)?
@@ -300,16 +301,22 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         if !isProgrammaticResize { userManuallyResized = true }
     }
 
+    var usesFixedPlacement: Bool {
+        isPinned || (windowPlacementProvider?() == .fixed)
+    }
+
     func windowDidResize(_ notification: Notification) {
         relayoutContent(autoAdjustHeight: false)
-        if !isProgrammaticResize, let f = window?.frame {
-            ResultWindowKind.textTranslate.saveFrame(f)
+        if !isProgrammaticResize, let win = window, win.isVisible {
+            ResultWindowKind.textTranslate.saveFrame(win.frame)
+            if usesFixedPlacement { ResultWindowKind.textTranslate.saveFixedFrame(win.frame) }
         }
     }
 
     func windowDidMove(_ notification: Notification) {
-        if !isProgrammaticResize, let f = window?.frame {
-            ResultWindowKind.textTranslate.saveFrame(f)
+        if !isProgrammaticResize, let win = window, win.isVisible {
+            ResultWindowKind.textTranslate.saveFrame(win.frame)
+            if usesFixedPlacement { ResultWindowKind.textTranslate.saveFixedFrame(win.frame) }
         }
     }
 
@@ -407,19 +414,22 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     func resolveInitialFrame(near point: NSPoint, minSize: NSSize) -> NSRect {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return NSRect(x: 200, y: 200, width: 450, height: 260) }
-        if isPinned {
-            return ResultWindowKind.textTranslate.resolveInitialFrame(
-                defaultSize: NSSize(width: 450, height: 260), minSize: minSize, on: screen
+        let defaultSize = NSSize(width: 450, height: 260)
+        if usesFixedPlacement {
+            let fallbackW = ResultWindowKind.textTranslate.savedSize?.width ?? defaultSize.width
+            return WindowPlacementGeometry.resolveTopAnchoredFrame(
+                saved: ResultWindowKind.textTranslate.savedFixedFrame,
+                defaultSize: NSSize(width: fallbackW, height: defaultSize.height),
+                minSize: minSize,
+                targetVisibleFrame: screen.visibleFrame
             )
         }
-        let vf = screen.visibleFrame
-        let saved = ResultWindowKind.textTranslate.savedSize
-        let w = min(max(minSize.width, saved?.width ?? 450), vf.width - 24)
-        let h = min(max(minSize.height, 260), vf.height - 24)
-        let rawX = point.x + 14
-        let rawY = point.y - h - 14
-        let x = min(max(vf.minX + 12, rawX), vf.maxX - w - 12)
-        let y = min(max(vf.minY + 12, rawY), vf.maxY - h - 12)
-        return NSRect(x: round(x), y: round(y), width: round(w), height: round(h))
+        return WindowPlacementGeometry.resolveCursorAnchoredFrame(
+            near: point,
+            savedWidth: ResultWindowKind.textTranslate.savedSize?.width,
+            defaultSize: defaultSize,
+            minSize: minSize,
+            targetVisibleFrame: screen.visibleFrame
+        )
     }
 }

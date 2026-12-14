@@ -255,10 +255,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil
-        ))
+        refreshBoundsTrackingArea(options: [.mouseMoved, .activeAlways, .inVisibleRect])
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

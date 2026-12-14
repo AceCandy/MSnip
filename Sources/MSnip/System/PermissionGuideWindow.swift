@@ -516,13 +516,7 @@ final class CircleIconButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea()
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
@@ -593,11 +587,11 @@ private final class PermissionBadgeView: NSView {
         case .accessibility:
             let circleRect = bounds.insetBy(dx: 1.5, dy: 1.5)
             let grad = NSGradient(
-                starting: NSColor(srgbRed: 0.14, green: 0.62, blue: 1.0, alpha: 1.0),
-                ending: NSColor(srgbRed: 0.0, green: 0.45, blue: 0.96, alpha: 1.0)
+                starting: MSnipUITheme.rgba(0x249EFFFF),
+                ending: MSnipUITheme.rgba(0x0073F5FF)
             )
             grad?.draw(in: NSBezierPath(ovalIn: circleRect), angle: -90)
-            NSColor.white.withAlphaComponent(0.88).setStroke()
+            MSnipUITheme.rgba(0xFFFFFFE0).setStroke()
             let ring = NSBezierPath(ovalIn: circleRect.insetBy(dx: 2.0, dy: 2.0))
             ring.lineWidth = 1.1
             ring.stroke()
@@ -659,9 +653,9 @@ private final class PermissionRowView: NSView {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)
-        (isDark ? NSColor.white.withAlphaComponent(0.05) : NSColor.black.withAlphaComponent(0.025)).setFill()
+        (isDark ? MSnipUITheme.rgba(0xFFFFFF0D) : MSnipUITheme.rgba(0x00000006)).setFill()
         path.fill()
-        (isDark ? NSColor.white.withAlphaComponent(0.11) : NSColor.black.withAlphaComponent(0.09)).setStroke()
+        (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x00000017)).setStroke()
         path.lineWidth = 1.0
         path.stroke()
     }

@@ -4,25 +4,33 @@ import MSnipCore
 
 /// OCR 与 LaTeX 双栏窗口自适应深浅色调色板（浅色 Daylight Porcelain / 深色 Carbon Dark）
 enum ResultTheme {
-    private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
-        NSColor(name: nil) { app in
-            app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+    private static let palette: [NSColor] = {
+        let pairs: [(NSColor, UInt32)] = [
+            (MSnipUITheme.canvasBg,       0x13161BFF), // 0 canvasBg
+            (MSnipUITheme.sidebarBg,      0x20252EFF), // 1 sidebarBg
+            (MSnipUITheme.subtleFill,     0x232832FF), // 2 subtleFill
+            (MSnipUITheme.transWellFill,  0x18202EFF), // 3 transWellFill
+            (MSnipUITheme.activeSoftFill, 0x247AFA38), // 4 activeSoftFill
+            (MSnipUITheme.borderHairline, 0xFFFFFF17), // 5 borderHairline
+            (MSnipUITheme.inkPrimary,     0xEEF2F8FF), // 6 inkPrimary
+            (MSnipUITheme.inkSecondary,   0xA6B1C3FF), // 7 inkSecondary
+            (MSnipUITheme.inkMuted,       0x7D8A9DFF), // 8 inkMuted
+            (MSnipUITheme.accent,         0x4A9CFFFF)  // 9 accent
+        ]
+        return pairs.map { light, hex in
+            let dark = MSnipUITheme.rgba(hex)
+            return NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
         }
-    }
+    }()
 
-    static let canvasBg       = dynamic(light: MSnipUITheme.canvasBg, dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0))
-    static let sidebarBg      = dynamic(light: MSnipUITheme.sidebarBg, dark: NSColor(srgbRed: 0.125, green: 0.145, blue: 0.180, alpha: 1.0))
-    static let cardSolid      = dynamic(light: MSnipUITheme.cardSolid, dark: NSColor(srgbRed: 0.106, green: 0.122, blue: 0.153, alpha: 1.0))
-    static let subtleFill     = dynamic(light: MSnipUITheme.subtleFill, dark: NSColor(srgbRed: 0.137, green: 0.157, blue: 0.196, alpha: 1.0))
-    static let transWellFill  = dynamic(light: MSnipUITheme.transWellFill, dark: NSColor(srgbRed: 0.094, green: 0.125, blue: 0.180, alpha: 1.0))
-    static let activeSoftFill = dynamic(light: MSnipUITheme.activeSoftFill, dark: NSColor(srgbRed: 0.140, green: 0.480, blue: 0.980, alpha: 0.22))
-    static let borderHairline = dynamic(light: MSnipUITheme.borderHairline, dark: NSColor.white.withAlphaComponent(0.09))
-    static let borderStrong   = dynamic(light: MSnipUITheme.borderStrong, dark: NSColor.white.withAlphaComponent(0.16))
-    static let inkPrimary     = dynamic(light: MSnipUITheme.inkPrimary, dark: NSColor(srgbRed: 0.933, green: 0.949, blue: 0.973, alpha: 1.0))
-    static let inkSecondary   = dynamic(light: MSnipUITheme.inkSecondary, dark: NSColor(srgbRed: 0.650, green: 0.695, blue: 0.765, alpha: 1.0))
-    static let inkMuted       = dynamic(light: MSnipUITheme.inkMuted, dark: NSColor(srgbRed: 0.490, green: 0.540, blue: 0.615, alpha: 1.0))
-    static let inkTrans       = dynamic(light: MSnipUITheme.inkTrans, dark: NSColor(srgbRed: 0.815, green: 0.895, blue: 1.000, alpha: 1.0))
-    static let accent         = dynamic(light: MSnipUITheme.accent, dark: NSColor(srgbRed: 0.290, green: 0.610, blue: 1.000, alpha: 1.0))
+    static var canvasBg: NSColor { palette[0] };       static var sidebarBg: NSColor { palette[1] }
+    static var cardSolid: NSColor { MSnipUITheme.cardSolid }
+    static var subtleFill: NSColor { palette[2] };     static var transWellFill: NSColor { palette[3] }
+    static var activeSoftFill: NSColor { palette[4] }; static var borderHairline: NSColor { palette[5] }
+    static var borderStrong: NSColor { MSnipUITheme.borderStrong }
+    static var inkPrimary: NSColor { palette[6] };     static var inkSecondary: NSColor { palette[7] }
+    static var inkMuted: NSColor { palette[8] };       static var inkTrans: NSColor { MSnipUITheme.inkTrans }
+    static var accent: NSColor { palette[9] }
 
     static func cgColor(_ color: NSColor, dark: Bool) -> CGColor {
         let app = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
@@ -39,6 +47,7 @@ enum ResultWindowKind: String {
     case textTranslate
 
     private var frameKey: String { "MSnip.ResultWindow.frame.\(rawValue)" }
+    private var fixedFrameKey: String { "MSnip.ResultWindow.fixedFrame.\(rawValue)" }
     private var pinKey: String {
         self == .ocr
             ? "MSnip.ResultWindow.alwaysOnTop.v3.\(rawValue)"
@@ -86,6 +95,23 @@ enum ResultWindowKind: String {
     func saveFrame(_ frame: NSRect) {
         guard frame.width >= 300, frame.height >= 200 else { return }
         UserDefaults.standard.set(NSStringFromRect(frame), forKey: frameKey)
+    }
+
+    /// 独立存储「固定位置」模式下的记忆坐标与尺寸（不与跟随鼠标时的临时坐标互相污染）
+    var savedFixedFrame: NSRect? {
+        guard let raw = UserDefaults.standard.string(forKey: fixedFrameKey) else { return nil }
+        let r = NSRectFromString(raw)
+        guard r.width >= 300, r.height >= 200 else { return nil }
+        return r
+    }
+
+    func saveFixedFrame(_ frame: NSRect) {
+        guard frame.width >= 300, frame.height >= 200 else { return }
+        UserDefaults.standard.set(NSStringFromRect(frame), forKey: fixedFrameKey)
+    }
+
+    func clearFixedFrame() {
+        UserDefaults.standard.removeObject(forKey: fixedFrameKey)
     }
 }
 
@@ -212,12 +238,12 @@ enum ResultWindowChrome {
             view?.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
         case .frosted:
             let fill = dark ? NSColor(white: 1.0, alpha: 0.105) : NSColor(white: 1.0, alpha: 0.58)
-            let border = dark ? NSColor.white.withAlphaComponent(0.16) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.115)
+            let border = dark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0x0F1A2E1D)
             view?.layer?.backgroundColor = fill.cgColor
             view?.layer?.borderColor = border.cgColor
         case .liquidGlass:
-            let fill = dark ? NSColor(white: 1.0, alpha: 0.065) : NSColor(white: 1.0, alpha: 0.32)
-            let border = dark ? NSColor.white.withAlphaComponent(0.24) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.135)
+            let fill = dark ? NSColor(white: 1.0, alpha: 0.08) : NSColor(white: 1.0, alpha: 0.44)
+            let border = dark ? MSnipUITheme.rgba(0xFFFFFF3D) : MSnipUITheme.rgba(0x0F1A2E22)
             view?.layer?.backgroundColor = fill.cgColor
             view?.layer?.borderColor = border.cgColor
         }
@@ -248,5 +274,20 @@ enum ResultWindowChrome {
     static func placeCenteredNonFlipped(_ field: NSTextField, x: CGFloat, width: CGFloat, centerY: CGFloat) {
         let naturalH = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 600, height: 40)).height ?? 16)
         field.frame = NSRect(x: x, y: GeekTheme.snap(centerY - naturalH * 0.5), width: width, height: naturalH)
+    }
+
+    @MainActor @inline(never)
+    static func addPill(
+        _ title: String = "", symbol: String? = nil, primary: Bool = false,
+        height: CGFloat = 20, fontSize: CGFloat = 12,
+        tip: String? = nil, a11y: String? = nil, in parent: NSView,
+        onClick: @escaping () -> Void
+    ) -> OCRPillButton {
+        let b = OCRPillButton(title: title, symbol: symbol, primary: primary, height: height, fontSize: fontSize)
+        if let tip { b.toolTip = tip }
+        if let a11y { b.setAccessibilityLabel(a11y) }
+        b.onClick = onClick
+        parent.addSubview(b)
+        return b
     }
 }

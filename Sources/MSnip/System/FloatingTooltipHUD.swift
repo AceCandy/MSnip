@@ -185,8 +185,8 @@ private final class TooltipBubbleView: NSView {
     private static let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     private static let titleFont = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
     private static let bodyFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
-    private static let textColor = NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
-    private static let bodyColor = NSColor(srgbRed: 0.85, green: 0.88, blue: 0.94, alpha: 1.0)
+    private static let textColor = MSnipUITheme.rgba(0xF5F7FCFF)
+    private static let bodyColor = MSnipUITheme.rgba(0xD9E0F0FF)
 
     var text: String = ""
     var maxCardWidth: CGFloat = 560
@@ -288,13 +288,13 @@ private final class TooltipBubbleView: NSView {
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
             let path = CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil)
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: NSColor.black.withAlphaComponent(0.28).cgColor)
-            ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 0.95).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: MSnipUITheme.rgba(0x00000047).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x1A1F29F2).cgColor)
             ctx.addPath(path); ctx.fillPath()
             ctx.restoreGState()
 
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.16).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF29).cgColor)
             ctx.setLineWidth(0.75)
             ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.4, dy: 0.4), cornerWidth: corner, cornerHeight: corner, transform: nil))
             ctx.strokePath()

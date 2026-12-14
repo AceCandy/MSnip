@@ -63,13 +63,7 @@ final class EditorCropOverlayView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     private func hitMode(at p: CGPoint) -> DragMode? {
@@ -211,11 +205,11 @@ final class EditorCropOverlayView: NSView {
         maskPath.addRect(mr)
         maskPath.addRect(cr)
         ctx.addPath(maskPath)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.60).cgColor)
+        ctx.setFillColor(MSnipUITheme.rgba(0x00000099).cgColor)
         ctx.fillPath(using: .evenOdd)
 
         // 2) 三分辅助线
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.28).cgColor)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF47).cgColor)
         ctx.setLineWidth(0.75)
         for i in 1...2 {
             let gx = cr.minX + cr.width * CGFloat(i) / 3.0
@@ -226,12 +220,12 @@ final class EditorCropOverlayView: NSView {
         ctx.strokePath()
 
         // 3) 细白主框线
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.88).cgColor)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFE0).cgColor)
         ctx.setLineWidth(1.2)
         ctx.stroke(cr.insetBy(dx: 0.5, dy: 0.5))
 
         // 4) 剪映式四角粗白 L 型直角手柄 + 四边居中白色短杠
-        ctx.setShadow(offset: .zero, blur: 3, color: NSColor.black.withAlphaComponent(0.55).cgColor)
+        ctx.setShadow(offset: .zero, blur: 3, color: MSnipUITheme.rgba(0x0000008C).cgColor)
         ctx.setStrokeColor(NSColor.white.cgColor)
         ctx.setLineWidth(3.2)
         ctx.setLineCap(.round)
@@ -266,7 +260,7 @@ final class EditorCropOverlayView: NSView {
             if cr.width > bw + 14 && cr.height > 28 {
                 let badge = CGRect(x: cr.minX + 8, y: cr.maxY - 26, width: bw, height: 18)
                 let bp = CGPath(roundedRect: badge, cornerWidth: 5, cornerHeight: 5, transform: nil)
-                ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 0.84).cgColor)
+                ctx.setFillColor(MSnipUITheme.rgba(0x141A26D6).cgColor)
                 ctx.addPath(bp); ctx.fillPath()
                 GeekTheme.drawText(txt, in: badge, font: font, color: .white, align: .center)
             }

@@ -456,27 +456,27 @@ extension OCRResultController {
         statusBadgeLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(statusBadgeLabel)
 
-        translateButton = OCRPillButton(title: L("翻译对照"), symbol: "character.bubble", height: 24, fontSize: 11.5)
-        translateButton.toolTip = L("展开或收起下方译文对照区")
-        translateButton.onClick = { [weak self] in self?.toggleTranslationPane() }
-        root.addSubview(translateButton)
+        translateButton = ResultWindowChrome.addPill(
+            L("翻译对照"), symbol: "character.bubble", height: 24, fontSize: 11.5,
+            tip: L("展开或收起下方译文对照区"), in: root
+        ) { [weak self] in self?.toggleTranslationPane() }
 
-        latexButton = OCRPillButton(title: "LaTeX", symbol: "function", height: 24, fontSize: 11.5)
-        latexButton.toolTip = L("将此截图按数学公式重新识别 (LaTeX)")
-        latexButton.onClick = { [weak self] in
+        latexButton = ResultWindowChrome.addPill(
+            "LaTeX", symbol: "function", height: 24, fontSize: 11.5,
+            tip: L("将此截图按数学公式重新识别 (LaTeX)"), in: root
+        ) { [weak self] in
             guard let self, let img = self.currentCGImage else { return }
             let scr = self.currentScreen ?? NSScreen.main ?? NSScreen.screens.first
             if let scr { self.onRecognizeLatex?(img, self.currentScale, scr) }
         }
-        root.addSubview(latexButton)
 
         topDivider = NSView(); topDivider.wantsLayer = true
         root.addSubview(topDivider)
 
-        settingsButton = OCRPillButton(title: "", symbol: "slider.horizontal.3", height: 24)
-        settingsButton.toolTip = L("前往「设置 → 识字与翻译」统一配置 OCR、公式与翻译引擎")
-        settingsButton.setAccessibilityLabel(L("翻译设置"))
-        settingsButton.onClick = { [weak self] in
+        settingsButton = ResultWindowChrome.addPill(
+            symbol: "slider.horizontal.3", height: 24,
+            tip: L("前往「设置 → 识字与翻译」统一配置 OCR、公式与翻译引擎"), a11y: L("翻译设置"), in: root
+        ) { [weak self] in
             guard let self else { return }
             self.isSuppressingAutoClose = true
             if self.isTranslationActive && self.lastTranslationFailed {
@@ -485,18 +485,16 @@ extension OCRResultController {
                 self.onOpenOCRSettings?()
             }
         }
-        root.addSubview(settingsButton)
 
         themeButton = ResultWindowChrome.makeThemeButton { [weak self] dark in self?.applyWindowTheme(dark: dark) }
         themeButton.pillHeight = 24
         themeButton.setAccessibilityLabel(L("切换深浅外观"))
         root.addSubview(themeButton)
 
-        pinTopButton = OCRPillButton(title: "", symbol: isPinned ? "pin.fill" : "pin", height: 24)
-        pinTopButton.setAccessibilityLabel(L("固定窗口"))
-        pinTopButton.onClick = { [weak self] in self?.togglePin() }
+        pinTopButton = ResultWindowChrome.addPill(
+            symbol: isPinned ? "pin.fill" : "pin", height: 24, a11y: L("固定窗口"), in: root
+        ) { [weak self] in self?.togglePin() }
         syncPinButton()
-        root.addSubview(pinTopButton)
 
         // 2) 左栏原图卡（含 28pt 轻量标题栏 + 原生实况文本划选区）
         leftCard = ResultWindowChrome.makeCardContainer(cornerRadius: 10)
@@ -534,24 +532,21 @@ extension OCRResultController {
 
         buildOCREngineControls(in: sourceCard)
 
-        mergeModeButton = OCRPillButton(title: L("合并段落"), symbol: "text.alignleft", height: 20, fontSize: 10.5)
+        mergeModeButton = ResultWindowChrome.addPill(
+            L("合并段落"), symbol: "text.alignleft", height: 20, fontSize: 10.5,
+            tip: L("合并硬换行组成完整段落（再次点击恢复保持原换行）"), in: sourceCard
+        ) { [weak self] in self?.toggleMergeParagraphs() }
         mergeModeButton.isToggledOn = (layoutMode == .mergeParagraphs)
-        mergeModeButton.toolTip = L("合并硬换行组成完整段落（再次点击恢复保持原换行）")
-        mergeModeButton.onClick = { [weak self] in self?.toggleMergeParagraphs() }
-        sourceCard.addSubview(mergeModeButton)
 
-        exactModeButton = OCRPillButton(title: "", symbol: "curlybraces", height: 20)
+        exactModeButton = ResultWindowChrome.addPill(
+            symbol: "curlybraces", height: 20,
+            tip: L("代码防纠错：关闭 Apple 词典自动纠错，原样识别代码与标识符"), a11y: L("代码防纠错"), in: sourceCard
+        ) { [weak self] in self?.toggleExactCodeMode() }
         exactModeButton.isToggledOn = exactCodeMode
-        exactModeButton.toolTip = L("代码防纠错：关闭 Apple 词典自动纠错，原样识别代码与标识符")
-        exactModeButton.setAccessibilityLabel(L("代码防纠错"))
-        exactModeButton.onClick = { [weak self] in self?.toggleExactCodeMode() }
-        sourceCard.addSubview(exactModeButton)
 
-        copySourceMiniBtn = OCRPillButton(title: "", symbol: "doc.on.doc", height: 20)
-        copySourceMiniBtn.toolTip = L("复制识别原文")
-        copySourceMiniBtn.setAccessibilityLabel(L("复制识别原文"))
-        copySourceMiniBtn.onClick = { [weak self] in self?.copySourceText() }
-        sourceCard.addSubview(copySourceMiniBtn)
+        copySourceMiniBtn = ResultWindowChrome.addPill(
+            symbol: "doc.on.doc", height: 20, tip: L("复制识别原文"), a11y: L("复制识别原文"), in: sourceCard
+        ) { [weak self] in self?.copySourceText() }
 
         qrBannerBox = NSView()
         qrBannerBox.wantsLayer = true
@@ -561,22 +556,18 @@ extension OCRResultController {
         qrValueLabel.lineBreakMode = .byTruncatingMiddle
         qrBannerBox.addSubview(qrValueLabel)
 
-        qrCopyBtn = OCRPillButton(title: L("复制码值"), height: 22, fontSize: 11)
-        qrCopyBtn.onClick = { [weak self] in
+        qrCopyBtn = ResultWindowChrome.addPill(L("复制码值"), height: 22, fontSize: 11, in: qrBannerBox) { [weak self] in
             if let code = self?.currentOutput?.qrPayloads.first ?? self?.nonAppleQRPayloads.first {
                 ClipboardAndSave.copyText(code)
                 self?.finishUserCopy(message: L("✓ 二维码内容已复制"))
             }
         }
-        qrBannerBox.addSubview(qrCopyBtn)
 
-        qrOpenBtn = OCRPillButton(title: L("打开链接"), height: 22, fontSize: 11)
-        qrOpenBtn.onClick = { [weak self] in
+        qrOpenBtn = ResultWindowChrome.addPill(L("打开链接"), height: 22, fontSize: 11, in: qrBannerBox) { [weak self] in
             if let raw = self?.currentOutput?.qrPayloads.first ?? self?.nonAppleQRPayloads.first, let url = URL(string: raw) {
                 NSWorkspace.shared.open(url)
             }
         }
-        qrBannerBox.addSubview(qrOpenBtn)
         sourceCard.addSubview(qrBannerBox)
 
         textScrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 300))
@@ -606,24 +597,17 @@ extension OCRResultController {
         buildTranslationSubtree(in: root)
 
         // 5) 极简底部动作条（左：贴原图 + 可选表格；右：可选复制原文 + 主 CTA）
-        pinButton = OCRPillButton(title: L("贴原图到桌面"), symbol: "pin", height: 26, fontSize: 11.5)
-        pinButton.onClick = { [weak self] in
+        pinButton = ResultWindowChrome.addPill(L("贴原图到桌面"), symbol: "pin", height: 26, fontSize: 11.5, in: root) { [weak self] in
             guard let self, let img = self.currentCGImage else { return }
             let scr = self.currentScreen ?? NSScreen.main ?? NSScreen.screens.first
             if let scr { self.onPinImage?(img, self.currentScale, scr) }
         }
-        root.addSubview(pinButton)
 
         buildTableCopyButton(in: root)
 
-        copySourceFooterBtn = OCRPillButton(title: L("复制原文"), symbol: "doc.on.doc", height: 26, fontSize: 11.5)
-        copySourceFooterBtn.toolTip = L("复制识别原文")
-        copySourceFooterBtn.onClick = { [weak self] in self?.copySourceText() }
-        root.addSubview(copySourceFooterBtn)
+        copySourceFooterBtn = ResultWindowChrome.addPill(L("复制原文"), symbol: "doc.on.doc", height: 26, fontSize: 11.5, tip: L("复制识别原文"), in: root) { [weak self] in self?.copySourceText() }
 
-        copyButton = OCRPillButton(title: L("复制文本 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 26, fontSize: 11.5)
-        copyButton.onClick = { [weak self] in self?.copyPreferredText() }
-        root.addSubview(copyButton)
+        copyButton = ResultWindowChrome.addPill(L("复制文本 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 26, fontSize: 11.5, in: root) { [weak self] in self?.copyPreferredText() }
     }
 
     func relayoutContent() {

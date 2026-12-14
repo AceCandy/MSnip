@@ -87,7 +87,7 @@ private final class ArrowGlyphView: NSView {
         path.closeSubpath()
 
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 5.5, color: NSColor.black.withAlphaComponent(0.30).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 5.5, color: MSnipUITheme.rgba(0x0000004C).cgColor)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
 
         ctx.addPath(path)
@@ -100,8 +100,8 @@ private final class ArrowGlyphView: NSView {
         ctx.addPath(path)
         ctx.clip()
         let colors = [
-            NSColor(srgbRed: 0.14, green: 0.58, blue: 1.0, alpha: 1.0).cgColor,
-            NSColor(srgbRed: 0.0, green: 0.44, blue: 0.96, alpha: 1.0).cgColor
+            MSnipUITheme.rgba(0x2494FFFF).cgColor,
+            MSnipUITheme.rgba(0x0070F5FF).cgColor
         ] as CFArray
         if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
             ctx.drawLinearGradient(grad, start: CGPoint(x: cx, y: tipY), end: CGPoint(x: cx, y: bottomY), options: [])
@@ -145,13 +145,7 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect])
     }
 
     override func cursorUpdate(with event: NSEvent) { (isPressing ? NSCursor.closedHand : NSCursor.openHand).set() }
@@ -224,8 +218,8 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
         let stroke: NSColor = isHovered
             ? NSColor.controlAccentColor.withAlphaComponent(0.70)
             : (isDark
-                ? NSColor.white.withAlphaComponent(0.13)
-                : NSColor(srgbRed: 0.86, green: 0.855, blue: 0.88, alpha: 1.0))
+                ? MSnipUITheme.rgba(0xFFFFFF21)
+                : MSnipUITheme.rgba(0xDBDAE0FF))
         stroke.setStroke()
         path.lineWidth = 1.0
         path.stroke()
@@ -269,7 +263,7 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
         img.lockFocus()
         let r = NSRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
         let p = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
-        (isDark ? NSColor(srgbRed: 0.20, green: 0.21, blue: 0.24, alpha: 0.96) : NSColor(white: 1.0, alpha: 0.97)).setFill()
+        (isDark ? MSnipUITheme.rgba(0x33363DF5) : NSColor(white: 1.0, alpha: 0.97)).setFill()
         p.fill()
         NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
         p.lineWidth = 1.2

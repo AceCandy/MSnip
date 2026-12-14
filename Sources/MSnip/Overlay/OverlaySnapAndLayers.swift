@@ -406,7 +406,7 @@ enum AnnotationEditChrome {
         ctx.saveGState()
         let accent = MSnipUITheme.accent.withAlphaComponent(0.72).cgColor
         if let outline = obj.selectionOutlineRect {
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.65).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFA6).cgColor)
             ctx.setLineWidth(2.2 / z)
             ctx.setLineDash(phase: 0, lengths: [4.0 / z, 3.0 / z])
             ctx.stroke(outline)
@@ -424,7 +424,7 @@ enum AnnotationEditChrome {
             let hr = 3.2 / z
             for hp in obj.editableHandles() {
                 let r = CGRect(x: hp.point.x - hr, y: hp.point.y - hr, width: hr * 2, height: hr * 2)
-                ctx.setFillColor(NSColor.white.withAlphaComponent(0.92).cgColor)
+                ctx.setFillColor(MSnipUITheme.rgba(0xFFFFFFEB).cgColor)
                 ctx.fillEllipse(in: r)
                 ctx.setStrokeColor(accent)
                 ctx.setLineWidth(1.3 / z)
@@ -445,7 +445,7 @@ enum AnnotationEditChrome {
         let z = max(0.05, zoom)
         ctx.saveGState()
         if let outline = obj.selectionOutlineRect {
-            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.36).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0x0000005C).cgColor)
             ctx.setLineWidth(2.2 / z)
             ctx.setLineDash(phase: 0, lengths: [4.0 / z, 3.0 / z])
             ctx.stroke(outline)
@@ -456,7 +456,7 @@ enum AnnotationEditChrome {
         } else if case .step(let center, _, _) = obj.payload {
             let r = obj.style.stepBadgeRadius + 3.0
             let circle = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
-            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.36).cgColor)
+            ctx.setStrokeColor(MSnipUITheme.rgba(0x0000005C).cgColor)
             ctx.setLineWidth(2.2 / z)
             ctx.setLineDash(phase: 0, lengths: [4.0 / z, 3.0 / z])
             ctx.strokeEllipse(in: circle)
@@ -471,7 +471,7 @@ enum AnnotationEditChrome {
             let hr = (isHot ? 5.6 : 4.6) / z
             let r = CGRect(x: hp.point.x - hr, y: hp.point.y - hr, width: hr * 2, height: hr * 2)
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: NSColor.black.withAlphaComponent(0.38).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: MSnipUITheme.rgba(0x00000061).cgColor)
             ctx.setFillColor((isHot ? MSnipUITheme.accent : NSColor.white).cgColor)
             ctx.fillEllipse(in: r)
             ctx.restoreGState()
@@ -510,9 +510,9 @@ enum AnnotationEditChrome {
 
         ctx.saveGState()
         let path = CGPath(roundedRect: pill, cornerWidth: 5.5 / z, cornerHeight: 5.5 / z, transform: nil)
-        ctx.setFillColor(NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.86).cgColor)
+        ctx.setFillColor(MSnipUITheme.rgba(0x141A24DB).cgColor)
         ctx.addPath(path); ctx.fillPath()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.18).cgColor)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF2E).cgColor)
         ctx.setLineWidth(1.0 / z)
         ctx.addPath(path); ctx.strokePath()
         let prev = NSGraphicsContext.current
@@ -536,7 +536,7 @@ final class OverlayDimAndSnapView: NSView {
     private let snapBorder = CALayer()
     private var cachedCornerParams: (radius: CGFloat, box: CGFloat, scale: CGFloat)?
 
-    private static let dimColor = NSColor.black.withAlphaComponent(0.46).cgColor
+    private static let dimColor = MSnipUITheme.rgba(0x00000075).cgColor
 
     override var isFlipped: Bool { true }
 
@@ -734,7 +734,7 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
 
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let capFill = useGlass
-            ? (isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.065))
+            ? (isDark ? MSnipUITheme.rgba(0xFFFFFF24) : MSnipUITheme.rgba(0x00000011))
             : MSnipUITheme.subtleFill
         let keySpineRightX = round(padX + maxKeyCapW), descLeftX = round(keySpineRightX + 14)
         for (idx, row) in rows.enumerated() {

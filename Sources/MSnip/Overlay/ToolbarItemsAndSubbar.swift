@@ -294,7 +294,7 @@ extension ToolbarView {
                 MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: 5.8, hovered: hov)
                 let sx = GeekTheme.snap(r.midX - (symW + gap + textW) * 0.5)
                 ctx.saveGState()
-                ctx.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 0.8, color: NSColor.black.withAlphaComponent(0.14).cgColor)
+                ctx.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 0.8, color: MSnipUITheme.rgba(0x00000024).cgColor)
                 GeekTheme.drawSymbol("checkmark", pointSize: 10.5, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.98, tint: .white)
                 GeekTheme.drawText(label, in: CGRect(x: sx + symW + gap, y: r.minY, width: textW + 2, height: r.height), font: font, color: .white)
                 ctx.restoreGState()
@@ -367,13 +367,7 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }

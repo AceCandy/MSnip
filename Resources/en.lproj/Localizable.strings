@@ -244,7 +244,6 @@
 "全部截图" = "All";
 "关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡" = "Off: never show the preview card. Save & Rec (default): show a 3.5 s preview card in the bottom-right corner after saving a file, finishing a recording, or one-shot captures (full screen / repeat / window), while regular selection copies stay silent. All: also show it after regular and scrolling copies";
 "右下角预览速览卡" = "Preview card";
-"复制与保存轻提示音" = "Sound on copy & save";
 "配置与诊断" = "Settings & Diagnostics";
 "导入/导出常规偏好、保存格式与快捷键配置（自动排除全部 API Key 保证密钥安全）" = "Import or export preferences, formats and shortcuts (API keys are never included)";
 "备份与迁移配置" = "Back up settings";
@@ -322,6 +321,13 @@
 "从「模型与服务」池中挑选默认翻译引擎（同时用于截图翻译与划词 / 文本翻译）" = "Default service from Services tab (shared by screenshot and selection/text translation)";
 "默认目标语言" = "Target language";
 "截图翻译展示方式" = "Screenshot display";
+"跟随鼠标" = "Follow Cursor";
+"固定位置" = "Fixed Position";
+"翻译窗口显示位置" = "Translate window position";
+"跟随鼠标：在划词或光标附近弹出；固定位置：默认在屏幕中央显示，拖动或调宽后自动记忆位置，跨屏时自动居中到当前屏" = "Follow Cursor: open near the selection or pointer. Fixed Position: open centered on the active display by default, remembering any position or width you drag it to (re-centers automatically on other displays)";
+"复位居中" = "Reset";
+"清除已记忆的固定位置，下次重新在屏幕中央打开" = "Clear the remembered position and re-center next time";
+"已复位为屏幕中央，下次打开生效" = "Position reset to screen center";
 "划词快捷键 · %@ ›" = "Selection · %@ ›";
 "在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）" = "Select text in any app and press this shortcut to translate, or press with no selection to open the quick input window (click to change)";
 "选中文字后显示悬浮译标" = "Show floating button on text selection";

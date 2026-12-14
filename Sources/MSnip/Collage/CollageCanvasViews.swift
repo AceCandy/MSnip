@@ -41,8 +41,7 @@ final class CollagePreviewCanvasView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func resetCursorRects() {
@@ -114,14 +113,14 @@ final class CollagePreviewCanvasView: NSView {
 
         ctx.saveGState()
         let boardBg = isDark
-            ? NSColor(srgbRed: 0.088, green: 0.098, blue: 0.120, alpha: 1.0)
-            : NSColor(srgbRed: 0.925, green: 0.936, blue: 0.956, alpha: 1.0)
+            ? MSnipUITheme.rgba(0x16191FFF)
+            : MSnipUITheme.rgba(0xECEFF4FF)
         ctx.setFillColor(boardBg.cgColor)
         ctx.addPath(bgPath); ctx.fillPath()
         ctx.addPath(bgPath); ctx.clip()
 
         // 细腻点阵暗房底纹（16pt 栅格微点，增强成品卡片悬浮层次）
-        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : NSColor(srgbRed: 0.1, green: 0.16, blue: 0.28, alpha: 0.065)).cgColor)
+        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : MSnipUITheme.rgba(0x1A294711)).cgColor)
         let step: CGFloat = 16
         var gy: CGFloat = 12
         while gy < bounds.height - 6 {
@@ -184,7 +183,7 @@ final class CollagePreviewCanvasView: NSView {
         if isHoveringCollage, let pills = collageHoverPillRects(anchorRect: dst) {
             if let editR = pills.edit {
                 drawActionHintPill(in: ctx, rect: editR, symbol: "pencil", label: L("编辑"),
-                                   fill: hoveredEditPill ? GeekTheme.accent.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.64))
+                                   fill: hoveredEditPill ? GeekTheme.accent.withAlphaComponent(0.92) : MSnipUITheme.rgba(0x000000A3))
             }
             drawActionHintPill(in: ctx, rect: pills.zoom, symbol: "magnifyingglass", label: L("大图"),
                                fill: NSColor.black.withAlphaComponent(hoveredZoomPill ? 0.80 : 0.64))
@@ -206,9 +205,8 @@ final class CollagePreviewCanvasView: NSView {
     }
 
     private func drawActionHintPill(in ctx: CGContext, rect pill: CGRect, symbol: String, label: String, fill: NSColor) {
-        let pp = CGPath(roundedRect: pill, cornerWidth: 10, cornerHeight: 10, transform: nil)
         ctx.saveGState()
-        ctx.setFillColor(fill.cgColor); ctx.addPath(pp); ctx.fillPath()
+        ctx.fillRoundedRect(pill, radius: 10, color: fill.cgColor)
         ToolbarView.drawSymbol(symbol, in: CGRect(x: pill.minX + 6, y: pill.minY + 4, width: 11, height: 12), pointSize: 10.0, alpha: 0.96, tint: .white)
         GeekTheme.drawText(label, in: CGRect(x: pill.minX + 19, y: pill.minY, width: pill.width - 24, height: pill.height),
                            font: .systemFont(ofSize: 10.5, weight: .semibold), color: .white)
@@ -278,8 +276,7 @@ private final class CollageFilmstripCardView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -355,20 +352,16 @@ private final class CollageFilmstripCardView: NSView {
         ctx.setLineWidth(isDragging ? 2.0 : (hovered ? 1.4 : 0.75)); ctx.addPath(path); ctx.strokePath()
 
         let badge = CGRect(x: 3.5, y: 3.5, width: 15, height: 14)
-        let bp = CGPath(roundedRect: badge, cornerWidth: 7, cornerHeight: 7, transform: nil)
-        ctx.setFillColor((item.originalBackup != nil ? GeekTheme.accent : NSColor.black).withAlphaComponent(0.68).cgColor)
-        ctx.addPath(bp); ctx.fillPath()
+        ctx.fillRoundedRect(badge, radius: 7, color: (item.originalBackup != nil ? GeekTheme.accent : NSColor.black).withAlphaComponent(0.68).cgColor)
         GeekTheme.drawText("\(index + 1)", in: badge, font: .monospacedDigitSystemFont(ofSize: 8.8, weight: .bold), color: .white, align: .center)
 
         if hovered && !isDragging {
-            let rr = removeRect, rp = CGPath(roundedRect: rr, cornerWidth: 7, cornerHeight: 7, transform: nil)
-            ctx.setFillColor((hoveredRemove ? NSColor.systemRed.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.68)).cgColor)
-            ctx.addPath(rp); ctx.fillPath()
+            let rr = removeRect
+            ctx.fillRoundedRect(rr, radius: 7, color: (hoveredRemove ? NSColor.systemRed.withAlphaComponent(0.92) : MSnipUITheme.rgba(0x000000AD)).cgColor)
             ToolbarView.drawSymbol("xmark", in: rr.insetBy(dx: 2, dy: 2), alpha: 0.96, tint: .white)
 
-            let er = editRect, ep = CGPath(roundedRect: er, cornerWidth: 7, cornerHeight: 7, transform: nil)
-            ctx.setFillColor((hoveredEdit ? GeekTheme.accent.withAlphaComponent(0.95) : NSColor.black.withAlphaComponent(0.68)).cgColor)
-            ctx.addPath(ep); ctx.fillPath()
+            let er = editRect
+            ctx.fillRoundedRect(er, radius: 7, color: (hoveredEdit ? GeekTheme.accent.withAlphaComponent(0.95) : MSnipUITheme.rgba(0x000000AD)).cgColor)
             ToolbarView.drawSymbol("pencil", in: er.insetBy(dx: 2.2, dy: 2.0), alpha: 0.96, tint: .white)
         }
         ctx.restoreGState()

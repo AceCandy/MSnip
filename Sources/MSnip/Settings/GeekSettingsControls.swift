@@ -26,8 +26,7 @@ final class GeekButton: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: isEnabled ? .pointingHand : .arrow) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -64,50 +63,36 @@ final class GeekButton: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
         let alpha: CGFloat = isEnabled ? 1.0 : 0.45
         ctx.saveGState()
         let fg: NSColor
         switch style {
         case .emeraldSoft:
-            ctx.setFillColor((hovered ? GeekTheme.emerald.withAlphaComponent(0.24) : GeekTheme.emeraldSoft).cgColor)
-            ctx.addPath(p); ctx.fillPath()
-            ctx.setStrokeColor(GeekTheme.emerald.withAlphaComponent(0.38).cgColor)
-            ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.drawRoundedRect(r, radius: 7.0, fill: (hovered ? GeekTheme.emerald.withAlphaComponent(0.24) : GeekTheme.emeraldSoft).cgColor,
+                                stroke: GeekTheme.emerald.withAlphaComponent(0.38).cgColor)
             fg = GeekTheme.emerald
         case .amberSoft:
-            ctx.setFillColor(GeekTheme.amber.withAlphaComponent(hovered ? 0.24 : 0.14).cgColor)
-            ctx.addPath(p); ctx.fillPath()
-            ctx.setStrokeColor(GeekTheme.amber.withAlphaComponent(0.45).cgColor)
-            ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.drawRoundedRect(r, radius: 7.0, fill: GeekTheme.amber.withAlphaComponent(hovered ? 0.24 : 0.14).cgColor,
+                                stroke: GeekTheme.amber.withAlphaComponent(0.45).cgColor)
             fg = GeekTheme.amber
         case .dangerSoft:
-            ctx.setFillColor(GeekTheme.danger.withAlphaComponent(hovered ? 0.24 : 0.14).cgColor)
-            ctx.addPath(p); ctx.fillPath()
-            ctx.setStrokeColor(GeekTheme.danger.withAlphaComponent(0.50).cgColor)
-            ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.drawRoundedRect(r, radius: 7.0, fill: GeekTheme.danger.withAlphaComponent(hovered ? 0.24 : 0.14).cgColor,
+                                stroke: GeekTheme.danger.withAlphaComponent(0.50).cgColor)
             fg = GeekTheme.danger
         case .accent:
-            ctx.setFillColor((hovered ? GeekTheme.accent.withAlphaComponent(0.26) : GeekTheme.accentSoft).cgColor)
-            ctx.addPath(p); ctx.fillPath()
-            ctx.setStrokeColor(GeekTheme.accent.withAlphaComponent(0.55).cgColor)
-            ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.drawRoundedRect(r, radius: 7.0, fill: (hovered ? GeekTheme.accent.withAlphaComponent(0.26) : GeekTheme.accentSoft).cgColor,
+                                stroke: GeekTheme.accent.withAlphaComponent(0.55).cgColor)
             fg = GeekTheme.accent
         case .subtle:
             let lit = hovered && isEnabled
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: 0.6), blur: 1.6, color: GeekTheme.softShadow.cgColor)
-            ctx.setFillColor((lit ? GeekTheme.controlHover : GeekTheme.controlBg).cgColor)
-            ctx.addPath(p); ctx.fillPath()
+            ctx.fillRoundedRect(r, radius: 7.0, color: (lit ? GeekTheme.controlHover : GeekTheme.controlBg).cgColor)
             ctx.restoreGState()
-            ctx.setStrokeColor((lit ? GeekTheme.borderStrong : GeekTheme.border).cgColor)
-            ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.strokeRoundedRect(r, radius: 7.0, color: (lit ? GeekTheme.borderStrong : GeekTheme.border).cgColor)
             fg = GeekTheme.inkPrimary
         case .ghost:
-            if hovered && isEnabled {
-                ctx.setFillColor(GeekTheme.pillSubtle.cgColor)
-                ctx.addPath(p); ctx.fillPath()
-            }
+            if hovered && isEnabled { ctx.fillRoundedRect(r, radius: 7.0, color: GeekTheme.pillSubtle.cgColor) }
             fg = (hovered && isEnabled) ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
         }
 
@@ -164,8 +149,7 @@ final class GeekDropdownPill: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -198,15 +182,12 @@ final class GeekDropdownPill: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
         ctx.saveGState()
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: 0.6), blur: 1.6, color: GeekTheme.softShadow.cgColor)
-        ctx.setFillColor((hovered ? GeekTheme.controlHover : GeekTheme.controlBg).cgColor)
-        ctx.addPath(path); ctx.fillPath()
+        ctx.fillRoundedRect(r, radius: 7.0, color: (hovered ? GeekTheme.controlHover : GeekTheme.controlBg).cgColor)
         ctx.restoreGState()
-        ctx.setStrokeColor((hovered ? GeekTheme.borderStrong : GeekTheme.border).cgColor)
-        ctx.setLineWidth(1.0); ctx.addPath(path); ctx.strokePath()
+        ctx.strokeRoundedRect(r, radius: 7.0, color: (hovered ? GeekTheme.borderStrong : GeekTheme.border).cgColor)
 
         var leftX: CGFloat = 11
         if let sym = symbolName {
@@ -263,13 +244,9 @@ final class ProviderRowCellView: NSTableCellView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         if isRowSelected || hovered {
-            let bg = CGPath(roundedRect: bounds.insetBy(dx: 4, dy: 2), cornerWidth: 7.5, cornerHeight: 7.5, transform: nil)
-            ctx.setFillColor((isRowSelected ? GeekTheme.controlHover : GeekTheme.hoverSoft).cgColor)
-            ctx.addPath(bg); ctx.fillPath()
-            if isRowSelected {
-                ctx.setStrokeColor(GeekTheme.borderStrong.cgColor)
-                ctx.setLineWidth(1.0); ctx.addPath(bg); ctx.strokePath()
-            }
+            ctx.drawRoundedRect(bounds.insetBy(dx: 4, dy: 2), radius: 7.5,
+                                fill: (isRowSelected ? GeekTheme.controlHover : GeekTheme.hoverSoft).cgColor,
+                                stroke: isRowSelected ? GeekTheme.borderStrong.cgColor : nil)
         }
         MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 14, y: bounds.midY), color: dotColor, halo: isPrimary)
 
@@ -281,8 +258,7 @@ final class ProviderRowCellView: NSTableCellView {
             let badgeFg: NSColor = isPrimary ? GeekTheme.emerald : (isReady ? GeekTheme.accent : GeekTheme.inkMuted)
             let bw: CGFloat = 44, bh: CGFloat = 20
             let br = CGRect(x: bounds.width - bw - 8, y: GeekTheme.snap((bounds.height - bh) * 0.5), width: bw, height: bh)
-            ctx.setFillColor(badgeBg.cgColor)
-            ctx.addPath(CGPath(roundedRect: br, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)); ctx.fillPath()
+            ctx.fillRoundedRect(br, radius: 5.0, color: badgeBg.cgColor)
             GeekTheme.drawText(badgeText, in: br, font: .systemFont(ofSize: 10.5, weight: .semibold), color: badgeFg, align: .center)
             titleMaxX = br.minX - 4
         }
@@ -370,8 +346,7 @@ final class GeekInputBox: NSView, NSViewToolTipOwner, SurfaceRefreshable {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -533,13 +508,7 @@ final class GeekProgressSlider: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea()
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
@@ -596,15 +565,9 @@ final class GeekProgressSlider: NSView {
         let trackH: CGFloat = 4.0
         let trackY = GeekTheme.snap((bounds.height - trackH) * 0.5)
         let trackRect = CGRect(x: r.minX, y: trackY, width: r.maxX - r.minX, height: trackH)
-        let trackPath = CGPath(roundedRect: trackRect, cornerWidth: 2.0, cornerHeight: 2.0, transform: nil)
-
         ctx.saveGState()
         // 1) 背景轨道
-        ctx.setFillColor(GeekTheme.segTrackBg.cgColor)
-        ctx.addPath(trackPath); ctx.fillPath()
-        ctx.setStrokeColor(GeekTheme.border.cgColor)
-        ctx.setLineWidth(0.75)
-        ctx.addPath(trackPath); ctx.strokePath()
+        ctx.drawRoundedRect(trackRect, radius: 2.0, fill: GeekTheme.segTrackBg.cgColor, stroke: GeekTheme.border.cgColor, lineWidth: 0.75)
 
         // 2) 默认刻度微提示线（45%）
         let defX = round(r.minX + (r.maxX - r.minX) * defaultValue)
@@ -614,10 +577,7 @@ final class GeekProgressSlider: NSView {
         // 3) 蓝色高亮进度填充
         let fillW = max(0, (r.maxX - r.minX) * value)
         if fillW > 0.5 {
-            let fillRect = CGRect(x: r.minX, y: trackY, width: fillW, height: trackH)
-            let fillPath = CGPath(roundedRect: fillRect, cornerWidth: 2.0, cornerHeight: 2.0, transform: nil)
-            ctx.setFillColor(GeekTheme.accent.cgColor)
-            ctx.addPath(fillPath); ctx.fillPath()
+            ctx.fillRoundedRect(CGRect(x: r.minX, y: trackY, width: fillW, height: trackH), radius: 2.0, color: GeekTheme.accent.cgColor)
         }
 
         // 4) 圆形滑块手柄

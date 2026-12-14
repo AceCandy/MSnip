@@ -678,3 +678,16 @@ public enum ShelfTriggerGeometry {
         return min(max(0, currentX + rawStep), maxX)
     }
 }
+
+/// 划词 / 文本翻译浮窗的弹出位置模式（跟随鼠标，或默认屏幕中央并记忆拖动位置）
+public enum TextTranslateWindowPlacement: String, CaseIterable, Codable, Sendable {
+    case followCursor = "followCursor"
+    case fixed        = "fixed"
+
+    public var title: String {
+        switch self {
+        case .followCursor: return L("跟随鼠标")
+        case .fixed:        return L("固定位置")
+        }
+    }
+}

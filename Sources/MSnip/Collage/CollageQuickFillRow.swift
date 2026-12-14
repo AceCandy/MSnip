@@ -68,8 +68,7 @@ final class CollageQuickFillRow: NSView {
     override func resetCursorRects() { dotRects().forEach { addCursorRect($0.insetBy(dx: -3, dy: -3), cursor: .pointingHand) } }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
     private func index(at event: NSEvent) -> Int? {
         let p = convert(event.locationInWindow, from: nil)
@@ -98,7 +97,7 @@ final class CollageQuickFillRow: NSView {
                 ctx.fill(CGRect(x: rect.midX, y: rect.midY, width: q, height: q))
             }
             ctx.restoreGState()
-            ctx.setStrokeColor((GeekTheme.isDark ? NSColor.white.withAlphaComponent(0.22) : NSColor.black.withAlphaComponent(0.16)).cgColor)
+            ctx.setStrokeColor((GeekTheme.isDark ? MSnipUITheme.rgba(0xFFFFFF38) : MSnipUITheme.rgba(0x00000029)).cgColor)
             ctx.setLineWidth(0.8); ctx.addPath(CGPath(ellipseIn: rect.insetBy(dx: 0.4, dy: 0.4), transform: nil)); ctx.strokePath()
             if i == selected || i == hoveredIndex {
                 let ring = rect.insetBy(dx: -3, dy: -3)
@@ -175,8 +174,7 @@ final class CollageCustomFillButton: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }

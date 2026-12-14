@@ -35,8 +35,8 @@ final class OverlayCaliperLayerView: NSView {
         let topY = CGFloat(m.topPx) / s
         let bottomY = CGFloat(m.bottomPx + 1) / s
 
-        let coral = NSColor(srgbRed: 0.965, green: 0.255, blue: 0.376, alpha: 1.0) // #F64160
-        let halo = NSColor.black.withAlphaComponent(0.55)
+        let coral = MSnipUITheme.rgba(0xF64160FF) // #F64160
+        let halo = MSnipUITheme.rgba(0x0000008C)
 
         // 1) 淡珊瑚色测距区间微提示框（仅四边均命中有效 UI 边界且非整屏时轻柔描出轮廓）
         let rectW = rightX - leftX
@@ -138,7 +138,7 @@ final class OverlayCaliperLayerView: NSView {
     private static func drawBadge(ctx: CGContext, rect: CGRect, text: String, bg: NSColor) {
         let p = CGPath(roundedRect: rect, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 4, color: NSColor.black.withAlphaComponent(0.32).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 4, color: MSnipUITheme.rgba(0x00000052).cgColor)
         ctx.setFillColor(bg.cgColor)
         ctx.addPath(p); ctx.fillPath()
         ctx.restoreGState()
@@ -301,7 +301,7 @@ extension OverlayView {
 
     func drawSelectionChrome(ctx: CGContext, sel: CGRect, cornerRadius: CGFloat) {
         ctx.saveGState()
-        let borderCol = isRecordingMode ? MSnipUITheme.danger : NSColor(srgbRed: 0.16, green: 0.58, blue: 1.0, alpha: 1.0)
+        let borderCol = isRecordingMode ? MSnipUITheme.danger : MSnipUITheme.rgba(0x2994FFFF)
         ctx.setStrokeColor(borderCol.cgColor)
         ctx.setLineWidth(2.0)
         if cornerRadius > 0.5 {
@@ -367,7 +367,7 @@ final class OverlaySaveMenuView: GlassOverlayBarView {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.menuWidth, height: 180), cornerRadius: 9.5)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
+        layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
         layer?.shadowOpacity = 0.22
         layer?.shadowRadius = 12
         layer?.shadowOffset = CGSize(width: 0, height: 4)
@@ -381,13 +381,7 @@ final class OverlaySaveMenuView: GlassOverlayBarView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     func reload(folders: [QuickSaveFolder]) {

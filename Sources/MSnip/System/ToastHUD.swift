@@ -401,8 +401,8 @@ private final class ToastCardView: NSView {
         self.onHoverChanged = onHoverChanged
         self.statusSymbol = isProgressMode ? "arrow.down" : (isWarn ? "exclamationmark" : (isOK ? "checkmark" : "info"))
         self.badgeColor = isWarn
-            ? NSColor(srgbRed: 0.95, green: 0.55, blue: 0.08, alpha: 1.0)
-            : (isOK ? NSColor(srgbRed: 0.06, green: 0.68, blue: 0.44, alpha: 1.0) : MSnipUITheme.accent)
+            ? MSnipUITheme.rgba(0xF28C14FF)
+            : (isOK ? MSnipUITheme.rgba(0x0FAD70FF) : MSnipUITheme.accent)
 
         let interactive = (actionTitle != nil)
         let hasSub = !(self.subtitle ?? "").isEmpty
@@ -546,11 +546,10 @@ private final class ToastCardView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, cardRect.width > 10 else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let radius: CGFloat = compact ? cardRect.height * 0.5 : (hasAction ? 15.5 : 12.0)
-        let cardPath = CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        let cardFill = isDark ? NSColor(srgbRed: 0.118, green: 0.130, blue: 0.158, alpha: 0.97) : NSColor.white
-        let borderColor = isDark ? NSColor.white.withAlphaComponent(0.14) : NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.16)
-        let titleColor = isDark ? NSColor(srgbRed: 0.94, green: 0.96, blue: 0.98, alpha: 1.0) : MSnipUITheme.inkPrimary
-        let subColor = isDark ? NSColor(srgbRed: 0.65, green: 0.70, blue: 0.77, alpha: 1.0) : MSnipUITheme.inkSecondary
+        let cardFill = isDark ? MSnipUITheme.rgba(0x1E2128F7) : NSColor.white
+        let borderColor = isDark ? MSnipUITheme.rgba(0xFFFFFF24) : MSnipUITheme.rgba(0x0F1A2E29)
+        let titleColor = isDark ? MSnipUITheme.rgba(0xF0F5FAFF) : MSnipUITheme.inkPrimary
+        let subColor = isDark ? MSnipUITheme.rgba(0xA6B2C4FF) : MSnipUITheme.inkSecondary
         progressClipLayer?.frame = cardRect
         progressTrackLayer?.backgroundColor = MSnipUITheme.accent.withAlphaComponent(0.16).cgColor
         progressBarLayer?.backgroundColor = MSnipUITheme.accent.withAlphaComponent(isProgressMode ? 0.90 : 0.32).cgColor
@@ -562,16 +561,14 @@ private final class ToastCardView: NSView {
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -7),
                 blur: 22,
-                color: NSColor(srgbRed: 0.02, green: 0.04, blue: 0.10, alpha: isDark ? 0.52 : 0.28).cgColor
+                color: MSnipUITheme.rgba(isDark ? 0x050A1A85 : 0x050A1A47).cgColor
             )
-            ctx.setFillColor(cardFill.cgColor)
-            ctx.addPath(cardPath); ctx.fillPath()
+            ctx.fillRoundedRect(cardRect, radius: radius, color: cardFill.cgColor)
             ctx.restoreGState()
 
             ctx.saveGState()
-            ctx.setStrokeColor(borderColor.cgColor); ctx.setLineWidth(1.0)
-            ctx.addPath(CGPath(roundedRect: cardRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
-            ctx.strokePath(); ctx.restoreGState()
+            ctx.strokeRoundedRect(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: radius, color: borderColor.cgColor)
+            ctx.restoreGState()
         }
 
         // 2) 左侧：真实截图等比填充微缩略图（带状态小圆章）或实心圆角状态章
@@ -621,7 +618,7 @@ private final class ToastCardView: NSView {
                 align: .center
             )
             if hoveredClose {
-                ctx.setFillColor((isDark ? NSColor.white.withAlphaComponent(0.12) : MSnipUITheme.hoverFill).cgColor)
+                ctx.setFillColor((isDark ? MSnipUITheme.rgba(0xFFFFFF1F) : MSnipUITheme.hoverFill).cgColor)
                 ctx.fillEllipse(in: closeBtnRect)
             }
             let xInset: CGFloat = compact ? 4.3 : 6.5
@@ -634,7 +631,7 @@ private final class ToastCardView: NSView {
             let thumbRect = CGRect(x: cardRect.minX + 13, y: round(cardRect.midY - 20), width: 50, height: 40)
             let thumbPath = CGPath(roundedRect: thumbRect, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
             ctx.saveGState()
-            ctx.setFillColor((isDark ? NSColor.white.withAlphaComponent(0.06) : MSnipUITheme.subtleFill).cgColor)
+            ctx.setFillColor((isDark ? MSnipUITheme.rgba(0xFFFFFF0F) : MSnipUITheme.subtleFill).cgColor)
             ctx.addPath(thumbPath); ctx.fillPath()
             ctx.addPath(thumbPath); ctx.clip()
             let scale = max(thumbRect.width / CGFloat(cg.width), thumbRect.height / CGFloat(cg.height))
@@ -642,12 +639,12 @@ private final class ToastCardView: NSView {
             let drawR = CGRect(x: thumbRect.midX - dw * 0.5, y: thumbRect.midY - dh * 0.5, width: dw, height: dh)
             NSImage(cgImage: cg, size: drawR.size).draw(in: drawR, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
             ctx.restoreGState()
-            ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.16) : MSnipUITheme.borderStrong).cgColor)
+            ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.borderStrong).cgColor)
             ctx.setLineWidth(1.0); ctx.addPath(thumbPath); ctx.strokePath()
 
             let dot = CGRect(x: thumbRect.maxX - 9, y: thumbRect.maxY - 9, width: 15, height: 15)
             if useGlassBackdrop {
-                ctx.setStrokeColor((isDark ? NSColor.black.withAlphaComponent(0.45) : NSColor.white.withAlphaComponent(0.85)).cgColor)
+                ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0x00000073) : MSnipUITheme.rgba(0xFFFFFFD9)).cgColor)
                 ctx.setLineWidth(1.5); ctx.strokeEllipse(in: dot.insetBy(dx: -0.75, dy: -0.75))
             } else {
                 ctx.setFillColor(cardFill.cgColor); ctx.fillEllipse(in: dot.insetBy(dx: -1.5, dy: -1.5))
@@ -658,18 +655,14 @@ private final class ToastCardView: NSView {
         }
         if let sw = swatch {
             let swRect = CGRect(x: cardRect.minX + 14, y: round(cardRect.midY - 11), width: 22, height: 22)
-            let swPath = CGPath(roundedRect: swRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-            ctx.setFillColor(sw.cgColor); ctx.addPath(swPath); ctx.fillPath()
-            ctx.setStrokeColor((isDark ? NSColor.white.withAlphaComponent(0.22) : MSnipUITheme.borderStrong).cgColor)
-            ctx.setLineWidth(1.0); ctx.addPath(swPath); ctx.strokePath()
+            ctx.drawRoundedRect(swRect, radius: 6, fill: sw.cgColor,
+                                stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF38) : MSnipUITheme.borderStrong).cgColor)
             return swRect.maxX + 11
         }
         let sz: CGFloat = compact ? 20 : (hasAction ? 32 : 24)
         let padL: CGFloat = compact ? 9 : 14
         let bRect = CGRect(x: cardRect.minX + padL, y: round(cardRect.midY - sz * 0.5), width: sz, height: sz)
-        let bRad: CGFloat = compact ? sz * 0.5 : sz * 0.30
-        let bPath = CGPath(roundedRect: bRect, cornerWidth: bRad, cornerHeight: bRad, transform: nil)
-        ctx.setFillColor(badgeColor.cgColor); ctx.addPath(bPath); ctx.fillPath()
+        ctx.fillRoundedRect(bRect, radius: compact ? sz * 0.5 : sz * 0.30, color: badgeColor.cgColor)
         ToolbarView.drawSymbol(statusSymbol, in: bRect.insetBy(dx: sz * 0.25, dy: sz * 0.25), alpha: 1.0, tint: .white)
         return bRect.maxX + (compact ? 8 : 12)
     }

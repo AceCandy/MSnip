@@ -331,8 +331,8 @@ final class RecordingDrawOverlayView: NSView, NSTextFieldDelegate {
         let c = currentColor
         let isLight = (0.299 * Double(c.r) + 0.587 * Double(c.g) + 0.114 * Double(c.b)) > 195.0
         tf.backgroundColor = NSColor(cgColor: c.cgColor)?.withAlphaComponent(0.92) ?? .systemRed
-        tf.textColor = isLight ? NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1) : .white
-        tf.layer?.borderColor = (isLight ? NSColor.black.withAlphaComponent(0.25) : NSColor.white.withAlphaComponent(0.45)).cgColor
+        tf.textColor = isLight ? MSnipUITheme.rgba(0x1A1C24FF) : .white
+        tf.layer?.borderColor = (isLight ? MSnipUITheme.rgba(0x00000040) : MSnipUITheme.rgba(0xFFFFFF73)).cgColor
         let h = ceil(fontPt * 1.75)
         tf.frame.size.height = max(28, h)
     }
@@ -586,13 +586,7 @@ final class RecordingAnnotationBarView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -768,7 +762,7 @@ final class RecordingAnnotationBarView: NSView {
         let barRect = bounds.insetBy(dx: pad, dy: pad)
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor.black.withAlphaComponent(0.18).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: MSnipUITheme.rgba(0x0000002E).cgColor)
             ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
             ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 11.0, cornerHeight: 11.0, transform: nil))
             ctx.fillPath()

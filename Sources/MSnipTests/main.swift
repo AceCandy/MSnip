@@ -325,6 +325,39 @@ func testWindowPlacementFollowsTargetScreen() {
     let moved = WindowPlacementGeometry.repositionVisibleFrame(savedOnPrimary, onto: secondary)
     check(moved != nil && secondary.contains(moved!) && moved!.size == savedOnPrimary.size,
           "窗口可见但停在主屏时，在副屏触发应迁回副屏并保持尺寸，实际: \(String(describing: moved))")
+
+    // 5) 文本翻译浮窗「固定位置」：首次打开在屏幕视觉中央；拖动记忆后同屏按顶边 maxY 锁位（短词/长段不漂移）；跨屏居中并保留宽度
+    let tDef = CGSize(width: 450, height: 260)
+    let tMin = CGSize(width: 410, height: 230)
+    let firstFixed = WindowPlacementGeometry.resolveTopAnchoredFrame(
+        saved: nil, defaultSize: tDef, minSize: tMin, targetVisibleFrame: primary
+    )
+    check(primary.contains(firstFixed) && abs(firstFixed.midX - primary.midX) <= 1,
+          "固定位置首次打开应在屏幕水平居中，实际: \(firstFixed)")
+    check(firstFixed.size == tDef, "首次打开应采用默认尺寸，实际: \(firstFixed.size)")
+
+    // 用户把高 520pt 的翻译窗拖到右上（maxY = 780，x = 900），下次以 260pt 初始高度打开时顶边仍锁定在 780
+    let draggedTall = CGRect(x: 900, y: 260, width: 520, height: 520)
+    let restoredShort = WindowPlacementGeometry.resolveTopAnchoredFrame(
+        saved: draggedTall, defaultSize: tDef, minSize: tMin, targetVisibleFrame: primary
+    )
+    check(restoredShort.origin.x == 900 && restoredShort.width == 520 && restoredShort.height == 260,
+          "同屏恢复固定位置应保留 X、记忆宽度与初始高度，实际: \(restoredShort)")
+    check(restoredShort.maxY == 780, "短内容重新打开时顶边应锚定在记忆 maxY=780，实际: \(restoredShort.maxY)")
+
+    // 跨到副屏时应居中在副屏且保留记忆宽度 520
+    let fixedOnSecondary = WindowPlacementGeometry.resolveTopAnchoredFrame(
+        saved: draggedTall, defaultSize: tDef, minSize: tMin, targetVisibleFrame: secondary
+    )
+    check(secondary.contains(fixedOnSecondary) && fixedOnSecondary.width == 520 && abs(fixedOnSecondary.midX - secondary.midX) <= 1,
+          "跨屏打开固定位置应在副屏水平居中并保留记忆宽度，实际: \(fixedOnSecondary)")
+
+    // 6) 「跟随鼠标」模式：靠近屏幕左下角时自动夹紧在可视区安全边距内
+    let nearBottomEdge = WindowPlacementGeometry.resolveCursorAnchoredFrame(
+        near: CGPoint(x: 40, y: 20), savedWidth: 480, defaultSize: tDef, minSize: tMin, targetVisibleFrame: primary
+    )
+    check(nearBottomEdge.minX >= primary.minX + 12 && nearBottomEdge.minY >= primary.minY + 12 && nearBottomEdge.width == 480,
+          "跟随鼠标靠底边弹出时应夹紧在屏幕安全边距内并保留习惯宽度，实际: \(nearBottomEdge)")
 }
 
 func testToastDurationAndHistoryLimit() {

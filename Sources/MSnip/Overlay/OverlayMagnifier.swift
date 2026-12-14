@@ -213,7 +213,7 @@ final class OverlayMagnifierLayerView: NSView, SurfaceRefreshable {
 
         let halfC = cols / 2, halfR = rows / 2
         let centerRect = CGRect(x: CGFloat(halfC) * cell, y: CGFloat(halfR) * cell, width: cell, height: cell)
-        let band = (eyedropper ? NSColor.systemYellow : NSColor(srgbRed: 0.22, green: 0.56, blue: 0.98, alpha: 1.0))
+        let band = (eyedropper ? NSColor.systemYellow : MSnipUITheme.rgba(0x388FFAFF))
             .withAlphaComponent(0.32).cgColor
         ctx.setFillColor(band)
         ctx.fill(CGRect(x: centerRect.minX, y: 0, width: cell, height: centerRect.minY))
@@ -235,7 +235,7 @@ final class OverlayMagnifierLayerView: NSView, SurfaceRefreshable {
 
         ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor); ctx.setLineWidth(1.0)
         ctx.stroke(CGRect(x: 0.5, y: 0.5, width: w - 1, height: h - 1))
-        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.92).cgColor); ctx.setLineWidth(1.5)
+        ctx.setStrokeColor(MSnipUITheme.rgba(0x000000EB).cgColor); ctx.setLineWidth(1.5)
         ctx.stroke(centerRect.insetBy(dx: -0.75, dy: -0.75))
         ctx.setStrokeColor(NSColor.white.cgColor); ctx.setLineWidth(1.0)
         ctx.stroke(centerRect.insetBy(dx: 0.5, dy: 0.5))
@@ -435,7 +435,7 @@ extension OverlayView {
         let prev = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         defer { NSGraphicsContext.current = prev }
-        let coral = NSColor(srgbRed: 0.965, green: 0.255, blue: 0.376, alpha: 1.0)
+        let coral = MSnipUITheme.rgba(0xF64160FF)
         drawMiniKeyHint(ctx: ctx, x: 14, y: 2, key: pickMode ? L("左键") : keys.copy, label: pickMode ? L("吸色") : L("色值"))
         drawMiniKeyHint(ctx: ctx, x: 80, y: 2, key: "Tab", label: L("格式"))
         drawMiniKeyHint(ctx: ctx, x: 14, y: 17, key: keys.cal, label: caliperActive ? L("关距") : L("测距"), activeTint: caliperActive ? coral : nil)

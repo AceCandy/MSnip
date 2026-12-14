@@ -102,7 +102,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         super.init(frame: NSRect(x: 0, y: 0, width: 540, height: Self.barHeight))
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
+        layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
         layer?.shadowOpacity = 0.18
         layer?.shadowRadius = 12
         layer?.shadowOffset = CGSize(width: 0, height: 4)
@@ -126,13 +126,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func resetCursorRects() {
@@ -314,7 +308,7 @@ extension ToolbarView {
         let path = CGPath(roundedRect: rect, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
         ctx.saveGState()
         if darkSurface {
-            let color = active ? accentBlue.withAlphaComponent(0.88) : NSColor.white.withAlphaComponent(0.15)
+            let color = active ? accentBlue.withAlphaComponent(0.88) : MSnipUITheme.rgba(0xFFFFFF26)
             ctx.setFillColor(color.cgColor)
             ctx.addPath(path)
             ctx.fillPath()
@@ -447,7 +441,7 @@ extension ToolbarView {
         let thumbX = trackMinX + fillW
         let thumbRect = CGRect(x: thumbX - thumbR, y: cy - thumbR, width: thumbR * 2, height: thumbR * 2)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3.0, color: NSColor.black.withAlphaComponent(0.20).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3.0, color: MSnipUITheme.rgba(0x00000033).cgColor)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fillEllipse(in: thumbRect)
         ctx.restoreGState()

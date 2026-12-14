@@ -30,7 +30,7 @@ final class OverlaySidePillsView: GlassOverlayBarView {
         super.init(frame: NSRect(origin: .zero, size: Self.viewSize), cornerRadius: Self.barWidth * 0.5)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
+        layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
         layer?.shadowOpacity = 0.16
         layer?.shadowRadius = 7
         layer?.shadowOffset = CGSize(width: 0, height: 2)
@@ -44,13 +44,7 @@ final class OverlaySidePillsView: GlassOverlayBarView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     private func rectForSlot(_ idx: Int) -> CGRect {
@@ -532,7 +526,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
         super.init(frame: NSRect(origin: .zero, size: Self.barSize), cornerRadius: 9.0)
         wantsLayer = true
         layer?.masksToBounds = false
-        layer?.shadowColor = NSColor(srgbRed: 0.04, green: 0.08, blue: 0.16, alpha: 1.0).cgColor
+        layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
         layer?.shadowOpacity = 0.16
         layer?.shadowRadius = 8
         layer?.shadowOffset = CGSize(width: 0, height: 3)
@@ -594,8 +588,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override var isHidden: Bool { didSet { if isHidden { clearHover(); endTextEditingIfNeeded() } } }
@@ -717,7 +710,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
         let thumbR: CGFloat = (isDraggingThumb || hoveredTrack) ? 6.8 : 5.8
         let thumbRect = CGRect(x: trackMinX + fillW - thumbR, y: cy - thumbR, width: thumbR * 2, height: thumbR * 2)
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3.0, color: NSColor.black.withAlphaComponent(0.20).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3.0, color: MSnipUITheme.rgba(0x00000033).cgColor)
         ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: thumbRect)
         ctx.restoreGState()
         ctx.setStrokeColor(MSnipUITheme.accent.cgColor); ctx.setLineWidth(1.8); ctx.strokeEllipse(in: thumbRect.insetBy(dx: 0.5, dy: 0.5))

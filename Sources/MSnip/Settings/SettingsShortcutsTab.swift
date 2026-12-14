@@ -18,13 +18,13 @@ extension TranslationSettingsWindow {
             items: [L("全局热键 (%@)", GlobalHotKeyAction.allCases.count), L("截图内按键 (%@)", CanvasAction.allCases.count)],
             selectedIndex: 0
         )
-        shortcutModeSegment.frame = NSRect(x: 8, y: 8, width: 268, height: 32)
+        shortcutModeSegment.frame = NSRect(x: 16, y: 8, width: 268, height: 32)
         shortcutModeSegment.onSelect = { [weak self] idx in self?.switchShortcutSubMode(idx) }
         shortcutModeSegment.setAccessibilityLabel(L("快捷键"))
         topStrip.addSubview(shortcutModeSegment)
 
         resetShortcutsBtn = GeekButton(title: L("恢复默认"), symbol: "arrow.counterclockwise", style: .subtle)
-        resetShortcutsBtn.frame = NSRect(x: cardW - 102, y: 8, width: 94, height: 32)
+        resetShortcutsBtn.frame = NSRect(x: cardW - 16 - 94, y: 8, width: 94, height: 32)
         resetShortcutsBtn.autoresizingMask = [.minXMargin]
         resetShortcutsBtn.onClick = { [weak self] in self?.resetCurrentShortcutSubMode() }
         topStrip.addSubview(resetShortcutsBtn)

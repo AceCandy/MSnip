@@ -7,9 +7,9 @@ import MSnipCore
 extension TranslationSettingsWindow {
     func buildTranslateAndSelectionSections(
         in content: GeekFlippedView,
-        cardX: CGFloat, cardW: CGFloat, headerX: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, switchX: CGFloat
+        cardX: CGFloat, cardW: CGFloat, headerX: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat
     ) {
-        let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8, switchH: CGFloat = 22, switchY: CGFloat = 11
+        let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
 
         // 1) 翻译（聚合截图翻译与划词/文本翻译，顶栏右侧直达划词快捷键）
         let trHdr = NSTextField(labelWithString: L("翻译"))
@@ -23,7 +23,7 @@ extension TranslationSettingsWindow {
         hkBtn.onClick = { [weak self] in self?.revealGlobalShortcuts(.textTranslate, .translateReplace) }
         content.addSubview(hkBtn); ocrLatex.textTransHotKeyBtn = hkBtn
 
-        let trCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 6))
+        let trCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 7))
         trCard.autoresizingMask = [.width]
         content.addSubview(trCard); ocrLatex.transCard = trCard
 
@@ -45,30 +45,50 @@ extension TranslationSettingsWindow {
         targetLangPill.onCustomClick = { [weak self] anchor in self?.presentTargetLanguagePicker(from: anchor) }
         trCard.addSubview(targetLangPill)
 
-        trCard.addHairline(atY: rowH * 2)
-        let trModeTip = L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板")
-        addRowLabel(L("截图翻译展示方式"), y: rowH * 2, height: rowH, in: trCard, toolTip: trModeTip)
-        let trModeSeg = GeekSegmentControl(items: [L("原位译文"), L("双栏面板")], selectedIndex: 0)
-        trModeSeg.toolTip = trModeTip; trModeSeg.frame = NSRect(x: cardW - insetX - 200, y: rowH * 2 + ctrlY, width: 200, height: ctrlH)
-        trModeSeg.autoresizingMask = [.minXMargin]
-        trModeSeg.onSelect = { [weak self] idx in
+        let segW: CGFloat = 220
+        ocrLatex.transModeSegment = addSegmentRow(
+            L("截图翻译展示方式"), row: 2, width: segW, items: [L("原位译文"), L("双栏面板")],
+            tip: L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板"),
+            in: trCard
+        ) { [weak self] idx in
             self?.onAppConfigMutated? { $0.translateAutoOpenDualPane = (idx == 1) }
         }
-        ocrLatex.transModeSegment = trModeSeg; trCard.addSubview(trModeSeg)
 
         // 划词与文本翻译偏好（并入翻译卡片，保持「翻译 / OCR / LaTeX」三卡片对齐）
-        trCard.addHairline(atY: rowH * 3)
-        let bubbleTip = L("在其他应用中鼠标拖选或双击文字后，光标附近浮出轻巧译标，点击即翻；优先零剪贴板读取，终端与 Electron 自动无损兼容，右键译标可快速关闭（需「辅助功能」权限）")
-        addRowLabel(L("选中文字后显示悬浮译标"), y: rowH * 3, height: rowH, in: trCard, toolTip: bubbleTip)
-        let bubbleSw = GeekToggleSwitch(isOn: true)
-        bubbleSw.toolTip = bubbleTip
-        bubbleSw.frame = NSRect(x: switchX, y: rowH * 3 + switchY, width: 38, height: switchH)
-        bubbleSw.autoresizingMask = [.minXMargin]
-        bubbleSw.onToggle = { [weak self] on in
+        let placementSeg = addSegmentRow(
+            L("翻译窗口显示位置"), row: 3, width: segW, items: TextTranslateWindowPlacement.allCases.map(\.title),
+            tip: L("跟随鼠标：在划词或光标附近弹出；固定位置：默认在屏幕中央显示，拖动或调宽后自动记忆位置，跨屏时自动居中到当前屏"),
+            in: trCard
+        ) { [weak self] idx in
+            let all = TextTranslateWindowPlacement.allCases
+            guard all.indices.contains(idx) else { return }
+            let picked = all[idx]
+            self?.onAppConfigMutated? { $0.textTranslatePlacement = picked }
+            self?.refreshTextPlacementResetButton(for: picked)
+        }
+        ocrLatex.textPlacementSegment = placementSeg
+
+        let resetPosBtn = GeekButton(title: L("复位居中"), style: .subtle)
+        let resetPosW = resetPosBtn.widthFitting(atLeast: 72)
+        resetPosBtn.frame = NSRect(x: placementSeg.frame.minX - 8 - resetPosW, y: rowH * 3 + ctrlY, width: resetPosW, height: ctrlH)
+        resetPosBtn.autoresizingMask = [.minXMargin]
+        resetPosBtn.toolTip = L("清除已记忆的固定位置，下次重新在屏幕中央打开")
+        resetPosBtn.isHidden = true
+        resetPosBtn.onClick = { [weak self] in
+            ResultWindowKind.textTranslate.clearFixedFrame()
+            self?.refreshTextPlacementResetButton()
+            ToastHUD.show(message: L("已复位为屏幕中央，下次打开生效"))
+        }
+        ocrLatex.textPlacementResetBtn = resetPosBtn; trCard.addSubview(resetPosBtn)
+
+        ocrLatex.selectionBubbleSwitch = addSwitchRow(
+            L("选中文字后显示悬浮译标"), row: 4, isOn: true,
+            tip: L("在其他应用中鼠标拖选或双击文字后，光标附近浮出轻巧译标，点击即翻；优先零剪贴板读取，终端与 Electron 自动无损兼容，右键译标可快速关闭（需「辅助功能」权限）"),
+            in: trCard
+        ) { [weak self] on in
             self?.onAppConfigMutated? { $0.selectionBubbleEnabled = on }
             self?.relayoutOCRLatexCards()
         }
-        trCard.addSubview(bubbleSw); ocrLatex.selectionBubbleSwitch = bubbleSw
 
         // 动态权限轻提醒（仅开启悬浮译标且未授「辅助功能」权限时展开）
         let axRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 40))
@@ -89,23 +109,17 @@ extension TranslationSettingsWindow {
         axRow.addSubview(axDot)
         trCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
 
-        let mergeTip = L("从 PDF、论文或终端划词取词时，自动将多行硬换行合并成连贯段落后再翻译（小窗内可随时点「合并断行」还原）")
-        let mergeRow = makeOCRLatexDynRow(L("划词时自动合并断行"), cardW: cardW, in: trCard, tip: mergeTip)
-        let mergeSw = GeekToggleSwitch(isOn: draft.autoMergeLineBreaks)
-        mergeSw.toolTip = mergeTip
-        mergeSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
-        mergeSw.autoresizingMask = [.minXMargin]
-        mergeSw.onToggle = { [weak self] on in self?.draft.autoMergeLineBreaks = on; self?.persistDraft() }
-        mergeRow.addSubview(mergeSw); ocrLatex.textAutoMergeSwitch = mergeSw; ocrLatex.textAutoMergeRow = mergeRow
+        (ocrLatex.textAutoMergeRow, ocrLatex.textAutoMergeSwitch) = addDynSwitchRow(
+            L("划词时自动合并断行"), cardW: cardW, isOn: draft.autoMergeLineBreaks,
+            tip: L("从 PDF、论文或终端划词取词时，自动将多行硬换行合并成连贯段落后再翻译（小窗内可随时点「合并断行」还原）"),
+            in: trCard
+        ) { [weak self] on in self?.draft.autoMergeLineBreaks = on; self?.persistDraft() }
 
-        let dictTip = L("选中或输入 1–3 个词时，在译文上方同步展示 macOS 内建词典音标与释义")
-        let dictRow = makeOCRLatexDynRow(L("查词自动显示系统词典"), cardW: cardW, in: trCard, tip: dictTip)
-        let dictSw = GeekToggleSwitch(isOn: true)
-        dictSw.toolTip = dictTip
-        dictSw.frame = NSRect(x: switchX, y: switchY, width: 38, height: switchH)
-        dictSw.autoresizingMask = [.minXMargin]
-        dictSw.onToggle = { [weak self] on in self?.onAppConfigMutated? { $0.textTranslateShowDictionary = on } }
-        dictRow.addSubview(dictSw); ocrLatex.textDictSwitch = dictSw; ocrLatex.textDictRow = dictRow
+        (ocrLatex.textDictRow, ocrLatex.textDictSwitch) = addDynSwitchRow(
+            L("查词自动显示系统词典"), cardW: cardW,
+            tip: L("选中或输入 1–3 个词时，在译文上方同步展示 macOS 内建词典音标与释义"),
+            in: trCard, onToggle: bindBoolConfig(\.textTranslateShowDictionary)
+        )
     }
 
     private func translationProviderSymbol(_ kind: TranslationProviderKind) -> String {
@@ -227,6 +241,11 @@ extension TranslationSettingsWindow {
         btn.frame.origin.x = card.frame.maxX - 16 - btnW
     }
 
+    func refreshTextPlacementResetButton(for placement: TextTranslateWindowPlacement? = nil) {
+        let mode = placement ?? appConfigProvider?().textTranslatePlacement ?? .followCursor
+        ocrLatex.textPlacementResetBtn?.isHidden = (mode != .fixed) || (ResultWindowKind.textTranslate.savedFixedFrame == nil)
+    }
+
     func layoutTranslateSection(topY startY: CGFloat) -> CGFloat {
         guard let trCard = ocrLatex.transCard else { return startY }
         if let hdr = ocrLatex.transHeaderLabel {
@@ -237,6 +256,7 @@ extension TranslationSettingsWindow {
             btn.frame.origin.y = startY - 4
         }
         trCard.frame.origin.y = startY + 24
+        refreshTextPlacementResetButton()
 
         let showAXHint = (ocrLatex.selectionBubbleSwitch?.isOn == true) && !AXIsProcessTrusted()
         let rows: [(GeekFlippedView?, Bool)] = [
@@ -244,7 +264,7 @@ extension TranslationSettingsWindow {
             (ocrLatex.textAutoMergeRow, true),
             (ocrLatex.textDictRow, true)
         ]
-        var y: CGFloat = 44 * 4
+        var y: CGFloat = 44 * 5
         for (row, vis) in rows {
             row?.isHidden = !vis
             if vis, let r = row { r.frame.origin.y = y; y += r.frame.height }

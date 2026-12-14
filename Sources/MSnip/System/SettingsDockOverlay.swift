@@ -103,8 +103,8 @@ private final class CardHairlineView: NSView {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: r, xRadius: 13, yRadius: 13)
         let stroke = isDark
-            ? NSColor.white.withAlphaComponent(0.16)
-            : NSColor(srgbRed: 0.84, green: 0.84, blue: 0.87, alpha: 0.95)
+            ? MSnipUITheme.rgba(0xFFFFFF29)
+            : MSnipUITheme.rgba(0xD6D6DEF2)
         stroke.setStroke()
         path.lineWidth = 1.0
         path.stroke()

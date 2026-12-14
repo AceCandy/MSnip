@@ -9,6 +9,32 @@ extension AppController {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f
     }()
 
+    @discardableResult @inline(never)
+    private func addMenuItem(
+        to targetMenu: NSMenu, title: String, symbol: String? = nil, action: Selector? = nil,
+        key: String = "", mods: NSEvent.ModifierFlags? = nil, tag: Int = 0, toolTip: String? = nil
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        if let mods { item.keyEquivalentModifierMask = mods }
+        if let symbol { item.setVisibleImage(MSnipUITheme.menuSymbol(symbol)) }
+        if action != nil { item.target = self }
+        item.tag = tag
+        item.toolTip = toolTip
+        targetMenu.addItem(item)
+        return item
+    }
+
+    @discardableResult @inline(never)
+    private func addHotKeyMenuItem(
+        to targetMenu: NSMenu, title: String, symbol: String, action: Selector, slot: GlobalHotKeyAction, toolTip: String? = nil
+    ) -> NSMenuItem {
+        let combo = config.hotKeysEnabled ? config.activeCombo(for: slot) : nil
+        return addMenuItem(
+            to: targetMenu, title: title, symbol: symbol, action: action,
+            key: combo?.menuKeyEquivalent ?? "", mods: combo?.cocoaModifierMask ?? [], toolTip: toolTip
+        )
+    }
+
     func rebuildMenu() {
         if isStatusMenuOpen {
             needsMenuRebuild = true
@@ -17,42 +43,20 @@ extension AppController {
         needsMenuRebuild = false
         let menu = NSMenu()
         menu.autoenablesItems = false
-        @discardableResult
-        func addItem(
-            to targetMenu: NSMenu = menu, title: String, symbol: String? = nil, action: Selector? = nil,
-            key: String = "", mods: NSEvent.ModifierFlags? = nil, tag: Int = 0, toolTip: String? = nil
-        ) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            if let mods { item.keyEquivalentModifierMask = mods }
-            if let symbol { item.setVisibleImage(MSnipUITheme.menuSymbol(symbol)) }
-            if action != nil { item.target = self }
-            item.tag = tag
-            item.toolTip = toolTip
-            targetMenu.addItem(item)
-            return item
-        }
-        @discardableResult
-        func addHotKeyItem(to targetMenu: NSMenu = menu, title: String, symbol: String, action: Selector, slot: GlobalHotKeyAction, toolTip: String? = nil) -> NSMenuItem {
-            let combo = config.hotKeysEnabled ? config.activeCombo(for: slot) : nil
-            return addItem(
-                to: targetMenu, title: title, symbol: symbol, action: action,
-                key: combo?.menuKeyEquivalent ?? "", mods: combo?.cocoaModifierMask ?? [], toolTip: toolTip
-            )
-        }
 
         // 若存在进行中的录屏或剪辑窗口，在顶部提供直达操作，绝不卡死在红点态
         if let rec = activeRecording {
             if rec.isShowingTrimWindow {
-                addItem(title: L("回到录屏剪辑窗口"), symbol: "scissors", action: #selector(finishActiveRecordingFromMenu))
+                addMenuItem(to: menu, title: L("回到录屏剪辑窗口"), symbol: "scissors", action: #selector(finishActiveRecordingFromMenu))
             } else {
-                addItem(title: L("完成并复制当前录屏"), symbol: "stop.circle", action: #selector(finishActiveRecordingFromMenu))
-                addItem(title: L("放弃当前录屏"), symbol: "xmark.circle", action: #selector(cancelActiveRecordingFromMenu))
+                addMenuItem(to: menu, title: L("完成并复制当前录屏"), symbol: "stop.circle", action: #selector(finishActiveRecordingFromMenu))
+                addMenuItem(to: menu, title: L("放弃当前录屏"), symbol: "xmark.circle", action: #selector(cancelActiveRecordingFromMenu))
             }
             menu.addItem(.separator())
         }
 
         // 有新版本时在顶部显示更新入口（打开设置或展开菜单按冷却间隔静默刷新；占位项常驻便于展开中原地更新）
-        let updItem = addItem(title: "", symbol: "arrow.down.circle", action: #selector(openUpdatePage))
+        let updItem = addMenuItem(to: menu, title: "", symbol: "arrow.down.circle", action: #selector(openUpdatePage))
         let updSep = NSMenuItem.separator()
         menu.addItem(updSep)
         updateMenuItem = updItem
@@ -61,57 +65,57 @@ extension AppController {
 
         // 仅在缺失屏幕录制权限时于最顶部显示单行提醒，授权后自动隐藏
         let screenOK = ScreenCapturer.runtimeVerifiedAccess || CGPreflightScreenCaptureAccess()
-        let warnItem = addItem(title: L("开启屏幕录制权限…"), symbol: "exclamationmark.triangle", action: #selector(openPermissionGuide))
+        let warnItem = addMenuItem(to: menu, title: L("开启屏幕录制权限…"), symbol: "exclamationmark.triangle", action: #selector(openPermissionGuide))
         warnItem.isHidden = screenOK; axMenuItem = warnItem
 
         let warnSep = NSMenuItem.separator(); warnSep.isHidden = screenOK
         menu.addItem(warnSep); permWarnSepItem = warnSep
 
         // 1) 截图与录屏
-        addHotKeyItem(title: L("区域截图"), symbol: "viewfinder", action: #selector(startCapture), slot: .capture)
-        addHotKeyItem(
-            title: L("截取当前全屏"), symbol: "rectangle.dashed", action: #selector(captureCurrentFullScreen), slot: .fullScreenCapture,
+        addHotKeyMenuItem(to: menu, title: L("区域截图"), symbol: "viewfinder", action: #selector(startCapture), slot: .capture)
+        addHotKeyMenuItem(
+            to: menu, title: L("截取当前全屏"), symbol: "rectangle.dashed", action: #selector(captureCurrentFullScreen), slot: .fullScreenCapture,
             toolTip: L("截取鼠标所在屏幕并复制（按住 ⌥ 点击直接保存到默认目录）")
         )
-        addHotKeyItem(title: L("滚动长截图"), symbol: "msnip.longshot", action: #selector(startQuickLongShot), slot: .longShot)
-        let delayRoot = addItem(title: L("延时截图"), symbol: "timer")
+        addHotKeyMenuItem(to: menu, title: L("滚动长截图"), symbol: "msnip.longshot", action: #selector(startQuickLongShot), slot: .longShot)
+        let delayRoot = addMenuItem(to: menu, title: L("延时截图"), symbol: "timer")
         let delaySub = NSMenu(); delaySub.autoenablesItems = false
         for secs in DelayedCaptureSettings.quickPresets {
             if secs == DelayedCaptureSettings.defaultSeconds {
-                addHotKeyItem(to: delaySub, title: L("%@ 秒后冻结截屏", secs), symbol: "timer", action: #selector(startDefaultDelayedCapture), slot: .delayedCapture)
+                addHotKeyMenuItem(to: delaySub, title: L("%@ 秒后冻结截屏", secs), symbol: "timer", action: #selector(startDefaultDelayedCapture), slot: .delayedCapture)
             } else {
-                addItem(to: delaySub, title: L("%@ 秒后冻结截屏", secs), action: #selector(startDelayedCapture(_:)), tag: secs)
+                addMenuItem(to: delaySub, title: L("%@ 秒后冻结截屏", secs), action: #selector(startDelayedCapture(_:)), tag: secs)
             }
         }
         delayRoot.submenu = delaySub
-        addHotKeyItem(title: L("重截上次选区"), symbol: "arrow.counterclockwise", action: #selector(repeatLastCapture(_:)), slot: .repeatCapture)
-        addHotKeyItem(title: L("区域录屏"), symbol: "video", action: #selector(startQuickRecord), slot: .record)
+        addHotKeyMenuItem(to: menu, title: L("重截上次选区"), symbol: "arrow.counterclockwise", action: #selector(repeatLastCapture(_:)), slot: .repeatCapture)
+        addHotKeyMenuItem(to: menu, title: L("区域录屏"), symbol: "video", action: #selector(startQuickRecord), slot: .record)
 
         menu.addItem(.separator())
 
         // 2) 识别与翻译（公式识别最不常用、默认无快捷键，放最后）
-        addHotKeyItem(title: L("快捷识字"), symbol: "text.viewfinder", action: #selector(startQuickOCR), slot: .ocr)
-        addHotKeyItem(title: L("截图翻译"), symbol: "character.bubble", action: #selector(startQuickTranslate), slot: .translate)
-        addHotKeyItem(
-            title: L("划词 / 文本翻译"), symbol: "text.bubble", action: #selector(startTextTranslate), slot: .textTranslate,
+        addHotKeyMenuItem(to: menu, title: L("快捷识字"), symbol: "text.viewfinder", action: #selector(startQuickOCR), slot: .ocr)
+        addHotKeyMenuItem(to: menu, title: L("截图翻译"), symbol: "character.bubble", action: #selector(startQuickTranslate), slot: .translate)
+        addHotKeyMenuItem(
+            to: menu, title: L("划词 / 文本翻译"), symbol: "text.bubble", action: #selector(startTextTranslate), slot: .textTranslate,
             toolTip: L("在任意应用中选中文字按快捷键直接划词翻译；未选中文字时弹出输入翻译小窗")
         )
-        addHotKeyItem(
-            title: L("翻译并原地替换"), symbol: "arrow.left.arrow.right.square", action: #selector(startTranslateReplace), slot: .translateReplace,
+        addHotKeyMenuItem(
+            to: menu, title: L("翻译并原地替换"), symbol: "arrow.left.arrow.right.square", action: #selector(startTranslateReplace), slot: .translateReplace,
             toolTip: L("在可编辑输入框中选中文字或停留光标，直接原地翻译替换为译文")
         )
-        addHotKeyItem(title: L("公式识别（LaTeX）"), symbol: "function", action: #selector(startQuickLatex(_:)), slot: .latex)
+        addHotKeyMenuItem(to: menu, title: L("公式识别（LaTeX）"), symbol: "function", action: #selector(startQuickLatex(_:)), slot: .latex)
 
         menu.addItem(.separator())
 
         // 3) 贴图与整理
-        addHotKeyItem(title: L("桌面贴图"), symbol: "pin", action: #selector(handlePinHotKey), slot: .pin)
-        addHotKeyItem(title: L("顶部暂存架"), symbol: "tray.and.arrow.down", action: #selector(toggleTopShelf), slot: .toggleShelf)
-        addItem(title: L("拼图…"), symbol: "rectangle.split.2x2", action: #selector(openCollageStudioWindow))
+        addHotKeyMenuItem(to: menu, title: L("桌面贴图"), symbol: "pin", action: #selector(handlePinHotKey), slot: .pin)
+        addHotKeyMenuItem(to: menu, title: L("顶部暂存架"), symbol: "tray.and.arrow.down", action: #selector(toggleTopShelf), slot: .toggleShelf)
+        addMenuItem(to: menu, title: L("拼图…"), symbol: "rectangle.split.2x2", action: #selector(openCollageStudioWindow))
 
         // 最近截图（按需懒加载缩略图子菜单，避免每次配置变更/开关贴图都重复解码全部历史缩略图）
         let histTitle = historyRing.entries.isEmpty ? L("最近截图") : L("最近截图（%@）", historyRing.entries.count)
-        let histRoot = addItem(title: histTitle, symbol: "clock")
+        let histRoot = addMenuItem(to: menu, title: histTitle, symbol: "clock")
         let lazyHistoryMenu = NSMenu(); lazyHistoryMenu.autoenablesItems = false; lazyHistoryMenu.delegate = self
         histRoot.submenu = lazyHistoryMenu
         historyRootItem = histRoot; historySubmenu = lazyHistoryMenu; renderedHistoryMenuIDs = []
@@ -119,20 +123,20 @@ extension AppController {
         // 动态贴图管理项（仅在桌面存在贴图时出现）
         if pinManager.count > 0 {
             let visTitle = pinManager.arePinsHidden ? L("显示全部贴图（%@）", pinManager.count) : L("隐藏全部贴图（%@）", pinManager.count)
-            addHotKeyItem(title: visTitle, symbol: pinManager.arePinsHidden ? "eye" : "eye.slash", action: #selector(togglePinsVisibility), slot: .togglePins)
+            addHotKeyMenuItem(to: menu, title: visTitle, symbol: pinManager.arePinsHidden ? "eye" : "eye.slash", action: #selector(togglePinsVisibility), slot: .togglePins)
         }
         if pinManager.clickThroughCount > 0 {
-            addItem(title: L("取消贴图穿透（%@）", pinManager.clickThroughCount), symbol: "hand.point.up.left", action: #selector(restoreClickThroughPins))
+            addMenuItem(to: menu, title: L("取消贴图穿透（%@）", pinManager.clickThroughCount), symbol: "hand.point.up.left", action: #selector(restoreClickThroughPins))
         }
         if pinManager.count > 0 {
-            addItem(title: L("关闭全部贴图（%@）", pinManager.count), symbol: "xmark.circle", action: #selector(closeAllPins))
+            addMenuItem(to: menu, title: L("关闭全部贴图（%@）", pinManager.count), symbol: "xmark.circle", action: #selector(closeAllPins))
         }
 
         menu.addItem(.separator())
 
         // 4) 设置
-        addItem(title: L("设置…"), symbol: "slider.horizontal.3", action: #selector(openGeneralPreferences), key: ",", mods: [.command])
-        addItem(title: L("退出 MSnip"), symbol: "power", action: #selector(quitApp), key: "q")
+        addMenuItem(to: menu, title: L("设置…"), symbol: "slider.horizontal.3", action: #selector(openGeneralPreferences), key: ",", mods: [.command])
+        addMenuItem(to: menu, title: L("退出 MSnip"), symbol: "power", action: #selector(quitApp), key: "q")
 
         menu.delegate = self
         statusMenu = menu

@@ -46,8 +46,7 @@ final class GeekWindowCloseButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -78,21 +77,21 @@ final class GeekWindowCloseButton: NSView {
             switch kind {
             case .close:
                 return (
-                    NSColor(srgbRed: 1.0, green: 0.373, blue: 0.341, alpha: 1.0),
-                    NSColor(srgbRed: 0.878, green: 0.267, blue: 0.243, alpha: 0.65),
-                    NSColor(srgbRed: 0.28, green: 0.04, blue: 0.04, alpha: 0.88)
+                    MSnipUITheme.rgba(0xFF5F57FF),
+                    MSnipUITheme.rgba(0xE0443EA6),
+                    MSnipUITheme.rgba(0x470A0AE0)
                 )
             case .minimize:
                 return (
-                    NSColor(srgbRed: 0.996, green: 0.737, blue: 0.180, alpha: 1.0),
-                    NSColor(srgbRed: 0.855, green: 0.600, blue: 0.086, alpha: 0.65),
-                    NSColor(srgbRed: 0.38, green: 0.24, blue: 0.02, alpha: 0.88)
+                    MSnipUITheme.rgba(0xFEBC2EFF),
+                    MSnipUITheme.rgba(0xDA9916A6),
+                    MSnipUITheme.rgba(0x613D05E0)
                 )
             case .zoom:
                 return (
-                    NSColor(srgbRed: 0.157, green: 0.784, blue: 0.251, alpha: 1.0),
-                    NSColor(srgbRed: 0.082, green: 0.643, blue: 0.165, alpha: 0.65),
-                    NSColor(srgbRed: 0.03, green: 0.28, blue: 0.07, alpha: 0.88)
+                    MSnipUITheme.rgba(0x28C840FF),
+                    MSnipUITheme.rgba(0x15A42AA6),
+                    MSnipUITheme.rgba(0x084712E0)
                 )
             }
         }()
@@ -237,7 +236,7 @@ extension TranslationSettingsWindow {
         let brandW = ceil(brand.brandContentMaxX) + 8
         brand.frame = NSRect(x: 76, y: 0, width: max(54, brandW), height: 58)
 
-        let sideGap: CGFloat = tightRight ? 8 : 10
+        let sideGap: CGFloat = tightRight ? 10 : 14
         let minLeft = ceil(brand.frame.minX + brand.brandContentMaxX) + sideGap
         let maxRight = themeBtn.frame.minX - sideGap
         let avail = max(200, maxRight - minLeft)
@@ -245,7 +244,11 @@ extension TranslationSettingsWindow {
         if tabSeg.proportionalFittingWidth > avail {
             tabSeg.symbols = nil
         }
-        let tabW = min(432, avail)
+        let fitW = tabSeg.fittingWidth
+        let idealTabW: CGFloat = (fitW <= avail && fitW <= 432)
+            ? min(432, max(fitW + 4, 396))
+            : min(432, max(396, ceil(tabSeg.proportionalFittingWidth) + 28))
+        let tabW = min(idealTabW, avail)
         let centeredX = round((W - tabW) * 0.5)
         let tabX: CGFloat = (maxRight - tabW >= minLeft)
             ? min(max(minLeft, centeredX), maxRight - tabW)
@@ -403,51 +406,59 @@ extension TranslationSettingsWindow {
             nc.frame.size.width = max(180, contentW - rightPad * 2)
             nativeInfoLabel?.frame.size.width = max(120, nc.bounds.width - 32)
         }
-        if let pill = llmPresetPill {
-            let hasLLMLink = !(presetGetKeyBtn?.isHidden ?? true)
-            let getW = presetGetKeyBtn?.widthFitting(atLeast: 88) ?? 88
-            presetGetKeyBtn?.frame = NSRect(x: contentW - rightPad - getW, y: 4, width: getW, height: 30)
-            pill.frame = NSRect(x: ctrlX, y: 4, width: hasLLMLink ? max(80, fullW - getW - 6) : fullW, height: 30)
-        }
-        if let secBox = apiKeySecureBox, let plainBox = apiKeyPlainBox,
-           let pasteBtn = pasteKeyBtn, let eyeBtn = eyeToggleBtn {
-            let gap: CGFloat = compact ? 4 : 6
-            let pasteW: CGFloat
-            let eyeW: CGFloat
+        let gap: CGFloat = compact ? 4 : 6
+        let hasPresetAction = !(presetRowView?.isHidden ?? true) && !(presetGetKeyBtn?.isHidden ?? true)
+        let hasModelActions = !(modelRow?.isHidden ?? true) && !(fetchModelsBtn?.isHidden ?? true)
+
+        if let pasteBtn = pasteKeyBtn {
             if compact {
                 pasteBtn.title = ""
                 pasteBtn.symbolName = "doc.on.clipboard"
                 pasteBtn.setAccessibilityLabel(L("粘贴"))
-                pasteW = 28; eyeW = 28
             } else {
                 pasteBtn.title = L("粘贴")
                 pasteBtn.symbolName = nil
-                pasteW = 50; eyeW = 32
             }
-            let keyW = max(120, fullW - pasteW - eyeW - gap * 2)
+        }
+        if let fetchBtn = fetchModelsBtn {
+            fetchBtn.title = compact ? "" : L("拉取")
+            fetchBtn.symbolName = "arrow.clockwise"
+            if compact { fetchBtn.setAccessibilityLabel(L("拉取")) }
+        }
+
+        let iconBtnW: CGFloat = compact ? 28 : 32
+        let getBaseW = presetGetKeyBtn?.widthFitting(atLeast: 88) ?? 88
+        let pasteBaseW: CGFloat = compact ? 28 : (pasteKeyBtn?.widthFitting(atLeast: 50) ?? 50)
+        let fetchBaseW: CGFloat = compact ? 28 : (fetchModelsBtn?.widthFitting(atLeast: 68) ?? 68)
+        let sharedAccessoryW: CGFloat? = compact ? nil : max(
+            hasPresetAction ? getBaseW : 0,
+            pasteBaseW + gap + iconBtnW,
+            hasModelActions ? (iconBtnW + gap + fetchBaseW) : 0
+        )
+
+        if let pill = llmPresetPill {
+            let hasLLMLink = !(presetGetKeyBtn?.isHidden ?? true)
+            let getW = sharedAccessoryW ?? getBaseW
+            presetGetKeyBtn?.frame = NSRect(x: contentW - rightPad - getW, y: 4, width: getW, height: 30)
+            pill.frame = NSRect(x: ctrlX, y: 4, width: hasLLMLink ? max(80, fullW - getW - gap) : fullW, height: 30)
+        }
+        if let secBox = apiKeySecureBox, let plainBox = apiKeyPlainBox,
+           let pasteBtn = pasteKeyBtn, let eyeBtn = eyeToggleBtn {
+            let accW = sharedAccessoryW ?? (pasteBaseW + gap + iconBtnW)
+            let pasteW = compact ? 28 : max(pasteBaseW, accW - gap - iconBtnW)
+            let keyW = max(120, fullW - pasteW - iconBtnW - gap * 2)
             secBox.frame = NSRect(x: ctrlX, y: 4, width: keyW, height: 30)
             plainBox.frame = NSRect(x: ctrlX, y: 4, width: keyW, height: 30)
             pasteBtn.frame = NSRect(x: ctrlX + keyW + gap, y: 4, width: pasteW, height: 30)
-            eyeBtn.frame = NSRect(x: pasteBtn.frame.maxX + gap, y: 4, width: eyeW, height: 30)
+            eyeBtn.frame = NSRect(x: pasteBtn.frame.maxX + gap, y: 4, width: iconBtnW, height: 30)
         }
         if let mBox = modelInputBox, let pickBtn = pickCachedModelBtn, let fetchBtn = fetchModelsBtn {
             let showActions = !fetchBtn.isHidden
-            let gap: CGFloat = compact ? 4 : 6
-            let pickW: CGFloat
-            let fetchW: CGFloat
-            if compact {
-                fetchBtn.title = ""
-                fetchBtn.symbolName = "arrow.clockwise"
-                fetchBtn.setAccessibilityLabel(L("拉取"))
-                pickW = 28; fetchW = 28
-            } else {
-                fetchBtn.title = L("拉取")
-                fetchBtn.symbolName = "arrow.clockwise"
-                pickW = 32; fetchW = 68
-            }
-            let nextW = showActions ? max(120, fullW - pickW - fetchW - gap * 2) : fullW
+            let accW = sharedAccessoryW ?? (iconBtnW + gap + fetchBaseW)
+            let fetchW = compact ? 28 : max(fetchBaseW, accW - gap - iconBtnW)
+            let nextW = showActions ? max(120, fullW - iconBtnW - fetchW - gap * 2) : fullW
             mBox.frame = NSRect(x: ctrlX, y: 4, width: nextW, height: 30)
-            pickBtn.frame = NSRect(x: mBox.frame.maxX + gap, y: 4, width: pickW, height: 30)
+            pickBtn.frame = NSRect(x: mBox.frame.maxX + gap, y: 4, width: iconBtnW, height: 30)
             fetchBtn.frame = NSRect(x: pickBtn.frame.maxX + gap, y: 4, width: fetchW, height: 30)
         }
         if let advBtn = advancedToggleBtn {
@@ -463,15 +474,16 @@ extension TranslationSettingsWindow {
         let sidePad = Self.adaptiveSidePad(for: pageW)
         let cardW = max(480, pageW - sidePad * 2)
 
-        // 1) 顶栏卡片自适应：窄窗压缩模式分段宽度、隐去「快捷预设」前导词，保留完整预设下拉与恢复默认
+        // 1) 顶栏卡片自适应：左右内边距 16pt 与下方开关/键帽对齐；窄窗压缩模式分段并按需隐去「快捷预设」前导词
         if let topStrip = shortcutAudit.topStrip {
+            let stripPad: CGFloat = 16
             topStrip.frame = NSRect(x: sidePad, y: 16, width: cardW, height: 48)
             let resetW = resetShortcutsBtn.widthFitting(atLeast: 76)
-            resetShortcutsBtn.frame = NSRect(x: cardW - 8 - resetW, y: 8, width: resetW, height: 32)
+            resetShortcutsBtn.frame = NSRect(x: cardW - stripPad - resetW, y: 8, width: resetW, height: 32)
 
             let segMin = max(214, shortcutModeSegment.proportionalFittingWidth + 10)
             let segW: CGFloat = cardW >= 680 ? 268 : min(268, segMin)
-            shortcutModeSegment.frame = NSRect(x: 8, y: 8, width: segW, height: 32)
+            shortcutModeSegment.frame = NSRect(x: stripPad, y: 8, width: segW, height: 32)
 
             let isGlobal = (shortcutSubMode == 0)
             presetPill.isHidden = !isGlobal

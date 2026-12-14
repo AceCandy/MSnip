@@ -60,7 +60,7 @@ extension AppController {
                 )
                 guard let self, self.silentOCRToken == token else { job.finishPending(); return }
                 job.finishPending()
-                ClipboardAndSave.copyText(out.text); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
+                ClipboardAndSave.copyText(out.text)
                 self.reportSilentOCR(job, message: L("✓ 已用「%@」识别 %@ 字并复制", out.providerName, out.text.count), note: nil,
                                      needsReview: OCRAutoPresentation.needsReview(text: out.text, hasTable: false, policy: self.config.ocrAutoPolicy),
                                      seed: OCRDualPaneSeed(nonAppleOutcome: out, nonAppleEngine: engine))
@@ -78,7 +78,7 @@ extension AppController {
             job.finishPending()
             if !output.qrPayloads.isEmpty, output.preservedText.isEmpty {
                 if output.qrPayloads.count == 1, let qr = output.qrPayloads.first {
-                    ClipboardAndSave.copyText(qr); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
+                    ClipboardAndSave.copyText(qr)
                     let lower = qr.lowercased(), parsed = URL(string: qr)
                     let link = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? parsed : nil
                     ToastHUD.show(message: L("✓ 已静默识别二维码并复制"), subtitle: fallbackNote ?? qr,
@@ -86,14 +86,14 @@ extension AppController {
                                   onAction: link.map { url in { NSWorkspace.shared.open(url) } })
                 } else {
                     let all = output.qrPayloads.joined(separator: "\n")
-                    ClipboardAndSave.copyText(all); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
+                    ClipboardAndSave.copyText(all)
                     ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", output.qrPayloads.count), subtitle: fallbackNote, compact: true)
                 }
                 return
             }
             let text = output.initialClipboardText
             guard !text.isEmpty else { ToastHUD.show(message: L("选区内未检测到可识别文字或二维码"), subtitle: fallbackNote); return }
-            ClipboardAndSave.copyText(text); ClipboardAndSave.playFeedbackSound(enabled: self.config.soundFeedbackEnabled)
+            ClipboardAndSave.copyText(text)
             self.reportSilentOCR(job, message: L("✓ 已静默识别 %@ 字并复制", text.count), note: fallbackNote,
                                  needsReview: OCRAutoPresentation.needsReview(text: output.preservedText, hasTable: output.tableResult != nil, policy: self.config.ocrAutoPolicy),
                                  seed: OCRDualPaneSeed(appleOutput: output, fallbackWarning: fallbackNote))

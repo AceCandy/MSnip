@@ -86,8 +86,7 @@ final class GeekSegmentControl: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -209,12 +208,10 @@ final class GeekSegmentControl: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, !items.isEmpty else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let bg = CGPath(roundedRect: r, cornerWidth: 8.0, cornerHeight: 8.0, transform: nil)
+        let glass = GeekTheme.usesGlassSurface
         ctx.saveGState()
-        ctx.setFillColor(GeekTheme.segTrackBg.cgColor)
-        ctx.addPath(bg); ctx.fillPath()
-        ctx.setStrokeColor(GeekTheme.border.cgColor)
-        ctx.setLineWidth(1.0); ctx.addPath(bg); ctx.strokePath()
+        ctx.drawRoundedRect(r, radius: 8.0, fill: GeekTheme.segTrackBg.cgColor,
+                            stroke: (glass ? GeekTheme.divider : GeekTheme.border).cgColor, lineWidth: glass ? 0.6 : 1.0)
         ctx.restoreGState()
     }
 }
@@ -229,25 +226,16 @@ private final class GeekSegmentPillView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let sr = bounds.insetBy(dx: Self.shadowPad, dy: Self.shadowPad)
         guard sr.width > 2, sr.height > 2 else { return }
-        let p = CGPath(roundedRect: sr, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: 0.8), blur: 2.2, color: GeekTheme.softShadow.cgColor)
-        ctx.setFillColor(GeekTheme.segActiveBg.cgColor)
-        ctx.addPath(p); ctx.fillPath()
+        ctx.fillRoundedRect(sr, radius: 6.0, color: GeekTheme.segActiveBg.cgColor)
         ctx.restoreGState()
 
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ctx.saveGState()
-        ctx.clip(to: CGRect(x: sr.minX, y: sr.minY, width: sr.width, height: 4.0))
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(isDark ? 0.14 : 0.72).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(CGPath(roundedRect: sr.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 5.25, cornerHeight: 5.25, transform: nil))
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.setStrokeColor(GeekTheme.border.cgColor)
-        ctx.setLineWidth(0.75); ctx.addPath(p); ctx.strokePath()
+        ctx.clip(to: CGRect(x: sr.minX, y: sr.minY, width: sr.width, height: 3.5))
+        ctx.strokeRoundedRect(sr.insetBy(dx: 0.65, dy: 0.65), radius: 5.35,
+                              color: MSnipUITheme.rgba(isDark ? 0xFFFFFF29 : 0xFFFFFFA6).cgColor, lineWidth: 0.9)
         ctx.restoreGState()
     }
 }
@@ -280,17 +268,20 @@ private final class GeekSegmentLabelsView: NSView {
                 ? .monospacedSystemFont(ofSize: 12.0, weight: active ? .semibold : .regular)
                 : .systemFont(ofSize: 12.5, weight: active ? .semibold : .regular)
             let fg = active ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
+            let scale = GeekTheme.contextScale(ctx)
             if let syms = owner.symbols, syms.indices.contains(i),
-               let entry = GeekTheme.symbolEntry(syms[i], pointSize: 11.5, weight: active ? .semibold : .regular) {
+               let entry = GeekTheme.symbolEntry(syms[i], pointSize: 11.5, weight: .semibold, scale: scale) {
                 let textW = GeekTheme.measureTextWidth(label, font: font)
                 let gap: CGFloat = 5.0
                 let innerMax = max(16, sr.width - 8)
-                let clampedTextW = min(textW + 2, max(10, innerMax - entry.pointSize.width - gap))
-                let totalW = entry.pointSize.width + gap + clampedTextW
-                let sx = GeekTheme.snap(sr.midX - totalW * 0.5)
+                let visibleTextW = min(textW, max(10, innerMax - entry.pointSize.width - gap))
+                let totalW = entry.pointSize.width + gap + visibleTextW
+                let sx = GeekTheme.snap(sr.midX - totalW * 0.5, scale: scale)
                 let symTint = active ? GeekTheme.accent : GeekTheme.inkMuted
-                GeekTheme.drawSymbol(syms[i], pointSize: 11.5, weight: active ? .semibold : .regular, in: CGRect(x: sx, y: sr.minY, width: entry.pointSize.width, height: sr.height), alpha: 0.96, tint: symTint)
-                GeekTheme.drawText(label, in: CGRect(x: sx + entry.pointSize.width + gap, y: sr.minY, width: clampedTextW, height: sr.height), font: font, color: fg)
+                GeekTheme.drawSymbol(syms[i], pointSize: 11.5, weight: .semibold, in: CGRect(x: sx, y: sr.minY, width: entry.pointSize.width, height: sr.height), alpha: 0.96, tint: symTint)
+                let textX = sx + entry.pointSize.width + gap
+                let drawTextW = min(visibleTextW + 1, max(10, sr.maxX - textX - 2))
+                GeekTheme.drawText(label, in: CGRect(x: textX, y: sr.minY, width: drawTextW, height: sr.height), font: font, color: fg)
             } else {
                 GeekTheme.drawText(label, in: sr.insetBy(dx: 4, dy: 0), font: font, color: fg, align: .center)
             }
@@ -395,12 +386,7 @@ final class GeekNumericStepper: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self, userInfo: nil
-        ))
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     func isPointInCenterArea(_ windowPoint: NSPoint) -> Bool {

@@ -45,44 +45,57 @@ enum GeekTheme {
         return resolved
     }
 
-    private static func dyn(dark: NSColor, light: NSColor, glassDark: NSColor? = nil, glassLight: NSColor? = nil, liquidDark: NSColor? = nil, liquidLight: NSColor? = nil) -> NSColor {
-        NSColor(name: nil) { app in
-            let isDark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            switch _effectiveSurfaceStyle {
-            case .classic: return isDark ? dark : light
-            case .frosted: return isDark ? (glassDark ?? dark) : (glassLight ?? light)
-            case .liquidGlass: return isDark ? (liquidDark ?? glassDark ?? dark) : (liquidLight ?? glassLight ?? light)
+    /// 紧凑动态色表（classicDark, classicLight, frostedDark, frostedLight, liquidDark, liquidLight；0 表示沿用上一档）
+    private static let palette: [NSColor] = {
+        let s: [UInt32] = [
+            0x111317FF, 0xF3F5F9FF, 0, 0, 0, 0,                                     //  0 windowBg
+            0x15181EFF, 0xFAFBFDFF, 0xFFFFFF11, 0xFFFFFF70, 0xFFFFFF0A, 0xFFFFFF38, //  1 barBg
+            0x1B1F26FF, 0xFFFFFFFF, 0xFFFFFF1A, 0xFFFFFF94, 0xFFFFFF14, 0xFFFFFF70, //  2 cardBg
+            0x252A34FF, 0xFBFCFEFF, 0xFFFFFF21, 0xFFFFFFB2, 0xFFFFFF1C, 0xFFFFFF94, //  3 controlBg
+            0x303744FF, 0xEFF2F8FF, 0xFFFFFF33, 0xFFFFFFDB, 0xFFFFFF2E, 0xFFFFFFC2, //  4 controlHover
+            0x13161BFF, 0xEEF1F6FF, 0x0000003D, 0x00000013, 0x0000002E, 0x0000000F, //  5 segTrackBg
+            0x313846FF, 0xFFFFFFFF, 0xFFFFFF38, 0xFFFFFFE0, 0xFFFFFF40, 0xFFFFFFEB, //  6 segActiveBg
+            0x2C323DFF, 0xD8DEE7FF, 0, 0, 0, 0,                                     //  7 switchOffBg
+            0x13161BFF, 0xF5F7FAFF, 0x0000003D, 0xFFFFFFA8, 0x0000002E, 0xFFFFFF8A, //  8 inputBg
+            0xFFFFFF0B, 0x00000009, 0, 0, 0, 0,                                     //  9 hoverSoft
+            0xFFFFFF0E, 0x0000000C, 0, 0, 0, 0,                                     // 10 pillSubtle
+            0xFFFFFF29, 0x0000002E, 0, 0, 0, 0,                                     // 11 inactiveDot
+            0xFFFFFF14, 0x0F1A2E18, 0xFFFFFF28, 0x0F1A2E1D, 0xFFFFFF38, 0x0F1A2E22, // 12 border
+            0xFFFFFF29, 0x0F1A2E2A, 0xFFFFFF3D, 0x0F1A2E2E, 0xFFFFFF4C, 0x0F1A2E32, // 13 borderStrong
+            0xFFFFFF0F, 0x0F1A2E11, 0xFFFFFF20, 0x0F1A2E17, 0xFFFFFF24, 0x0F1A2E1A, // 14 divider
+            0x0000004C, 0x0F1A2E17, 0, 0, 0, 0,                                     // 15 softShadow
+            0xF2F5FAFF, 0x141923FF, 0xFAFAFAFF, 0x0F141FFF, 0, 0,                   // 16 inkPrimary
+            0x9FABBFFF, 0x515B6DFF, 0xCCCCCCF5, 0x293347E6, 0, 0,                   // 17 inkSecondary
+            0x717D91FF, 0x798395FF, 0xA8A8A8EB, 0x47546BD1, 0, 0,                   // 18 inkMuted
+            0x4F90FFFF, 0x0C6EF3FF, 0, 0, 0, 0,                                     // 19 accent
+            0x4F90FF29, 0x0C6EF321, 0, 0, 0, 0,                                     // 20 accentSoft
+            0x34D399FF, 0x0D9468FF, 0, 0, 0, 0,                                     // 21 emerald
+            0x34D39926, 0x0D94681F, 0, 0, 0, 0,                                     // 22 emeraldSoft
+            0xF59E0BFF, 0xD87706FF, 0, 0, 0, 0,                                     // 23 amber
+            0xF87171FF, 0xDC2626FF, 0, 0, 0, 0                                      // 24 danger
+        ]
+        return stride(from: 0, to: s.count, by: 6).map { i in
+            let d = MSnipUITheme.rgba(s[i]), l = MSnipUITheme.rgba(s[i + 1])
+            let gd = s[i + 2] != 0 ? MSnipUITheme.rgba(s[i + 2]) : d, gl = s[i + 3] != 0 ? MSnipUITheme.rgba(s[i + 3]) : l
+            let ld = s[i + 4] != 0 ? MSnipUITheme.rgba(s[i + 4]) : gd, ll = s[i + 5] != 0 ? MSnipUITheme.rgba(s[i + 5]) : gl
+            return NSColor(name: nil) { app in
+                let dark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                switch _effectiveSurfaceStyle {
+                case .classic: return dark ? d : l; case .frosted: return dark ? gd : gl; case .liquidGlass: return dark ? ld : ll
+                }
             }
         }
-    }
+    }()
 
-    static let windowBg     = dyn(dark: NSColor(srgbRed: 0.067, green: 0.075, blue: 0.090, alpha: 1.0), light: NSColor(srgbRed: 0.953, green: 0.961, blue: 0.976, alpha: 1.0))
-    static let barBg        = dyn(dark: NSColor(srgbRed: 0.082, green: 0.094, blue: 0.118, alpha: 1.0), light: NSColor(srgbRed: 0.980, green: 0.984, blue: 0.992, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.065), glassLight: NSColor(white: 1.0, alpha: 0.44), liquidDark: NSColor(white: 1.0, alpha: 0.04), liquidLight: NSColor(white: 1.0, alpha: 0.22))
-    static let cardBg       = dyn(dark: NSColor(srgbRed: 0.106, green: 0.122, blue: 0.149, alpha: 1.0), light: NSColor.white, glassDark: NSColor(white: 1.0, alpha: 0.10), glassLight: NSColor(white: 1.0, alpha: 0.58), liquidDark: NSColor(white: 1.0, alpha: 0.06), liquidLight: NSColor(white: 1.0, alpha: 0.30))
-    static let controlBg    = dyn(dark: NSColor(srgbRed: 0.145, green: 0.165, blue: 0.204, alpha: 1.0), light: NSColor(srgbRed: 0.984, green: 0.988, blue: 0.996, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.13), glassLight: NSColor(white: 1.0, alpha: 0.70), liquidDark: NSColor(white: 1.0, alpha: 0.10), liquidLight: NSColor(white: 1.0, alpha: 0.50))
-    static let controlHover = dyn(dark: NSColor(srgbRed: 0.188, green: 0.216, blue: 0.267, alpha: 1.0), light: NSColor(srgbRed: 0.937, green: 0.949, blue: 0.973, alpha: 1.0), glassDark: NSColor(white: 1.0, alpha: 0.20), glassLight: NSColor(white: 1.0, alpha: 0.86), liquidDark: NSColor(white: 1.0, alpha: 0.17), liquidLight: NSColor(white: 1.0, alpha: 0.72))
-    static let segTrackBg   = dyn(dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0), light: NSColor(srgbRed: 0.933, green: 0.945, blue: 0.965, alpha: 1.0), glassDark: NSColor.black.withAlphaComponent(0.24), glassLight: NSColor.black.withAlphaComponent(0.075), liquidDark: NSColor.black.withAlphaComponent(0.18), liquidLight: NSColor.black.withAlphaComponent(0.06))
-    static let segActiveBg  = dyn(dark: NSColor(srgbRed: 0.192, green: 0.220, blue: 0.275, alpha: 1.0), light: NSColor.white, glassDark: NSColor(white: 1.0, alpha: 0.22), glassLight: NSColor(white: 1.0, alpha: 0.88), liquidDark: NSColor(white: 1.0, alpha: 0.25), liquidLight: NSColor(white: 1.0, alpha: 0.92))
-    static let switchOffBg  = dyn(dark: NSColor(srgbRed: 0.173, green: 0.196, blue: 0.239, alpha: 1.0), light: NSColor(srgbRed: 0.847, green: 0.871, blue: 0.906, alpha: 1.0))
-    static let inputBg      = dyn(dark: NSColor(srgbRed: 0.075, green: 0.086, blue: 0.106, alpha: 1.0), light: NSColor(srgbRed: 0.961, green: 0.969, blue: 0.980, alpha: 1.0), glassDark: NSColor.black.withAlphaComponent(0.24), glassLight: NSColor(white: 1.0, alpha: 0.66), liquidDark: NSColor.black.withAlphaComponent(0.18), liquidLight: NSColor(white: 1.0, alpha: 0.46))
-    static let hoverSoft    = dyn(dark: NSColor(white: 1.0, alpha: 0.045), light: NSColor(white: 0.0, alpha: 0.036))
-    static let pillSubtle   = dyn(dark: NSColor(white: 1.0, alpha: 0.055), light: NSColor(white: 0.0, alpha: 0.048))
-    static let inactiveDot  = dyn(dark: NSColor(white: 1.0, alpha: 0.160), light: NSColor(white: 0.0, alpha: 0.180))
-    static let border       = dyn(dark: NSColor(white: 1.0, alpha: 0.080), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.095), glassDark: NSColor(white: 1.0, alpha: 0.155), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.115), liquidDark: NSColor(white: 1.0, alpha: 0.22), liquidLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.135))
-    static let borderStrong = dyn(dark: NSColor(white: 1.0, alpha: 0.160), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.165), glassDark: NSColor(white: 1.0, alpha: 0.240), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.180), liquidDark: NSColor(white: 1.0, alpha: 0.30), liquidLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.195))
-    static let divider      = dyn(dark: NSColor(white: 1.0, alpha: 0.060), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.065), glassDark: NSColor(white: 1.0, alpha: 0.125), glassLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.09), liquidDark: NSColor(white: 1.0, alpha: 0.14), liquidLight: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.10))
-    static let softShadow   = dyn(dark: NSColor.black.withAlphaComponent(0.30), light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.09))
-
-    static let inkPrimary   = dyn(dark: NSColor(srgbRed: 0.949, green: 0.961, blue: 0.980, alpha: 1.0), light: NSColor(srgbRed: 0.078, green: 0.098, blue: 0.137, alpha: 1.0), glassDark: NSColor(white: 0.98, alpha: 1.0), glassLight: NSColor(srgbRed: 0.06, green: 0.08, blue: 0.12, alpha: 1.0))
-    static let inkSecondary = dyn(dark: NSColor(srgbRed: 0.624, green: 0.671, blue: 0.749, alpha: 1.0), light: NSColor(srgbRed: 0.318, green: 0.357, blue: 0.427, alpha: 1.0), glassDark: NSColor(white: 0.80, alpha: 0.96), glassLight: NSColor(srgbRed: 0.16, green: 0.20, blue: 0.28, alpha: 0.90))
-    static let inkMuted     = dyn(dark: NSColor(srgbRed: 0.443, green: 0.490, blue: 0.569, alpha: 1.0), light: NSColor(srgbRed: 0.475, green: 0.514, blue: 0.584, alpha: 1.0), glassDark: NSColor(white: 0.66, alpha: 0.92), glassLight: NSColor(srgbRed: 0.28, green: 0.33, blue: 0.42, alpha: 0.82))
-
-    static let accent       = dyn(dark: NSColor(srgbRed: 0.310, green: 0.565, blue: 1.000, alpha: 1.0), light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 1.0))
-    static let accentSoft   = dyn(dark: NSColor(srgbRed: 0.310, green: 0.565, blue: 1.000, alpha: 0.16), light: NSColor(srgbRed: 0.047, green: 0.431, blue: 0.953, alpha: 0.13))
-    static let emerald      = dyn(dark: NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 1.0), light: NSColor(srgbRed: 0.051, green: 0.580, blue: 0.408, alpha: 1.0))
-    static let emeraldSoft  = dyn(dark: NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 0.15), light: NSColor(srgbRed: 0.051, green: 0.580, blue: 0.408, alpha: 0.12))
-    static let amber        = dyn(dark: NSColor(srgbRed: 0.961, green: 0.620, blue: 0.043, alpha: 1.0), light: NSColor(srgbRed: 0.847, green: 0.467, blue: 0.024, alpha: 1.0))
-    static let danger       = dyn(dark: NSColor(srgbRed: 0.973, green: 0.443, blue: 0.443, alpha: 1.0), light: NSColor(srgbRed: 0.863, green: 0.149, blue: 0.149, alpha: 1.0))
+    static var windowBg: NSColor { palette[0] };      static var barBg: NSColor { palette[1] };        static var cardBg: NSColor { palette[2] }
+    static var controlBg: NSColor { palette[3] };     static var controlHover: NSColor { palette[4] }; static var segTrackBg: NSColor { palette[5] }
+    static var segActiveBg: NSColor { palette[6] };   static var switchOffBg: NSColor { palette[7] };  static var inputBg: NSColor { palette[8] }
+    static var hoverSoft: NSColor { palette[9] };     static var pillSubtle: NSColor { palette[10] };  static var inactiveDot: NSColor { palette[11] }
+    static var border: NSColor { palette[12] };       static var borderStrong: NSColor { palette[13] };static var divider: NSColor { palette[14] }
+    static var softShadow: NSColor { palette[15] };   static var inkPrimary: NSColor { palette[16] };  static var inkSecondary: NSColor { palette[17] }
+    static var inkMuted: NSColor { palette[18] };     static var accent: NSColor { palette[19] };      static var accentSoft: NSColor { palette[20] }
+    static var emerald: NSColor { palette[21] };      static var emeraldSoft: NSColor { palette[22] }; static var amber: NSColor { palette[23] }
+    static var danger: NSColor { palette[24] }
 }
 
 class GeekFlippedView: NSView {
@@ -139,8 +152,7 @@ final class GeekHoverRowView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
         // 滚动后可见区域变了会走到这里：按光标此刻的位置重新判断，而不是沿用滚动前的状态
         if let win = window {
             hovered = visibleRect.contains(convert(win.mouseLocationOutsideOfEventStream, from: nil))
@@ -245,8 +257,7 @@ final class GeekToggleSwitch: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -268,7 +279,7 @@ final class GeekToggleSwitch: NSView {
 
         let d: CGFloat = 16
         let kx: CGFloat = isOn ? (bounds.width - d - 3) : 3
-        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.0, color: NSColor.black.withAlphaComponent(0.28).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.0, color: MSnipUITheme.rgba(0x00000047).cgColor)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fillEllipse(in: CGRect(x: kx, y: 3, width: d, height: d))
         ctx.restoreGState()
@@ -313,8 +324,7 @@ final class GeekHotKeyPill: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        refreshBoundsTrackingArea()
     }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
@@ -730,7 +740,7 @@ final class GeekBrandTitleView: NSView {
             ctx.saveGState()
             ctx.setFillColor(GeekTheme.barBg.cgColor)
             ctx.fillEllipse(in: CGRect(x: cx - 3.8, y: cy - 3.8, width: 7.6, height: 7.6))
-            ctx.setFillColor(NSColor(srgbRed: 1.0, green: 0.42, blue: 0.22, alpha: 1.0).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0xFF6B38FF).cgColor)
             ctx.fillEllipse(in: CGRect(x: cx - 2.5, y: cy - 2.5, width: 5.0, height: 5.0))
             ctx.restoreGState()
         } else {
@@ -740,35 +750,26 @@ final class GeekBrandTitleView: NSView {
 }
 
 extension GeekTheme {
-    /// 纯矢量 GitHub Octocat 徽标路径（16×16 顶向左下坐标系，零外部资源依赖，@1x/@2x 锐利）
+    /// 纯矢量 GitHub Octocat 徽标路径（16×16 顶向左下坐标系，定点数 0.01pt 编码，零外部资源依赖，@1x/@2x 锐利）
     private static let gitHubMarkPath: CGPath = {
+        let pts: [UInt16] = [
+            358, 0, 0, 358, 0, 800, 0, 1154, 229, 1453, 547, 1559, 587, 1566, 602, 1542, 602, 1521,
+            602, 1502, 601, 1439, 601, 1372, 400, 1409, 348, 1323, 332, 1278, 323, 1255, 284, 1184, 250, 1165,
+            222, 1150, 182, 1113, 249, 1112, 312, 1111, 357, 1170, 372, 1194, 444, 1315, 559, 1281, 605, 1260,
+            612, 1208, 633, 1173, 656, 1153, 478, 1133, 292, 1064, 292, 758, 292, 671, 323, 599, 374, 543,
+            366, 523, 338, 441, 382, 331, 382, 331, 449, 310, 602, 413, 666, 395, 734, 386, 802, 386,
+            870, 386, 938, 395, 1002, 413, 1155, 309, 1222, 331, 1222, 331, 1266, 441, 1238, 523, 1230, 543,
+            1281, 599, 1312, 670, 1312, 758, 1312, 1065, 1125, 1133, 947, 1153, 976, 1178, 1001, 1226, 1001, 1301,
+            1001, 1408, 1000, 1494, 1000, 1521, 1000, 1542, 1015, 1567, 1055, 1559, 1373, 1453, 1600, 1154, 1600, 800,
+            1600, 358, 1242, 0, 800, 0
+        ]
         let p = CGMutablePath()
-        p.move(to: CGPoint(x: 8.00, y: 0.00))
-        p.addCurve(to: CGPoint(x: 0.00, y: 8.00), control1: CGPoint(x: 3.58, y: 0.00), control2: CGPoint(x: 0.00, y: 3.58))
-        p.addCurve(to: CGPoint(x: 5.47, y: 15.59), control1: CGPoint(x: 0.00, y: 11.54), control2: CGPoint(x: 2.29, y: 14.53))
-        p.addCurve(to: CGPoint(x: 6.02, y: 15.21), control1: CGPoint(x: 5.87, y: 15.66), control2: CGPoint(x: 6.02, y: 15.42))
-        p.addCurve(to: CGPoint(x: 6.01, y: 13.72), control1: CGPoint(x: 6.02, y: 15.02), control2: CGPoint(x: 6.01, y: 14.39))
-        p.addCurve(to: CGPoint(x: 3.32, y: 12.78), control1: CGPoint(x: 4.00, y: 14.09), control2: CGPoint(x: 3.48, y: 13.23))
-        p.addCurve(to: CGPoint(x: 2.50, y: 11.65), control1: CGPoint(x: 3.23, y: 12.55), control2: CGPoint(x: 2.84, y: 11.84))
-        p.addCurve(to: CGPoint(x: 2.49, y: 11.12), control1: CGPoint(x: 2.22, y: 11.50), control2: CGPoint(x: 1.82, y: 11.13))
-        p.addCurve(to: CGPoint(x: 3.72, y: 11.94), control1: CGPoint(x: 3.12, y: 11.11), control2: CGPoint(x: 3.57, y: 11.70))
-        p.addCurve(to: CGPoint(x: 6.05, y: 12.60), control1: CGPoint(x: 4.44, y: 13.15), control2: CGPoint(x: 5.59, y: 12.81))
-        p.addCurve(to: CGPoint(x: 6.56, y: 11.53), control1: CGPoint(x: 6.12, y: 12.08), control2: CGPoint(x: 6.33, y: 11.73))
-        p.addCurve(to: CGPoint(x: 2.92, y: 7.58), control1: CGPoint(x: 4.78, y: 11.33), control2: CGPoint(x: 2.92, y: 10.64))
-        p.addCurve(to: CGPoint(x: 3.74, y: 5.43), control1: CGPoint(x: 2.92, y: 6.71), control2: CGPoint(x: 3.23, y: 5.99))
-        p.addCurve(to: CGPoint(x: 3.82, y: 3.31), control1: CGPoint(x: 3.66, y: 5.23), control2: CGPoint(x: 3.38, y: 4.41))
-        p.addCurve(to: CGPoint(x: 6.02, y: 4.13), control1: CGPoint(x: 3.82, y: 3.31), control2: CGPoint(x: 4.49, y: 3.10))
-        p.addCurve(to: CGPoint(x: 8.02, y: 3.86), control1: CGPoint(x: 6.66, y: 3.95), control2: CGPoint(x: 7.34, y: 3.86))
-        p.addCurve(to: CGPoint(x: 10.02, y: 4.13), control1: CGPoint(x: 8.70, y: 3.86), control2: CGPoint(x: 9.38, y: 3.95))
-        p.addCurve(to: CGPoint(x: 12.22, y: 3.31), control1: CGPoint(x: 11.55, y: 3.09), control2: CGPoint(x: 12.22, y: 3.31))
-        p.addCurve(to: CGPoint(x: 12.30, y: 5.43), control1: CGPoint(x: 12.66, y: 4.41), control2: CGPoint(x: 12.38, y: 5.23))
-        p.addCurve(to: CGPoint(x: 13.12, y: 7.58), control1: CGPoint(x: 12.81, y: 5.99), control2: CGPoint(x: 13.12, y: 6.70))
-        p.addCurve(to: CGPoint(x: 9.47, y: 11.53), control1: CGPoint(x: 13.12, y: 10.65), control2: CGPoint(x: 11.25, y: 11.33))
-        p.addCurve(to: CGPoint(x: 10.01, y: 13.01), control1: CGPoint(x: 9.76, y: 11.78), control2: CGPoint(x: 10.01, y: 12.26))
-        p.addCurve(to: CGPoint(x: 10.00, y: 15.21), control1: CGPoint(x: 10.01, y: 14.08), control2: CGPoint(x: 10.00, y: 14.94))
-        p.addCurve(to: CGPoint(x: 10.55, y: 15.59), control1: CGPoint(x: 10.00, y: 15.42), control2: CGPoint(x: 10.15, y: 15.67))
-        p.addCurve(to: CGPoint(x: 16.00, y: 8.00), control1: CGPoint(x: 13.73, y: 14.53), control2: CGPoint(x: 16.00, y: 11.54))
-        p.addCurve(to: CGPoint(x: 8.00, y: 0.00), control1: CGPoint(x: 16.00, y: 3.58), control2: CGPoint(x: 12.42, y: 0.00))
+        p.move(to: CGPoint(x: 8.0, y: 0.0))
+        for i in stride(from: 0, to: pts.count, by: 6) {
+            p.addCurve(to: CGPoint(x: CGFloat(pts[i + 4]) * 0.01, y: CGFloat(pts[i + 5]) * 0.01),
+                       control1: CGPoint(x: CGFloat(pts[i]) * 0.01, y: CGFloat(pts[i + 1]) * 0.01),
+                       control2: CGPoint(x: CGFloat(pts[i + 2]) * 0.01, y: CGFloat(pts[i + 3]) * 0.01))
+        }
         p.closeSubpath()
         return p
     }()
