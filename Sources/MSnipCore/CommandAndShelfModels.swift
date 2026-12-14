@@ -224,6 +224,18 @@ public enum MSnipLaunchCommand: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// 冷启动来源：用户手动打开（访达、启动台、程序坞、Spotlight、`open`）、登录时自动启动，或无启动事件的后台拉起（LaunchAgent）
+public enum MSnipLaunchOrigin: Equatable, Sendable {
+    case manual
+    case loginItem
+    case background
+
+    /// 隐藏了菜单栏图标时，手动冷启动且不带其他命令要直接打开设置，否则用户看不到任何界面；登录自启与后台拉起保持安静
+    public static func shouldOpenSettingsOnLaunch(origin: MSnipLaunchOrigin, menuBarIconVisible: Bool, launchCommand: MSnipLaunchCommand?) -> Bool {
+        !menuBarIconVisible && origin == .manual && launchCommand == nil
+    }
+}
+
 /// 顶部暂存架（MSnip Shelf）自定义挂架条目类型（图片截图直接共享 `CaptureHistoryRing`，零重复落盘）
 public enum ShelfCustomItemKind: String, Codable, Equatable, Sendable {
     case file

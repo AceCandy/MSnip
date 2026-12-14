@@ -63,6 +63,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     // 通用页控件
     var loginSwitch: GeekToggleSwitch!; var tipsSwitch: GeekToggleSwitch!; var keychainSwitch: GeekToggleSwitch!
     var autoSnapSwitch: GeekToggleSwitch!
+    var menuBarIconSwitch: GeekToggleSwitch?
     var saveDirPathLabel: NSTextField!
     var screenPermRow: GeekDotLabel!; var axPermRow: GeekDotLabel!
     var screenPermBtn: GeekButton!; var axPermBtn: GeekButton!

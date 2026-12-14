@@ -61,6 +61,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var activeSession: OverlaySession?
     var activeLongShot: LongShotSession?
     var activeRecording: RegionRecordingSession?
+    /// 主菜单「退出 MSnip (⌘Q)」的目标：只在设置窗口为主窗口时可用，贴图、识字等窗口里按 ⌘Q 不会误退出
+    lazy var settingsQuitTarget = SettingsQuitMenuTarget { [unowned self] in
+        guard let w = self.settingsSlot.loaded?.window else { return false }
+        return NSApp.keyWindow === w
+    }
     var isCapturing = false
     var isStatusMenuOpen = false
     var needsMenuRebuild = false
@@ -82,6 +87,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DiagnosticLogging.logLaunchEnvironment()
+        let launchOrigin = Self.currentLaunchOrigin()
+        LaunchAtLoginManager.upgradeLegacyAgentIfNeeded()
         AppAppearanceCoordinator.shared.start(
             initialMode: config.appearanceMode,
             initialSurfaceStyle: config.surfaceStyle,
@@ -105,6 +112,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupShelfAndRemoteIPC()
         setupUpdateChecker()
         setupVisionModelPreparation()
+        if MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(
+            origin: launchOrigin, menuBarIconVisible: config.showMenuBarIcon,
+            launchCommand: MSnipLaunchCommand.parse(arguments: CommandLine.arguments)
+        ) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+                MainActor.assumeIsolated { self?.openGeneralPreferences() }
+            }
+        }
         NotificationCenter.default.addObserver(forName: .msnipOpenTranslationSettings, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.openTranslationSettings() }
         }
@@ -212,10 +227,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         installStatusBarMenuPreHook()
         rebuildMenu()
+        applyMenuBarIconVisibility(announce: false)
+    }
+
+    /// 读取触发本次启动的 Apple Event：手动打开带「打开应用」事件，登录自启另带 `keyAELaunchedAsLogInItem`；
+    /// LaunchAgent 等由 launchd 直接拉起时没有启动事件，按后台处理
+    private static func currentLaunchOrigin() -> MSnipLaunchOrigin {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEOpenApplication)
+        else { return .background }
+        let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+        let origin: MSnipLaunchOrigin = prop == OSType(keyAELaunchedAsLogInItem) || prop == OSType(keyAELaunchedAsServiceItem) ? .loginItem : .manual
+        MSnipLog.info(.app, "Launch origin: \(origin)")
+        return origin
+    }
+
+    /// 按设置显示或隐藏菜单栏图标；隐藏后全局快捷键照常工作，再次打开 App（`applicationShouldHandleReopen`）会打开设置
+    /// 录屏期间临时显示：红点与「完成 / 放弃当前录屏」入口都在菜单栏里，结束后恢复隐藏
+    func applyMenuBarIconVisibility(announce: Bool) {
+        statusItem?.isVisible = config.showMenuBarIcon || activeRecording != nil
+        guard announce, !config.showMenuBarIcon else { return }
+        ToastHUD.show(message: L("菜单栏图标已隐藏"), subtitle: L("快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置"), essential: true)
     }
 
     func updateMenuBarRecordingState(_ recording: Bool) {
         statusItem?.button?.image = MSnipUITheme.menuBarIcon(recording: recording)
+        applyMenuBarIconVisibility(announce: false)
     }
 
     private func setupCallbacks() {
@@ -551,4 +588,13 @@ extension AppController {
             )
         }
     }
+}
+
+/// 隐藏菜单栏图标后仍能在设置窗口里按 ⌘Q 退出
+@MainActor
+final class SettingsQuitMenuTarget: NSObject, NSMenuItemValidation {
+    private let isAllowed: () -> Bool
+    init(isAllowed: @escaping () -> Bool) { self.isAllowed = isAllowed }
+    @objc func quit(_ sender: Any?) { if isAllowed() { NSApp.terminate(nil) } }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { isAllowed() }
 }

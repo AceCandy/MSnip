@@ -122,8 +122,12 @@ extension AppController {
             guard let self else { return }
             let oldGlow = self.config.pinGlowStrength
             let oldHistoryLimit = self.config.captureHistoryLimit
+            let oldShowMenuBarIcon = self.config.showMenuBarIcon
             mutate(&self.config)
             self.config.save()
+            if self.config.showMenuBarIcon != oldShowMenuBarIcon {
+                self.applyMenuBarIconVisibility(announce: true)
+            }
             SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
             ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
             if self.config.captureHistoryLimit != oldHistoryLimit {
@@ -302,6 +306,8 @@ extension AppController {
     func setupMainMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem(); appItem.submenu = NSMenu(title: "MSnip"); mainMenu.addItem(appItem)
+        let quitItem = NSMenuItem(title: L("退出 MSnip"), action: #selector(SettingsQuitMenuTarget.quit(_:)), keyEquivalent: "q")
+        quitItem.target = settingsQuitTarget; appItem.submenu?.addItem(quitItem)
         let editItem = NSMenuItem(title: L("编辑"), action: nil, keyEquivalent: "")
         let editMenu = NSMenu(title: L("编辑"))
         editMenu.addItem(withTitle: L("撤销"), action: Selector(("undo:")), keyEquivalent: "z")
