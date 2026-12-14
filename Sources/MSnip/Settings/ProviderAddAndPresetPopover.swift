@@ -91,7 +91,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         let searchBox = GeekSurfaceView(frame: NSRect(x: 12, y: 12, width: W - 24, height: 34), fill: GeekTheme.inputBg, border: GeekTheme.borderStrong, cornerRadius: 8.0, borderWidth: 1.0)
         root.addSubview(searchBox)
 
-        let icon = ProviderSearchIconView(frame: NSRect(x: 10, y: 0, width: 16, height: 34))
+        let icon = GeekSymbolIconView(symbol: "magnifyingglass", tint: GeekTheme.inkSecondary, frame: NSRect(x: 10, y: 0, width: 16, height: 34))
         searchBox.addSubview(icon)
 
         let sf = NSTextField()
@@ -125,7 +125,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         let scroll = NSScrollView(frame: NSRect(x: 4, y: listTopY + 2, width: W - 8, height: H - listTopY - 6))
         scroll.configureOverlayScroll()
 
-        let tv = ClickableProviderTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        let tv = GeekClickableTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.style = .plain
         tv.headerView = nil; tv.backgroundColor = .clear
         tv.intercellSpacing = NSSize(width: 0, height: 2)
@@ -281,7 +281,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         guard rows.indices.contains(row) else { return nil }
         switch rows[row] {
         case .header(let title):
-            return ProviderPickerHeaderView(title: title)
+            return GeekListHeaderView(title: title)
         case .option(let opt):
             return ProviderPickerRowView(
                 title: opt.title, subtitle: opt.subtitle, symbol: opt.symbol,
@@ -295,32 +295,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
 
 // MARK: - 预设渠道选择器行视图
 
-/// 服务添加 / 预设选择浮窗内的辅助视图（搜索图标、分组头、带悬停完整提示的双行富选项卡片）
-final class ProviderSearchIconView: NSView {
-    override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol("magnifyingglass", pointSize: 12.5, weight: .semibold, in: bounds, alpha: 0.9, tint: GeekTheme.inkSecondary)
-    }
-}
-
-private final class ClickableProviderTableView: NSTableView {
-    var onRowClicked: ((Int) -> Void)?
-    override func mouseDown(with event: NSEvent) {
-        let r = row(at: convert(event.locationInWindow, from: nil))
-        if r >= 0 { onRowClicked?(r) }
-    }
-}
-
-private final class ProviderPickerHeaderView: NSView {
-    let title: String
-    override var isFlipped: Bool { true }
-    init(title: String) { self.title = title; super.init(frame: .zero) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawText(title, in: CGRect(x: 12, y: 4, width: max(40, bounds.width - 24), height: bounds.height - 4), font: .systemFont(ofSize: 11.0, weight: .semibold), color: GeekTheme.inkMuted)
-    }
-}
-
+/// 服务添加 / 预设选择浮窗内的双行富选项卡片
 private final class ProviderPickerRowView: NSView {
     let title: String
     let subtitle: String

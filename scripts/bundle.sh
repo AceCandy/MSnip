@@ -281,6 +281,8 @@ echo "==> [5/5] 校验体积红线并生成分发产物..."
 APP_KB="$(du -sk "$APP_BUNDLE" | awk '{print $1}')"
 if [ "$APP_KB" -gt "$SIZE_LIMIT_KB" ]; then
     echo "  ❌ App 体积超标: ${APP_KB} KB > ${SIZE_LIMIT_KB} KB" >&2
+    du -sk "$CONTENTS"/* "$RES_DIR"/* 2>/dev/null | sort -n >&2 || true
+    size -l -m "$MACOS_DIR/$APP_NAME" 2>/dev/null | grep -E "^Segment |total" >&2 || true
     exit 1
 fi
 

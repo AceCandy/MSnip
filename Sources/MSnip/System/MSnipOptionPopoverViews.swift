@@ -2,18 +2,47 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// 统一选项弹窗的内部轻量视图组（根容器、搜索图标、键盘导航列表、选项行与底部动作行）
-final class OptionPopoverRootView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-final class OptionSearchGlyph: NSView {
+/// 弹窗共用的轻量辅助视图组（SF Symbol 图标、可点击列表、分组头、选项行与底部动作行）
+final class GeekSymbolIconView: NSView {
+    let symbol: String
+    let pointSize: CGFloat
+    let alpha: CGFloat
     let tint: NSColor
     override var isFlipped: Bool { true }
-    init(tint: NSColor) { self.tint = tint; super.init(frame: .zero) }
+
+    init(symbol: String, pointSize: CGFloat = 12.5, alpha: CGFloat = 0.9, tint: NSColor, frame: NSRect = .zero) {
+        self.symbol = symbol; self.pointSize = pointSize; self.alpha = alpha; self.tint = tint
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        GeekTheme.drawSymbol(symbol, pointSize: pointSize, weight: .semibold, in: bounds, alpha: alpha, tint: tint)
+    }
+}
+
+final class GeekClickableTableView: NSTableView {
+    var onRowClicked: ((Int) -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        let r = row(at: convert(event.locationInWindow, from: nil))
+        if r >= 0 { onRowClicked?(r) }
+    }
+}
+
+final class GeekListHeaderView: NSView {
+    let title: String; let color: NSColor; let insetX: CGFloat; let topPad: CGFloat
+    override var isFlipped: Bool { true }
+    init(title: String, color: NSColor = GeekTheme.inkMuted, insetX: CGFloat = 12, topPad: CGFloat = 4) {
+        self.title = title; self.color = color; self.insetX = insetX; self.topPad = topPad
+        super.init(frame: .zero)
+    }
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol("magnifyingglass", pointSize: 12.0, weight: .semibold, in: bounds, alpha: 0.88, tint: tint)
+        GeekTheme.drawText(
+            title, in: CGRect(x: insetX, y: topPad, width: max(40, bounds.width - insetX * 2), height: bounds.height - topPad),
+            font: .systemFont(ofSize: 11.0, weight: .semibold), color: color
+        )
     }
 }
 

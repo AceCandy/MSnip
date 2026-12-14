@@ -273,9 +273,11 @@ final class PopoverKeyCapView: NSView {
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let p = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-        ctx.setFillColor((highlight?.withAlphaComponent(0.14) ?? GeekTheme.inputBg).cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor((highlight?.withAlphaComponent(0.55) ?? GeekTheme.borderStrong).cgColor); ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+        ctx.drawRoundedRect(
+            bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5,
+            fill: (highlight?.withAlphaComponent(0.14) ?? GeekTheme.inputBg).cgColor,
+            stroke: (highlight?.withAlphaComponent(0.55) ?? GeekTheme.borderStrong).cgColor
+        )
         GeekTheme.drawText(text, in: bounds.insetBy(dx: 4, dy: 0), font: .monospacedSystemFont(ofSize: 12.0, weight: .semibold), color: highlight ?? GeekTheme.inkPrimary, align: .center)
     }
 }

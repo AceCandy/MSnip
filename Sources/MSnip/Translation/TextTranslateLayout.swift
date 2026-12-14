@@ -182,7 +182,7 @@ extension TextTranslateWindowController {
         // 译文卡片滚动容器（单引擎无冗余滚动条，多引擎并行时垂直堆叠平滑滚动）
         let rScroll = NSScrollView(frame: .zero)
         rScroll.configureOverlayScroll()
-        let doc = FlippedResultsStackView(frame: .zero)
+        let doc = GeekFlippedView(frame: .zero)
         rScroll.documentView = doc
         resultsScrollView = rScroll
         resultsDocView = doc
@@ -582,8 +582,4 @@ extension TextTranslateWindowController {
         updateSourceMetaAndPlaceholder(autoResize: true)
     }
     #endif
-}
-
-private final class FlippedResultsStackView: NSView {
-    override var isFlipped: Bool { true }
 }

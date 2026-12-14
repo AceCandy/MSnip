@@ -108,7 +108,7 @@ final class HotKeyConflictPopover: NSObject, NSPopoverDelegate, NSTextFieldDeleg
         root.addSubview(tabSegment)
 
         searchContainer = GeekSurfaceView(frame: NSRect(x: 14, y: 98, width: W - 28, height: 32), fill: GeekTheme.inputBg, border: GeekTheme.border, cornerRadius: 7.5, borderWidth: 1.0)
-        searchContainer.addSubview(ProviderSearchIconView(frame: NSRect(x: 10, y: 0, width: 14, height: 32)))
+        searchContainer.addSubview(GeekSymbolIconView(symbol: "magnifyingglass", tint: GeekTheme.inkSecondary, frame: NSRect(x: 10, y: 0, width: 14, height: 32)))
         searchField = NSTextField()
         searchField.isBordered = false; searchField.drawsBackground = false; searchField.focusRingType = .none
         searchField.font = .systemFont(ofSize: 12.5); searchField.textColor = GeekTheme.inkPrimary
@@ -468,11 +468,11 @@ enum HotKeyConflictProbeStage {
         container.addSubview(hero)
 
         let badgeColor: NSColor = isListening ? GeekTheme.accent : GeekTheme.inkSecondary
-        let iconBox = ProbeStageIconView(
-            symbol: isListening ? "waveform" : "scope",
-            tint: badgeColor,
+        let iconBox = GeekSymbolIconView(
+            symbol: isListening ? "waveform" : "scope", pointSize: 15.0, alpha: 0.96, tint: badgeColor,
             frame: NSRect(x: round((hero.bounds.width - 34) * 0.5), y: 15, width: 34, height: 34)
         )
+        iconBox.styleRoundedLayer(radius: 9.0, fill: badgeColor.withAlphaComponent(0.14).cgColor, border: badgeColor.withAlphaComponent(0.35).cgColor)
         hero.addSubview(iconBox)
 
         let titleStr = isListening
@@ -562,25 +562,5 @@ enum HotKeyConflictProbeStage {
 
         container.frame.size.height = max(388, y + 12)
         return container
-    }
-}
-
-private final class ProbeStageIconView: NSView {
-    let symbol: String
-    let tint: NSColor
-    override var isFlipped: Bool { true }
-    init(symbol: String, tint: NSColor, frame: NSRect) {
-        self.symbol = symbol; self.tint = tint
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 9.0
-        layer?.cornerCurve = .continuous
-        layer?.backgroundColor = tint.withAlphaComponent(0.14).cgColor
-        layer?.borderWidth = 1.0
-        layer?.borderColor = tint.withAlphaComponent(0.35).cgColor
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol(symbol, pointSize: 15.0, weight: .semibold, in: bounds, alpha: 0.96, tint: tint)
     }
 }

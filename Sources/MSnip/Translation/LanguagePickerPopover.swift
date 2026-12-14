@@ -72,7 +72,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
 
         let W: CGFloat = 348, H: CGFloat = 400
         let vc = NSViewController()
-        let root = PickerRootView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+        let root = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: W, height: H))
         root.wantsLayer = true
         root.layer?.backgroundColor = GeekTheme.usesGlassSurface
             ? NSColor.clear.cgColor
@@ -82,7 +82,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         popover.contentSize = NSSize(width: W, height: H)
         popover.contentViewController = vc
 
-        let searchBox = PickerRootView(frame: NSRect(x: 12, y: 12, width: W - 24, height: 34))
+        let searchBox = GeekFlippedView(frame: NSRect(x: 12, y: 12, width: W - 24, height: 34))
         searchBox.wantsLayer = true
         searchBox.layer?.backgroundColor = ResultTheme.cgColor(dark ? GeekTheme.inputBg : MSnipUITheme.subtleFill, dark: dark)
         searchBox.layer?.cornerRadius = 8.0
@@ -91,7 +91,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         searchBox.layer?.borderColor = ResultTheme.cgColor(dark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong, dark: dark)
         root.addSubview(searchBox)
 
-        let iconView = PickerSymbolIcon(symbol: "magnifyingglass", tint: dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
+        let iconView = GeekSymbolIconView(symbol: "magnifyingglass", tint: dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
         iconView.frame = NSRect(x: 10, y: 0, width: 16, height: 34)
         searchBox.addSubview(iconView)
 
@@ -125,7 +125,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         let scroll = NSScrollView(frame: NSRect(x: 6, y: 72, width: W - 12, height: H - 80))
         scroll.configureOverlayScroll()
 
-        let tv = ClickableLangTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        let tv = GeekClickableTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.style = .plain
         tv.headerView = nil
         tv.backgroundColor = .clear
@@ -260,7 +260,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         guard rows.indices.contains(row) else { return nil }
         switch rows[row] {
         case .header(let title):
-            return LangHeaderView(title: title, dark: isDark)
+            return GeekListHeaderView(title: title, color: isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, insetX: 16, topPad: 2)
 
         case .option(let raw, let title, let sub, let isCustomAct):
             let currentRaw: String
@@ -271,37 +271,6 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
             let selected = (!isCustomAct && raw == currentRaw)
             return LangRowView(title: title, subtitle: sub, selected: selected, highlightAccent: isCustomAct, dark: isDark)
         }
-    }
-}
-
-private final class PickerRootView: NSView { override var isFlipped: Bool { true } }
-
-private final class PickerSymbolIcon: NSView {
-    let symbol: String; let tint: NSColor
-    override var isFlipped: Bool { true }
-    init(symbol: String, tint: NSColor) { self.symbol = symbol; self.tint = tint; super.init(frame: .zero) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol(symbol, pointSize: 12.5, weight: .semibold, in: bounds, alpha: 0.9, tint: tint)
-    }
-}
-
-private final class LangHeaderView: NSView {
-    let title: String; let dark: Bool
-    override var isFlipped: Bool { true }
-    init(title: String, dark: Bool) { self.title = title; self.dark = dark; super.init(frame: .zero) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        let fg = dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
-        GeekTheme.drawText(title, in: CGRect(x: 16, y: 2, width: max(40, bounds.width - 32), height: bounds.height - 2), font: .systemFont(ofSize: 11.0, weight: .semibold), color: fg)
-    }
-}
-
-private final class ClickableLangTableView: NSTableView {
-    var onRowClicked: ((Int) -> Void)?
-    override func mouseDown(with event: NSEvent) {
-        let r = row(at: convert(event.locationInWindow, from: nil))
-        if r >= 0 { onRowClicked?(r) }
     }
 }
 

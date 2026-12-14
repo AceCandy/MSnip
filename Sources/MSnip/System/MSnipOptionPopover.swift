@@ -247,7 +247,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             : (listTopY + fixedListHeight + 5)
 
         let vc = NSViewController()
-        let root = OptionPopoverRootView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: totalH))
+        let root = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: totalH))
         root.autoresizesSubviews = false
         root.wantsLayer = true
         root.layer?.backgroundColor = GeekTheme.usesGlassSurface
@@ -311,7 +311,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         return min(maxWidth, ceil(needed))
     }
 
-    private func buildContent(in root: OptionPopoverRootView) {
+    private func buildContent(in root: GeekFlippedView) {
         let W = popoverWidth
         let dividerCG = ResultTheme.cgColor(isDark ? GeekTheme.divider : MSnipUITheme.borderHairline, dark: isDark)
 
@@ -347,7 +347,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         // 2) 可选搜索框（用于拉取到的模型列表等长列表）
         if isSearchable {
             let searchY = headerAreaHeight + 8
-            let box = OptionPopoverRootView(frame: NSRect(x: 10, y: searchY, width: W - 20, height: 30))
+            let box = GeekFlippedView(frame: NSRect(x: 10, y: searchY, width: W - 20, height: 30))
             box.styleRoundedLayer(
                 radius: 7.5,
                 fill: ResultTheme.cgColor(isDark ? GeekTheme.inputBg : MSnipUITheme.subtleFill, dark: isDark),
@@ -355,8 +355,11 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             )
             root.addSubview(box)
 
-            let icon = OptionSearchGlyph(tint: isDark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
-            icon.frame = NSRect(x: 8, y: 0, width: 15, height: 30)
+            let icon = GeekSymbolIconView(
+                symbol: "magnifyingglass", pointSize: 12.0, alpha: 0.88,
+                tint: isDark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary,
+                frame: NSRect(x: 8, y: 0, width: 15, height: 30)
+            )
             box.addSubview(icon)
 
             let sf = NSTextField()
