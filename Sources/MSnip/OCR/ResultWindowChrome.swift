@@ -109,10 +109,6 @@ enum ResultWindowKind: String {
         guard frame.width >= 300, frame.height >= 200 else { return }
         UserDefaults.standard.set(NSStringFromRect(frame), forKey: fixedFrameKey)
     }
-
-    func clearFixedFrame() {
-        UserDefaults.standard.removeObject(forKey: fixedFrameKey)
-    }
 }
 
 /// OCR / LaTeX 对照窗口共用标题栏置顶按钮、深浅色外观切换、窗口层级控制与卡片工厂

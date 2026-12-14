@@ -325,9 +325,6 @@
 "固定位置" = "Fixed Position";
 "翻译窗口显示位置" = "Translate window position";
 "跟随鼠标：在划词或光标附近弹出；固定位置：默认在屏幕中央显示，拖动或调宽后自动记忆位置，跨屏时自动居中到当前屏" = "Follow Cursor: open near the selection or pointer. Fixed Position: open centered on the active display by default, remembering any position or width you drag it to (re-centers automatically on other displays)";
-"复位居中" = "Reset";
-"清除已记忆的固定位置，下次重新在屏幕中央打开" = "Clear the remembered position and re-center next time";
-"已复位为屏幕中央，下次打开生效" = "Position reset to screen center";
 "划词快捷键 · %@ ›" = "Selection · %@ ›";
 "在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）" = "Select text in any app and press this shortcut to translate, or press with no selection to open the quick input window (click to change)";
 "选中文字后显示悬浮译标" = "Show floating button on text selection";

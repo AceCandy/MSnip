@@ -81,7 +81,7 @@ extension TranslationSettingsWindow {
             self?.applySurfaceStyle(AppSurfaceStyle.allCases[idx], persist: true)
         }
         modeControls.languagePill = addDropdownRow(
-            L("界面语言"), row: 2, width: 276, symbol: "globe", items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
+            L("界面语言"), row: 2, width: 160, symbol: "globe", items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
             tip: L("切换 MSnip 的界面语言（重启后生效）；「跟随系统」时按 macOS 首选语言自动选择"), in: baseCard
         ) { idx in
             let all = MSnipInterfaceLanguage.allCases

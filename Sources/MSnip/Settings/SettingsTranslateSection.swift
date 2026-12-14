@@ -55,31 +55,15 @@ extension TranslationSettingsWindow {
         }
 
         // 划词与文本翻译偏好（并入翻译卡片，保持「翻译 / OCR / LaTeX」三卡片对齐）
-        let placementSeg = addSegmentRow(
+        ocrLatex.textPlacementSegment = addSegmentRow(
             L("翻译窗口显示位置"), row: 3, width: segW, items: TextTranslateWindowPlacement.allCases.map(\.title),
             tip: L("跟随鼠标：在划词或光标附近弹出；固定位置：默认在屏幕中央显示，拖动或调宽后自动记忆位置，跨屏时自动居中到当前屏"),
             in: trCard
         ) { [weak self] idx in
             let all = TextTranslateWindowPlacement.allCases
             guard all.indices.contains(idx) else { return }
-            let picked = all[idx]
-            self?.onAppConfigMutated? { $0.textTranslatePlacement = picked }
-            self?.refreshTextPlacementResetButton(for: picked)
+            self?.onAppConfigMutated? { $0.textTranslatePlacement = all[idx] }
         }
-        ocrLatex.textPlacementSegment = placementSeg
-
-        let resetPosBtn = GeekButton(title: L("复位居中"), style: .subtle)
-        let resetPosW = resetPosBtn.widthFitting(atLeast: 72)
-        resetPosBtn.frame = NSRect(x: placementSeg.frame.minX - 8 - resetPosW, y: rowH * 3 + ctrlY, width: resetPosW, height: ctrlH)
-        resetPosBtn.autoresizingMask = [.minXMargin]
-        resetPosBtn.toolTip = L("清除已记忆的固定位置，下次重新在屏幕中央打开")
-        resetPosBtn.isHidden = true
-        resetPosBtn.onClick = { [weak self] in
-            ResultWindowKind.textTranslate.clearFixedFrame()
-            self?.refreshTextPlacementResetButton()
-            ToastHUD.show(message: L("已复位为屏幕中央，下次打开生效"))
-        }
-        ocrLatex.textPlacementResetBtn = resetPosBtn; trCard.addSubview(resetPosBtn)
 
         ocrLatex.selectionBubbleSwitch = addSwitchRow(
             L("选中文字后显示悬浮译标"), row: 4, isOn: true,
@@ -241,11 +225,6 @@ extension TranslationSettingsWindow {
         btn.frame.origin.x = card.frame.maxX - 16 - btnW
     }
 
-    func refreshTextPlacementResetButton(for placement: TextTranslateWindowPlacement? = nil) {
-        let mode = placement ?? appConfigProvider?().textTranslatePlacement ?? .followCursor
-        ocrLatex.textPlacementResetBtn?.isHidden = (mode != .fixed) || (ResultWindowKind.textTranslate.savedFixedFrame == nil)
-    }
-
     func layoutTranslateSection(topY startY: CGFloat) -> CGFloat {
         guard let trCard = ocrLatex.transCard else { return startY }
         if let hdr = ocrLatex.transHeaderLabel {
@@ -256,7 +235,6 @@ extension TranslationSettingsWindow {
             btn.frame.origin.y = startY - 4
         }
         trCard.frame.origin.y = startY + 24
-        refreshTextPlacementResetButton()
 
         let showAXHint = (ocrLatex.selectionBubbleSwitch?.isOn == true) && !AXIsProcessTrusted()
         let rows: [(GeekFlippedView?, Bool)] = [

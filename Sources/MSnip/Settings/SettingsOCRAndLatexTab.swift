@@ -52,7 +52,7 @@ final class OCRLatexSettingsControls {
     // 3) 翻译（聚合截图翻译 + 划词与词典偏好）
     var transHeaderLabel: NSTextField?; var transCard: GeekCardView?
     var transModeSegment: GeekSegmentControl?
-    var textPlacementSegment: GeekSegmentControl?; var textPlacementResetBtn: GeekButton?
+    var textPlacementSegment: GeekSegmentControl?
     var transEnginePill: GeekDropdownPill?
     var textTransHotKeyBtn: GeekButton?
     var selectionBubbleSwitch: GeekToggleSwitch?; var selectionAXHintRow: GeekFlippedView?
@@ -526,7 +526,6 @@ extension TranslationSettingsWindow {
         if let pIdx = TextTranslateWindowPlacement.allCases.firstIndex(of: appCfg.textTranslatePlacement) {
             ocrLatex.textPlacementSegment?.selectedIndex = pIdx
         }
-        refreshTextPlacementResetButton(for: appCfg.textTranslatePlacement)
         ocrLatex.textAutoMergeSwitch?.isOn = draft.autoMergeLineBreaks
         ocrLatex.textDictSwitch?.isOn = appCfg.textTranslateShowDictionary
         refreshTextTranslateHotKeyBadge()
