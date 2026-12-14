@@ -125,11 +125,11 @@ extension AppController {
             let oldShowMenuBarIcon = self.config.showMenuBarIcon
             mutate(&self.config)
             self.config.save()
+            SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
+            ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
             if self.config.showMenuBarIcon != oldShowMenuBarIcon {
                 self.applyMenuBarIconVisibility(announce: true)
             }
-            SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
-            ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
             if self.config.captureHistoryLimit != oldHistoryLimit {
                 self.historyRing.updateMaxCount(self.config.captureHistoryLimit)
                 if self.hasShelfInitialized { self.shelfController.refreshIfVisible() }
@@ -269,6 +269,7 @@ extension AppController {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        pendingLaunchSettingsWork?.cancel(); pendingLaunchSettingsWork = nil
         for url in urls {
             if let cmd = MSnipLaunchCommand.parse(url: url) { executeLaunchCommand(cmd); break }
         }
@@ -281,6 +282,7 @@ extension AppController {
 
     /// 执行来自 URL Scheme / 命令行 / IPC 的外部命令：调用方不可信，先经 `resolvedForExternalTrigger` 降级掉静默截屏
     func executeLaunchCommand(_ cmd: MSnipLaunchCommand) {
+        pendingLaunchSettingsWork?.cancel(); pendingLaunchSettingsWork = nil
         switch cmd.resolvedForExternalTrigger {
         case .capture, .fullscreen: startCapture()
         case .delay:      startDefaultDelayedCapture()

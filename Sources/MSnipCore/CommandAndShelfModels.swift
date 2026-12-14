@@ -224,7 +224,7 @@ public enum MSnipLaunchCommand: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// 冷启动来源：用户手动打开（访达、启动台、程序坞、Spotlight、`open`）、登录时自动启动，或无启动事件的后台拉起（LaunchAgent）
+/// 冷启动来源：用户手动打开（访达、启动台、程序坞、Spotlight、`open`）、登录时自动启动，或无启动事件的后台拉起（LaunchAgent 另带 `--tray`）
 public enum MSnipLaunchOrigin: Equatable, Sendable {
     case manual
     case loginItem

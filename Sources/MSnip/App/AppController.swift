@@ -62,10 +62,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var activeLongShot: LongShotSession?
     var activeRecording: RegionRecordingSession?
     /// 主菜单「退出 MSnip (⌘Q)」的目标：只在设置窗口为主窗口时可用，贴图、识字等窗口里按 ⌘Q 不会误退出
-    lazy var settingsQuitTarget = SettingsQuitMenuTarget { [unowned self] in
-        guard let w = self.settingsSlot.loaded?.window else { return false }
+    lazy var settingsQuitTarget = SettingsQuitMenuTarget { [weak self] in
+        guard let self, let w = self.settingsSlot.loaded?.window else { return false }
         return NSApp.keyWindow === w
     }
+    var pendingLaunchSettingsWork: DispatchWorkItem?
     var isCapturing = false
     var isStatusMenuOpen = false
     var needsMenuRebuild = false
@@ -76,6 +77,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var axRefreshWorkItem: DispatchWorkItem?
 
     func applicationWillTerminate(_ notification: Notification) {
+        pendingLaunchSettingsWork?.cancel()
+        pendingLaunchSettingsWork = nil
+        if let settings = settingsSlot.loaded {
+            settings.window?.makeFirstResponder(nil)
+            settings.saveCurrentWindowSize()
+            settings.flushActiveSettingsPage()
+        }
         selectionBubbleController.shutdown()
         VisionWorkerClient.shared.shutdown()
         config.flushPendingSave()
@@ -116,9 +124,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             origin: launchOrigin, menuBarIconVisible: config.showMenuBarIcon,
             launchCommand: MSnipLaunchCommand.parse(arguments: CommandLine.arguments)
         ) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
-                MainActor.assumeIsolated { self?.openGeneralPreferences() }
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pendingLaunchSettingsWork = nil
+                    guard self.activeSession == nil, self.activeLongShot == nil,
+                          self.activeRecording == nil, !self.isCapturing else { return }
+                    self.openGeneralPreferences()
+                }
             }
+            pendingLaunchSettingsWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
         }
         NotificationCenter.default.addObserver(forName: .msnipOpenTranslationSettings, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.openTranslationSettings() }
@@ -231,7 +247,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 读取触发本次启动的 Apple Event：手动打开带「打开应用」事件，登录自启另带 `keyAELaunchedAsLogInItem`；
-    /// LaunchAgent 等由 launchd 直接拉起时没有启动事件，按后台处理
+    /// 无「打开应用」事件时按后台处理（旧版 LaunchAgent 由 launchd 直接拉起时 AppKit 仍会补发打开事件，故另由 `--tray` 区分）
     private static func currentLaunchOrigin() -> MSnipLaunchOrigin {
         guard let event = NSAppleEventManager.shared().currentAppleEvent,
               event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEOpenApplication)
