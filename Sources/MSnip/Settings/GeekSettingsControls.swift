@@ -415,13 +415,7 @@ final class GeekDotLabel: NSView {
 /// 设置窗口暗黑/明亮/跟随系统外观切换联动与统一竖向滚动容器配置扩展
 extension TranslationSettingsWindow {
     @inline(never) func configureVerticalScroll(_ scroll: NSScrollView) {
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
     }
 
     func toggleDarkLightQuick() {

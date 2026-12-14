@@ -286,19 +286,11 @@ private final class TooltipBubbleView: NSView {
         let r = bounds.insetBy(dx: Self.shadowPad, dy: Self.shadowPad)
         let corner: CGFloat = text.contains("\n\n") ? 9.0 : 7.5
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
-            let path = CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil)
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: MSnipUITheme.rgba(0x00000047).cgColor)
-            ctx.setFillColor(MSnipUITheme.rgba(0x1A1F29F2).cgColor)
-            ctx.addPath(path); ctx.fillPath()
+            ctx.fillRoundedRect(r, radius: corner, color: MSnipUITheme.rgba(0x1A1F29F2).cgColor)
             ctx.restoreGState()
-
-            ctx.saveGState()
-            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF29).cgColor)
-            ctx.setLineWidth(0.75)
-            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: 0.4, dy: 0.4), cornerWidth: corner, cornerHeight: corner, transform: nil))
-            ctx.strokePath()
-            ctx.restoreGState()
+            ctx.strokeRoundedRect(r.insetBy(dx: 0.4, dy: 0.4), radius: corner, color: MSnipUITheme.rgba(0xFFFFFF29).cgColor, lineWidth: 0.75)
         }
 
         let (_, isMultiline, textSz, padX, _, rich) = layoutMetrics()

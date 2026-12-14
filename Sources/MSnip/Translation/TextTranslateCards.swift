@@ -305,18 +305,12 @@ final class DictionaryCardView: NSView {
 
     private static func makeReadOnlyEditor() -> (NSScrollView, NSTextView) {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 60))
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
         let tv = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
-        tv.minSize = NSSize(width: 0, height: 24)
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true; tv.textContainer?.lineFragmentPadding = 5; tv.drawsBackground = false
-        tv.isEditable = false; tv.isSelectable = true; tv.isRichText = false
-        tv.font = .systemFont(ofSize: 12); tv.textColor = ResultTheme.inkSecondary
-        tv.textContainerInset = NSSize(width: 3, height: 6)
-        let para = NSMutableParagraphStyle(); para.lineSpacing = 3.5; tv.defaultParagraphStyle = para
+        tv.configurePlainEditor(
+            minHeight: 24, editable: false, font: .systemFont(ofSize: 12), textColor: ResultTheme.inkSecondary,
+            inset: NSSize(width: 3, height: 6), lineSpacing: 3.5
+        )
         scroll.documentView = tv
         return (scroll, tv)
     }
@@ -368,25 +362,15 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         retranslateBtn = OCRPillButton(title: "", symbol: "arrow.clockwise", height: 18)
 
         let scroll = PassThroughScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 80))
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = !isParallel
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay
-        scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll(vertical: !isParallel)
         scroll.verticalScrollElasticity = isParallel ? .none : .automatic
         scroll.forwardsScrollWheelToParent = isParallel
 
         let tv = ResultCardTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
-        tv.minSize = NSSize(width: 0, height: isParallel ? 28 : 40)
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true; tv.textContainer?.lineFragmentPadding = 5; tv.drawsBackground = false
-        tv.isEditable = true; tv.isSelectable = true; tv.isRichText = false; tv.allowsUndo = true
-        tv.font = .systemFont(ofSize: fontSize); tv.textColor = ResultTheme.inkTrans
-        tv.insertionPointColor = ResultTheme.accent
-        tv.textContainerInset = NSSize(width: 3, height: isParallel ? 6 : 7)
-        let para = NSMutableParagraphStyle(); para.lineSpacing = 4.0; tv.defaultParagraphStyle = para
-        tv.typingAttributes = [.font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: ResultTheme.inkTrans, .paragraphStyle: para]
+        tv.configurePlainEditor(
+            minHeight: isParallel ? 28 : 40, font: .systemFont(ofSize: fontSize), textColor: ResultTheme.inkTrans,
+            inset: NSSize(width: 3, height: isParallel ? 6 : 7), lineSpacing: 4.0
+        )
         scroll.documentView = tv
 
         scrollView = scroll

@@ -44,7 +44,6 @@ private final class SettingsAccessoryCardView: NSView {
         backButton.frame = NSRect(x: 16, y: 13, width: 24, height: 24)
         closeButton.frame = NSRect(x: w - 13 - 22, y: 14, width: 22, height: 22)
         promptLabel.lineBreakMode = .byTruncatingTail
-        GeekTheme.placeCentered(promptLabel, x: 50, width: closeButton.frame.minX - 8 - 50, centerY: 25)
         appRow.frame = NSRect(x: 16, y: h - 14 - 44, width: w - 32, height: 44)
 
         addSubview(backButton)
@@ -57,6 +56,7 @@ private final class SettingsAccessoryCardView: NSView {
         addSubview(borderOverlay)
 
         setPane(.screenRecording)
+        GeekTheme.placeCentered(promptLabel, x: 50, width: closeButton.frame.minX - 8 - 50, centerY: 25)
     }
 
     @available(*, unavailable)
@@ -82,16 +82,10 @@ private final class SettingsAccessoryCardView: NSView {
 private final class CardHairlineView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
-        guard !GeekTheme.usesGlassSurface else { return }
+        guard !GeekTheme.usesGlassSurface, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: r, xRadius: 13, yRadius: 13)
-        let stroke = isDark
-            ? MSnipUITheme.rgba(0xFFFFFF29)
-            : MSnipUITheme.rgba(0xD6D6DEF2)
-        stroke.setStroke()
-        path.lineWidth = 1.0
-        path.stroke()
+        let stroke = isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0xD6D6DEF2)
+        ctx.strokeRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13, color: stroke.cgColor)
     }
 }
 

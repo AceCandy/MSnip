@@ -715,20 +715,13 @@ final class GeekBrandTitleView: NSView {
         let pillR = versionPillRect
         let hasUpdate = (availableUpdateVersion != nil)
         let active = versionHovered || versionPressed
-        let path = CGPath(roundedRect: pillR, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-        ctx.saveGState()
         let fillColor: NSColor = hasUpdate
             ? (active ? GeekTheme.accent.withAlphaComponent(0.20) : GeekTheme.accentSoft)
             : (active ? GeekTheme.accentSoft : GeekTheme.pillSubtle)
         let strokeColor: NSColor = hasUpdate
             ? (active ? GeekTheme.accent : GeekTheme.accent.withAlphaComponent(0.72))
             : (active ? GeekTheme.accent : GeekTheme.border)
-        ctx.setFillColor(fillColor.cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.setStrokeColor(strokeColor.cgColor)
-        ctx.setLineWidth(hasUpdate ? (active ? 1.0 : 0.85) : 0.75)
-        ctx.addPath(path); ctx.strokePath()
-        ctx.restoreGState()
+        ctx.drawRoundedRect(pillR, radius: 5.5, fill: fillColor.cgColor, stroke: strokeColor.cgColor, lineWidth: hasUpdate ? (active ? 1.0 : 0.85) : 0.75)
 
         if hasUpdate {
             if isCompactMode {

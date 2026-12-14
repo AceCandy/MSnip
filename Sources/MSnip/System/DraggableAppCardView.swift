@@ -129,9 +129,7 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         let menu = NSMenu()
-        let item = NSMenuItem(title: L("在访达中显示"), action: #selector(revealInFinder), keyEquivalent: "")
-        item.target = self
-        menu.addItem(item)
+        menu.addActionItem(L("在访达中显示"), target: self, action: #selector(revealInFinder))
         self.menu = menu
     }
 
@@ -184,18 +182,16 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let boxRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: boxRect, xRadius: 8, yRadius: 8)
 
         if isDragging {
-            NSColor.labelColor.withAlphaComponent(isDark ? 0.03 : 0.025).setFill()
-            path.fill()
-            let dashPath = NSBezierPath(roundedRect: boxRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-            dashPath.setLineDash([5, 3.5], count: 2, phase: 0)
-            dashPath.lineWidth = 1.0
-            NSColor.separatorColor.setStroke()
-            dashPath.stroke()
+            ctx.fillRoundedRect(boxRect, radius: 8, color: NSColor.labelColor.withAlphaComponent(isDark ? 0.03 : 0.025).cgColor)
+            ctx.saveGState()
+            ctx.setLineDash(phase: 0, lengths: [5, 3.5])
+            ctx.strokeRoundedRect(boxRect.insetBy(dx: 0.5, dy: 0.5), radius: 8, color: NSColor.separatorColor.cgColor)
+            ctx.restoreGState()
 
             let ph = L("拖到上方权限列表中松手") as NSString
             let attrs: [NSAttributedString.Key: Any] = [
@@ -207,21 +203,13 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
             return
         }
 
-        if isDark {
-            NSColor.white.withAlphaComponent(isHovered ? 0.12 : 0.08).setFill()
-        } else {
-            NSColor.white.withAlphaComponent(isHovered ? 1.0 : 0.90).setFill()
-        }
-        path.fill()
-
+        let fill = isDark
+            ? NSColor.white.withAlphaComponent(isHovered ? 0.12 : 0.08)
+            : NSColor.white.withAlphaComponent(isHovered ? 1.0 : 0.90)
         let stroke: NSColor = isHovered
             ? NSColor.controlAccentColor.withAlphaComponent(0.70)
-            : (isDark
-                ? MSnipUITheme.rgba(0xFFFFFF21)
-                : MSnipUITheme.rgba(0xDBDAE0FF))
-        stroke.setStroke()
-        path.lineWidth = 1.0
-        path.stroke()
+            : (isDark ? MSnipUITheme.rgba(0xFFFFFF21) : MSnipUITheme.rgba(0xDBDAE0FF))
+        ctx.drawRoundedRect(boxRect, radius: 8, fill: fill.cgColor, stroke: stroke.cgColor)
 
         let iconSide: CGFloat = 32
         let iconRect = NSRect(x: 10, y: round((bounds.height - iconSide) * 0.5), width: iconSide, height: iconSide)
@@ -246,12 +234,11 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
         hint.draw(at: NSPoint(x: gripX - hSz.width - 8, y: round((bounds.height - hSz.height) * 0.5)), withAttributes: hintAttrs)
 
         // 右侧轻量 6 点抓握纹理
-        hintColor.withAlphaComponent(0.65).setFill()
+        ctx.setFillColor(hintColor.withAlphaComponent(0.65).cgColor)
         let baseY = bounds.midY - 5
         for row in 0..<3 {
             for col in 0..<2 {
-                let dot = NSRect(x: gripX + CGFloat(col) * 4, y: baseY + CGFloat(row) * 4.2, width: 2, height: 2)
-                NSBezierPath(ovalIn: dot).fill()
+                ctx.fillEllipse(in: CGRect(x: gripX + CGFloat(col) * 4, y: baseY + CGFloat(row) * 4.2, width: 2, height: 2))
             }
         }
     }
@@ -260,13 +247,13 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let img = NSImage(size: size)
         img.lockFocus()
-        let r = NSRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-        let p = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
-        (isDark ? MSnipUITheme.rgba(0x33363DF5) : NSColor(white: 1.0, alpha: 0.97)).setFill()
-        p.fill()
-        NSColor.controlAccentColor.withAlphaComponent(0.85).setStroke()
-        p.lineWidth = 1.2
-        p.stroke()
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.drawRoundedRect(
+                CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1), radius: 8,
+                fill: (isDark ? MSnipUITheme.rgba(0x33363DF5) : NSColor(white: 1.0, alpha: 0.97)).cgColor,
+                stroke: NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor, lineWidth: 1.2
+            )
+        }
 
         appIcon(size: NSSize(width: 28, height: 28)).draw(in: NSRect(x: 9, y: (size.height - 28) * 0.5, width: 28, height: 28))
         let label = "MSnip" as NSString

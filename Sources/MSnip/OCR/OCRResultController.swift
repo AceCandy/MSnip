@@ -508,9 +508,7 @@ extension OCRResultController {
         leftCard.addSubview(leftTipLabel)
 
         let imgWell = NSView()
-        imgWell.wantsLayer = true
-        imgWell.layer?.cornerRadius = 7
-        imgWell.layer?.cornerCurve = .continuous
+        imgWell.styleRoundedLayer(radius: 7)
         imgWell.identifier = NSUserInterfaceItemIdentifier("ImgWell")
         leftCard.addSubview(imgWell)
 
@@ -549,9 +547,7 @@ extension OCRResultController {
         ) { [weak self] in self?.copySourceText() }
 
         qrBannerBox = NSView()
-        qrBannerBox.wantsLayer = true
-        qrBannerBox.layer?.cornerRadius = 7
-        qrBannerBox.layer?.cornerCurve = .continuous
+        qrBannerBox.styleRoundedLayer(radius: 7)
         qrValueLabel = makeLabel("", size: 11, weight: .semibold, color: ResultTheme.inkPrimary)
         qrValueLabel.lineBreakMode = .byTruncatingMiddle
         qrBannerBox.addSubview(qrValueLabel)
@@ -571,17 +567,12 @@ extension OCRResultController {
         sourceCard.addSubview(qrBannerBox)
 
         textScrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 300))
-        textScrollView.drawsBackground = false; textScrollView.borderType = .noBorder
-        textScrollView.hasVerticalScroller = true; textScrollView.hasHorizontalScroller = false
-        textScrollView.autohidesScrollers = true; textScrollView.scrollerStyle = .overlay; textScrollView.horizontalScrollElasticity = .none
+        textScrollView.configureOverlayScroll()
         let tv = NSTextView(frame: NSRect(origin: .zero, size: textScrollView.contentSize))
-        tv.minSize = NSSize(width: 0, height: 50)
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true; tv.textContainer?.lineFragmentPadding = 5; tv.drawsBackground = false
-        tv.isEditable = true; tv.isSelectable = true; tv.isRichText = false; tv.allowsUndo = true
-        tv.font = NSFont.systemFont(ofSize: editorFontSize); tv.textColor = ResultTheme.inkPrimary
-        tv.insertionPointColor = ResultTheme.accent; tv.textContainerInset = NSSize(width: 3, height: 8)
+        tv.configurePlainEditor(
+            minHeight: 50, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.inkPrimary,
+            inset: NSSize(width: 3, height: 8)
+        )
         tv.delegate = self
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 4.5

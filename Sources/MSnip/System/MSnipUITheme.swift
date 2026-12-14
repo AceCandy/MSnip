@@ -715,6 +715,64 @@ extension NSView {
         trackingAreas.forEach { removeTrackingArea($0) }
         addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
     }
+
+    @inline(never)
+    func styleRoundedLayer(radius: CGFloat, fill: CGColor? = nil, border: CGColor? = nil, borderWidth: CGFloat = 1.0) {
+        wantsLayer = true
+        guard let l = layer else { return }
+        l.cornerRadius = radius
+        l.cornerCurve = .continuous
+        if let fill { l.backgroundColor = fill }
+        if let border { l.borderColor = border; l.borderWidth = borderWidth }
+    }
+}
+
+extension NSScrollView {
+    @inline(never)
+    func configureOverlayScroll(vertical: Bool = true, horizontalElasticity: NSScrollView.Elasticity = .none) {
+        drawsBackground = false; borderType = .noBorder
+        hasVerticalScroller = vertical; hasHorizontalScroller = false
+        autohidesScrollers = true; scrollerStyle = .overlay
+        horizontalScrollElasticity = horizontalElasticity
+    }
+}
+
+extension NSTextView {
+    @MainActor @inline(never)
+    func configurePlainEditor(
+        minHeight: CGFloat = 0, editable: Bool = true, font: NSFont, textColor: NSColor,
+        inset: NSSize, lineFragmentPadding: CGFloat? = 5, lineSpacing: CGFloat? = nil
+    ) {
+        if minHeight > 0 { minSize = NSSize(width: 0, height: minHeight) }
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        isVerticallyResizable = true; isHorizontallyResizable = false; autoresizingMask = [.width]
+        textContainer?.widthTracksTextView = true
+        if let pad = lineFragmentPadding { textContainer?.lineFragmentPadding = pad }
+        drawsBackground = false; isEditable = editable; isSelectable = true; isRichText = false
+        if editable { allowsUndo = true; insertionPointColor = ResultTheme.accent }
+        self.font = font; self.textColor = textColor; textContainerInset = inset
+        if let ls = lineSpacing {
+            let para = NSMutableParagraphStyle(); para.lineSpacing = ls
+            defaultParagraphStyle = para
+            if editable { typingAttributes = [.font: font, .foregroundColor: textColor, .paragraphStyle: para] }
+        }
+    }
+}
+
+extension NSMenu {
+    @MainActor @discardableResult @inline(never)
+    func addActionItem(
+        _ title: String, symbol: String? = nil, target: AnyObject? = nil, action: Selector? = nil,
+        key: String = "", mods: NSEvent.ModifierFlags? = nil, tag: Int = 0, toolTip: String? = nil
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        if let mods { item.keyEquivalentModifierMask = mods }
+        if let symbol { item.setVisibleImage(MSnipUITheme.menuSymbol(symbol)) }
+        if action != nil { item.target = target }
+        item.tag = tag; item.toolTip = toolTip
+        addItem(item)
+        return item
+    }
 }
 
 extension NSTextField {

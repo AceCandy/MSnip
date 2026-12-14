@@ -431,7 +431,7 @@ private final class PillControl: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7)
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let bgColor: NSColor
         switch style {
         case .subtleButton:
@@ -444,12 +444,11 @@ private final class PillControl: NSView {
         case .grantedBadge:
             bgColor = NSColor.systemGreen.withAlphaComponent(0.15)
         }
-        bgColor.setFill()
-        path.fill()
+        ctx.fillRoundedRect(bounds, radius: 7, color: bgColor.cgColor)
     }
 }
 
-/// 圆形返回 / 关闭图标小按钮（纯 Auto Layout + NSImageView 矢量着色，零上下文污染）
+/// 圆形返回 / 关闭图标小按钮（NSImageView 矢量着色，零上下文污染）
 final class CircleIconButton: NSView {
     private let showRestingFill: Bool
     private let iconView = NSImageView()
@@ -499,9 +498,9 @@ final class CircleIconButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let alpha: CGFloat = isPressed ? 0.18 : (isHovered ? 0.13 : (showRestingFill ? 0.08 : 0.0))
-        if alpha > 0 {
-            NSColor.labelColor.withAlphaComponent(alpha).setFill()
-            NSBezierPath(ovalIn: bounds).fill()
+        if alpha > 0, let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.setFillColor(NSColor.labelColor.withAlphaComponent(alpha).cgColor)
+            ctx.fillEllipse(in: bounds)
         }
     }
 }
@@ -538,22 +537,21 @@ private final class PermissionBadgeView: NSView {
     required convenience init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         switch kind {
         case .screenRecording:
-            let bg = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7.5, yRadius: 7.5)
-            NSColor.labelColor.withAlphaComponent(0.08).setFill()
-            bg.fill()
+            ctx.fillRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 7.5, color: NSColor.labelColor.withAlphaComponent(0.08).cgColor)
         case .accessibility:
             let circleRect = bounds.insetBy(dx: 1.5, dy: 1.5)
-            let grad = NSGradient(
-                starting: MSnipUITheme.rgba(0x249EFFFF),
-                ending: MSnipUITheme.rgba(0x0073F5FF)
-            )
-            grad?.draw(in: NSBezierPath(ovalIn: circleRect), angle: -90)
-            MSnipUITheme.rgba(0xFFFFFFE0).setStroke()
-            let ring = NSBezierPath(ovalIn: circleRect.insetBy(dx: 2.0, dy: 2.0))
-            ring.lineWidth = 1.1
-            ring.stroke()
+            ctx.saveGState()
+            ctx.addEllipse(in: circleRect); ctx.clip()
+            if let grad = CGGradient(colorsSpace: ColorSpaces.sRGB, colors: [MSnipUITheme.rgba(0x249EFFFF).cgColor, MSnipUITheme.rgba(0x0073F5FF).cgColor] as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: circleRect.midX, y: circleRect.maxY), end: CGPoint(x: circleRect.midX, y: circleRect.minY), options: [])
+            }
+            ctx.restoreGState()
+            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFE0).cgColor)
+            ctx.setLineWidth(1.1)
+            ctx.strokeEllipse(in: circleRect.insetBy(dx: 2.0, dy: 2.0))
         }
     }
 }
@@ -583,14 +581,13 @@ private final class PermissionRowView: NSView {
     required convenience init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)
-        (isDark ? MSnipUITheme.rgba(0xFFFFFF0D) : MSnipUITheme.rgba(0x00000006)).setFill()
-        path.fill()
-        (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x00000017)).setStroke()
-        path.lineWidth = 1.0
-        path.stroke()
+        ctx.drawRoundedRect(
+            bounds.insetBy(dx: 0.5, dy: 0.5), radius: 10,
+            fill: (isDark ? MSnipUITheme.rgba(0xFFFFFF0D) : MSnipUITheme.rgba(0x00000006)).cgColor,
+            stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x00000017)).cgColor
+        )
     }
 }
 

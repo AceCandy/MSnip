@@ -213,7 +213,7 @@ final class CollageCustomFillButton: NSView {
     override var acceptsFirstResponder: Bool { GeekAccessibility.acceptsKeyboardFocus }
     override var canBecomeKeyView: Bool { GeekAccessibility.canBecomeKeyView(self) }
     override var focusRingMaskBounds: NSRect { dotRect.insetBy(dx: -4, dy: -4) }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: focusRingMaskBounds).fill() }
+    override func drawFocusRingMask() { NSGraphicsContext.current?.cgContext.fillEllipse(in: focusRingMaskBounds) }
     override func keyDown(with event: NSEvent) {
         guard GeekAccessibility.isActivationKey(event) else { return super.keyDown(with: event) }
         onClick?()

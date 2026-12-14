@@ -348,12 +348,11 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         if isSearchable {
             let searchY = headerAreaHeight + 8
             let box = OptionPopoverRootView(frame: NSRect(x: 10, y: searchY, width: W - 20, height: 30))
-            box.wantsLayer = true
-            box.layer?.backgroundColor = ResultTheme.cgColor(isDark ? GeekTheme.inputBg : MSnipUITheme.subtleFill, dark: isDark)
-            box.layer?.cornerRadius = 7.5
-            box.layer?.cornerCurve = .continuous
-            box.layer?.borderWidth = 1.0
-            box.layer?.borderColor = ResultTheme.cgColor(isDark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong, dark: isDark)
+            box.styleRoundedLayer(
+                radius: 7.5,
+                fill: ResultTheme.cgColor(isDark ? GeekTheme.inputBg : MSnipUITheme.subtleFill, dark: isDark),
+                border: ResultTheme.cgColor(isDark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong, dark: isDark)
+            )
             root.addSubview(box)
 
             let icon = OptionSearchGlyph(tint: isDark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
@@ -381,13 +380,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
 
         // 3) 固定几何的滚动选项表
         let scroll = NSScrollView(frame: NSRect(x: 0, y: listTopY, width: W, height: fixedListHeight))
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
 
         let tv = OptionPopoverTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.style = .plain

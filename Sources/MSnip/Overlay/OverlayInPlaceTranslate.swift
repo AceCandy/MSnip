@@ -39,23 +39,13 @@ final class InPlaceTranslationOverlayView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
         let curLang = TranslationService.shared.settings.targetLang
-        let header = NSMenuItem(title: L("切换目标语种并原位重译"), action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        m.addItem(header)
+        m.addActionItem(L("切换目标语种并原位重译")).isEnabled = false
         for (i, lang) in Self.quickLangs.enumerated() {
-            let item = NSMenuItem(title: lang.displayName, action: #selector(pickTargetLang(_:)), keyEquivalent: "")
-            item.tag = i
-            item.target = self
-            item.state = (lang == curLang) ? .on : .off
-            m.addItem(item)
+            m.addActionItem(lang.displayName, target: self, action: #selector(pickTargetLang(_:)), tag: i).state = (lang == curLang) ? .on : .off
         }
         m.addItem(.separator())
-        let dual = NSMenuItem(title: L("打开双栏流式对照窗…"), action: #selector(openDual), keyEquivalent: "")
-        dual.target = self
-        m.addItem(dual)
-        let exitItem = NSMenuItem(title: L("退出原位翻译"), action: #selector(exitTranslate), keyEquivalent: "")
-        exitItem.target = self
-        m.addItem(exitItem)
+        m.addActionItem(L("打开双栏流式对照窗…"), target: self, action: #selector(openDual))
+        m.addActionItem(L("退出原位翻译"), target: self, action: #selector(exitTranslate))
         return m
     }
 

@@ -664,34 +664,35 @@ extension PinWindow {
 
     func buildContextMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: L("编辑 / 二次标注贴图 (E)…"), action: #selector(beginAnnotationEditing), keyEquivalent: "")
-        menu.addItem(withTitle: L("二次裁剪贴图 (C)…"), action: #selector(beginCropEditing), keyEquivalent: "")
-        menu.addItem(withTitle: L("开启鼠标穿透对照 (P)"), action: #selector(enableClickThrough), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: L("提取图中文字 (T)…"), action: #selector(openOCRPanel), keyEquivalent: "o")
-        menu.addItem(withTitle: L("翻译图中文字 (Y)…"), action: #selector(openTranslatePanel), keyEquivalent: "")
-        menu.addItem(withTitle: L("扫描二维码 / 条形码"), action: #selector(scanBarcodeInPin), keyEquivalent: "")
-        let hlItem = NSMenuItem(title: L("高亮图中可划选文字块"), action: #selector(toggleTextHighlights), keyEquivalent: "")
-        self.highlightMenuItem = hlItem
-        menu.addItem(hlItem)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: L("复制贴图图像 (按住 ⌘ 可拖拽成文件)"), action: #selector(copyImage), keyEquivalent: "c")
-        menu.addItem(withTitle: L("复制临时文件路径 (供 IDE / 终端粘贴)"), action: #selector(copyImageWithPath), keyEquivalent: "")
-        let quickItem = NSMenuItem(title: L("一键保存到默认目录"), action: #selector(quickSaveImage), keyEquivalent: "s")
-        menu.addItem(quickItem)
-        let saveAsItem = NSMenuItem(title: L("另存为…"), action: #selector(saveImage), keyEquivalent: "s")
-        saveAsItem.keyEquivalentModifierMask = [.command, .shift]
-        menu.addItem(saveAsItem)
-        menu.addItem(.separator())
-        menu.addItem(withTitle: L("顺时针旋转 90° (R)"), action: #selector(rotateClockwise90), keyEquivalent: "")
-        menu.addItem(withTitle: L("水平镜像翻转 (H)"), action: #selector(flipHorizontal), keyEquivalent: "")
-        menu.addItem(withTitle: L("自适应屏幕大小"), action: #selector(fitToScreen), keyEquivalent: "")
-        menu.addItem(withTitle: L("重置 100% 大小与不透明"), action: #selector(resetZoom), keyEquivalent: "0")
-        menu.addItem(withTitle: L("切换半透明对照 (55%)"), action: #selector(toggleHalfOpacity), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: L("关闭此贴图 (Esc / 空白处双击)"), action: #selector(closePin), keyEquivalent: "")
-        menu.addItem(withTitle: L("关闭全部贴图"), action: #selector(closeAllPins), keyEquivalent: "")
-        for item in menu.items { item.target = self }
+        let entries: [(String?, Selector?, String, NSEvent.ModifierFlags?, Bool)] = [
+            (L("编辑 / 二次标注贴图 (E)…"), #selector(beginAnnotationEditing), "", nil, false),
+            (L("二次裁剪贴图 (C)…"), #selector(beginCropEditing), "", nil, false),
+            (L("开启鼠标穿透对照 (P)"), #selector(enableClickThrough), "", nil, false),
+            (nil, nil, "", nil, false),
+            (L("提取图中文字 (T)…"), #selector(openOCRPanel), "o", nil, false),
+            (L("翻译图中文字 (Y)…"), #selector(openTranslatePanel), "", nil, false),
+            (L("扫描二维码 / 条形码"), #selector(scanBarcodeInPin), "", nil, false),
+            (L("高亮图中可划选文字块"), #selector(toggleTextHighlights), "", nil, true),
+            (nil, nil, "", nil, false),
+            (L("复制贴图图像 (按住 ⌘ 可拖拽成文件)"), #selector(copyImage), "c", nil, false),
+            (L("复制临时文件路径 (供 IDE / 终端粘贴)"), #selector(copyImageWithPath), "", nil, false),
+            (L("一键保存到默认目录"), #selector(quickSaveImage), "s", nil, false),
+            (L("另存为…"), #selector(saveImage), "s", [.command, .shift], false),
+            (nil, nil, "", nil, false),
+            (L("顺时针旋转 90° (R)"), #selector(rotateClockwise90), "", nil, false),
+            (L("水平镜像翻转 (H)"), #selector(flipHorizontal), "", nil, false),
+            (L("自适应屏幕大小"), #selector(fitToScreen), "", nil, false),
+            (L("重置 100% 大小与不透明"), #selector(resetZoom), "0", nil, false),
+            (L("切换半透明对照 (55%)"), #selector(toggleHalfOpacity), "", nil, false),
+            (nil, nil, "", nil, false),
+            (L("关闭此贴图 (Esc / 空白处双击)"), #selector(closePin), "", nil, false),
+            (L("关闭全部贴图"), #selector(closeAllPins), "", nil, false)
+        ]
+        for (title, action, key, mods, isHighlight) in entries {
+            guard let title else { menu.addItem(.separator()); continue }
+            let item = menu.addActionItem(title, target: self, action: action, key: key, mods: mods)
+            if isHighlight { self.highlightMenuItem = item }
+        }
         return menu
     }
 }

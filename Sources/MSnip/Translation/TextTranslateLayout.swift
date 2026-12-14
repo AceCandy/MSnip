@@ -97,9 +97,7 @@ extension TextTranslateWindowController {
 
         // 辅助功能权限轻提醒栏
         axBanner = NSView()
-        axBanner.wantsLayer = true
-        axBanner.layer?.cornerRadius = 7
-        axBanner.layer?.cornerCurve = .continuous
+        axBanner.styleRoundedLayer(radius: 7)
         axBanner.isHidden = true
         axBannerLabel = ResultWindowChrome.makeLabel(L("开启「辅助功能」后支持自动划词取词与一键回填"), size: 10.5, weight: .medium, color: ResultTheme.inkPrimary)
         axBannerLabel.lineBreakMode = .byTruncatingTail
@@ -183,9 +181,7 @@ extension TextTranslateWindowController {
 
         // 译文卡片滚动容器（单引擎无冗余滚动条，多引擎并行时垂直堆叠平滑滚动）
         let rScroll = NSScrollView(frame: .zero)
-        rScroll.drawsBackground = false; rScroll.borderType = .noBorder
-        rScroll.hasVerticalScroller = true; rScroll.hasHorizontalScroller = false
-        rScroll.autohidesScrollers = true; rScroll.scrollerStyle = .overlay; rScroll.horizontalScrollElasticity = .none
+        rScroll.configureOverlayScroll()
         let doc = FlippedResultsStackView(frame: .zero)
         rScroll.documentView = doc
         resultsScrollView = rScroll
@@ -287,24 +283,13 @@ extension TextTranslateWindowController {
 
     private func makeSourceEditor() -> (NSScrollView, NSTextView) {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 80))
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
 
         let tv = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
-        tv.minSize = NSSize(width: 0, height: 40)
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true; tv.drawsBackground = false
-        tv.textContainer?.lineFragmentPadding = 5
-        tv.isEditable = true; tv.isSelectable = true; tv.isRichText = false; tv.allowsUndo = true
-        tv.font = .systemFont(ofSize: editorFontSize)
-        tv.textColor = ResultTheme.inkPrimary
-        tv.insertionPointColor = ResultTheme.accent
-        tv.textContainerInset = NSSize(width: 3, height: 7)
-        let para = NSMutableParagraphStyle(); para.lineSpacing = 4.0
-        tv.defaultParagraphStyle = para
-        tv.typingAttributes = [.font: NSFont.systemFont(ofSize: editorFontSize), .foregroundColor: ResultTheme.inkPrimary, .paragraphStyle: para]
+        tv.configurePlainEditor(
+            minHeight: 40, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.inkPrimary,
+            inset: NSSize(width: 3, height: 7), lineSpacing: 4.0
+        )
         scroll.documentView = tv
         return (scroll, tv)
     }

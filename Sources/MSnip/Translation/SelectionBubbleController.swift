@@ -284,19 +284,10 @@ final class SelectionBubbleController: NSObject {
         autoHideWorkItem?.cancel(); autoHideWorkItem = nil
         isContextMenuOpen = true
         let menu = NSMenu()
-        let transItem = NSMenuItem(title: L("立即翻译"), action: #selector(menuTranslateClicked), keyEquivalent: "")
-        transItem.target = self
-        menu.addItem(transItem)
-
-        let settingsItem = NSMenuItem(title: L("划词翻译设置…"), action: #selector(menuSettingsClicked), keyEquivalent: "")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
+        menu.addActionItem(L("立即翻译"), target: self, action: #selector(menuTranslateClicked))
+        menu.addActionItem(L("划词翻译设置…"), target: self, action: #selector(menuSettingsClicked))
         menu.addItem(.separator())
-
-        let disableItem = NSMenuItem(title: L("关闭悬浮译标"), action: #selector(menuDisableClicked), keyEquivalent: "")
-        disableItem.target = self
-        menu.addItem(disableItem)
+        menu.addActionItem(L("关闭悬浮译标"), target: self, action: #selector(menuDisableClicked))
 
         NSMenu.popUpContextMenu(menu, with: event, for: view)
         isContextMenuOpen = false

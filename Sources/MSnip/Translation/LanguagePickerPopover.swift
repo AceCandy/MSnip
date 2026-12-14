@@ -123,9 +123,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         root.addSubview(tipLbl)
 
         let scroll = NSScrollView(frame: NSRect(x: 6, y: 72, width: W - 12, height: H - 80))
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
 
         let tv = ClickableLangTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.style = .plain

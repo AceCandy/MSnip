@@ -122,9 +122,7 @@ final class HotKeyConflictPopover: NSObject, NSPopoverDelegate, NSTextFieldDeleg
         root.addSubview(GeekSurfaceView(frame: NSRect(x: 0, y: 97, width: W, height: 1), fill: GeekTheme.divider))
 
         let sv = NSScrollView(frame: NSRect(x: 0, y: 98, width: W, height: H - 98))
-        sv.drawsBackground = false; sv.borderType = .noBorder
-        sv.hasVerticalScroller = true; sv.hasHorizontalScroller = false
-        sv.autohidesScrollers = true; sv.scrollerStyle = .overlay; sv.horizontalScrollElasticity = .none
+        sv.configureOverlayScroll()
         root.addSubview(sv)
         self.scrollView = sv
 
@@ -299,9 +297,7 @@ extension HotKeyConflictPopover {
         let priorityActive = cfg.hotKeysEnabled && cfg.forcePriorityHotKeys && (isPriorityActiveProvider?() ?? false)
         if pendingFixes.count >= 2 && !priorityActive {
             let bar = GeekFlippedView(frame: NSRect(x: 14, y: y, width: W - 28, height: 38))
-            bar.wantsLayer = true; bar.layer?.cornerRadius = 8.5; bar.layer?.cornerCurve = .continuous
-            bar.layer?.backgroundColor = GeekTheme.amber.withAlphaComponent(0.11).cgColor
-            bar.layer?.borderWidth = 1.0; bar.layer?.borderColor = GeekTheme.amber.withAlphaComponent(0.32).cgColor
+            bar.styleRoundedLayer(radius: 8.5, fill: GeekTheme.amber.withAlphaComponent(0.11).cgColor, border: GeekTheme.amber.withAlphaComponent(0.32).cgColor)
             let tip = NSTextField.msnipLabel(L("已为 %@ 项冲突热键计算互不重复的零冲突替代键", pendingFixes.count), size: 12.0, weight: .medium, color: GeekTheme.amber)
             GeekTheme.placeCentered(tip, x: 12, width: bar.bounds.width - 140, centerY: 19)
             bar.addSubview(tip)
@@ -510,12 +506,7 @@ enum HotKeyConflictProbeStage {
         // 2) 最新实测结论多行卡片（永不截断）
         if let res = latest {
             let card = GeekFlippedView(frame: NSRect(x: 14, y: y, width: W - 28, height: 82))
-            card.wantsLayer = true
-            card.layer?.cornerRadius = 10.0
-            card.layer?.cornerCurve = .continuous
-            card.layer?.backgroundColor = res.color.withAlphaComponent(0.10).cgColor
-            card.layer?.borderWidth = 1.0
-            card.layer?.borderColor = res.color.withAlphaComponent(0.40).cgColor
+            card.styleRoundedLayer(radius: 10.0, fill: res.color.withAlphaComponent(0.10).cgColor, border: res.color.withAlphaComponent(0.40).cgColor)
 
             let accentBar = NSView(frame: NSRect(x: 0, y: 10, width: 3, height: 62))
             accentBar.wantsLayer = true
@@ -554,7 +545,7 @@ enum HotKeyConflictProbeStage {
 
             for item in history.dropFirst().prefix(4) {
                 let row = GeekHoverRowView(frame: NSRect(x: 14, y: y, width: W - 28, height: 32))
-                row.wantsLayer = true; row.layer?.cornerRadius = 6.5; row.layer?.cornerCurve = .continuous
+                row.styleRoundedLayer(radius: 6.5)
                 row.toolTip = "\(item.title)\n\(item.detail)"
                 row.addSubview(PopoverStatusDot(color: item.color, frame: NSRect(x: 6, y: 0, width: 12, height: 32)))
                 let lbl = NSTextField.msnipLabel(item.title, size: 12.0, weight: .medium, color: GeekTheme.inkSecondary, truncate: .byTruncatingTail)

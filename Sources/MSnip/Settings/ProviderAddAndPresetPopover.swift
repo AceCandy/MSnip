@@ -123,9 +123,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         root.addSubview(GeekSurfaceView(frame: NSRect(x: 0, y: listTopY - 1, width: W, height: 1), fill: GeekTheme.divider))
 
         let scroll = NSScrollView(frame: NSRect(x: 4, y: listTopY + 2, width: W - 8, height: H - listTopY - 6))
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
 
         let tv = ClickableProviderTableView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.style = .plain
@@ -349,21 +347,16 @@ private final class ProviderPickerRowView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 6, dy: 1.5)
         if selected || hovered {
-            let p = CGPath(roundedRect: r, cornerWidth: 8.0, cornerHeight: 8.0, transform: nil)
-            ctx.setFillColor((selected ? GeekTheme.accentSoft : GeekTheme.controlHover).cgColor)
-            ctx.addPath(p); ctx.fillPath()
+            ctx.fillRoundedRect(r, radius: 8.0, color: (selected ? GeekTheme.accentSoft : GeekTheme.controlHover).cgColor)
         }
         let iconBox = CGRect(x: 14, y: GeekTheme.snap((bounds.height - 28) * 0.5), width: 28, height: 28)
-        let ip = CGPath(roundedRect: iconBox, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
-        ctx.setFillColor(GeekTheme.controlBg.cgColor); ctx.addPath(ip); ctx.fillPath()
-        ctx.setStrokeColor(GeekTheme.border.cgColor); ctx.setLineWidth(1.0); ctx.addPath(ip); ctx.strokePath()
+        ctx.drawRoundedRect(iconBox, radius: 7.0, fill: GeekTheme.controlBg.cgColor, stroke: GeekTheme.border.cgColor)
         GeekTheme.drawSymbol(symbol, pointSize: 12.0, weight: .medium, in: iconBox, alpha: 0.94, tint: selected ? GeekTheme.accent : GeekTheme.inkPrimary)
 
         let badgeFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
         let bw = max(46, ceil(GeekTheme.measureTextWidth(badge, font: badgeFont) + 12))
         let br = CGRect(x: bounds.width - bw - 14, y: GeekTheme.snap((bounds.height - 20) * 0.5), width: bw, height: 20)
-        ctx.setFillColor(badgeColor.withAlphaComponent(0.14).cgColor)
-        ctx.addPath(CGPath(roundedRect: br, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)); ctx.fillPath()
+        ctx.fillRoundedRect(br, radius: 5.0, color: badgeColor.withAlphaComponent(0.14).cgColor)
         GeekTheme.drawText(badge, in: br, font: badgeFont, color: badgeColor, align: .center)
 
         let textW = max(60, br.minX - 58)

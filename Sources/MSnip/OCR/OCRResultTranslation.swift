@@ -320,17 +320,12 @@ extension OCRResultController {
         card.addSubview(cpBtn); self.copyTransMiniBtn = cpBtn
 
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 180))
-        scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = false; scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
+        scroll.configureOverlayScroll()
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 340, height: 180))
-        tv.minSize = NSSize(width: 0, height: 60); tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false; tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true; tv.textContainer?.lineFragmentPadding = 5; tv.drawsBackground = false
-        tv.isEditable = true; tv.isSelectable = true; tv.isRichText = false; tv.allowsUndo = true
-        tv.font = .systemFont(ofSize: editorFontSize, weight: .regular); tv.textColor = ResultTheme.inkTrans
-        tv.insertionPointColor = ResultTheme.accent; tv.textContainerInset = NSSize(width: 3, height: 8)
-        let para = NSMutableParagraphStyle(); para.lineSpacing = 4.5; tv.defaultParagraphStyle = para
-        tv.typingAttributes = [.font: NSFont.systemFont(ofSize: editorFontSize), .foregroundColor: ResultTheme.inkTrans, .paragraphStyle: para]
+        tv.configurePlainEditor(
+            minHeight: 60, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.inkTrans,
+            inset: NSSize(width: 3, height: 8), lineSpacing: 4.5
+        )
         scroll.documentView = tv; card.addSubview(scroll)
         card.targetTextView = tv
         root.addSubview(card)

@@ -299,7 +299,7 @@ final class ShelfPanelController {
         host.addSubview(root)
 
         let sv = ShelfHorizontalScrollView(frame: .zero)
-        sv.drawsBackground = false; sv.borderType = .noBorder; sv.hasHorizontalScroller = false; sv.hasVerticalScroller = false
+        sv.configureOverlayScroll(vertical: false, horizontalElasticity: .automatic)
         sv.onScrollOffsetChanged = { [weak self] in self?.updateScrollNavButtons(); self?.syncHoverWithCurrentMouse() }
         let strip = GeekFlippedView(frame: .zero)
         sv.documentView = strip; root.addSubview(sv)
@@ -420,11 +420,7 @@ private final class ShelfClotheslineView: NSView {
             ctx.setFillColor(tint.cgColor)
             ctx.fill(bounds)
 
-            let inner = bounds.insetBy(dx: 0.9, dy: 0.9)
-            let innerPath = CGPath(roundedRect: inner, cornerWidth: 13.2, cornerHeight: 13.2, transform: nil)
-            ctx.setStrokeColor((isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0xFFFFFF9E)).cgColor)
-            ctx.setLineWidth(0.75)
-            ctx.addPath(innerPath); ctx.strokePath()
+            ctx.strokeRoundedRect(bounds.insetBy(dx: 0.9, dy: 0.9), radius: 13.2, color: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0xFFFFFF9E)).cgColor, lineWidth: 0.75)
         }
 
         // 3) 右侧实用工具列精致竖向分割线

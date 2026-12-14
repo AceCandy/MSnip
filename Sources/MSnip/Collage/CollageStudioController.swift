@@ -197,7 +197,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
 
         let sCard = GeekCardView(frame: .zero); root.addSubview(sCard)
         let sv = ShelfHorizontalScrollView(frame: .zero)
-        sv.drawsBackground = false; sv.borderType = .noBorder; sv.hasHorizontalScroller = false; sv.hasVerticalScroller = false
+        sv.configureOverlayScroll(vertical: false, horizontalElasticity: .automatic)
         let doc = GeekFlippedView(frame: .zero); sv.documentView = doc; sCard.addSubview(sv)
         let sDiv = addStudioDiv(in: sCard)
         let cBtn = addStudioBtn(in: sCard, L("剪贴板"), sym: "doc.on.clipboard", tip: L("粘贴剪贴板图片或文件 (⌘V)")) { [weak self] in self?.appendFromClipboard() }
@@ -206,8 +206,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
 
         let iCard = GeekCardView(frame: .zero); root.addSubview(iCard)
         let iScroll = NSScrollView(frame: .zero)
-        iScroll.drawsBackground = false; iScroll.borderType = .noBorder; iScroll.hasHorizontalScroller = false
-        iScroll.hasVerticalScroller = true; iScroll.autohidesScrollers = true; iScroll.scrollerStyle = .overlay
+        iScroll.configureOverlayScroll(horizontalElasticity: .automatic)
         let iBody = GeekFlippedView(frame: .zero); iScroll.documentView = iBody; iCard.addSubview(iScroll)
         let lyHdr = addStudioLbl(in: iBody, L("布局"), size: 11.5, weight: .semibold)
         let lSeg = addStudioSeg(in: iBody, [L("横向"), L("纵向"), L("网格")], symbols: ["rectangle.split.2x1", "rectangle.split.1x2", "square.grid.2x2"]) { [weak self] idx in

@@ -44,7 +44,7 @@ enum GeekAccessibility {
     }
 
     static func fillRoundedMask(_ rect: NSRect, radius: CGFloat) {
-        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        NSGraphicsContext.current?.cgContext.fillRoundedRect(rect, radius: radius, color: NSColor.black.cgColor)
     }
 
     static func announceValueChange(_ element: Any) {
@@ -484,7 +484,7 @@ extension GeekWindowCloseButton {
     override var acceptsFirstResponder: Bool { GeekAccessibility.acceptsKeyboardFocus }
     override var canBecomeKeyView: Bool { GeekAccessibility.canBecomeKeyView(self) }
     override var focusRingMaskBounds: NSRect { circleRect }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: circleRect).fill() }
+    override func drawFocusRingMask() { NSGraphicsContext.current?.cgContext.fillEllipse(in: circleRect) }
     override func keyDown(with event: NSEvent) {
         guard GeekAccessibility.isActivationKey(event) else { return super.keyDown(with: event) }
         performWindowAction()

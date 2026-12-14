@@ -308,19 +308,17 @@ extension AppController {
     func setupMainMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem(); appItem.submenu = NSMenu(title: "MSnip"); mainMenu.addItem(appItem)
-        let quitItem = NSMenuItem(title: L("退出 MSnip"), action: #selector(quitFromSettingsMenu(_:)), keyEquivalent: "q")
-        quitItem.target = self; appItem.submenu?.addItem(quitItem)
-        let editItem = NSMenuItem(title: L("编辑"), action: nil, keyEquivalent: "")
+        appItem.submenu?.addActionItem(L("退出 MSnip"), target: self, action: #selector(quitFromSettingsMenu(_:)), key: "q")
+        let editItem = mainMenu.addActionItem(L("编辑"))
         let editMenu = NSMenu(title: L("编辑"))
-        editMenu.addItem(withTitle: L("撤销"), action: Selector(("undo:")), keyEquivalent: "z")
-        let redoItem = NSMenuItem(title: L("重做"), action: Selector(("redo:")), keyEquivalent: "z")
-        redoItem.keyEquivalentModifierMask = [.command, .shift]; editMenu.addItem(redoItem)
+        editMenu.addActionItem(L("撤销"), action: Selector(("undo:")), key: "z")
+        editMenu.addActionItem(L("重做"), action: Selector(("redo:")), key: "z", mods: [.command, .shift])
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: L("剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: L("复制"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: L("粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: L("全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = editMenu; mainMenu.addItem(editItem); NSApp.mainMenu = mainMenu
+        editMenu.addActionItem(L("剪切"), action: #selector(NSText.cut(_:)), key: "x")
+        editMenu.addActionItem(L("复制"), action: #selector(NSText.copy(_:)), key: "c")
+        editMenu.addActionItem(L("粘贴"), action: #selector(NSText.paste(_:)), key: "v")
+        editMenu.addActionItem(L("全选"), action: #selector(NSText.selectAll(_:)), key: "a")
+        editItem.submenu = editMenu; NSApp.mainMenu = mainMenu
     }
 
     /// 保持 `statusItem.menu` 原生常驻挂载（100% 走系统原生零损耗展开与追踪通道），仅在 `⌥ + 左键` 点击状态栏图标时拦截切换顶部暂存架

@@ -141,7 +141,6 @@ final class OptionRowView: NSView {
         let showHover = hovered || keyboardFocused
 
         if item.isEnabled && (item.isSelected || showHover) {
-            let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
             let fill: NSColor
             if item.isSelected && !multiSelect {
                 fill = dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill
@@ -150,29 +149,21 @@ final class OptionRowView: NSView {
             } else {
                 fill = (dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill).withAlphaComponent(dark ? 0.11 : 0.08)
             }
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(p)
-            ctx.fillPath()
+            ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
         }
 
         var leftX: CGFloat = showLeadingGutter ? 32 : 14
         if multiSelect {
             let boxSize: CGFloat = 14
             let boxRect = CGRect(x: 13, y: round((bounds.height - boxSize) * 0.5), width: boxSize, height: boxSize)
-            let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 4.0, cornerHeight: 4.0, transform: nil)
             if item.isSelected {
-                ctx.setFillColor(accent.cgColor)
-                ctx.addPath(boxPath)
-                ctx.fillPath()
+                ctx.fillRoundedRect(boxRect, radius: 4.0, color: accent.cgColor)
                 GeekTheme.drawSymbol("checkmark", pointSize: 8.5, weight: .bold, in: boxRect, alpha: 1.0, tint: .white)
             } else {
                 let stroke: NSColor = !item.isEnabled
                     ? (dark ? GeekTheme.divider : MSnipUITheme.borderHairline)
                     : (showHover ? accent.withAlphaComponent(0.65) : (dark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong))
-                ctx.setStrokeColor(stroke.cgColor)
-                ctx.setLineWidth(1.1)
-                ctx.addPath(boxPath)
-                ctx.strokePath()
+                ctx.strokeRoundedRect(boxRect, radius: 4.0, color: stroke.cgColor, lineWidth: 1.1)
             }
             leftX = 33
         } else if item.isSelected {
@@ -259,13 +250,10 @@ final class OptionFooterRowView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         if isEnabled && hovered {
             let r = bounds.insetBy(dx: 6, dy: 1.5)
-            let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
             let fill = isDestructive
                 ? (dark ? GeekTheme.danger : MSnipUITheme.danger).withAlphaComponent(0.12)
                 : (dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill)
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(p)
-            ctx.fillPath()
+            ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
         }
         let fg: NSColor
         if !isEnabled {
