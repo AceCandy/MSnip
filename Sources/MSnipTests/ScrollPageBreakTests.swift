@@ -580,8 +580,8 @@ private func testAmbiguousRevisit() {
             effectTextLine(ctx, x: 16 + i % 40, y: y, chars: 76, seed: 71771 + i, color: CGColor(gray: 0.14, alpha: 1))
         }
     }
-    let stride = page.width * 4
-    page.px[(2200 * stride)..<(2900 * stride)] = page.px[(1000 * stride)..<(1700 * stride)]
+    let rowStride = page.width * 4
+    page.px[(2200 * rowStride)..<(2900 * rowStride)] = page.px[(1000 * rowStride)..<(1700 * rowStride)]
     let st = BidirectionalScrollStitcher()
     func send(_ y: Int, changedRow: Int? = nil) {
         var image = page.slice(y, 260)
