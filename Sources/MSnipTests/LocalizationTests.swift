@@ -50,6 +50,12 @@ func testLocalization() {
     check(japanese?.localizedName == "日語", "语种名在繁体界面应转成繁体字")
     check(japanese?.matches("日語") == true, "繁体界面按界面上显示的繁体语种名应能搜到该语种")
 
+    // 词组规则：整条译文优先，其余从左到右取最长片段，规则没覆盖的部分逐字转繁体
+    MSnipL10n.setOverrideTable(["下载": "下載項目"], phrases: ["文件": "檔案", "文件夹": "資料夾", "意大利": "義大利"], language: .traditionalChinese)
+    check(L("下载") == "下載項目", "整条译文应优先于词组规则")
+    check(L("打开文件夹") == "打開資料夾" && L("复制 %@ 个文件", 2) == "複製 2 個檔案", "应取最长的规则片段，其余部分逐字转成繁体")
+    check(TranslationLanguageCatalog.entry(for: "it")?.localizedName == "義大利語", "语种名应与界面文案走同一套转换，用上词组规则")
+
     MSnipL10n.setOverrideTable(nil)
     check(legacy.displayName == "macOS 原生离线翻译（免费）", "中文界面应原样显示服务名")
     check(L("复制") == "复制", "单测进程主 Bundle 不含译文，恢复后应回落原文")

@@ -19,13 +19,15 @@ enum DebugSettingsSnapshot {
         var suffix = "zh"
         if let langFlag = args.firstIndex(of: "--lang"), langFlag + 1 < args.count {
             let lang = args[langFlag + 1]
-            let table = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent("Resources/\(lang).lproj/Localizable.strings")
-            guard let dict = NSDictionary(contentsOf: table) as? [String: String] else {
+            let lproj = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/\(lang).lproj")
+            let table = lproj.appendingPathComponent("Localizable.strings")
+            guard let dict = MSnipL10n.loadTable(contentsOf: table) else {
                 fputs("cannot read \(table.path)\n", stderr)
                 exit(1)
             }
-            MSnipL10n.setOverrideTable(dict, language: MSnipL10n.resolveLanguage(preferredLocalizations: [lang]))
+            // 繁体界面另有词组规则（英文没有这个文件）
+            let phrases = MSnipL10n.loadTable(contentsOf: lproj.appendingPathComponent("Phrases.strings")) ?? [:]
+            MSnipL10n.setOverrideTable(dict, phrases: phrases, language: MSnipL10n.resolveLanguage(preferredLocalizations: [lang]))
             suffix = lang
         }
         if let sFlag = args.firstIndex(of: "--surface"), sFlag + 1 < args.count,

@@ -1,7 +1,8 @@
 import Foundation
 
-/// 界面文案本地化：源码以简体中文原文作键，`Resources/<语言>.lproj/Localizable.strings` 提供英文与繁体中文译文，
-/// 当前语言没有译文时回落中文原文（繁体界面先把原文逐字转成繁体）。插值文案写成 `L("已复制 %@ 项", count)`，译文可用 `%1$@` 调整参数顺序。
+/// 界面文案本地化：源码以简体中文原文作键，`Resources/<语言>.lproj/Localizable.strings` 提供英文译文；
+/// 繁体界面在运行时把简体原文转成台湾繁体（`zh-Hant.lproj` 的词组规则加 ICU「Hans-Hant」逐字转换，规则表达不了的键整条译出）。
+/// 当前语言没有译文时回落中文原文。插值文案写成 `L("已复制 %@ 项", count)`，译文可用 `%1$@` 调整参数顺序。
 public enum MSnipL10n {
     /// 已解析的界面语言（不含「跟随系统」）
     public enum Language: Sendable, Equatable {
@@ -25,17 +26,67 @@ public enum MSnipL10n {
 
     private struct Catalog {
         let language: Language
+        /// 英文是全量译文表；繁体只含词组规则表达不了、需要整条译出的键
         let table: [String: String]
+        /// 繁体词组规则：简体片段 → 台湾繁体片段，由 `scripts/generate-zh-hant.swift` 按 L() 的键反推；
+        /// 每条规则都是片段单独转换的结果，套在新加的键和语种名上也成立
+        let phrases: [String: String]
+        /// 规则片段的字符数，由长到短
+        let phraseLengths: [Int]
+        /// 键的繁体转换结果；换表时随 Catalog 一起换掉
+        let converted = ConversionCache()
+
+        init(language: Language, table: [String: String], phrases: [String: String] = [:]) {
+            self.language = language
+            self.table = table
+            self.phrases = phrases
+            phraseLengths = Set(phrases.keys.map(\.count)).sorted(by: >)
+        }
+
+        /// 从左到右在每个位置取最长的规则片段替换，规则没覆盖的连续部分交给 ICU 逐字转换
+        func traditional(_ key: String) -> String {
+            let chars = Array(key)
+            var out = "", pending = "", i = 0
+            scan: while i < chars.count {
+                for length in phraseLengths where i + length <= chars.count {
+                    if let to = phrases[String(chars[i..<i + length])] {
+                        out += MSnipL10n.hanzi(pending) + to
+                        pending = ""
+                        i += length
+                        continue scan
+                    }
+                }
+                pending.append(chars[i])
+                i += 1
+            }
+            return out + MSnipL10n.hanzi(pending)
+        }
+    }
+
+    private final class ConversionCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var results: [String: String] = [:]
+
+        func value(for text: String, convert: (String) -> String) -> String {
+            lock.lock()
+            let cached = results[text]
+            lock.unlock()
+            if let cached { return cached }
+            let result = convert(text)
+            lock.lock()
+            results[text] = result
+            lock.unlock()
+            return result
+        }
     }
 
     private static let lock = NSLock()
     private static var overrideCatalog: Catalog?
-    private static var traditionalCache: [String: String] = [:]
 
-    /// 注入一张固定译文表及其语言（单测与调试截图用）；传 nil 恢复为读取主 Bundle 的 `Localizable.strings`
-    public static func setOverrideTable(_ table: [String: String]?, language: Language = .english) {
+    /// 注入固定译文表、繁体词组规则及其语言（单测与调试截图用）；传 nil 恢复为读取主 Bundle 的译文表
+    public static func setOverrideTable(_ table: [String: String]?, phrases: [String: String] = [:], language: Language = .english) {
         lock.lock()
-        overrideCatalog = table.map { Catalog(language: language, table: $0) }
+        overrideCatalog = table.map { Catalog(language: language, table: $0, phrases: phrases) }
         lock.unlock()
     }
 
@@ -60,17 +111,21 @@ public enum MSnipL10n {
     /// 导致选了简体中文仍显示英文。
     private static let bundleCatalog: Catalog = {
         let language = resolveLanguage(preferredLocalizations: Bundle.main.preferredLocalizations)
-        let table = language.tableLocalization.flatMap { localization in
-            (Bundle.main.url(forResource: "Localizable.strings", withExtension: "lzma", subdirectory: nil, localization: localization)
-                ?? Bundle.main.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: localization))
-                .flatMap(loadTable(contentsOf:))
-        }
+        let table = language.tableLocalization.flatMap { bundleTable("Localizable", localization: $0) }
         // 单测进程的主 Bundle 没有 lproj，读不到英文表时界面显示的是中文原文
         if language == .english && table == nil { return Catalog(language: .simplifiedChinese, table: [:]) }
-        return Catalog(language: language, table: table ?? [:])
+        let phrases = language == .traditionalChinese ? bundleTable("Phrases", localization: "zh-Hant") : nil
+        return Catalog(language: language, table: table ?? [:], phrases: phrases ?? [:])
     }()
 
-    /// 读取 `.strings` 译文表。`bundle.sh` 打包时用 LZMA 把译文表压成 `Localizable.strings.lzma`，
+    /// 打包后是 `bundle.sh` 压出的 `<名称>.strings.lzma`，未经打包的开发构建读原始 `.strings`
+    private static func bundleTable(_ name: String, localization: String) -> [String: String]? {
+        (Bundle.main.url(forResource: name + ".strings", withExtension: "lzma", subdirectory: nil, localization: localization)
+            ?? Bundle.main.url(forResource: name, withExtension: "strings", subdirectory: nil, localization: localization))
+            .flatMap(loadTable(contentsOf:))
+    }
+
+    /// 读取 `.strings` 译文表。`bundle.sh` 打包时用 LZMA 把译文表压成 `.strings.lzma`，
     /// 这里按扩展名先解压（连同解析约 3 ms，进程内只做一次）；未压缩的 `.strings` 原样解析
     public static func loadTable(contentsOf url: URL) -> [String: String]? {
         guard var data = try? Data(contentsOf: url) else { return nil }
@@ -81,28 +136,22 @@ public enum MSnipL10n {
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: String]
     }
 
+    /// 繁体界面：整条译文优先，其余按词组规则加 ICU 转换（结果按键缓存）
     public static func lookup(_ key: String) -> String {
         let catalog = self.catalog
         if let translated = catalog.table[key] { return translated }
-        return catalog.language == .traditionalChinese ? traditional(key) : key
+        guard catalog.language == .traditionalChinese else { return key }
+        return catalog.converted.value(for: key, convert: catalog.traditional)
     }
 
-    /// 中文文案按界面字形输出：繁体界面把简体原文逐字转成繁体，其余界面原样返回。
+    /// 中文文案按界面字形输出：繁体界面与 L() 的键走同一套转换，其余界面原样返回
     static func chineseForDisplay(_ text: String) -> String {
-        language == .traditionalChinese ? traditional(text) : text
+        language == .traditionalChinese ? lookup(text) : text
     }
 
     /// ICU「Hans-Hant」逐字简转繁（不改词汇）
-    private static func traditional(_ text: String) -> String {
-        lock.lock()
-        let cached = traditionalCache[text]
-        lock.unlock()
-        if let cached { return cached }
-        let converted = text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text
-        lock.lock()
-        traditionalCache[text] = converted
-        lock.unlock()
-        return converted
+    private static func hanzi(_ text: String) -> String {
+        text.isEmpty ? text : text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text
     }
 
     /// 只识别 `%@`、`%1$@`…`%9$@` 与 `%%`：参数一律先转成字符串，个数不足时留空，
