@@ -264,7 +264,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
 
     func interruptedCapture() -> StepResult {
         lock.withLock {
-            missedFrames = min(2, missedFrames + 1)
+            missedFrames = min(3, missedFrames + 1)
             chain.discardCandidate()
             return tracker.interrupt()
         }
@@ -280,9 +280,11 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard !ended else { return .unchanged }
         if limited { return .reachedHeightLimit }
+        let pending = tracker.pendingMarks
         defer {
             if tracker.isLocked { missedFrames = 0; disputedGap = false }
-            else { missedFrames = min(2, missedFrames + 1) }
+            // 采集流可能重复送来同一帧。待补帧没变时既不多算一步，也不使相邻帧过期。
+            else if pending == nil || tracker.pendingMarks !== pending { missedFrames = min(3, missedFrames + 1) }
         }
         let previousFocus = chain.focus
         let previousPart = chain.observed?.tip
@@ -363,12 +365,16 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
                 chain.focus = previousFocus
                 return previousFocus != nil ? .unchanged : .mismatchLostOverlap
             }
-            if !wasLocked, allowSplit, c.length == c.height, let middle = tracker.lastPending,
-               let steps = ScrollSidePanels.firstSteps(from: last, via: middle, to: digest, marks: marks),
+            if !wasLocked, allowSplit, !disputedGap, !chain.visible, chain.observed == nil || missedFrames == 1,
+               c.length == c.height || animationBands == 0,
+               let steps = tracker.recovery(on: c, to: digest, marks: marks, misses: missedFrames),
                let copy = digest.detachedCopy() {
-                // 两次写入都走端点复核。后一步被否决时撤回试写，保留原来的首帧和暂存队列。
+                // 两次写入都走端点复核。后一步被否决时撤回试写，保留原来的端点和暂存队列。
                 let saved = (tracker, motionEvidence, animationBands, probe), length = c.activeRows.count
-                if accept(middle.digest, marks: middle.marks, at: Position(top: steps.first), on: c, exact: true) != nil {
+                if accept(steps.via.digest, marks: steps.via.marks, at: Position(top: steps.first), on: c, exact: true) != nil {
+                    if let blank = steps.blank {
+                        if steps.first < last.top { c.low.blanks.append(blank) } else { c.high.blanks.append(blank) }
+                    }
                     if limited || accept(copy, marks: marks, at: Position(top: steps.total), on: c, exact: true) != nil {
                         _ = tracker.takeWaiting()
                         chain.discardCandidate()
@@ -529,28 +535,37 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
         let frame: Frame
         if top < lo.top || top > hi.top {
             let above = top < lo.top, edge = above ? lo : hi
-            let proposed = top - edge.top, mask = c.mask
+            let local = tracker.last?.top == edge.top, mask = c.mask
+            var proposed = top - edge.top
             guard !limited, abs(proposed) < d.image.height else { return nil }
+            if !local {
+                // 一次折返可能在内部旧帧中定位成功。新条带还得和实际写入端有共同的正文，页脚重排时两者未必相同。
+                let bands = marks.excludedBands(outside: mask.columns(width: d.image.width))
+                let rows = mask.top..<(d.image.height - mask.bottom)
+                guard case .found(let measured) = tracker.displacement(of: marks, from: edge.marks, body: rows, ignoring: bands,
+                    verifyingEdgeAt: edge.top, pair: ScrollOverlapVerifier(edge.digest, d)) else { return nil }
+                if measured != proposed {
+                    // 折返跨过估算的空白时，累计位置可能差几行。以写入端逐像素一致的实测位移为准。
+                    guard tracker.isLocked, !chain.visible, !(above ? c.high : c.low).blanks.isEmpty,
+                          abs(measured - proposed) <= 3,
+                          measured.signum() == proposed.signum(),
+                          d.matchesPixels(of: edge.digest.sampler, dy: measured,
+                                          rows: ScrollOverlapVerifier.overlappingRows(rows, dy: measured),
+                                          columns: 0..<c.width) else { return nil }
+                    proposed = measured
+                }
+            }
             let animation = mask.animationLanes(edge.digest, d, dy: proposed)
             if animation != 0 {
                 // 下帧从演示以外找正文笔画。演示刚好在中央时，滚动正文的地标也可能被它压过。
                 if animation.nonzeroBitCount < 14 { animationBands = animation }
                 return nil
             }
-            if tracker.last?.top != edge.top {
-                // 一次折返可能在内部旧帧中定位成功。新条带还得和实际写入端有共同的正文，页脚重排时两者未必相同。
-                let bands = marks.excludedBands(outside: mask.columns(width: d.image.width))
-                let rows = mask.top..<(d.image.height - mask.bottom)
-                guard tracker.displacement(of: marks, from: edge.marks, body: rows, ignoring: bands,
-                                           verifyingEdgeAt: edge.top, pair: ScrollOverlapVerifier(edge.digest, d)) == .found(proposed) else { return nil }
-            }
-            // 折返时另一个已知位置也核准了原坐标。写入端若给出不同位移，这一帧留待重新定位。
             // 同一坐标的动画可能已经停稳。以定位时最后确认的原帧核对笔画，折返跨过端点仍用端点原图。
-            let local = tracker.last?.top == edge.top
             let anchor = local ? (position.reference ?? tracker.last?.digest ?? edge.digest) : edge.digest
             guard let dy = motionEvidence.checkedDisplacement(anchor, d, dy: proposed, mask: mask,
                                                             supportRow: local ? position.supportRow : nil),
-                  dy == proposed || (!exact && tracker.last?.top == edge.top) else { return nil }
+                  dy == proposed || (!exact && local) else { return nil }
             guard ScrollInsetPanel.permitsWrite(from: edge, to: d, marks: marks, dy: dy, mask: mask) else { return nil }
             if !tracker.isLocked || disputedGap {
                 let bottom = d.image.height - mask.bottom
@@ -570,6 +585,11 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
             }
             frame = Frame(top: edge.top + dy, digest: d, marks: marks)
             guard c.extend(to: frame, above: above) else { return nil }
+            if frame.top != top, !local, c.correctBlank(above: !above, shift: frame.top - top) {
+                // 旧地标的坐标仍包含估算的误差。下方用刚核准的位置重新锁定。
+                tracker = ScrollViewTracker()
+                probe = nil
+            }
             let limit = max(d.image.height - trim.top - trim.bottom, min(maxHeight, maxPixels / d.image.width))
             if chain.visible {
                 let result = chain.reconcile(with: c, above: above, limit: limit)

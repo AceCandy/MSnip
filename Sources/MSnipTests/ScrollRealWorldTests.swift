@@ -143,8 +143,7 @@ private func trackpadOffsets(maxOffset: Int, firstSpeeds: [Double], decay: Doubl
 /// 逐帧喂给双向页面画布拼接器，分别返回正文与右缘滚动条区域里和标准答案不一致的行数；高度不同时都为 -1。
 /// 长图覆盖滚到过的最上方到最下方
 private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroller: Bool = false,
-                                bidirectional: Bool = true, pauses: Set<Int> = []) -> (body: Int, zone: Int) {
-    _ = bidirectional
+                                pauses: Set<Int> = []) -> (body: Int, zone: Int) {
     let both = BidirectionalScrollStitcher()
     for (i, offset) in offsets.enumerated() {
         let settled = i < 2 || i >= offsets.count - 3 || pauses.contains(i)   // 开始前、中途停顿和停住后滚动条已淡出
@@ -153,13 +152,9 @@ private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroll
     }
     let from = offsets.min() ?? 0
     let expected = vp.expected(from: from, reachedOffset: offsets.max() ?? 0)
-    let rendered = both.finishAndRender()
-    guard let out = rendered, out.width == vp.width, out.height == expected.height else { return (-1, -1) }
+    guard let out = both.finishAndRender(), out.width == vp.width, out.height == expected.height else { return (-1, -1) }
     let w = vp.width, rowBytes = w * 4, zoneBytes = (w - ScrollTestViewport.zoneWidth(w)) * 4
-    let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
-        ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))   // 撤销翻转，按原样画入
-        ctx.draw(out, in: CGRect(x: 0, y: 0, width: w, height: out.height))
-    }
+    let actual = EffectRaster(out).px
     var body = 0, zone = 0
     for y in 0..<out.height {
         let row = y * rowBytes, pageY = from + y - vp.topH
@@ -169,37 +164,32 @@ private func stitchMismatchRows(_ vp: ScrollTestViewport, offsets: [Int], scroll
         let start = row + (vp.sidePanelOnRight ? 0 : fixed)
         let end = row + rowBytes - (vp.sidePanelOnRight ? fixed : 0)
         let split = min(end, max(start, row + zoneBytes))
-        if actual.pixels[start..<split] != expected.pixels[start..<split] { body += 1 }
-        if actual.pixels[split..<end] != expected.pixels[split..<end] { zone += 1 }
+        if actual[start..<split] != expected.pixels[start..<split] { body += 1 }
+        if actual[split..<end] != expected.pixels[split..<end] { zone += 1 }
     }
     return (body, zone)
 }
 
 /// 只隔着一片空白、没有任何一帧同时看到两边时，空白的确切长度无从得知。此时要求：从上往下、从下往上对齐后
 /// 两头都逐像素一致，中间对不上的部分全是空白，总高度相差不超过 maxGap 行（不能重复或丢掉内容）
-private func stitchAllowingBlankGap(_ vp: ScrollTestViewport, offsets: [Int], bidirectional: Bool, maxGap: Int) -> String? {
-    _ = bidirectional
+private func stitchAllowingBlankGap(_ vp: ScrollTestViewport, offsets: [Int], maxGap: Int) -> String? {
     let both = BidirectionalScrollStitcher()
     for offset in offsets { _ = both.ingest(frame: vp.frame(offset)) }
     let expected = vp.expected(from: offsets.min()!, reachedOffset: offsets.max()!)
     guard let out = both.finishAndRender(), out.width == vp.width else { return "没有输出" }
     if abs(out.height - expected.height) > maxGap { return "高度相差 \(out.height - expected.height) 行" }
-    let w = vp.width, rowBytes = w * 4, bodyBytes = (w - ScrollTestViewport.zoneWidth(w)) * 4
-    let actual = ScrollTestRaster(width: w, height: out.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
-        ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(out.height))
-        ctx.draw(out, in: CGRect(x: 0, y: 0, width: w, height: out.height))
+    let rowBytes = vp.width * 4, actual = EffectRaster(out).px
+    let (short, long) = out.height < expected.height ? (actual, expected.pixels) : (expected.pixels, actual)
+    let diff = long.count - short.count
+    var offset = 0
+    while offset < short.count {
+        let row = offset..<(offset + rowBytes)
+        if short[row] != long[row] { break }
+        offset += rowBytes
     }
-    func same(_ a: Int, _ e: Int) -> Bool { actual.pixels[(a * rowBytes)..<(a * rowBytes + bodyBytes)] == expected.pixels[(e * rowBytes)..<(e * rowBytes + bodyBytes)] }
-    var top = 0
-    while top < min(out.height, expected.height), same(top, top) { top += 1 }
-    var fromBottom = 0
-    while fromBottom < min(out.height, expected.height), same(out.height - 1 - fromBottom, expected.height - 1 - fromBottom) { fromBottom += 1 }
-    let gapEnd = out.height - fromBottom
-    guard top < gapEnd else { return nil }
-    for y in top..<gapEnd {
-        let row = actual.pixels[(y * rowBytes)..<(y * rowBytes + bodyBytes)]
-        if row.contains(where: { $0 != row.first! }) { return "第 \(y) 行对不上且不是空白（对不上的范围 \(top)..<\(gapEnd)）" }
-    }
+    // 只能在较长的图里删掉全白行。删完后连右缘和固定栏也必须逐像素相同。
+    guard long[offset..<(offset + diff)].allSatisfy({ $0 == 255 }),
+          short[offset...] == long[(offset + diff)...] else { return "第 \(offset / rowBytes) 行起有正文或栏边不符" }
     return nil
 }
 
@@ -374,18 +364,18 @@ private func testBidirectionalCapture() {
     let mid = bars.maxOffset / 2
     var offsets = [mid, mid] + glide(from: mid, to: 0, speeds: [37, 43, 31], decay: 0.8) + [0, 0]
     offsets += glide(from: 0, to: bars.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [bars.maxOffset, bars.maxOffset]
-    let r1 = stitchMismatchRows(bars, offsets: offsets, bidirectional: true)
+    let r1 = stitchMismatchRows(bars, offsets: offsets)
     check(r1.body == 0 && r1.zone == 0, "带固定栏的页面从中间往上再往下，长图应与整页逐像素一致：\(describe(r1))")
 
     let term = ScrollTestViewport(page: terminalPage(), height: 274)
     var t = [1000, 1000] + glide(from: 1000, to: 200, speeds: [61, 83, 71], decay: 0.9)
     t += glide(from: t.last!, to: term.maxOffset, speeds: [87, 113, 71], decay: 0.9) + [term.maxOffset, term.maxOffset]
-    let r2 = stitchMismatchRows(term, offsets: t, bidirectional: true)
+    let r2 = stitchMismatchRows(term, offsets: t)
     check(r2.body == 0 && r2.zone == 0, "终端输出往上滚过开始位置的内容应接在开头，长图逐像素一致：\(describe(r2))")
 
     let chat = ScrollTestViewport(page: sparsePage { 36 + $0 * 23 % 35 }, height: 240, topBar: lightBar, bottomBar: darkBar)
     let up = [chat.maxOffset, chat.maxOffset] + glide(from: chat.maxOffset, to: 0, speeds: [57, 69, 45], decay: 0.82) + [0, 0, 0]
-    let r3 = stitchMismatchRows(chat, offsets: up, bidirectional: true)
+    let r3 = stitchMismatchRows(chat, offsets: up)
     check(r3.body == 0 && r3.zone == 0, "从页面底部只往上滚，长图应与整页逐像素一致：\(describe(r3))")
 
     let scrolled = ScrollTestViewport(page: ScrollTestRaster(width: 320, height: 1300, background: CGColor(gray: 0.99, alpha: 1)) { ctx in
@@ -399,12 +389,11 @@ private func testBidirectionalCapture() {
     let pause = Set(s.count..<(s.count + 3))
     s += [0, 0, 0]
     s += glide(from: 0, to: scrolled.maxOffset, speeds: [58, 51, 64], decay: 0.8) + [scrolled.maxOffset, scrolled.maxOffset, scrolled.maxOffset]
-    let r4 = stitchMismatchRows(scrolled, offsets: s, scroller: true, bidirectional: true, pauses: pause)
+    let r4 = stitchMismatchRows(scrolled, offsets: s, scroller: true, pauses: pause)
     check(r4.body == 0 && r4.zone >= 0 && r4.zone <= 4, "双向拼接时浮层滚动条也不应残留：\(describe(r4))")
 
     // 单向内容（只往下）用双向拼接器时结果不变
-    let down = stitchMismatchRows(bars, offsets: trackpadOffsets(maxOffset: bars.maxOffset, firstSpeeds: [41, 53, 37, 47], decay: 0.8),
-                                  bidirectional: true)
+    let down = stitchMismatchRows(bars, offsets: trackpadOffsets(maxOffset: bars.maxOffset, firstSpeeds: [41, 53, 37, 47], decay: 0.8))
     check(down.body == 0 && down.zone == 0, "只往下滚时双向拼接器应与单向结果一致：\(describe(down))")
 }
 
@@ -423,29 +412,77 @@ private func testSparsePageFastStep() {
     let page = sparsePage { 80 + $0 * 67 % 90 }
     let bars = ScrollTestViewport(page: page, height: 240, topBar: lightBar, bottomBar: darkBar)
     let mid = bars.maxOffset / 2
-    var offsets = [mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]
-    offsets += glide(from: 0, to: bars.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [bars.maxOffset, bars.maxOffset]
-    let both = stitchAllowingBlankGap(bars, offsets: offsets, bidirectional: true, maxGap: 3)
-    check(both == nil, "留白页往上快滚一帧约四分之一屏，不能重复或丢掉内容：\(both ?? "")")
-    // 同一条轨迹换成往下：单程跨过整片纯白无共同字迹处先如实停在已核准前缀，折返看到共同字迹后完整接齐整页
+    let back = glide(from: 0, to: bars.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [bars.maxOffset, bars.maxOffset]
+    // 同一页往下滚。改变甩动速度后，重叠区可能只剩几行字，或完全落在同一片留白里。
+    // 后续帧足以确认滚动时，单程就要保住后面的正文，不能依赖用户折返。
     let flipped = ScrollTestViewport(page: mirrored(page), height: 240, topBar: mirrored(darkBar), bottomBar: mirrored(lightBar))
-    let oneWay = ([mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]).map { flipped.maxOffset - $0 }
-    let paused = BidirectionalScrollStitcher()
-    for o in oneWay { _ = paused.ingest(frame: flipped.frame(o)) }
-    if let prefix = paused.finishAndRender() {
-        let reached = oneWay[0] + (prefix.height - 240)
-        let ref = flipped.expected(from: oneWay[0], reachedOffset: reached)
-        let actual = ScrollTestRaster(width: prefix.width, height: prefix.height, background: CGColor(gray: 0, alpha: 1)) { ctx in
-            ctx.scaleBy(x: 1, y: -1); ctx.translateBy(x: 0, y: -CGFloat(prefix.height))
-            ctx.draw(prefix, in: CGRect(x: 0, y: 0, width: prefix.width, height: prefix.height))
+    for speed in [0.95, 1.0, 1.02, 1.03, 1.05, 1.07, 1.08, 1.27, 1.72, 1.94, 1.98, 2.0] {
+        let steps = glide(from: mid, to: 0, speeds: [41, 53, 37].map { $0 * speed }, decay: 0.8)
+        let up = [mid, mid] + steps + [0, 0]
+        if speed == 1.02 || speed == 1.03 {
+            // 两种速度分别要删一行、补三行。撤回越过起点的那一步，两端和中间条带都要复原。
+            let st = BidirectionalScrollStitcher(undoByteBudget: 0)
+            for y in up + back.prefix(while: { $0 < mid }) { _ = st.ingest(frame: bars.frame(y)) }
+            let before = st.renderFinalImage()
+            let crossing = back.first { $0 > mid }!
+            _ = st.ingest(frame: bars.frame(crossing))
+            check(st.totalHeightPx == crossing + bars.height, "折返要按实测距离校正留白")
+            check(st.undoLastAppend() && equalPixels(st.finishAndRender(), before), "撤回校正时应恢复原图")
         }
-        check(prefix.height >= 240 && prefix.height < flipped.expected(from: oneWay[0], reachedOffset: oneWay.max()!).height
-              && actual.pixels == ref.pixels, "留白页单程跨过无共同字迹空白时应如实暂停且已截前缀逐像素无误")
-    } else {
-        check(false, "留白页暂停时仍应导出已核准前缀")
+        for roundTrip in [false, true] {
+            let offsets = roundTrip ? up + back : up
+            // 折返时重新拍到了留白两侧的文字，空白也要回到原来的长度。
+            let tolerance = roundTrip ? 0 : 3
+            let a = stitchAllowingBlankGap(bars, offsets: offsets, maxGap: tolerance)
+            let b = stitchAllowingBlankGap(flipped, offsets: offsets.map { flipped.maxOffset - $0 }, maxGap: tolerance)
+            check(a == nil && b == nil, "留白页应保住每行文字，速度 \(speed)，折返 \(roundTrip)，上 \(a ?? "正常")，下 \(b ?? "正常")")
+        }
     }
-    let down = stitchAllowingBlankGap(flipped, offsets: offsets.map { flipped.maxOffset - $0 }, bidirectional: true, maxGap: 3)
-    check(down == nil, "留白页往下快滚折返补齐后，不能重复或丢掉内容：\(down ?? "")")
+    testSparseRecovery(flipped)
+}
+
+/// 856 到 909 的两个视口只有同色留白重叠。接下来的文字移动两次才足以确认续接。
+private func testSparseRecovery(_ page: ScrollTestViewport) {
+    // 先后测得 91、58 像素，两帧之间只有白底。接缝处的文字刚好贴着白底，不能平白多一行。
+    let through = stitchAllowingBlankGap(page, offsets: [829, 865, 894, 950, 1005, 1096, 1169, 1227], maxGap: 0)
+    check(through == nil, "笔画边上的空白要按原像素计算，\(through ?? "")")
+    for axis in ScrollStitchAxis.allCases {
+        func orient(_ image: CGImage) -> CGImage {
+            axis == .vertical ? image : ImageTransform.rotateCounterClockwise90(image)!
+        }
+        for obstructed in [false, true] {
+            let st = ScrollContextStitcher()
+            st.reset(axis: axis)
+            func send(_ y: Int) { _ = st.ingest(frame: orient(page.frame(y))) }
+            for y in [740, 770, 810, 856] { send(y) }
+            let before = st.totalHeightPx
+            check(before == 356, "跨越留白前应锁定到最后一行文字")
+            if obstructed {
+                var changed = page.page
+                changed.pixels[((909 + 63) * page.width + 3) * 4] = 0
+                let other = ScrollTestViewport(page: changed, height: page.height, topBar: page.topBar, bottomBar: page.bottomBar)
+                _ = st.ingest(frame: orient(other.frame(909)))
+            } else {
+                send(909); send(909)
+            }
+            send(952)
+            check(st.totalHeightPx == before, "重复帧不能代替下一次实测位移")
+            send(986)
+            if !obstructed {
+                check(st.undoLastAppend() && st.undoLastAppend() && st.totalHeightPx == before, "两步回补应能撤回到原端点")
+                send(909); send(952); send(986)
+            }
+            let end = obstructed ? 856 : 986
+            let expected = page.expected(from: 740, reachedOffset: end)
+            let result = orient(scrollTestImage(expected.pixels, width: page.width, height: expected.height))
+            check(equalPixels(st.finishAndRender(), result),
+                  "单像素冲突必须拒绝，完整留白应保住后面的文字，\(axis)，遮挡 \(obstructed)")
+        }
+        let reverse = ScrollContextStitcher()
+        reverse.reset(axis: axis)
+        for y in [740, 770, 810, 856, 909, 905, 901] { _ = reverse.ingest(frame: orient(page.frame(y))) }
+        check(reverse.totalHeightPx == 356, "留白后的位移与前一步相反时不能推断间距")
+    }
 }
 
 /// 文本编辑里 1× 的编号校验表：行高相同，多数文字相同，唯有编号、颜色和校验码不同。
@@ -466,16 +503,16 @@ private func testNumberedTextSheet() {
     let vp = ScrollTestViewport(page: page, height: 436)
     let down = [0, 82, 164, 246, 350, 451]
     let fullPage = down + Array(stride(from: 550, to: vp.maxOffset, by: 99)) + [vp.maxOffset]
-    let result = stitchMismatchRows(vp, offsets: fullPage, bidirectional: true)
+    let result = stitchMismatchRows(vp, offsets: fullPage)
     check(result.body == 0 && result.zone == 0, "编号文档只向下滚时第 001 至 159 行必须逐像素连续：\(describe(result))")
     let up = down.map { 800 - $0 }
-    let turn = stitchMismatchRows(vp, offsets: up + up.dropLast().reversed() + down.map { 800 + $0 }, bidirectional: true)
+    let turn = stitchMismatchRows(vp, offsets: up + up.dropLast().reversed() + down.map { 800 + $0 })
     check(turn.body == 0 && turn.zone == 0, "编号文档折返越过起点时，页首与页尾都只能拼一次：\(describe(turn))")
-    let fastUp = stitchMismatchRows(vp, offsets: [900, 654, 408, 654, 900, 1146], bidirectional: true)
+    let fastUp = stitchMismatchRows(vp, offsets: [900, 654, 408, 654, 900, 1146])
     check(fastUp.body == 0 && fastUp.zone == 0, "从起点一帧上滚超过半屏的编号文档也要认对方向：\(describe(fastUp))")
     for step in [200, 260, 300] {
         let offsets = [0, step, -step, -2 * step, -step, step].map { 1000 + $0 }
-        let jump = stitchMismatchRows(vp, offsets: offsets, bidirectional: true)
+        let jump = stitchMismatchRows(vp, offsets: offsets)
         check(jump.body == 0 && jump.zone == 0, "编号文档快速折返（步长 \(step) px）应在起点换边，回到已截视口不能多拼：\(describe(jump))")
     }
 }
@@ -520,7 +557,7 @@ private func testFixedSidePanel() {
     let mid = both.maxOffset / 2
     var offsets = [mid, mid] + glide(from: mid, to: 0, speeds: [41, 53, 37], decay: 0.8) + [0, 0]
     offsets += glide(from: 0, to: both.maxOffset, speeds: [47, 59, 43], decay: 0.8) + [both.maxOffset, both.maxOffset]
-    let rb = stitchMismatchRows(both, offsets: offsets, bidirectional: true)
+    let rb = stitchMismatchRows(both, offsets: offsets)
     check(rb.body == 0 && rb.zone == 0, "双向长截图中左栏高亮变化不能影响正文：\(describe(rb))")
 
     testSidePanelPushedByFooter()
@@ -699,7 +736,7 @@ private func testWebReturnAcrossOrigin() {
     vp.sidePanelHighlight = true
     let offsets = [810, 810, 657, 521, 364, 222, 69, 0, 0, 0,
                    151, 309, 440, 593, 744, 902, 1033, 1186, 1200]
-    let r = stitchMismatchRows(vp, offsets: offsets, bidirectional: true)
+    let r = stitchMismatchRows(vp, offsets: offsets)
     check(r.body == 0 && r.zone == 0, "刻度网页到顶折返越过起点时，正文逐像素连续：\(describe(r))")
 }
 

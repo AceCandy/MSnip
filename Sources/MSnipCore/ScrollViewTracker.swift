@@ -96,7 +96,125 @@ struct ScrollViewTracker {
     /// relativeTop 以这一串待核准帧的首帧为零点，不能直接用于画布。
     typealias Pending = (relativeTop: Int, digest: ScrollFrameDigest, marks: ScrollLandmarks)
     private var waiting: [Pending] = []
-    var lastPending: Pending? { waiting.last }
+    var pendingMarks: ScrollLandmarks? { waiting.last?.marks }
+
+    /// 先接缓存帧，再从它接到当前帧。任一步未通过端点核验都不提交。
+    func recovery(on canvas: ScrollPageCanvas, to image: ScrollFrameDigest, marks: ScrollLandmarks,
+                  misses: Int) -> (via: Pending, first: Int, total: Int, blank: Range<Int>?)? {
+        guard let last, let tail = waiting.last else { return nil }
+        if canvas.length == canvas.height {
+            guard let steps = ScrollSidePanels.firstSteps(from: last, via: tail, to: image, marks: marks) else { return nil }
+            return (tail, steps.first, steps.total, nil)
+        }
+        // 只补紧随已确认端点的一次失步。缓存曾中断、方向反转、回看旧图都不能使用间距推断。
+        guard misses <= 2, waiting.count == misses, let first = waiting.first,
+              let prior = canvas.changes.last, (prior.above ? canvas.low : canvas.high).view === last,
+              bands == 0, canvas.mask.overlays.isEmpty, body.count >= 48,
+              case .found(let step) = marks.displacement(from: tail.marks, body: body, ignoring: bands),
+              step != 0, (step < 0) == prior.above,
+              first.marks.displacement(from: last.marks, body: body, ignoring: bands) == .missing else { return nil }
+        let columns = 0..<canvas.width
+        var rows = body
+        func changed(_ y: Int) -> Bool {
+            image.rows.indices.contains(y) && !first.digest.matchesPixels(
+                of: last.digest.sampler, dy: 0, rows: y..<(y + 1), columns: columns)
+        }
+        // 行特征做过平滑。边上实际发生变化的一行也要核对，不能丢掉仅剩的一行笔画。
+        if changed(body.lowerBound - 1) { rows = (body.lowerBound - 1)..<rows.upperBound }
+        if changed(body.upperBound) { rows = rows.lowerBound..<(body.upperBound + 1) }
+        func matches(_ a: ScrollFrameDigest, _ b: ScrollFrameDigest, _ dy: Int) -> Bool {
+            b.matchesPixels(of: a.sampler, dy: dy, rows: ScrollOverlapVerifier.overlappingRows(rows, dy: dy),
+                            columns: columns)
+        }
+        let down = step > 0
+        let upper = down ? last.marks : first.marks, lower = down ? first.marks : last.marks
+        let clipped = lower.inkKey(at: rows.lowerBound) != 0 || upper.inkKey(at: rows.upperBound - 2) != 0
+        let jump: Int
+        if clipped {
+            guard misses == 1, let distance = clippedStep(upper, lower, rows: rows) else { return nil }
+            jump = step.signum() * distance
+            guard matches(last.digest, first.digest, jump) else { return nil }
+        } else {
+            guard rows == body, marks.coherentMotion(from: tail.marks, dy: step, rows: body, ignoring: 0),
+                  let distance = blankStep(from: last, to: first.digest, on: canvas,
+                                           firstMove: tail.relativeTop, lastMove: step) else { return nil }
+            if misses == 2 {
+                guard tail.marks.coherentMotion(from: first.marks, dy: tail.relativeTop, rows: body, ignoring: 0),
+                      matches(first.digest, tail.digest, tail.relativeTop) else { return nil }
+            }
+            jump = step.signum() * distance
+            let ink = first.marks.inkKeys(in: body, ignoring: 0)
+            let old = last.marks.inkKeys(in: body, ignoring: 0)
+            guard min(old.count, ink.count) >= ScrollLandmarks.span, !canvas.sharesInk(with: ink),
+                  !ScrollLandmarks.sharesInk(ink, with: old) else { return nil }
+        }
+        guard matches(tail.digest, image, step) else { return nil }
+        let start = last.top + jump
+        let blank = (max(last.top, start) + body.lowerBound)..<(min(last.top, start) + body.upperBound)
+        return (first, start, start + tail.relativeTop + step, clipped ? nil : blank)
+    }
+
+    /// 只剩一两行字时，从两张图相接的边缘各找一次。多处命中只接受同一落点。
+    private func clippedStep(_ upper: ScrollLandmarks, _ lower: ScrollLandmarks, rows: Range<Int>) -> Int? {
+        var found: Int?
+        for head in [true, false] {
+            let row = head ? rows.lowerBound : rows.upperBound - 2
+            let key = (head ? lower : upper).inkKey(at: row)
+            guard key != 0 else { continue }
+            let target = head ? upper : lower
+            for y in rows.dropLast() where target.inkKey(at: y) == key {
+                let dy = head ? y - row : row - y
+                if let found, found != dy { return nil }
+                found = dy
+            }
+        }
+        guard let found, found > 0, found * 3 <= body.count * 2 else { return nil }
+        return found
+    }
+
+    /// 仅估算纯色留白。起步时用后两步，收尾时用前两步，最后一步可能因到头而变短。
+    private func blankStep(from last: Frame, to first: ScrollFrameDigest,
+                           on canvas: ScrollPageCanvas, firstMove: Int, lastMove: Int) -> Int? {
+        // 从相接的两端同时数全宽同色的行，碰到第一个异色像素就停。只允许这段空白重叠。
+        let top = lastMove > 0 ? last.digest.sampler : first.sampler
+        let bottom = lastMove > 0 ? first.sampler : last.digest.sampler
+        let paper = samplePixel(bottom, 0, body.lowerBound)
+        var minimum = body.count
+        scan: for y in body {
+            for x in 0..<canvas.width {
+                if samplePixel(bottom, x, y) != paper ||
+                    samplePixel(top, x, body.lowerBound + minimum - 1) != paper { break scan }
+            }
+            minimum -= 1
+        }
+        guard minimum > 0, minimum * 2 <= body.count else { return nil }
+        let estimate: Int, sign = lastMove.signum(), step = abs(lastMove)
+        if firstMove != 0 {
+            let a = sign * firstMove
+            guard step >= 8, a >= step, a * 2 <= step * 3 else { return nil }
+            // 等差和等比减速推算的间距须相近，取中点以减小逐帧取整误差。
+            let linear = 2 * a - step, geometric = (a * a + step / 2) / step
+            guard geometric - linear <= 3 else { return nil }
+            estimate = (linear + geometric) / 2
+        } else {
+            guard let previous = canvas.changes.last else { return nil }
+            let a = sign * (last.top - previous.edge.view.top)
+            guard a >= 8, step * 3 <= a * 2 else { return nil }
+            if a <= step * 2 {
+                // 缺口前后都有实测位移时，插值还要与可见笔画给出的最小间距吻合。
+                estimate = Int(Double(a * step).squareRoot().rounded())
+                guard abs(estimate - minimum) <= 3 else { return nil }
+            } else {
+                guard let older = canvas.changes.dropLast().last, older.above == previous.above else { return nil }
+                let b = sign * (previous.edge.view.top - older.edge.view.top)
+                guard b >= a, b * 2 <= a * 3 else { return nil }
+                estimate = (a * a + b / 2) / b
+                guard estimate - (2 * a - b) <= 6 else { return nil }
+            }
+        }
+        guard abs(minimum - estimate) <= max(3, (estimate + 2) / 4), estimate * 2 <= body.count else { return nil }
+        return max(minimum, estimate)
+    }
 
     /// 尺寸不符或整帧核验已否决：中断待补链，回滚后也不能仅凭选区地标重新接入。
     mutating func interrupt(rejected: ScrollLandmarks? = nil) -> ScrollStitchStepResult {

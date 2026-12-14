@@ -8,6 +8,8 @@ final class ScrollPageCanvas {
         var key: Frame
         var view: Frame
         var cap: CGImage?
+        // 只记已逐像素验证为同一底色的重叠范围，不为校准间距保留帧。
+        var blanks: [Range<Int>] = []
         var reached = false {
             didSet { if !reached { extra = nil } }
         }
@@ -18,6 +20,7 @@ final class ScrollPageCanvas {
     final class Change {
         let above: Bool
         let edge: Edge
+        var correctedEdge: Edge? // 校正发生在本次扩展的另一端，撤回时须一起复原。
         let middle: ScrollStripCanvas
         let mask: ScrollStaticMask
         let polarity: Int, thumbHeight: Int
@@ -376,10 +379,48 @@ final class ScrollPageCanvas {
         return total >= 32 && off * 200 <= total
     }
 
+    /// 反向滚过起点后有实测的累计误差。只校正唯一一处留白，且只在已验证的纯色条带内裁行或补行。
+    func correctBlank(above: Bool, shift: Int) -> Bool {
+        var edge = above ? low : high
+        guard let change = changes.last, change.above != above, edge.blanks.count == 1,
+              (above ? high : low).blanks.isEmpty else { return false }
+        let delta = above ? -shift : shift
+        var y = low.key.top + seam
+        for i in middle.strips.indices {
+            let strip = middle.strips[i], h = strip.image.height
+            let blank = edge.blanks[0].clamped(to: y..<(y + h))
+            let cut = blank.lowerBound - y + blank.count / 2
+            y += h
+            guard blank.count >= 2 * (abs(delta) + 1) else { continue }
+            // 画布里的条带可能来自更早的关键帧，再确认实际要增减的几行仍全是同一底色。
+            let pixels = PixelSampler(cgImage: strip.image), paper = samplePixel(pixels, 0, cut)
+            for row in (cut - abs(delta))...(cut + abs(delta)) {
+                for x in 0..<width where samplePixel(pixels, x, row) != paper { return false }
+            }
+            func slice(_ rows: Range<Int>) -> ScrollStripCanvas.Strip? {
+                guard let image = strip.image.cropping(to: CGRect(x: 0, y: rows.lowerBound, width: width, height: rows.count)) else { return nil }
+                return .init(image: image, ink: Array(strip.ink[rows]))
+            }
+            guard let head = slice(0..<(cut + delta)), let tail = slice(cut..<h) else { return false }
+            middle.strips.replaceSubrange(i...i, with: [head, tail])
+            middle.bodyHeightPx += delta
+            change.correctedEdge = edge
+            edge.blanks.removeAll()
+            edge.key = Frame(top: edge.key.top + shift, digest: edge.key.digest, marks: edge.key.marks)
+            edge.view = Frame(top: edge.view.top + shift, digest: edge.view.digest, marks: edge.view.marks)
+            if above { low = edge } else { high = edge }
+            return true
+        }
+        return false
+    }
+
     private func restore(_ change: Change) {
         middle = change.middle; mask = change.mask
         scrollbarPolarity = change.polarity; thumbHeight = change.thumbHeight
         if change.above { low = change.edge } else { high = change.edge }
+        if let other = change.correctedEdge {
+            if change.above { high = other } else { low = other }
+        }
         started = low.view.top != high.view.top
     }
 
