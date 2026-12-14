@@ -1,7 +1,7 @@
 import Foundation
 import MSnipCore
 
-/// 界面本地化：占位符格式化、语言偏好读写，以及源码 `L("…")` 键与英文译文表的一致性审计
+/// 界面本地化：占位符格式化、界面语言解析与偏好读写、繁体缺译回落，以及源码 `L("…")` 键与英文、繁体译文表的一致性审计
 func testLocalization() {
     // 1) 只认 %@ / %n$@ / %%，参数不足留空、其余 % 原样保留，绝不因占位符不符崩溃
     check(MSnipL10n.format("已复制 %@ 项", ["3"]) == "已复制 3 项", "顺序占位符应按参数替换")
@@ -38,13 +38,30 @@ func testLocalization() {
     custom.name = "我的有道"
     check(legacy.displayName == "Apple Translation", "旧版本保存的中文默认服务名在英文界面应显示译名")
     check(custom.displayName == "我的有道", "用户自定义的服务名应原样显示")
+
+    // 繁体界面：命中繁体表返回译文，缺译时把简体原文逐字转成繁体（上游新增文案不必等繁体译文），排版仍按中文
+    MSnipL10n.setOverrideTable(["复制": "拷貝"], language: .traditionalChinese)
+    check(MSnipL10n.language == .traditionalChinese && !MSnipL10n.usesEnglish, "繁体界面应按中文排版，不按英文留位")
+    check(L("复制") == "拷貝", "命中繁体译文表时应返回译文")
+    check(L("粘贴") == "粘貼", "缺少繁体译文时应把简体原文逐字转成繁体")
+    check(L("共 %@ 项", 3) == "共 3 項", "缺译的插值文案转成繁体后仍应填入参数")
+    check(legacy.displayName == "Apple 離線翻譯", "旧版本保存的中文默认服务名在繁体界面应显示繁体名")
+    check(custom.displayName == "我的有道", "用户自定义的服务名在繁体界面也应原样显示")
+    let japanese = TranslationLanguageCatalog.entry(for: "ja")
+    check(japanese?.localizedName == "日語", "语种名在繁体界面应转成繁体字")
+    check(japanese?.matches("日語") == true, "繁体界面按界面上显示的繁体语种名应能搜到该语种")
+    check(MSnipL10n.chineseForDisplay("简体") == "簡體", "繁体界面下的中文名称应转成繁体字")
+
     MSnipL10n.setOverrideTable(nil)
     check(legacy.displayName == "macOS 原生离线翻译（免费）", "中文界面应原样显示服务名")
     check(L("复制") == "复制", "单测进程主 Bundle 不含译文，恢复后应回落原文")
+    check(japanese?.localizedName == "日语" && MSnipL10n.chineseForDisplay("简体") == "简体", "简体界面的中文名称应原样显示")
     // 选简体中文时不能借用英文表（系统 Bundle 查表会回落到开发语言 en，曾导致切回中文仍显示英文）
     check(MSnipL10n.resolveLanguage(preferredLocalizations: ["zh-Hans"]) == .simplifiedChinese, "首选简体中文时应显示中文原文")
     check(MSnipL10n.resolveLanguage(preferredLocalizations: ["en"]) == .english
           && MSnipL10n.resolveLanguage(preferredLocalizations: ["en-GB", "zh-Hans"]) == .english, "首选英文时应使用英文译文表")
+    check(["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK"].allSatisfy { MSnipL10n.resolveLanguage(preferredLocalizations: [$0]) == .traditionalChinese },
+          "首选繁体中文（含台湾、香港地区写法）时应使用繁体界面")
     check(MSnipL10n.resolveLanguage(preferredLocalizations: []) == .simplifiedChinese, "无首选本地化时回落中文原文")
 
     // 3) 界面语言偏好写入/清除本应用域的 AppleLanguages
@@ -57,12 +74,20 @@ func testLocalization() {
     check((defaults.persistentDomain(forName: suite)?["AppleLanguages"] as? [String]) == ["en"], "应写入 AppleLanguages = [en]")
     MSnipInterfaceLanguage.apply(.simplifiedChinese, defaults: defaults, bundleID: suite)
     check(MSnipInterfaceLanguage.current(defaults: defaults, bundleID: suite) == .simplifiedChinese, "应能切换为简体中文")
+    MSnipInterfaceLanguage.apply(.traditionalChinese, defaults: defaults, bundleID: suite)
+    check(MSnipInterfaceLanguage.current(defaults: defaults, bundleID: suite) == .traditionalChinese, "应能切换为繁体中文")
+    check((defaults.persistentDomain(forName: suite)?["AppleLanguages"] as? [String]) == ["zh-Hant"], "应写入 AppleLanguages = [zh-Hant]")
+    // 用户在「系统设置 › 语言与地区 › App」里给 MSnip 选的台湾繁体也应认作繁体
+    defaults.setPersistentDomain(["AppleLanguages": ["zh-TW"]], forName: suite)
+    check(MSnipInterfaceLanguage.current(defaults: defaults, bundleID: suite) == .traditionalChinese, "AppleLanguages = [zh-TW] 应认作繁体中文")
+    defaults.setPersistentDomain(["AppleLanguages": ["fr"]], forName: suite)
+    check(MSnipInterfaceLanguage.current(defaults: defaults, bundleID: suite) == .system, "不支持的语言应视为跟随系统")
     MSnipInterfaceLanguage.apply(.system, defaults: defaults, bundleID: suite)
     check(defaults.persistentDomain(forName: suite)?["AppleLanguages"] == nil, "跟随系统时应移除应用级覆盖")
-    check(MSnipInterfaceLanguage.english.nativeName == "English" && MSnipInterfaceLanguage.simplifiedChinese.nativeName == "简体中文",
-          "语言名应始终以该语言自身书写")
+    check(MSnipInterfaceLanguage.english.nativeName == "English" && MSnipInterfaceLanguage.simplifiedChinese.nativeName == "简体中文"
+          && MSnipInterfaceLanguage.traditionalChinese.nativeName == "繁體中文", "语言名应始终以该语言自身书写")
 
-    // 4) Toast 语气判断同时认中英文措辞
+    // 4) Toast 语气判断同时认简体、繁体与英文措辞
     check(MessageTone.classify("保存图片失败") == .warning && MessageTone.classify("Failed to save the image") == .warning, "失败提示应为警告")
     check(MessageTone.classify("请先框选需要识别文字的区域") == .warning && MessageTone.classify("Select an area first") == .warning, "「请先」类提示应为警告")
     check(MessageTone.classify("当前桌面暂无贴图") == .warning, "暂无类提示应归类为警告")
@@ -71,21 +96,34 @@ func testLocalization() {
     check(MessageTone.classify("No text or QR code found in the selection") == .warning, "英文「No …」提示应为警告")
     check(MessageTone.classify("已复制贴图图像") == .success && MessageTone.classify("Copied the pinned image") == .success, "完成类提示应为成功")
     check(MessageTone.classify("Extracting text offline…") == .neutral && MessageTone.classify("正在离线识字…") == .neutral, "进行中提示应为中性")
+    check(MessageTone.classify("儲存圖片失敗") == .warning && MessageTone.classify("偵測到熱鍵衝突") == .warning, "繁体失败、冲突提示应为警告")
+    check(MessageTone.classify("請先框選需要辨識文字的區域") == .warning && MessageTone.classify("目前桌面暫無釘選圖片") == .warning,
+          "繁体「請先」「暫無」提示应为警告")
+    check(MessageTone.classify("選取範圍內未偵測到可辨識的文字") == .warning && MessageTone.classify("讀不到選取的文字") == .warning
+          && MessageTone.classify("未辨識到公式") == .warning, "繁体「未偵測」「讀不到」「未辨識」提示应为警告")
+    check(MessageTone.classify("已複製釘選圖片") == .success && MessageTone.classify("正在離線辨識文字…") == .neutral, "繁体完成与进行中提示应分别为成功与中性")
 
-    // 5) 源码键与英文译文表审计
-    auditLocalizationTable()
+    // 5) 源码键与英文、繁体译文表审计
+    auditLocalizationTables()
 }
 
 private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-private func auditLocalizationTable() {
-    let tableURL = repoRoot.appendingPathComponent("Resources/en.lproj/Localizable.strings")
-    guard let raw = NSDictionary(contentsOf: tableURL) as? [String: String] else {
-        check(false, "无法解析英文译文表（.strings 语法错误？）: \(tableURL.path)")
-        return
+private func auditLocalizationTables() {
+    let usedKeys = sourceLocalizationKeys()
+    auditTable(lang: "en", usedKeys: usedKeys, requireAllKeys: true) { key, value in
+        value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) ? "译文仍含中文: \(key) → \(value)" : nil
     }
-    check(!raw.isEmpty, "英文译文表不应为空")
+    // 繁体表允许缺译：上游新增文案时界面把简体原文逐字转成繁体显示。
+    // Toast 按措辞判断语气，译文换了说法（如「未检测到」写成「沒有偵測到」）会让警告变成普通提示
+    auditTable(lang: "zh-Hant", usedKeys: usedKeys, requireAllKeys: false) { key, value in
+        let (source, target) = (MessageTone.classify(key), MessageTone.classify(value))
+        return source == target ? nil : "提示语气不一致（\(source) → \(target)）: \(key) → \(value)"
+    }
+}
 
+/// 源码里所有 `L("…")` 的键；同时检查 `L()` 只接受普通字符串字面量
+private func sourceLocalizationKeys() -> Set<String> {
     var usedKeys = Set<String>()
     var problems: [String] = []
     let fm = FileManager.default
@@ -101,12 +139,26 @@ private func auditLocalizationTable() {
         }
     }
     check(problems.isEmpty, "L() 只接受普通字符串字面量（不可插值、不可传变量）:\n  " + problems.prefix(20).joined(separator: "\n  "))
+    return usedKeys
+}
 
-    let missing = usedKeys.subtracting(raw.keys).sorted()
-    check(missing.isEmpty, "以下 \(missing.count) 条界面文案缺少英文译文（Resources/en.lproj/Localizable.strings）:\n  "
-          + missing.prefix(30).joined(separator: "\n  "))
+/// 审计 `Resources/<lang>.lproj/Localizable.strings`：能解析、不为空、没有源码已不用的键、译文非空且占位符与原文一致，
+/// `valueProblem` 补充该语言特有的译文检查；`requireAllKeys` 时源码里的每条文案都必须有译文
+private func auditTable(lang: String, usedKeys: Set<String>, requireAllKeys: Bool, valueProblem: (String, String) -> String?) {
+    let tableURL = repoRoot.appendingPathComponent("Resources/\(lang).lproj/Localizable.strings")
+    guard let raw = NSDictionary(contentsOf: tableURL) as? [String: String] else {
+        check(false, "无法解析 \(lang) 译文表（.strings 语法错误？）: \(tableURL.path)")
+        return
+    }
+    check(!raw.isEmpty, "\(lang) 译文表不应为空")
+
+    if requireAllKeys {
+        let missing = usedKeys.subtracting(raw.keys).sorted()
+        check(missing.isEmpty, "以下 \(missing.count) 条界面文案缺少 \(lang) 译文（\(tableURL.lastPathComponent)）:\n  "
+              + missing.prefix(30).joined(separator: "\n  "))
+    }
     let unused = Set(raw.keys).subtracting(usedKeys).sorted()
-    check(unused.isEmpty, "英文译文表中有 \(unused.count) 条键已不在源码中使用，请删除:\n  " + unused.prefix(30).joined(separator: "\n  "))
+    check(unused.isEmpty, "\(lang) 译文表中有 \(unused.count) 条键已不在源码中使用，请删除:\n  " + unused.prefix(30).joined(separator: "\n  "))
 
     var badValues: [String] = []
     for (key, value) in raw {
@@ -114,16 +166,16 @@ private func auditLocalizationTable() {
             badValues.append("译文为空: \(key)")
         } else if MSnipL10n.placeholderSignature(key) != MSnipL10n.placeholderSignature(value) {
             badValues.append("占位符不一致: \(key) → \(value)")
-        } else if value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) {
-            badValues.append("译文仍含中文: \(key) → \(value)")
+        } else if let problem = valueProblem(key, value) {
+            badValues.append(problem)
         }
     }
-    check(badValues.isEmpty, "英文译文有误:\n  " + badValues.sorted().prefix(20).joined(separator: "\n  "))
+    check(badValues.isEmpty, "\(lang) 译文有误（共 \(badValues.count) 条）:\n  " + badValues.sorted().prefix(30).joined(separator: "\n  "))
 
     checkCompressedTableLoading(source: tableURL, expected: raw)
 }
 
-/// 打包后的英文表是 LZMA 压缩的 `Localizable.strings.lzma`：Foundation 压缩与 bundle.sh 所用 compression_tool 产出的文件都要能原样读回
+/// 打包后的译文表是 LZMA 压缩的 `Localizable.strings.lzma`：Foundation 压缩与 bundle.sh 所用 compression_tool 产出的文件都要能原样读回
 private func checkCompressedTableLoading(source: URL, expected: [String: String]) {
     check(MSnipL10n.loadTable(contentsOf: source) == expected, "未压缩的 .strings 应原样解析")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("msnip-l10n-\(UUID().uuidString)")
