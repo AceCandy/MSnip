@@ -1,7 +1,7 @@
 import Foundation
 import MSnipCore
 
-/// 界面本地化：占位符格式化、界面语言解析与偏好读写、繁体缺译回落，以及源码 `L("…")` 键与英文、繁体译文表的一致性审计
+/// 界面本地化：占位符格式化、界面语言解析与偏好读写、繁体运行时转换，以及源码 `L("…")` 键与英文译文表、繁体转换结果的一致性审计
 func testLocalization() {
     // 1) 只认 %@ / %n$@ / %%，参数不足留空、其余 % 原样保留，绝不因占位符不符崩溃
     check(MSnipL10n.format("已复制 %@ 项", ["3"]) == "已复制 3 项", "顺序占位符应按参数替换")
@@ -56,6 +56,19 @@ func testLocalization() {
     check(L("打开文件夹") == "打開資料夾" && L("复制 %@ 个文件", 2) == "複製 2 個檔案", "应取最长的规则片段，其余部分逐字转成繁体")
     check(TranslationLanguageCatalog.entry(for: "it")?.localizedName == "義大利語", "语种名应与界面文案走同一套转换，用上词组规则")
 
+    // 仓库里实际的繁体数据（整条译文 + 词组规则）应译出台湾用语
+    let (entries, phrases) = traditionalChineseTables()
+    MSnipL10n.setOverrideTable(entries, phrases: phrases, language: .traditionalChinese)
+    check(L("✓ 已复制 %@ 文件", 3) == "✓ 已複製 3 檔案", "词组规则应把「复制」「文件」译成「複製」「檔案」并保留占位符")
+    check(L("专用 OCR 接口") == "專用 OCR API" && L("接口 URL") == "API URL", "「接口」应译成「API」，不能变成「介面」")
+    check(L("下载") == "下載項目", "规则表达不了的键应取整条译文")
+    check(L("关闭全部贴图（%@）", 2) == "關閉全部貼圖（2）" && L("Apple 离线翻译") == "Apple 離線翻譯", "规则没覆盖的键应逐字转成繁体")
+    // 新加的文案不重新生成也要能用：不是键的文字按规则加 ICU 转换，规则只把片段转成繁体，不删字也不换错词
+    for (text, expected) in [("区别", "區別"), ("中文", "中文"), ("便捷", "便捷"), ("东南亚", "東南亞")] {
+        check(MSnipL10n.lookup(text) == expected, "不是键的文字应正常转成繁体: \(text) → \(MSnipL10n.lookup(text))，应为 \(expected)")
+    }
+    check(TranslationLanguageCatalog.entry(for: "zh-Hans")?.localizedName == "簡體中文", "语种名套上实际词组规则也应正常转成繁体")
+
     MSnipL10n.setOverrideTable(nil)
     check(legacy.displayName == "macOS 原生离线翻译（免费）", "中文界面应原样显示服务名")
     check(L("复制") == "复制", "单测进程主 Bundle 不含译文，恢复后应回落原文")
@@ -106,7 +119,7 @@ func testLocalization() {
           && MessageTone.classify("未辨識到公式") == .warning, "繁体「未偵測」「讀不到」「未辨識」提示应为警告")
     check(MessageTone.classify("已複製釘選圖片") == .success && MessageTone.classify("正在離線辨識文字…") == .neutral, "繁体完成与进行中提示应分别为成功与中性")
 
-    // 5) 源码键与英文、繁体译文表审计
+    // 5) 源码键与英文译文表、繁体转换结果审计
     auditLocalizationTables()
 }
 
@@ -115,13 +128,44 @@ private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent
 private func auditLocalizationTables() {
     let (usedKeys, problems) = sourceLocalizationKeys()
     check(problems.isEmpty, "L() 只接受普通字符串字面量（不可插值、不可传变量）:\n  " + problems.prefix(20).joined(separator: "\n  "))
-    auditTable(lang: "en", usedKeys: usedKeys, requireAllKeys: true) { key, value in
-        value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) ? "译文仍含中文: \(key) → \(value)" : nil
-    }
-    auditTable(lang: "zh-Hant", usedKeys: usedKeys, requireAllKeys: false) { key, value in
+    auditEnglishTable(usedKeys: usedKeys)
+    auditTraditionalChinese(usedKeys: usedKeys)
+}
+
+private let zhHantDir = repoRoot.appendingPathComponent("Resources/zh-Hant.lproj")
+
+/// 繁体界面的整条译文表与词组规则（由 scripts/generate-zh-hant.swift 生成）
+private func traditionalChineseTables() -> (entries: [String: String], phrases: [String: String]) {
+    let entries = MSnipL10n.loadTable(contentsOf: zhHantDir.appendingPathComponent("Localizable.strings"))
+    let phrases = MSnipL10n.loadTable(contentsOf: zhHantDir.appendingPathComponent("Phrases.strings"))
+    check(entries != nil && phrases?.isEmpty == false, "无法解析繁体整条译文表或词组规则（.strings 语法错误？）: \(zhHantDir.path)")
+    return (entries ?? [:], phrases ?? [:])
+}
+
+/// 繁体没有全量译文表：整条译文表只能含仍在使用的键；每个键经运行时转换后，
+/// 占位符、换行 / 引号 / 反斜杠与提示语气都应与简体原文一致
+private func auditTraditionalChinese(usedKeys: Set<String>) {
+    let (entries, phrases) = traditionalChineseTables()
+    let unused = Set(entries.keys).subtracting(usedKeys).sorted()
+    check(unused.isEmpty, "zh-Hant 整条译文表中有 \(unused.count) 条键已不在源码中使用，请重新生成:\n  " + unused.prefix(30).joined(separator: "\n  "))
+
+    MSnipL10n.setOverrideTable(entries, phrases: phrases, language: .traditionalChinese)
+    defer { MSnipL10n.setOverrideTable(nil) }
+    let escapes: (String) -> String = { $0.filter { "\n\"\\".contains($0) } }
+    var badValues: [String] = []
+    for key in usedKeys.sorted() {
+        let value = MSnipL10n.lookup(key)
         let (source, target) = (MessageTone.classify(key), MessageTone.classify(value))
-        return source == target ? nil : "提示语气不一致（\(source) → \(target)）: \(key) → \(value)"
+        if MSnipL10n.placeholderSignature(key) != MSnipL10n.placeholderSignature(value) {
+            badValues.append("占位符不一致: \(key) → \(value)")
+        } else if escapes(key) != escapes(value) {
+            badValues.append("换行、引号或反斜杠不一致: \(key) → \(value)")
+        } else if source != target {
+            badValues.append("提示语气不一致（\(source) → \(target)）: \(key) → \(value)")
+        }
     }
+    check(badValues.isEmpty, "zh-Hant 转换结果有误（共 \(badValues.count) 条）:\n  " + badValues.prefix(30).joined(separator: "\n  "))
+    checkCompressedTableLoading(source: zhHantDir.appendingPathComponent("Phrases.strings"), expected: phrases)
 }
 
 private func sourceLocalizationKeys() -> (keys: Set<String>, problems: [String]) {
@@ -142,21 +186,19 @@ private func sourceLocalizationKeys() -> (keys: Set<String>, problems: [String])
     return (usedKeys, problems)
 }
 
-private func auditTable(lang: String, usedKeys: Set<String>, requireAllKeys: Bool, valueProblem: (String, String) -> String?) {
-    let tableURL = repoRoot.appendingPathComponent("Resources/\(lang).lproj/Localizable.strings")
+private func auditEnglishTable(usedKeys: Set<String>) {
+    let tableURL = repoRoot.appendingPathComponent("Resources/en.lproj/Localizable.strings")
     guard let raw = NSDictionary(contentsOf: tableURL) as? [String: String] else {
-        check(false, "无法解析 \(lang) 译文表（.strings 语法错误？）: \(tableURL.path)")
+        check(false, "无法解析 en 译文表（.strings 语法错误？）: \(tableURL.path)")
         return
     }
-    check(!raw.isEmpty, "\(lang) 译文表不应为空")
+    check(!raw.isEmpty, "en 译文表不应为空")
 
-    if requireAllKeys {
-        let missing = usedKeys.subtracting(raw.keys).sorted()
-        check(missing.isEmpty, "以下 \(missing.count) 条界面文案缺少 \(lang) 译文（\(tableURL.lastPathComponent)）:\n  "
-              + missing.prefix(30).joined(separator: "\n  "))
-    }
+    let missing = usedKeys.subtracting(raw.keys).sorted()
+    check(missing.isEmpty, "以下 \(missing.count) 条界面文案缺少 en 译文（\(tableURL.lastPathComponent)）:\n  "
+          + missing.prefix(30).joined(separator: "\n  "))
     let unused = Set(raw.keys).subtracting(usedKeys).sorted()
-    check(unused.isEmpty, "\(lang) 译文表中有 \(unused.count) 条键已不在源码中使用，请删除:\n  " + unused.prefix(30).joined(separator: "\n  "))
+    check(unused.isEmpty, "en 译文表中有 \(unused.count) 条键已不在源码中使用，请删除:\n  " + unused.prefix(30).joined(separator: "\n  "))
 
     var badValues: [String] = []
     for (key, value) in raw {
@@ -164,11 +206,11 @@ private func auditTable(lang: String, usedKeys: Set<String>, requireAllKeys: Boo
             badValues.append("译文为空: \(key)")
         } else if MSnipL10n.placeholderSignature(key) != MSnipL10n.placeholderSignature(value) {
             badValues.append("占位符不一致: \(key) → \(value)")
-        } else if let problem = valueProblem(key, value) {
-            badValues.append(problem)
+        } else if value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) {
+            badValues.append("译文仍含中文: \(key) → \(value)")
         }
     }
-    check(badValues.isEmpty, "\(lang) 译文有误（共 \(badValues.count) 条）:\n  " + badValues.sorted().prefix(30).joined(separator: "\n  "))
+    check(badValues.isEmpty, "en 译文有误（共 \(badValues.count) 条）:\n  " + badValues.sorted().prefix(30).joined(separator: "\n  "))
 
     checkCompressedTableLoading(source: tableURL, expected: raw)
 }
