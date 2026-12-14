@@ -42,10 +42,10 @@ func testLocalization() {
     check(legacy.displayName == "macOS 原生离线翻译（免费）", "中文界面应原样显示服务名")
     check(L("复制") == "复制", "单测进程主 Bundle 不含译文，恢复后应回落原文")
     // 选简体中文时不能借用英文表（系统 Bundle 查表会回落到开发语言 en，曾导致切回中文仍显示英文）
-    check(!MSnipL10n.shouldUseEnglish(preferredLocalizations: ["zh-Hans"]), "首选简体中文时应显示中文原文")
-    check(MSnipL10n.shouldUseEnglish(preferredLocalizations: ["en"]) && MSnipL10n.shouldUseEnglish(preferredLocalizations: ["en-GB", "zh-Hans"]),
-          "首选英文时应使用英文译文表")
-    check(!MSnipL10n.shouldUseEnglish(preferredLocalizations: []), "无首选本地化时回落中文原文")
+    check(MSnipL10n.resolveLanguage(preferredLocalizations: ["zh-Hans"]) == .simplifiedChinese, "首选简体中文时应显示中文原文")
+    check(MSnipL10n.resolveLanguage(preferredLocalizations: ["en"]) == .english
+          && MSnipL10n.resolveLanguage(preferredLocalizations: ["en-GB", "zh-Hans"]) == .english, "首选英文时应使用英文译文表")
+    check(MSnipL10n.resolveLanguage(preferredLocalizations: []) == .simplifiedChinese, "无首选本地化时回落中文原文")
 
     // 3) 界面语言偏好写入/清除本应用域的 AppleLanguages
     let suite = "top.xy.msnip.l10n-test-\(UUID().uuidString)"
