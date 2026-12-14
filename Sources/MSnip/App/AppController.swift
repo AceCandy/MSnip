@@ -82,6 +82,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DiagnosticLogging.logLaunchEnvironment()
+        let launchOrigin = Self.currentLaunchOrigin()
+        LaunchAtLoginManager.upgradeLegacyAgentIfNeeded()
         AppAppearanceCoordinator.shared.start(
             initialMode: config.appearanceMode,
             initialSurfaceStyle: config.surfaceStyle,
@@ -105,6 +107,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupShelfAndRemoteIPC()
         setupUpdateChecker()
         setupVisionModelPreparation()
+        if MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(
+            origin: launchOrigin, menuBarIconVisible: config.showMenuBarIcon,
+            launchCommand: MSnipLaunchCommand.parse(arguments: CommandLine.arguments)
+        ) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+                MainActor.assumeIsolated { self?.openGeneralPreferences() }
+            }
+        }
         NotificationCenter.default.addObserver(forName: .msnipOpenTranslationSettings, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.openTranslationSettings() }
         }
@@ -213,6 +223,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installStatusBarMenuPreHook()
         rebuildMenu()
         applyMenuBarIconVisibility(announce: false)
+    }
+
+    /// 读取触发本次启动的 Apple Event：手动打开带「打开应用」事件，登录自启另带 `keyAELaunchedAsLogInItem`；
+    /// LaunchAgent 等由 launchd 直接拉起时没有启动事件，按后台处理
+    private static func currentLaunchOrigin() -> MSnipLaunchOrigin {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEOpenApplication)
+        else { return .background }
+        let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+        let origin: MSnipLaunchOrigin = prop == OSType(keyAELaunchedAsLogInItem) || prop == OSType(keyAELaunchedAsServiceItem) ? .loginItem : .manual
+        MSnipLog.info(.app, "Launch origin: \(origin)")
+        return origin
     }
 
     /// 按设置显示或隐藏菜单栏图标；隐藏后全局快捷键照常工作，再次打开 App（`applicationShouldHandleReopen`）会打开设置

@@ -334,6 +334,30 @@ enum LaunchAtLoginManager {
         return enabled
     }
 
+    /// 旧版写入的 LaunchAgent 不带 `--tray`，登录自启会被当成手动打开；启动时补上
+    static func upgradeLegacyAgentIfNeeded() {
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let args = plist["ProgramArguments"] as? [String], !args.contains("--tray")
+        else { return }
+        _ = writeAgentPlist()
+    }
+
+    private static func writeAgentPlist() -> Bool {
+        guard let execPath = Bundle.main.executablePath else { return false }
+        // 带 `--tray`：launchd 直接拉起时没有真实的启动事件，AppKit 会补一个与手动打开相同的事件，靠参数区分出这是登录自启
+        let plist: [String: Any] = ["Label": agentLabel, "ProgramArguments": [execPath, "--tray"], "RunAtLoad": true]
+        try? FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else { return false }
+        do {
+            try data.write(to: plistURL, options: .atomic)
+            return true
+        } catch {
+            MSnipLog.error(.config, "Writing LaunchAgent plist failed", error: error)
+            return false
+        }
+    }
+
     @discardableResult
     static func setEnabled(_ enabled: Bool) -> Bool {
         if Bundle.main.bundlePath.hasSuffix(".app") {
@@ -352,19 +376,7 @@ enum LaunchAtLoginManager {
             }
         }
         if enabled {
-            guard let execPath = Bundle.main.executablePath else { return false }
-            let plist: [String: Any] = ["Label": agentLabel, "ProgramArguments": [execPath], "RunAtLoad": true]
-            let dir = plistURL.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else {
-                return false
-            }
-            do {
-                try data.write(to: plistURL, options: .atomic)
-            } catch {
-                MSnipLog.error(.config, "Writing LaunchAgent plist failed", error: error)
-                return false
-            }
+            guard writeAgentPlist() else { return false }
             cachedEnabled = true
             return true
         } else {
