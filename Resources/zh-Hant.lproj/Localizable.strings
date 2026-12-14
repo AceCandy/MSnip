@@ -1,5 +1,5 @@
 /* MSnip 繁體中文（台灣）介面文案，由 scripts/generate-zh-hant.swift 生成，請改 scripts/zh-hant-terms.tsv 後重新生成，不要直接編輯。 */
-/* 鍵是 Swift 裡傳給 L("…") 的簡體原文；缺少的條目在執行時自動轉成繁體。%@ / %1$@ 佔位符須與鍵一致，每條註解只能寫在一行：bundle.sh 會刪掉整行註解。 */
+/* 鍵是 Swift 裡傳給 L("…") 的簡體原文；缺少的條目在執行時自動轉成繁體。 */
 
 /* App/AppController.swift */
 "⚠ %@ 项全局快捷键注册冲突" = "⚠ %@ 項全域快速鍵註冊衝突";

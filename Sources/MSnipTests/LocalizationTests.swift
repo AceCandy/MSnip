@@ -39,7 +39,6 @@ func testLocalization() {
     check(legacy.displayName == "Apple Translation", "旧版本保存的中文默认服务名在英文界面应显示译名")
     check(custom.displayName == "我的有道", "用户自定义的服务名应原样显示")
 
-    // 繁体界面：命中繁体表返回译文，缺译时把简体原文逐字转成繁体（上游新增文案不必等繁体译文），排版仍按中文
     MSnipL10n.setOverrideTable(["复制": "拷貝"], language: .traditionalChinese)
     check(MSnipL10n.language == .traditionalChinese && !MSnipL10n.usesEnglish, "繁体界面应按中文排版，不按英文留位")
     check(L("复制") == "拷貝", "命中繁体译文表时应返回译文")
@@ -50,12 +49,11 @@ func testLocalization() {
     let japanese = TranslationLanguageCatalog.entry(for: "ja")
     check(japanese?.localizedName == "日語", "语种名在繁体界面应转成繁体字")
     check(japanese?.matches("日語") == true, "繁体界面按界面上显示的繁体语种名应能搜到该语种")
-    check(MSnipL10n.chineseForDisplay("简体") == "簡體", "繁体界面下的中文名称应转成繁体字")
 
     MSnipL10n.setOverrideTable(nil)
     check(legacy.displayName == "macOS 原生离线翻译（免费）", "中文界面应原样显示服务名")
     check(L("复制") == "复制", "单测进程主 Bundle 不含译文，恢复后应回落原文")
-    check(japanese?.localizedName == "日语" && MSnipL10n.chineseForDisplay("简体") == "简体", "简体界面的中文名称应原样显示")
+    check(japanese?.localizedName == "日语", "简体界面的语种名应原样显示")
     // 选简体中文时不能借用英文表（系统 Bundle 查表会回落到开发语言 en，曾导致切回中文仍显示英文）
     check(MSnipL10n.resolveLanguage(preferredLocalizations: ["zh-Hans"]) == .simplifiedChinese, "首选简体中文时应显示中文原文")
     check(MSnipL10n.resolveLanguage(preferredLocalizations: ["en"]) == .english
@@ -77,7 +75,6 @@ func testLocalization() {
     MSnipInterfaceLanguage.apply(.traditionalChinese, defaults: defaults, bundleID: suite)
     check(MSnipInterfaceLanguage.current(defaults: defaults, bundleID: suite) == .traditionalChinese, "应能切换为繁体中文")
     check((defaults.persistentDomain(forName: suite)?["AppleLanguages"] as? [String]) == ["zh-Hant"], "应写入 AppleLanguages = [zh-Hant]")
-    // 用户在「系统设置 › 语言与地区 › App」里给 MSnip 选的台湾繁体也应认作繁体
     defaults.setPersistentDomain(["AppleLanguages": ["zh-TW"]], forName: suite)
     check(MSnipInterfaceLanguage.current(defaults: defaults, bundleID: suite) == .traditionalChinese, "AppleLanguages = [zh-TW] 应认作繁体中文")
     defaults.setPersistentDomain(["AppleLanguages": ["fr"]], forName: suite)
@@ -110,20 +107,18 @@ func testLocalization() {
 private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
 private func auditLocalizationTables() {
-    let usedKeys = sourceLocalizationKeys()
+    let (usedKeys, problems) = sourceLocalizationKeys()
+    check(problems.isEmpty, "L() 只接受普通字符串字面量（不可插值、不可传变量）:\n  " + problems.prefix(20).joined(separator: "\n  "))
     auditTable(lang: "en", usedKeys: usedKeys, requireAllKeys: true) { key, value in
         value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) ? "译文仍含中文: \(key) → \(value)" : nil
     }
-    // 繁体表允许缺译：上游新增文案时界面把简体原文逐字转成繁体显示。
-    // Toast 按措辞判断语气，译文换了说法（如「未检测到」写成「沒有偵測到」）会让警告变成普通提示
     auditTable(lang: "zh-Hant", usedKeys: usedKeys, requireAllKeys: false) { key, value in
         let (source, target) = (MessageTone.classify(key), MessageTone.classify(value))
         return source == target ? nil : "提示语气不一致（\(source) → \(target)）: \(key) → \(value)"
     }
 }
 
-/// 源码里所有 `L("…")` 的键；同时检查 `L()` 只接受普通字符串字面量
-private func sourceLocalizationKeys() -> Set<String> {
+private func sourceLocalizationKeys() -> (keys: Set<String>, problems: [String]) {
     var usedKeys = Set<String>()
     var problems: [String] = []
     let fm = FileManager.default
@@ -138,12 +133,9 @@ private func sourceLocalizationKeys() -> Set<String> {
             problems += issues.map { "\(file.lastPathComponent): \($0)" }
         }
     }
-    check(problems.isEmpty, "L() 只接受普通字符串字面量（不可插值、不可传变量）:\n  " + problems.prefix(20).joined(separator: "\n  "))
-    return usedKeys
+    return (usedKeys, problems)
 }
 
-/// 审计 `Resources/<lang>.lproj/Localizable.strings`：能解析、不为空、没有源码已不用的键、译文非空且占位符与原文一致，
-/// `valueProblem` 补充该语言特有的译文检查；`requireAllKeys` 时源码里的每条文案都必须有译文
 private func auditTable(lang: String, usedKeys: Set<String>, requireAllKeys: Bool, valueProblem: (String, String) -> String?) {
     let tableURL = repoRoot.appendingPathComponent("Resources/\(lang).lproj/Localizable.strings")
     guard let raw = NSDictionary(contentsOf: tableURL) as? [String: String] else {
