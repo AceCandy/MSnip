@@ -3,7 +3,7 @@ import AppKit
 import Foundation
 import MSnipCore
 
-/// 仅 Debug 构建：`swift run MSnip --debug-render-settings <输出目录> [--lang en]`
+/// 仅 Debug 构建：`swift run MSnip --debug-render-settings <输出目录> [--lang en | zh-Hant]`
 /// 离屏构建设置窗口并把各标签页（含滚动区完整内容）渲染为 PNG，用于检查不同界面语言下的截断与重叠；
 /// 同时检查窗口控制器回收（退出码 3）、实况文本对位（退出码 4）、设置表单联动（退出码 5）与旁白可读性（退出码 6）。
 /// 使用示例服务离屏渲染。真实切页、失焦与关闭回调的持久化审计使用内存替身，始终不触碰用户配置。
@@ -17,15 +17,16 @@ enum DebugSettingsSnapshot {
         guard let flag = args.firstIndex(of: "--debug-render-settings"), flag + 1 < args.count else { return false }
         let outDir = URL(fileURLWithPath: args[flag + 1], isDirectory: true)
         var suffix = "zh"
-        if let langFlag = args.firstIndex(of: "--lang"), langFlag + 1 < args.count, args[langFlag + 1] == "en" {
+        if let langFlag = args.firstIndex(of: "--lang"), langFlag + 1 < args.count {
+            let lang = args[langFlag + 1]
             let table = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent("Resources/en.lproj/Localizable.strings")
+                .appendingPathComponent("Resources/\(lang).lproj/Localizable.strings")
             guard let dict = NSDictionary(contentsOf: table) as? [String: String] else {
                 fputs("cannot read \(table.path)\n", stderr)
-                return true
+                exit(1)
             }
-            MSnipL10n.setOverrideTable(dict)
-            suffix = "en"
+            MSnipL10n.setOverrideTable(dict, language: MSnipL10n.resolveLanguage(preferredLocalizations: [lang]))
+            suffix = lang
         }
         if let sFlag = args.firstIndex(of: "--surface"), sFlag + 1 < args.count,
            let parsed = AppSurfaceStyle(rawValue: args[sFlag + 1]) {
