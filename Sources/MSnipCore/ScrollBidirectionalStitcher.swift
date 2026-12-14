@@ -365,7 +365,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
                 chain.focus = previousFocus
                 return previousFocus != nil ? .unchanged : .mismatchLostOverlap
             }
-            if !wasLocked, allowSplit, !disputedGap, !chain.visible, chain.observed == nil || missedFrames == 1,
+            if !wasLocked, allowSplit, !disputedGap, !chain.visible,
                c.length == c.height || animationBands == 0,
                let steps = tracker.recovery(on: c, to: digest, marks: marks, misses: missedFrames),
                let copy = digest.detachedCopy() {
@@ -547,7 +547,7 @@ public final class BidirectionalScrollStitcher: @unchecked Sendable {
                 if measured != proposed {
                     // 折返跨过估算的空白时，累计位置可能差几行。以写入端逐像素一致的实测位移为准。
                     guard tracker.isLocked, !chain.visible, !(above ? c.high : c.low).blanks.isEmpty,
-                          abs(measured - proposed) <= 3,
+                          abs(measured - proposed) <= tracker.spacingTolerance,
                           measured.signum() == proposed.signum(),
                           d.matchesPixels(of: edge.digest.sampler, dy: measured,
                                           rows: ScrollOverlapVerifier.overlappingRows(rows, dy: measured),

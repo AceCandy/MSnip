@@ -97,6 +97,8 @@ struct ScrollViewTracker {
     typealias Pending = (relativeTop: Int, digest: ScrollFrameDigest, marks: ScrollLandmarks)
     private var waiting: [Pending] = []
     var pendingMarks: ScrollLandmarks? { waiting.last?.marks }
+    // 同一段滚动在更密的屏幕上会跨过更多物理行。用正文长度的 1/64 约束误差，最多 6 像素。
+    var spacingTolerance: Int { min(6, max(3, (body.count + 32) / 64)) }
 
     /// 先接缓存帧，再从它接到当前帧。任一步未通过端点核验都不提交。
     func recovery(on canvas: ScrollPageCanvas, to image: ScrollFrameDigest, marks: ScrollLandmarks,
@@ -131,9 +133,10 @@ struct ScrollViewTracker {
         let clipped = lower.inkKey(at: rows.lowerBound) != 0 || upper.inkKey(at: rows.upperBound - 2) != 0
         let jump: Int
         if clipped {
-            guard misses == 1, let distance = clippedStep(upper, lower, rows: rows) else { return nil }
+            guard misses == 1, let distance = clippedStep(upper, lower, rows: rows, matches: {
+                matches(last.digest, first.digest, step.signum() * $0)
+            }) else { return nil }
             jump = step.signum() * distance
-            guard matches(last.digest, first.digest, jump) else { return nil }
         } else {
             guard rows == body, marks.coherentMotion(from: tail.marks, dy: step, rows: body, ignoring: 0),
                   let distance = blankStep(from: last, to: first.digest, on: canvas,
@@ -155,8 +158,9 @@ struct ScrollViewTracker {
     }
 
     /// 只剩一两行字时，从两张图相接的边缘各找一次。多处命中只接受同一落点。
-    private func clippedStep(_ upper: ScrollLandmarks, _ lower: ScrollLandmarks, rows: Range<Int>) -> Int? {
-        var found: Int?
+    private func clippedStep(_ upper: ScrollLandmarks, _ lower: ScrollLandmarks, rows: Range<Int>,
+                             matches: (Int) -> Bool) -> Int? {
+        var found: Int?, checked = 0
         for head in [true, false] {
             let row = head ? rows.lowerBound : rows.upperBound - 2
             let key = (head ? lower : upper).inkKey(at: row)
@@ -164,11 +168,15 @@ struct ScrollViewTracker {
             let target = head ? upper : lower
             for y in rows.dropLast() where target.inkKey(at: y) == key {
                 let dy = head ? y - row : row - y
-                if let found, found != dy { return nil }
+                guard dy > 0, dy * 3 <= body.count * 2, dy != found else { continue }
+                // 放大后的笔画可能跨多行。先用完整像素排除假命中，再判断是否唯一。
+                checked += 1
+                guard checked <= 4 else { return nil }
+                guard matches(dy) else { continue }
+                if found != nil { return nil }
                 found = dy
             }
         }
-        guard let found, found > 0, found * 3 <= body.count * 2 else { return nil }
         return found
     }
 
@@ -194,7 +202,7 @@ struct ScrollViewTracker {
             guard step >= 8, a >= step, a * 2 <= step * 3 else { return nil }
             // 等差和等比减速推算的间距须相近，取中点以减小逐帧取整误差。
             let linear = 2 * a - step, geometric = (a * a + step / 2) / step
-            guard geometric - linear <= 3 else { return nil }
+            guard geometric - linear <= spacingTolerance else { return nil }
             estimate = (linear + geometric) / 2
         } else {
             guard let previous = canvas.changes.last else { return nil }
@@ -203,16 +211,16 @@ struct ScrollViewTracker {
             if a <= step * 2 {
                 // 缺口前后都有实测位移时，插值还要与可见笔画给出的最小间距吻合。
                 estimate = Int(Double(a * step).squareRoot().rounded())
-                guard abs(estimate - minimum) <= 3 else { return nil }
+                guard abs(estimate - minimum) <= spacingTolerance else { return nil }
             } else {
                 guard let older = canvas.changes.dropLast().last, older.above == previous.above else { return nil }
                 let b = sign * (previous.edge.view.top - older.edge.view.top)
                 guard b >= a, b * 2 <= a * 3 else { return nil }
                 estimate = (a * a + b / 2) / b
-                guard estimate - (2 * a - b) <= 6 else { return nil }
+                guard estimate - (2 * a - b) <= 2 * spacingTolerance else { return nil }
             }
         }
-        guard abs(minimum - estimate) <= max(3, (estimate + 2) / 4), estimate * 2 <= body.count else { return nil }
+        guard abs(minimum - estimate) <= max(spacingTolerance, (estimate + 2) / 4), estimate * 2 <= body.count else { return nil }
         return max(minimum, estimate)
     }
 
