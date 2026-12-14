@@ -25,7 +25,7 @@
   - `TranslationPatchLayout.swift`：原位翻译译文底色块排版（译文按原字号放不下时先向右、再向下扩进原图上的纯底色空白处，不压住其他段落与内容；底色块完全不透明，原文不会透出残影）。
   - `RowLabelMatcher.swift`：设置页「行标签 → 控件」配对（开关、下拉、滑块、输入框本身没有文字，旁白靠同一行左侧的说明文字读出名称）。
   - `UpdateCheck.swift`：检查更新的版本号比较、GitHub `releases/latest` 解析（只认本仓库发布页链接，过滤草稿与预发布）与每天一次的检查间隔。
-  - `Localization.swift`：`L()` 界面文案本地化（中文原文作键、只认 `%@` 占位符的防崩溃格式化）与界面语言偏好 `MSnipInterfaceLanguage`。
+  - `Localization.swift`：`L()` 界面文案本地化（中文原文作键、只认 `%@` 占位符的防崩溃格式化；界面语言解析为简体 / 繁体 / 英文 `MSnipL10n.Language`，繁体表里没有的键用 ICU「Hans-Hant」逐字转成繁体显示）与界面语言偏好 `MSnipInterfaceLanguage`。
 - `Sources/MSnip/`：macOS AppKit 平台接入层：
   - `App/`：菜单栏 `NSStatusItem`、应用主控制器生命周期、快存与各子会话路由；`AppOCRRouting.swift` 是识字的统一出口（静默识字时提示一直显示到出结果，两秒后带上已等待秒数，可点「改看双栏」放弃静默改开双栏）。
   - `Config/`：本地 JSON 偏好配置、导出导入/诊断报告与开机自启封装（`SMAppService` / `LaunchAgents`）。
@@ -41,8 +41,8 @@
   - `Debug/`：仅 Debug 构建的离屏检查：`--debug-render-settings` 的窗口渲染与截断审计、实况文本对位、设置保存次数审计。
   - `System/`：`MSnipOptionPopover` 全应用统一下拉菜单（换到另一个下拉时旧菜单立即关闭，关闭回调按弹出序号只清理自己）、Carbon/CGEventTap 全局热键、剪贴板/保存面板、全局外观协调、权限引导、Toast HUD、悬浮速览卡、诊断日志接入（`DiagnosticLogging`）与检查更新（`UpdateChecker`：打开设置面板或展开状态栏菜单超过 10 分钟冷却后静默检查一次并复用 ETag，有新版时点亮设置窗左上角版本胶囊并原位刷新菜单顶部入口；点击更新前若缓存超过 30 秒先核对 `releases/latest` 防止连续发版后误装旧包；后台不轮询、开发构建不联网）。
 - `Sources/MSnipTests/`：零外部测试框架依赖的自动化单测套件（兼容仅安装 CommandLineTools 的环境）。
-- `Resources/<语言>.lproj/`：`Localizable.strings`（英文译文表，键为源码中的中文原文）与 `InfoPlist.strings`（权限说明）；`bundle.sh` 去掉整行注释后以 UTF-8 文本拷入 App（比二进制 plist 小约 20%），因此注释必须写在单行 `/* … */` 内；`Localizable.strings` 再用 LZMA 压成 `Localizable.strings.lzma`（约省 2/3，由 `MSnipL10n.loadTable` 解压读取），`InfoPlist.strings` 由系统读取，保持原样。
-- `scripts/`：`bundle.sh`（单文件行数守门、按芯片单架构构建（默认本机架构，`--arch x86_64` 交叉编译 Intel 版；arm64 ≤ 3.6 MB、x86_64 ≤ 5.0 MB 体积守门）、纯矢量图标 `.icns` 生成（切片存为调色板 PNG，超过 256 色的大尺寸只合并抗锯齿边缘色，误差超限自动回退真彩）与签名；本地构建也开启加固运行时，`--release` 改用 Developer ID 签名并公证）、`notarize.sh`（Developer ID 签名、Apple 公证、盖章与 Gatekeeper 复核）、`install.sh`（本机安装须带 `--rebuild` 走本机固定证书签名，避免误装 ad-hoc 包清掉权限）、`setup-cert.sh`、`update-cask.sh`（按 Release 上 arm64 与 x86_64 两个包生成按芯片分发的 Cask，并核对包内版本与架构）。
+- `Resources/<语言>.lproj/`：`Localizable.strings`（英文与繁体中文译文表，键为源码中的中文原文；繁体表由 `swift scripts/generate-zh-hant.swift` 按英文表的键生成，用语改 `scripts/zh-hant-terms.tsv`，不要手改）与 `InfoPlist.strings`（权限说明）；`bundle.sh` 去掉整行注释后以 UTF-8 文本拷入 App（比二进制 plist 小约 20%），因此注释必须写在单行 `/* … */` 内；`Localizable.strings` 再用 LZMA 压成 `Localizable.strings.lzma`（约省 2/3，由 `MSnipL10n.loadTable` 解压读取），`InfoPlist.strings` 由系统读取，保持原样。
+- `scripts/`：`bundle.sh`（单文件行数守门、按芯片单架构构建（默认本机架构，`--arch x86_64` 交叉编译 Intel 版；arm64 ≤ 3.6 MB、x86_64 ≤ 5.0 MB 体积守门）、纯矢量图标 `.icns` 生成（切片存为调色板 PNG，超过 256 色的大尺寸只合并抗锯齿边缘色，误差超限自动回退真彩）与签名；本地构建也开启加固运行时，`--release` 改用 Developer ID 签名并公证）、`notarize.sh`（Developer ID 签名、Apple 公证、盖章与 Gatekeeper 复核）、`install.sh`（本机安装须带 `--rebuild` 走本机固定证书签名，避免误装 ad-hoc 包清掉权限）、`setup-cert.sh`、`generate-zh-hant.swift`（经 OpenCC `s2twp` 与台湾用语表生成繁体译文表，需 `brew install opencc`；重复运行结果逐字节相同）、`update-cask.sh`（按 Release 上 arm64 与 x86_64 两个包生成按芯片分发的 Cask，并核对包内版本与架构）。
 - `.github/workflows/`：`ci.yml`（行数守门、单测与 arm64 / x86_64 打包；只改 `Casks/`、`docs/` 或 Markdown 时不运行，推送标签也不运行，同一分支或 PR 有新提交时取消旧任务）、`release.yml`（推送 `v*` 标签时签名公证、上传草稿 Release 并提 Cask PR；仓库变量 `MSNIP_RELEASE_SIGNING=true` 才运行，配置见 `docs/RELEASING.md`）。
 
 ## 3. 代码铁律
@@ -53,7 +53,7 @@
    - 最终导出与马赛克/毛玻璃采样按屏幕 `backingScaleFactor` 换算为物理像素，严禁 Retina 模糊失真。
 4. **内存零驻留**：截图/录屏/预览会话结束后必须释放所有全屏 `CGImage`、临时暂存文件、渲染切片缓存与子进程窗口引用。设置、拼图、识字、公式与权限引导这类偶尔打开的窗口用 `OnDemandWindowSlot` 关窗即释放（控制器遵循 `ReleasableWindowOwner`，在 `windowWillClose` 末尾调用 `onWindowClosed`），不要写成 `lazy var` 常驻；新增此类窗口时加进 `--debug-render-settings` 的回收检查（控制器渲染后未被销毁、即存在循环引用时以退出码 3 结束）。注意：首次打开窗口后系统会缓存字形、SF Symbols 与色彩转换表（约十几 MB，内存紧张时由系统回收），这部分不是泄漏，也无公开接口可主动释放。
 5. **日志只记事件不记内容**：失败路径用 `MSnipLog` 记录事件、计数、状态码与 `error:`；绝不传入截图内容、识别/翻译/剪贴板文本、API Key、接口地址或完整路径，也不在鼠标移动、逐帧编码等高频路径打日志。
-6. **界面文案走 `L()`**：用户可见文案写成 `L("中文原文")`，带参数的写成 `L("已复制 %@ 项", count)`（只用 `%@`，不要插值进键），并在 `Resources/en.lproj/Localizable.strings` 补英文；数量可能是 1 的英文译文写成 `item(s)`，`MSnipL10n.format` 会按它前面最近的数量参数自动变成 `1 item` / `3 items`；`swift run MSnipTests` 会拦下缺译、多余键、占位符不一致与仍含中文的译文。日志、发给模型的提示词、用于匹配或持久化的字符串不包 `L()`。固定宽度的按钮与分段控件用 `widthFitting(atLeast:)` / `fittingWidth` 给较长译文留位（`GeekTheme.drawText` 放不下时会先缩字到 82% 再截断，`GeekButton` 截断时自动补完整提示，分段控件放不下自动按文字宽度分配，这些只是兜底）。改完界面必须运行 `swift run MSnip --debug-render-settings <目录> --lang en`（中文去掉 `--lang en` 再跑一次）：它会离屏渲染各窗口并输出 `truncation-report-*.txt`，有任何截断时以退出码 2 结束，报告清零才算完成；新增窗口或弹窗时把它加进渲染清单。显示服务名用 `TranslationProviderProfile.displayName`（内置默认名随界面语言翻译），不要直接显示 `name`。
+6. **界面文案走 `L()`**：用户可见文案写成 `L("中文原文")`，带参数的写成 `L("已复制 %@ 项", count)`（只用 `%@`，不要插值进键），并在 `Resources/en.lproj/Localizable.strings` 补英文（繁体表可以不补：缺的键运行时逐字转繁体，装了 OpenCC 时运行 `swift scripts/generate-zh-hant.swift` 重新生成即可）；数量可能是 1 的英文译文写成 `item(s)`，`MSnipL10n.format` 会按它前面最近的数量参数自动变成 `1 item` / `3 items`；`swift run MSnipTests` 会拦下缺译、多余键、占位符不一致与仍含中文的译文。日志、发给模型的提示词、用于匹配或持久化的字符串不包 `L()`。固定宽度的按钮与分段控件用 `widthFitting(atLeast:)` / `fittingWidth` 给较长译文留位（`GeekTheme.drawText` 放不下时会先缩字到 82% 再截断，`GeekButton` 截断时自动补完整提示，分段控件放不下自动按文字宽度分配，这些只是兜底）。改完界面必须运行 `swift run MSnip --debug-render-settings <目录> --lang en`（中文去掉 `--lang en`、繁体改成 `--lang zh-Hant` 各跑一次）：它会离屏渲染各窗口并输出 `truncation-report-*.txt`，有任何截断时以退出码 2 结束，报告清零才算完成；新增窗口或弹窗时把它加进渲染清单。显示服务名用 `TranslationProviderProfile.displayName`（内置默认名随界面语言翻译），不要直接显示 `name`。
 7. **自绘控件要能用旁白和键盘操作**：设置窗口的 Geek 控件在 `Settings/GeekControlAccessibility.swift` 里提供旁白的类型、名称、值与按下 / 增减动作，以及键盘操作（系统打开「键盘导航」后 Tab 可达并显示焦点环，空格 / 回车触发，分段与滑块用方向键；鼠标按下时不接收焦点，不打断正在编辑的输入框）。新增可交互的自绘控件要在这里补齐；没有文字的控件由 `GeekAccessibility.linkRowLabels` 自动配上同一行左侧的标签，配不上时显式 `setAccessibilityLabel`。`--debug-render-settings` 发现缺名称或键盘 / 旁白操作失效时以退出码 6 结束，并输出 `a11y-report-*.txt`（类型｜名称｜值）供核对配对是否正确。
 8. **联网要写进隐私说明**：除用户自己配置的云服务外，新增任何网络请求都要同步更新 README.md 与 README_ZH.md「会联网、上传截图或收集数据吗？」一节，并在设置里提供开关。
 9. **本机安装必须带 `--rebuild` 保留系统权限**：本机安装或更新 `/Applications/MSnip.app` 必须执行 `bash scripts/install.sh --rebuild`（走 `--local-cert` 本机固定证书签名）；严禁在运行 `bash scripts/bundle.sh`（会在 `dist/MSnip.app` 留下 ad-hoc 临时签名包）之后不带 `--rebuild` 直接执行 `bash scripts/install.sh`，否则会把 ad-hoc 包装入 `/Applications` 并触发 `tccutil reset` 清空屏幕录制与辅助功能权限。
@@ -66,6 +66,7 @@ bash scripts/bundle.sh                  # 本机单架构极致瘦身打包（�
 bash scripts/bundle.sh --arch x86_64    # 交叉编译 Intel 版（≤ 5.0 MB）；不加参数打本机架构
 bash scripts/bundle.sh --arch arm64 --release  # 发版包：Developer ID 签名 + Apple 公证（需证书与凭据，见 docs/RELEASING.md）
 bash scripts/install.sh --rebuild       # 用本机固定证书重编并安装启动至 /Applications/MSnip.app（必带 --rebuild，防止误装 bundle.sh 留下的 ad-hoc 包而清空权限）
+swift scripts/generate-zh-hant.swift    # 按英文表的键重新生成繁体译文表 Resources/zh-Hant.lproj/Localizable.strings（需 brew install opencc；用语改 scripts/zh-hant-terms.tsv）
 bash scripts/update-cask.sh             # 上传 Release 后，用线上 arm64 / x86_64 两个 Zip 重新生成 Casks/msnip.rb
 swift run MSnip --debug-render-settings /tmp/shots --lang en  # 仅 Debug：离屏渲染设置窗口（含各服务/引擎表单与三个弹窗）、权限引导、各工具栏、速览卡、暂存架与拼图窗口，并做截断审计、窗口控制器回收检查与识字窗口实况文本对位检查（只读，不碰用户配置；有截断退出码 2，控制器未释放退出码 3，高亮字块与拖选偏离原图退出码 4，设置表单联动出错（切换服务后密钥仍以明文显示、改导出格式后文件名示例未刷新）退出码 5，控件缺旁白名称或键盘 / 旁白操作失效退出码 6）
 ```

@@ -55,7 +55,7 @@ brew install --cask xy-tuoren/msnip/msnip
   <img src="docs/showcase/footprint-zh-light.svg" width="100%" alt="MSnip 约 3 MB 体积对比、内部文件占比与常驻性能实测" />
 </picture>
 
-MSnip 没有引入第三方依赖，只调用 macOS 自带框架（AppKit、ScreenCaptureKit、Vision、VideoToolbox、Accelerate、Translation），不打包 Electron、Qt、ONNX 或 `ffmpeg`。arm64 版本解压后约 3 MB（Zip 约 2 MB）：绝大部分是裁剪后的可执行文件（约 97%），代码生成的图标约 40 KB，LZMA 压缩的英文译文表约 36 KB，其余约 16 KB 是清单和签名。
+MSnip 没有引入第三方依赖，只调用 macOS 自带框架（AppKit、ScreenCaptureKit、Vision、VideoToolbox、Accelerate、Translation），不打包 Electron、Qt、ONNX 或 `ffmpeg`。arm64 版本解压后约 3 MB（Zip 约 2 MB）：绝大部分是裁剪后的可执行文件（约 96%），代码生成的图标约 40 KB，LZMA 压缩的英文与繁体中文译文表共约 75 KB，其余约 25 KB 是清单和签名。
 
 编译时启用 `-Osize`、LLVM Outliner 和符号裁剪，本地打包与 CI 都会校验体积上限。刚启动时物理内存约 15 MB，日常截图后约 23 MB，CPU 0%，没有后台轮询；各项功能第一次使用时，macOS 会建立字体、图标和色彩缓存，用过各项功能后实测 51–62 MB，重复使用不再增长，0 泄漏（[实测数据](docs/MEMORY_ZH.md)）；截图、长截图和录屏结束后会立即释放全屏位图和临时缓存，设置、拼图、识字、公式与权限引导窗口关闭即销毁。离线的 Vision 识字、扫码和打码运行在按需启动的子进程里；识字时子进程占 50–140 MB（取决于识别区域大小），闲置 25 秒自动退出，全部还给系统；MP4 录屏走硬件 H.264，长 GIF 走 LZ4 磁盘暂存，录久了内存也不会跟着涨。
 
@@ -284,7 +284,7 @@ brew install --cask xy-tuoren/msnip/msnip
 > [!IMPORTANT]
 > 官方下载渠道只有 GitHub Releases 和 Homebrew。MSnip 对个人免费，如果你在别处为它付过钱，请向卖家申请退款。
 
-**系统与权限**：支持 macOS 14 Sonoma 及以上（Apple 离线翻译需 macOS 15+）。需授予**屏幕录制**权限；**辅助功能**权限可选，用于：控件级吸附；长截图自动滚动；优先接管冲突热键；识别编辑器内置终端；文本翻译的划词取词与译文贴回；在长截图、延时截图、录屏和暂存架打开时，前台是其他应用也能响应 `Esc` 等按键；截取展开的菜单后自动收起菜单。未授权时这些功能不可用，截图、贴图、录屏与识字照常可用。支持简体中文 / English 界面切换。
+**系统与权限**：支持 macOS 14 Sonoma 及以上（Apple 离线翻译需 macOS 15+）。需授予**屏幕录制**权限；**辅助功能**权限可选，用于：控件级吸附；长截图自动滚动；优先接管冲突热键；识别编辑器内置终端；文本翻译的划词取词与译文贴回；在长截图、延时截图、录屏和暂存架打开时，前台是其他应用也能响应 `Esc` 等按键；截取展开的菜单后自动收起菜单。未授权时这些功能不可用，截图、贴图、录屏与识字照常可用。支持简体中文 / 繁體中文 / English 界面切换。
 
 <details>
 <summary><b>从源码编译（可选）</b></summary>
@@ -376,7 +376,7 @@ MSnip 常驻菜单栏、不占程序坞，零第三方依赖，待机 CPU 为 0%
 <details>
 <summary><strong>为什么只有约 3 MB？</strong></summary>
 
-很多截图工具会自带 Electron / Qt 运行时、浏览器内核、ONNX 或 `ffmpeg`。MSnip 只用 macOS 自带的框架（AppKit、ScreenCaptureKit、Vision、VideoToolbox、Accelerate、Translation），编译时开启 `-Osize`、LLVM Outliner 并裁掉无用符号，应用图标是程序生成的约 40 KB 调色板矢量图，英文译文表以 LZMA 压成约 36 KB。打包脚本与 CI 都会校验体积上限，超标就不允许出包（详见上方「[功能与性能对比](#和常见截图工具比较)」）。
+很多截图工具会自带 Electron / Qt 运行时、浏览器内核、ONNX 或 `ffmpeg`。MSnip 只用 macOS 自带的框架（AppKit、ScreenCaptureKit、Vision、VideoToolbox、Accelerate、Translation），编译时开启 `-Osize`、LLVM Outliner 并裁掉无用符号，应用图标是程序生成的约 40 KB 调色板矢量图，英文与繁体中文译文表以 LZMA 分别压成约 39 KB 与 36 KB。打包脚本与 CI 都会校验体积上限，超标就不允许出包（详见上方「[功能与性能对比](#和常见截图工具比较)」）。
 
 </details>
 
@@ -431,7 +431,7 @@ scripts/            # bundle.sh / generate-icon.swift / install.sh / notarize.sh
 | :--- | :--- | :--- |
 | Apple 芯片版（arm64） | 约 3 MB（Zip 约 2 MB） | 绝大部分为裁剪后的 Mach-O（约 97%）；打包与 CI 校验体积上限 |
 | Intel 版（x86_64） | 约 4–5 MB（Zip 约 2–3 MB） | 打包与 CI 校验体积上限 |
-| 资源文件 | 图标约 40 KB · LZMA 译文约 36 KB | 纯代码生成的调色板矢量图标集 + LZMA 压缩英文译文表 |
+| 资源文件 | 图标约 40 KB · LZMA 译文约 75 KB | 纯代码生成的调色板矢量图标集 + LZMA 压缩的英文与繁体中文译文表 |
 | 启动内存 / CPU / 依赖 | 15 MB / 0.0% / 0 外部依赖 | 纯事件驱动零轮询 |
 | 日常截图后内存 | 约 23 MB | 连续截图不再增长 |
 | 用过各项功能后 | 51–62 MB | 两组实测；每项功能只在第一次使用时增长（系统缓存），重复使用不再增长；`leaks` 0 泄漏；关窗即释控制器；`--vision-worker` 识字时占 50–140 MB，闲置 25s 退出全部归还。[实测数据](docs/MEMORY_ZH.md) |
