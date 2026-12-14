@@ -371,14 +371,14 @@ final class GeekInputBox: NSView, NSViewToolTipOwner, SurfaceRefreshable {
 }
 
 extension NSTextField {
-    func setGeekPlaceholder(_ text: String) {
+    @inline(never) func setGeekPlaceholder(_ text: String) {
         placeholderAttributedString = NSAttributedString(
             string: text,
             attributes: [.font: font ?? NSFont.systemFont(ofSize: 13.0), .foregroundColor: GeekTheme.inkMuted]
         )
     }
 
-    func setTextWithTooltip(_ text: String, color: NSColor? = nil) {
+    @inline(never) func setTextWithTooltip(_ text: String, color: NSColor? = nil) {
         if let color { textColor = color }
         stringValue = text
         toolTip = text.isEmpty ? nil : text
@@ -414,7 +414,7 @@ final class GeekDotLabel: NSView {
 
 /// 设置窗口暗黑/明亮/跟随系统外观切换联动与统一竖向滚动容器配置扩展
 extension TranslationSettingsWindow {
-    func configureVerticalScroll(_ scroll: NSScrollView) {
+    @inline(never) func configureVerticalScroll(_ scroll: NSScrollView) {
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true

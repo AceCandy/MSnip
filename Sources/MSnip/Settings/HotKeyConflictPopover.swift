@@ -85,11 +85,8 @@ final class HotKeyConflictPopover: NSObject, NSPopoverDelegate, NSTextFieldDeleg
         popover.contentSize = NSSize(width: W, height: H)
         popover.contentViewController = vc
 
-        let title = NSTextField(labelWithString: L("热键冲突体检与占用一览"))
-        title.font = .systemFont(ofSize: 14.5, weight: .semibold); title.textColor = GeekTheme.inkPrimary
-        summaryLabel = NSTextField(labelWithString: "")
-        summaryLabel.font = .systemFont(ofSize: 11.5, weight: .regular); summaryLabel.textColor = GeekTheme.inkMuted
-        summaryLabel.lineBreakMode = .byTruncatingTail
+        let title = NSTextField.msnipLabel(L("热键冲突体检与占用一览"), size: 14.5, weight: .semibold, color: GeekTheme.inkPrimary)
+        summaryLabel = .msnipLabel(size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
         GeekTheme.placeTwoLineStack(title, summaryLabel, x: 16, width: W - 116, centerY: 29, gap: 2)
         root.addSubview(title); root.addSubview(summaryLabel)
 
@@ -305,8 +302,7 @@ extension HotKeyConflictPopover {
             bar.wantsLayer = true; bar.layer?.cornerRadius = 8.5; bar.layer?.cornerCurve = .continuous
             bar.layer?.backgroundColor = GeekTheme.amber.withAlphaComponent(0.11).cgColor
             bar.layer?.borderWidth = 1.0; bar.layer?.borderColor = GeekTheme.amber.withAlphaComponent(0.32).cgColor
-            let tip = NSTextField(labelWithString: L("已为 %@ 项冲突热键计算互不重复的零冲突替代键", pendingFixes.count))
-            tip.font = .systemFont(ofSize: 12.0, weight: .medium); tip.textColor = GeekTheme.amber
+            let tip = NSTextField.msnipLabel(L("已为 %@ 项冲突热键计算互不重复的零冲突替代键", pendingFixes.count), size: 12.0, weight: .medium, color: GeekTheme.amber)
             GeekTheme.placeCentered(tip, x: 12, width: bar.bounds.width - 140, centerY: 19)
             bar.addSubview(tip)
             let allBtn = GeekButton(title: L("一键全部解决"), symbol: "wand.and.stars", style: .accent)
@@ -337,12 +333,9 @@ extension HotKeyConflictPopover {
             let dismissW: CGFloat = dismissBtn.map { $0.widthFitting(atLeast: 46) } ?? 0
             let hasFix = (perActionFix[act] != nil)
             let rightReserve: CGFloat = 80 + (hasFix ? 84 : 0) + (canDismiss ? (dismissW + 6) : 0)
-            let tLbl = NSTextField(labelWithString: act.title)
-            tLbl.font = .systemFont(ofSize: 13.0, weight: .semibold); tLbl.textColor = GeekTheme.inkPrimary
-            let sLbl = NSTextField(labelWithString: subText)
-            sLbl.font = .systemFont(ofSize: 11.5, weight: .regular)
-            sLbl.textColor = (top == nil) ? GeekTheme.inkMuted : dotCol
-            sLbl.lineBreakMode = .byTruncatingTail; sLbl.toolTip = subText
+            let tLbl = NSTextField.msnipLabel(act.title, size: 13.0, weight: .semibold, color: GeekTheme.inkPrimary)
+            let sLbl = NSTextField.msnipLabel(subText, size: 11.5, color: (top == nil) ? GeekTheme.inkMuted : dotCol, truncate: .byTruncatingTail)
+            sLbl.toolTip = subText
             row.toolTip = L("%@（%@）\n%@", act.title, combo?.displayString ?? L("未设置"), subText)
             GeekTheme.placeTwoLineStack(tLbl, sLbl, x: 34, width: W - 34 - rightReserve, centerY: rowH * 0.5, gap: 2)
             row.addSubview(tLbl); row.addSubview(sLbl)
@@ -396,18 +389,17 @@ extension HotKeyConflictPopover {
                 row.addSubview(PopoverKeyCapView(text: entry.combo.displayString, highlight: hiCol, frame: NSRect(x: 14, y: 6, width: 72, height: 24)))
 
                 let mainText = (entry.category == .runningApp) ? "\(entry.owner) · \(entry.feature)" : entry.feature
-                let lbl = NSTextField(labelWithString: mainText)
-                lbl.font = .systemFont(ofSize: 12.5, weight: hitOwn ? .semibold : .medium)
-                lbl.textColor = hitOwn ? (hiCol ?? GeekTheme.inkPrimary) : GeekTheme.inkPrimary
-                lbl.lineBreakMode = .byTruncatingTail; lbl.toolTip = mainText
+                let lbl = NSTextField.msnipLabel(mainText, size: 12.5, weight: hitOwn ? .semibold : .medium,
+                                                 color: hitOwn ? (hiCol ?? GeekTheme.inkPrimary) : GeekTheme.inkPrimary, truncate: .byTruncatingTail)
+                lbl.toolTip = mainText
                 row.toolTip = L("%@  %@（%@）", entry.combo.displayString, mainText, entry.sourceKind.badgeTitle)
                 GeekTheme.placeCentered(lbl, x: 96, width: W - 186, centerY: rowH * 0.5)
                 row.addSubview(lbl)
 
-                let tag = NSTextField(labelWithString: hitOwn ? L("冲突中") : entry.sourceKind.badgeTitle)
-                tag.font = .systemFont(ofSize: 11.0, weight: (hitOwn || entry.sourceKind == .appConfigLive) ? .semibold : .regular)
-                tag.textColor = hitOwn ? (hiCol ?? GeekTheme.amber) : (entry.sourceKind == .appConfigLive ? GeekTheme.accent : GeekTheme.inkMuted)
-                tag.alignment = .right
+                let tag = NSTextField.msnipLabel(hitOwn ? L("冲突中") : entry.sourceKind.badgeTitle,
+                                                 size: 11.0, weight: (hitOwn || entry.sourceKind == .appConfigLive) ? .semibold : .regular,
+                                                 color: hitOwn ? (hiCol ?? GeekTheme.amber) : (entry.sourceKind == .appConfigLive ? GeekTheme.accent : GeekTheme.inkMuted),
+                                                 align: .right)
                 GeekTheme.placeCentered(tag, x: W - 84, width: 70, centerY: rowH * 0.5)
                 row.addSubview(tag)
                 doc.addSubview(row)
@@ -432,7 +424,7 @@ extension HotKeyConflictPopover {
         return y
     }
 
-    private func addRowDivider(in row: NSView, width W: CGFloat) {
+    @inline(never) private func addRowDivider(in row: NSView, width W: CGFloat) {
         row.addSubview(GeekSurfaceView(frame: NSRect(x: 14, y: 0, width: W - 28, height: 1), fill: GeekTheme.divider))
     }
 }
@@ -490,10 +482,7 @@ enum HotKeyConflictProbeStage {
         let titleStr = isListening
             ? L("正在实时监听… 剩余 %@ 秒（按 Esc 停止）", max(1, remainingSeconds))
             : L("按下任意快捷键，现场检测占用它的具体应用")
-        let titleLbl = NSTextField(labelWithString: titleStr)
-        titleLbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        titleLbl.textColor = isListening ? GeekTheme.accent : GeekTheme.inkPrimary
-        titleLbl.alignment = .center
+        let titleLbl = NSTextField.msnipLabel(titleStr, size: 13.5, weight: .semibold, color: isListening ? GeekTheme.accent : GeekTheme.inkPrimary, align: .center)
         GeekTheme.placeCentered(titleLbl, x: 14, width: hero.bounds.width - 28, centerY: 63)
         hero.addSubview(titleLbl)
 
@@ -534,16 +523,11 @@ enum HotKeyConflictProbeStage {
             accentBar.layer?.cornerRadius = 1.5
             card.addSubview(accentBar)
 
-            let rTitle = NSTextField(labelWithString: res.title)
-            rTitle.font = .systemFont(ofSize: 13.0, weight: .semibold)
-            rTitle.textColor = res.color
+            let rTitle = NSTextField.msnipLabel(res.title, size: 13.0, weight: .semibold, color: res.color)
             GeekTheme.placeCentered(rTitle, x: 14, width: card.bounds.width - 84, centerY: 21)
             card.addSubview(rTitle)
 
-            let tLbl = NSTextField(labelWithString: res.timeText)
-            tLbl.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-            tLbl.textColor = GeekTheme.inkMuted
-            tLbl.alignment = .right
+            let tLbl = NSTextField.msnipLabel(res.timeText, size: 10.5, color: GeekTheme.inkMuted, align: .right, mono: true)
             GeekTheme.placeCentered(tLbl, x: card.bounds.width - 70, width: 58, centerY: 21)
             card.addSubview(tLbl)
 
@@ -558,9 +542,7 @@ enum HotKeyConflictProbeStage {
 
         // 3) 最近实测记录
         if history.count > 1 {
-            let hdr = NSTextField(labelWithString: L("最近实测记录"))
-            hdr.font = .systemFont(ofSize: 11.5, weight: .semibold)
-            hdr.textColor = GeekTheme.inkMuted
+            let hdr = NSTextField.msnipLabel(L("最近实测记录"), size: 11.5, weight: .semibold, color: GeekTheme.inkMuted)
             GeekTheme.placeCentered(hdr, x: 16, width: 120, centerY: y + 10)
             container.addSubview(hdr)
 
@@ -575,16 +557,11 @@ enum HotKeyConflictProbeStage {
                 row.wantsLayer = true; row.layer?.cornerRadius = 6.5; row.layer?.cornerCurve = .continuous
                 row.toolTip = "\(item.title)\n\(item.detail)"
                 row.addSubview(PopoverStatusDot(color: item.color, frame: NSRect(x: 6, y: 0, width: 12, height: 32)))
-                let lbl = NSTextField(labelWithString: item.title)
-                lbl.font = .systemFont(ofSize: 12.0, weight: .medium)
-                lbl.textColor = GeekTheme.inkSecondary
-                lbl.lineBreakMode = .byTruncatingTail
+                let lbl = NSTextField.msnipLabel(item.title, size: 12.0, weight: .medium, color: GeekTheme.inkSecondary, truncate: .byTruncatingTail)
                 GeekTheme.placeCentered(lbl, x: 24, width: row.bounds.width - 84, centerY: 16)
                 row.addSubview(lbl)
 
-                let tm = NSTextField(labelWithString: item.timeText)
-                tm.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-                tm.textColor = GeekTheme.inkMuted; tm.alignment = .right
+                let tm = NSTextField.msnipLabel(item.timeText, size: 10.5, color: GeekTheme.inkMuted, align: .right, mono: true)
                 GeekTheme.placeCentered(tm, x: row.bounds.width - 58, width: 52, centerY: 16)
                 row.addSubview(tm)
                 container.addSubview(row)

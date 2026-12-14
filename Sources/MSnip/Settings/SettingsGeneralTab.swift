@@ -110,13 +110,9 @@ extension TranslationSettingsWindow {
         let openW = openDirBtn.widthFitting(atLeast: 56), chooseW = chooseBtn.widthFitting(atLeast: 56)
         let openX = cardW - insetX - openW
         let chooseX = openX - 8 - chooseW
-        saveDirPathLabel = NSTextField(labelWithString: "~/Pictures/MSnip")
-        saveDirPathLabel.font = .monospacedSystemFont(ofSize: 12.0, weight: .regular)
-        saveDirPathLabel.textColor = GeekTheme.inkSecondary
-        saveDirPathLabel.lineBreakMode = .byTruncatingMiddle
+        saveDirPathLabel = .msnipLabel("~/Pictures/MSnip", size: 12.0, color: GeekTheme.inkSecondary, align: .right, mono: true, truncate: .byTruncatingMiddle)
         saveDirPathLabel.usesSingleLineMode = true
         saveDirPathLabel.cell?.truncatesLastVisibleLine = true
-        saveDirPathLabel.alignment = .right
         saveDirPathLabel.toolTip = "~/Pictures/MSnip"
         GeekTheme.placeCentered(saveDirPathLabel, x: 124, width: max(80, chooseX - 124 - 14), centerY: rowH * 7 + rowH * 0.5)
         saveDirPathLabel.autoresizingMask = [.width]
@@ -228,18 +224,15 @@ extension TranslationSettingsWindow {
         refreshGeneralPageUI()
     }
 
-    func addSectionHeader(_ text: String, x: CGFloat, y: CGFloat, in parent: NSView) {
-        let lbl = NSTextField(labelWithString: text)
-        lbl.font = .systemFont(ofSize: 12.0, weight: .semibold); lbl.textColor = GeekTheme.inkSecondary
+    @inline(never) func addSectionHeader(_ text: String, x: CGFloat, y: CGFloat, in parent: NSView) {
+        let lbl = NSTextField.msnipLabel(text, size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
         lbl.sizeToFit()
         GeekTheme.placeCentered(lbl, x: x, width: max(180, ceil(lbl.frame.width) + 4), centerY: y + 8.0)
         parent.addSubview(lbl)
     }
 
-    @inline(never)
-    func addRowLabel(_ text: String, y: CGFloat, height: CGFloat, in card: GeekCardView, toolTip: String? = nil) {
-        let lbl = NSTextField(labelWithString: text)
-        lbl.font = .systemFont(ofSize: 13.5, weight: .regular); lbl.textColor = GeekTheme.inkPrimary; lbl.sizeToFit()
+    @inline(never) func addRowLabel(_ text: String, y: CGFloat, height: CGFloat, in card: GeekCardView, toolTip: String? = nil) {
+        let lbl = NSTextField.msnipLabel(text, size: 13.5, color: GeekTheme.inkPrimary); lbl.sizeToFit()
         lbl.toolTip = toolTip
         GeekTheme.placeCentered(lbl, x: 16, width: lbl.frame.width + 6, centerY: y + height * 0.5)
         card.addSubview(lbl)
@@ -382,7 +375,7 @@ extension TranslationSettingsWindow {
 
 /// 通用页新增导出美化与反馈控件盒
 @MainActor
-final class GeneralExtraControls {
+struct GeneralExtraControls {
     var quickAccessModeSeg: GeekSegmentControl?
     var toastDurationStepper: GeekNumericStepper?
     var historyLimitStepper: GeekNumericStepper?
@@ -531,11 +524,7 @@ extension TranslationSettingsWindow {
 
         let fnTip = L("支持占位符：{date} {time} {yyyy} {MM} {dd} {HH} {mm} {ss} {w} {h}（留空自动恢复默认）")
         addRowLabel(L("保存文件名模板"), y: 0, height: rowH, in: extCard, toolTip: fnTip)
-        let fnPreview = NSTextField(labelWithString: "")
-        fnPreview.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        fnPreview.textColor = GeekTheme.inkMuted
-        fnPreview.alignment = .right
-        fnPreview.lineBreakMode = .byTruncatingMiddle
+        let fnPreview = NSTextField.msnipLabel(size: 11.5, color: GeekTheme.inkMuted, align: .right, mono: true, truncate: .byTruncatingMiddle)
         GeekTheme.placeCentered(fnPreview, x: 146, width: max(40, rightColX - 158), centerY: rowH * 0.5)
         fnPreview.autoresizingMask = [.width]
         extCard.addSubview(fnPreview)
@@ -653,18 +642,19 @@ extension TranslationSettingsWindow {
 
         let bakTip = L("导入/导出常规偏好、保存格式与快捷键配置（自动排除全部 API Key 保证密钥安全）")
         addRowLabel(L("备份与迁移配置"), y: 0, height: rowH, in: bakCard, toolTip: bakTip)
-        exportBtn.frame = NSRect(x: leftBtnX, y: segY, width: actionBtnW, height: segH)
-        exportBtn.autoresizingMask = [.minXMargin]
-        exportBtn.onClick = { [weak self] in
+        @inline(never) func placeBakBtn(_ btn: GeekButton, x: CGFloat, y: CGFloat, tip: String? = nil, onClick: @escaping () -> Void) {
+            btn.frame = NSRect(x: x, y: y, width: actionBtnW, height: segH)
+            btn.autoresizingMask = [.minXMargin]
+            if let tip { btn.toolTip = tip }
+            btn.onClick = onClick
+            bakCard.addSubview(btn)
+        }
+        placeBakBtn(exportBtn, x: leftBtnX, y: segY) { [weak self] in
             guard let self else { return }
             let cfg = self.appConfigProvider?() ?? AppConfig()
             self.withAutoCloseSuppressed { AppConfigPortability.exportConfigInteractive(cfg) }
         }
-        bakCard.addSubview(exportBtn)
-
-        importBtn.frame = NSRect(x: rightBtnX, y: segY, width: actionBtnW, height: segH)
-        importBtn.autoresizingMask = [.minXMargin]
-        importBtn.onClick = { [weak self] in
+        placeBakBtn(importBtn, x: rightBtnX, y: segY) { [weak self] in
             guard let self else { return }
             let imported = self.withAutoCloseSuppressed { AppConfigPortability.importConfigInteractive() }
             guard let imported else { return }
@@ -673,24 +663,15 @@ extension TranslationSettingsWindow {
             self.applySurfaceStyle(imported.surfaceStyle, persist: false)
             self.refreshGeneralPageUI()
         }
-        bakCard.addSubview(importBtn)
 
         bakCard.addHairline(atY: rowH)
         let diagTip = L("复制系统版本、芯片架构、屏幕拓扑、权限状态、近期崩溃报告与最近运行日志到剪贴板，便于反馈问题（不含密钥、截图或识别内容；日志只存于本机 ~/Library/Logs/MSnip）")
         addRowLabel(L("诊断信息与日志"), y: rowH, height: rowH, in: bakCard, toolTip: diagTip)
-        logBtn.frame = NSRect(x: leftBtnX, y: rowH + segY, width: actionBtnW, height: segH)
-        logBtn.autoresizingMask = [.minXMargin]
-        logBtn.toolTip = L("在访达中显示本地运行日志 msnip.log")
-        logBtn.onClick = { DiagnosticLogging.revealLogFile() }
-        bakCard.addSubview(logBtn)
-
-        diagBtn.frame = NSRect(x: rightBtnX, y: rowH + segY, width: actionBtnW, height: segH)
-        diagBtn.autoresizingMask = [.minXMargin]
-        diagBtn.onClick = { [weak self] in
+        placeBakBtn(logBtn, x: leftBtnX, y: rowH + segY, tip: L("在访达中显示本地运行日志 msnip.log")) { DiagnosticLogging.revealLogFile() }
+        placeBakBtn(diagBtn, x: rightBtnX, y: rowH + segY) { [weak self] in
             ClipboardAndSave.copyText(AppConfigPortability.buildDiagnosticReport(config: self?.appConfigProvider?() ?? AppConfig()))
             ToastHUD.show(message: L("✓ 已复制诊断信息（含最近日志）到剪贴板"))
         }
-        bakCard.addSubview(diagBtn)
 
         return bakCard.frame.maxY
     }
@@ -722,7 +703,7 @@ extension TranslationSettingsWindow {
         syncToastDurationControls(cfg.toastDurationSeconds)
     }
 
-    private func addGeneralNumericStepperRow(
+    @inline(never) private func addGeneralNumericStepperRow(
         _ title: String,
         row: Int,
         width: CGFloat,

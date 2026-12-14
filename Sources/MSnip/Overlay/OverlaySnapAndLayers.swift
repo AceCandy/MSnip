@@ -717,12 +717,7 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
         let rect = bounds
         let useGlass = glassCompanion.sync(for: self)
         if !useGlass {
-            let path = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil)
-            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-            ctx.addPath(path); ctx.fillPath()
-            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(path); ctx.strokePath()
+            ctx.drawRoundedRect(rect.insetBy(dx: 0.5, dy: 0.5), radius: 12, fill: MSnipUITheme.cardBg.cgColor, stroke: MSnipUITheme.borderStrong.cgColor)
         }
 
         let padX: CGFloat = 18
@@ -742,12 +737,7 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
             let kSz = Self.cachedSize(row.key, isKey: true)
             let capW = max(26, ceil(kSz.width + 16))
             let capRect = CGRect(x: keySpineRightX - capW, y: rowTopY, width: capW, height: 24)
-            let capPath = CGPath(roundedRect: capRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-            ctx.setFillColor(capFill.cgColor)
-            ctx.addPath(capPath); ctx.fillPath()
-            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(capPath); ctx.strokePath()
+            ctx.drawRoundedRect(capRect.insetBy(dx: 0.5, dy: 0.5), radius: 5.5, fill: capFill.cgColor, stroke: MSnipUITheme.borderStrong.cgColor)
             GeekTheme.drawText(row.key, in: capRect.insetBy(dx: 4, dy: 0), font: .systemFont(ofSize: 12.5, weight: .bold), color: MSnipUITheme.inkPrimary, align: .center)
             GeekTheme.drawText(row.desc, in: CGRect(x: descLeftX, y: rowTopY, width: max(40, rect.width - descLeftX - padX), height: 24), font: .systemFont(ofSize: 13.5, weight: .medium), color: MSnipUITheme.inkPrimary)
         }

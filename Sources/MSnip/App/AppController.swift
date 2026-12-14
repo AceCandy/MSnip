@@ -9,7 +9,7 @@ extension Notification.Name {
 
 /// 应用主控制器：管理菜单栏常驻图标、全局快捷键路由、截图历史环、长截图、对照识字与贴图池
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     var statusItem: NSStatusItem!
     var statusMenu: NSMenu?
     var updateMenuItem: NSMenuItem?
@@ -61,11 +61,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var activeSession: OverlaySession?
     var activeLongShot: LongShotSession?
     var activeRecording: RegionRecordingSession?
-    /// 主菜单「退出 MSnip (⌘Q)」的目标：只在设置窗口为主窗口时可用，贴图、识字等窗口里按 ⌘Q 不会误退出
-    lazy var settingsQuitTarget = SettingsQuitMenuTarget { [weak self] in
-        guard let self, let w = self.settingsSlot.loaded?.window else { return false }
-        return NSApp.keyWindow === w
-    }
     var pendingLaunchSettingsWork: DispatchWorkItem?
     var isCapturing = false
     var isStatusMenuOpen = false
@@ -604,13 +599,17 @@ extension AppController {
             )
         }
     }
-}
+    /// 隐藏菜单栏图标后仍能在设置窗口里按 ⌘Q 退出（贴图、识字等窗口里按 ⌘Q 不会误退出）
+    @objc func quitFromSettingsMenu(_ sender: Any?) {
+        guard let w = settingsSlot.loaded?.window, NSApp.keyWindow === w else { return }
+        NSApp.terminate(nil)
+    }
 
-/// 隐藏菜单栏图标后仍能在设置窗口里按 ⌘Q 退出
-@MainActor
-final class SettingsQuitMenuTarget: NSObject, NSMenuItemValidation {
-    private let isAllowed: () -> Bool
-    init(isAllowed: @escaping () -> Bool) { self.isAllowed = isAllowed }
-    @objc func quit(_ sender: Any?) { if isAllowed() { NSApp.terminate(nil) } }
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { isAllowed() }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(quitFromSettingsMenu(_:)) {
+            guard let w = settingsSlot.loaded?.window else { return false }
+            return NSApp.keyWindow === w
+        }
+        return true
+    }
 }

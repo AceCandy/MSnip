@@ -43,9 +43,8 @@ extension TranslationSettingsWindow {
         }
         topStrip.addSubview(presetPill)
 
-        let presetLbl = NSTextField(labelWithString: L("快捷预设"))
-        presetLbl.font = .systemFont(ofSize: 12.5, weight: .regular); presetLbl.textColor = GeekTheme.inkSecondary
-        presetLbl.alignment = .right; presetLbl.sizeToFit()
+        let presetLbl = NSTextField.msnipLabel(L("快捷预设"), size: 12.5, color: GeekTheme.inkSecondary, align: .right)
+        presetLbl.sizeToFit()
         let presetLblW = ceil(presetLbl.frame.width) + 4
         GeekTheme.placeCentered(presetLbl, x: presetPill.frame.minX - 8 - presetLblW, width: presetLblW, centerY: 24.0)
         presetLbl.autoresizingMask = [.minXMargin]
@@ -95,9 +94,7 @@ extension TranslationSettingsWindow {
         shortcutAudit.auditButton = auditBtn
         content.addSubview(auditBtn)
 
-        hotKeyHintLabel = NSTextField(labelWithString: L("点击键帽录入双键（如 ⌥A、⌃1、F1） · Esc 取消 · ⌫ 停用单项"))
-        hotKeyHintLabel.font = .systemFont(ofSize: 11.5, weight: .regular); hotKeyHintLabel.textColor = GeekTheme.inkMuted
-        hotKeyHintLabel.lineBreakMode = .byTruncatingTail
+        hotKeyHintLabel = .msnipLabel(L("点击键帽录入双键（如 ⌥A、⌃1、F1） · Esc 取消 · ⌫ 停用单项"), size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
         hotKeyHintLabel.toolTip = hotKeyHintLabel.stringValue
         GeekTheme.placeCentered(hotKeyHintLabel, x: 44, width: auditBtn.frame.minX - 8 - 44, centerY: hintY + 13.0)
         hotKeyHintLabel.autoresizingMask = [.width]
@@ -117,9 +114,7 @@ extension TranslationSettingsWindow {
                 div.autoresizingMask = [.width]
                 hdrBar.addSubview(div)
             }
-            let hdr = NSTextField(labelWithString: group.title)
-            hdr.font = .systemFont(ofSize: 11.5, weight: .semibold)
-            hdr.textColor = GeekTheme.accent
+            let hdr = NSTextField.msnipLabel(group.title, size: 11.5, weight: .semibold, color: GeekTheme.accent)
             GeekTheme.placeCentered(hdr, x: 16, width: 280, centerY: headerH * 0.5 + 1)
             hdrBar.addSubview(hdr)
             listCard.addSubview(hdrBar)
@@ -135,10 +130,7 @@ extension TranslationSettingsWindow {
                 }
                 row.addSubview(GeekShortcutIconBadge(symbol: slot.symbol, pointSize: 12.5, frame: NSRect(x: 16, y: 5, width: 28, height: 28)))
 
-                let titleLbl = NSTextField(labelWithString: slot.title)
-                titleLbl.font = .systemFont(ofSize: 13.5, weight: .regular)
-                titleLbl.textColor = GeekTheme.inkPrimary
-                titleLbl.lineBreakMode = .byTruncatingTail
+                let titleLbl = NSTextField.msnipLabel(slot.title, size: 13.5, color: GeekTheme.inkPrimary, truncate: .byTruncatingTail)
                 titleLbl.toolTip = "\(slot.title)\n\(slot.subtitle)"
                 row.toolTip = titleLbl.toolTip
                 GeekTheme.placeCentered(titleLbl, x: 54, width: docW - 54 - 160, centerY: rowH * 0.5)
@@ -320,10 +312,7 @@ extension TranslationSettingsWindow {
 /// 设置窗口「截图内按键」子页面构建与全局/画布双模式按键录入路由扩展
 extension TranslationSettingsWindow {
     func buildCanvasShortcutsSubPage(in container: GeekFlippedView, cardW: CGFloat) {
-        canvasKeyHintLabel = NSTextField(labelWithString: L("点击键帽直接按单键修改（中英文通用 · 冲突自动互换 · ⌫ 恢复默认）"))
-        canvasKeyHintLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        canvasKeyHintLabel.textColor = GeekTheme.inkMuted
-        canvasKeyHintLabel.lineBreakMode = .byTruncatingTail
+        canvasKeyHintLabel = .msnipLabel(L("点击键帽直接按单键修改（中英文通用 · 冲突自动互换 · ⌫ 恢复默认）"), size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
         canvasKeyHintLabel.toolTip = canvasKeyHintLabel.stringValue
         GeekTheme.placeCentered(canvasKeyHintLabel, x: 44, width: cardW - 32, centerY: 13.0)
         canvasKeyHintLabel.autoresizingMask = [.width]
@@ -354,9 +343,7 @@ extension TranslationSettingsWindow {
                 div.autoresizingMask = [.width]
                 hdrBar.addSubview(div)
             }
-            let hdr = NSTextField(labelWithString: group.title)
-            hdr.font = .systemFont(ofSize: 11.5, weight: .semibold)
-            hdr.textColor = GeekTheme.accent
+            let hdr = NSTextField.msnipLabel(group.title, size: 11.5, weight: .semibold, color: GeekTheme.accent)
             GeekTheme.placeCentered(hdr, x: 16, width: 280, centerY: headerH * 0.5 + 1)
             hdrBar.addSubview(hdr)
             docView.addSubview(hdrBar)
@@ -373,10 +360,7 @@ extension TranslationSettingsWindow {
                 }
                 row.addSubview(GeekShortcutIconBadge(symbol: act.symbol, pointSize: 12.5, frame: NSRect(x: 16, y: 8, width: 28, height: 28)))
 
-                let titleLbl = NSTextField(labelWithString: act.title)
-                titleLbl.font = .systemFont(ofSize: 13.5, weight: .regular)
-                titleLbl.textColor = GeekTheme.inkPrimary
-                titleLbl.lineBreakMode = .byTruncatingTail
+                let titleLbl = NSTextField.msnipLabel(act.title, size: 13.5, color: GeekTheme.inkPrimary, truncate: .byTruncatingTail)
                 titleLbl.toolTip = act.title
                 row.toolTip = act.title
                 GeekTheme.placeCentered(titleLbl, x: 54, width: docW - 180, centerY: rowH * 0.5)

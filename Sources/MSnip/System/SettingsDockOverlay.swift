@@ -30,6 +30,7 @@ private final class SettingsAccessoryCardView: NSView {
     private let closeButton = CircleIconButton(symbolName: "xmark", showRestingFill: false, toolTip: L("关闭提示"))
     private let promptLabel = NSTextField(labelWithAttributedString: NSAttributedString())
     private let appRow = DraggableAppRowView(frame: .zero)
+    override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -39,8 +40,12 @@ private final class SettingsAccessoryCardView: NSView {
         backdrop.autoresizingMask = [.width, .height]
         addSubview(backdrop)
 
-        promptLabel.translatesAutoresizingMaskIntoConstraints = false
+        let w = frameRect.width, h = frameRect.height
+        backButton.frame = NSRect(x: 16, y: 13, width: 24, height: 24)
+        closeButton.frame = NSRect(x: w - 13 - 22, y: 14, width: 22, height: 22)
         promptLabel.lineBreakMode = .byTruncatingTail
+        GeekTheme.placeCentered(promptLabel, x: 50, width: closeButton.frame.minX - 8 - 50, centerY: 25)
+        appRow.frame = NSRect(x: 16, y: h - 14 - 44, width: w - 32, height: 44)
 
         addSubview(backButton)
         addSubview(promptLabel)
@@ -50,27 +55,6 @@ private final class SettingsAccessoryCardView: NSView {
         borderOverlay.frame = bounds
         borderOverlay.autoresizingMask = [.width, .height]
         addSubview(borderOverlay)
-
-        NSLayoutConstraint.activate([
-            backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            backButton.topAnchor.constraint(equalTo: topAnchor, constant: 13),
-            backButton.widthAnchor.constraint(equalToConstant: 24),
-            backButton.heightAnchor.constraint(equalToConstant: 24),
-
-            promptLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 10),
-            promptLabel.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-            promptLabel.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -8),
-
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -13),
-            closeButton.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 22),
-            closeButton.heightAnchor.constraint(equalToConstant: 22),
-
-            appRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            appRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            appRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-            appRow.heightAnchor.constraint(equalToConstant: 44)
-        ])
 
         setPane(.screenRecording)
     }

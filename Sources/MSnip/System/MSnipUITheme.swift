@@ -68,6 +68,7 @@ enum MSnipUITheme {
     // MARK: - CoreGraphics Primitives
 
     /// 零模糊立体烤瓷浮层：极克制顶亮底暗微渐变 + 顶部 1px 折光内高光 + 发丝外描边（浅色清透、深色沉稳、绝不发脏）
+    @inline(never)
     static func drawPorcelainBar(ctx: CGContext, bounds: CGRect, radius: CGFloat = 9.5) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let cr = min(radius, min(r.width, r.height) * 0.5)
@@ -166,6 +167,7 @@ enum MSnipUITheme {
         layer.add(slide, forKey: "msnipTabSlide")
     }
 
+    @inline(never)
     static func drawPrimaryCTA(ctx: CGContext, rect: CGRect, radius: CGFloat = 6.0, color: NSColor = accent, hovered: Bool, pressed: Bool = false) {
         let isDark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let top: NSColor
@@ -370,6 +372,7 @@ enum MSnipUITheme {
         return img
     }
 
+    @inline(never)
     static func menuSymbol(_ name: String, pt: CGFloat = 13) -> NSImage? {
         guard let base = systemSymbol(name, pointSize: pt) else { return nil }
         let cfg = NSImage.SymbolConfiguration(pointSize: pt, weight: .medium)

@@ -210,14 +210,13 @@ final class RecordingControlBarView: NSView {
         needsDisplay = true
     }
 
+    @inline(never)
     private func iconSlot(x: inout CGFloat, y: CGFloat, symbol: String, tip: String, tint: NSColor, active: Bool = false, filledBg: Bool = false, action: Action) -> HitSlot {
         let r = CGRect(x: x, y: y, width: Self.btnH, height: Self.btnH)
         x += Self.btnH + 4
         return HitSlot(rect: r, tip: tip, action: action) { ctx, rect, hov in
             if filledBg && !hov && !active {
-                let p = CGPath(roundedRect: rect, cornerWidth: Self.btnRadius, cornerHeight: Self.btnRadius, transform: nil)
-                ctx.setFillColor(MSnipUITheme.subtleFill.cgColor)
-                ctx.addPath(p); ctx.fillPath()
+                ctx.fillRoundedRect(rect, radius: Self.btnRadius, color: MSnipUITheme.subtleFill.cgColor)
             } else {
                 ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: active, hovered: hov)
             }
@@ -284,15 +283,15 @@ final class RecordingControlBarView: NSView {
         return ceil((badge as NSString).size(withAttributes: [.font: f]).width + 12)
     }
 
+    @inline(never)
     private static func drawFormatTag(_ badge: String, atX x: CGFloat, midY: CGFloat, in ctx: CGContext) {
         let w = formatTagWidth(for: badge)
         let r = CGRect(x: round(x), y: round(midY - 9.5), width: w, height: 19)
-        let p = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5, cornerHeight: 5, transform: nil)
-        ctx.setFillColor(MSnipUITheme.subtleFill.cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.borderHairline.cgColor); ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+        ctx.drawRoundedRect(r.insetBy(dx: 0.5, dy: 0.5), radius: 5, fill: MSnipUITheme.subtleFill.cgColor, stroke: MSnipUITheme.borderHairline.cgColor, lineWidth: 1.0)
         drawOpticalLabel(badge, in: r, font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .bold), color: MSnipUITheme.inkSecondary, yBias: 0)
     }
 
+    @inline(never)
     private static func drawIconAndLabel(symbol: String, symPt: CGFloat, text: String, in rect: CGRect, color: NSColor) {
         let font = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
         let symW = GeekTheme.symbolEntry(symbol, pointSize: symPt, weight: .bold)?.pointSize.width ?? 10
@@ -303,6 +302,7 @@ final class RecordingControlBarView: NSView {
         GeekTheme.drawText(text, in: CGRect(x: sx + symW + gap, y: rect.minY, width: max(12, rect.maxX - (sx + symW + gap) - 4), height: rect.height), font: font, color: color)
     }
 
+    @inline(never)
     private static func drawDotAndLabel(text: String, in rect: CGRect, color: NSColor) {
         let font = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
         let textW = GeekTheme.measureTextWidth(text, font: font)
@@ -311,6 +311,7 @@ final class RecordingControlBarView: NSView {
         GeekTheme.drawText(text, in: CGRect(x: sx + 13, y: rect.minY, width: max(12, rect.maxX - (sx + 13) - 4), height: rect.height), font: font, color: color)
     }
 
+    @inline(never)
     private static func drawOpticalLabel(_ text: String, in rect: CGRect, font: NSFont, color: NSColor, yBias: CGFloat = 0) {
         GeekTheme.drawText(text, in: rect.offsetBy(dx: 0, dy: yBias), font: font, color: color, align: .center)
     }

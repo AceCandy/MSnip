@@ -121,72 +121,44 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         p.isReleasedWhenClosed = false; p.isOpaque = false; p.backgroundColor = .clear; p.delegate = self
         AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
 
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        let root = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         root.wantsLayer = true
         let backdrop = MSnipGlassBackdropView(frame: root.bounds, role: .window, cornerRadius: 0, keepClassicVibrancy: true, isInteractiveGlass: false)
         backdrop.autoresizingMask = [.width, .height]
         root.addSubview(backdrop)
         p.contentView = root
 
-        let header = buildHeaderView()
-        screenRow = PermissionRowView(kind: .screenRecording, title: L("屏幕录制"), subtitle: L("捕获屏幕画面与像素级放大取色")) { [weak self] in self?.openPane(.screenRecording) }
-        axRow = PermissionRowView(kind: .accessibility, title: L("辅助功能"), subtitle: L("智能识别窗口与多层控件矩阵边界")) { [weak self] in self?.openPane(.accessibility) }
-        relaunchPill = PillControl(title: L("重启生效"), style: .subtleButton) { [weak self] in self?.relaunchApp() }
-        donePill = PillControl(title: L("完成"), style: .subtleButton) { [weak self] in self?.closeAll() }
+        let rowW = w - 36
+        let header = buildHeaderView(width: rowW)
+        header.frame = NSRect(x: 18, y: 28, width: rowW, height: 36)
+        screenRow = PermissionRowView(
+            frame: NSRect(x: 18, y: 78, width: rowW, height: 54), kind: .screenRecording,
+            title: L("屏幕录制"), subtitle: L("捕获屏幕画面与像素级放大取色")
+        ) { [weak self] in self?.openPane(.screenRecording) }
+        axRow = PermissionRowView(
+            frame: NSRect(x: 18, y: 140, width: rowW, height: 54), kind: .accessibility,
+            title: L("辅助功能"), subtitle: L("智能识别窗口与多层控件矩阵边界")
+        ) { [weak self] in self?.openPane(.accessibility) }
+        relaunchPill = PillControl(frame: NSRect(x: 18, y: 206, width: 68, height: 24), title: L("重启生效"), style: .subtleButton) { [weak self] in self?.relaunchApp() }
+        donePill = PillControl(frame: NSRect(x: w - 18 - 62, y: 206, width: 62, height: 24), title: L("完成"), style: .subtleButton) { [weak self] in self?.closeAll() }
         [header, screenRow, axRow, relaunchPill, donePill].forEach { root.addSubview($0) }
-
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 28),
-            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
-            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
-            header.heightAnchor.constraint(equalToConstant: 36),
-            screenRow.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 14),
-            screenRow.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            screenRow.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            screenRow.heightAnchor.constraint(equalToConstant: 54),
-            axRow.topAnchor.constraint(equalTo: screenRow.bottomAnchor, constant: 8),
-            axRow.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            axRow.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            axRow.heightAnchor.constraint(equalToConstant: 54),
-            relaunchPill.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            relaunchPill.topAnchor.constraint(equalTo: axRow.bottomAnchor, constant: 12),
-            relaunchPill.widthAnchor.constraint(equalToConstant: 68),
-            relaunchPill.heightAnchor.constraint(equalToConstant: 24),
-            donePill.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            donePill.centerYAnchor.constraint(equalTo: relaunchPill.centerYAnchor),
-            donePill.widthAnchor.constraint(equalToConstant: 62),
-            donePill.heightAnchor.constraint(equalToConstant: 24)
-        ])
 
         self.panel = p
         return p
     }
 
-    private func buildHeaderView() -> NSView {
-        let container = NSView(); container.translatesAutoresizingMaskIntoConstraints = false
-        let iconView = NSImageView(); iconView.translatesAutoresizingMaskIntoConstraints = false
+    private func buildHeaderView(width: CGFloat) -> NSView {
+        let container = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 36))
+        let iconView = NSImageView(frame: NSRect(x: 0, y: 1, width: 34, height: 34))
         let icon = (NSApp.applicationIconImage?.copy() as? NSImage) ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         icon.size = NSSize(width: 34, height: 34); iconView.image = icon
 
-        let title = NSTextField(labelWithString: L("开启 MSnip 权限"))
-        title.font = .systemFont(ofSize: 14.5, weight: .semibold); title.textColor = .labelColor
-        let sub = NSTextField(labelWithString: L("点击允许后，从系统设置底部将图标拖入列表"))
-        sub.font = .systemFont(ofSize: 11.5, weight: .regular); sub.textColor = .secondaryLabelColor
+        let title = NSTextField.msnipLabel(L("开启 MSnip 权限"), size: 14.5, weight: .semibold, color: .labelColor)
+        let sub = NSTextField.msnipLabel(L("点击允许后，从系统设置底部将图标拖入列表"), size: 11.5, color: .secondaryLabelColor, truncate: .byTruncatingTail)
         // 较长译文截断而不是撑宽固定 342pt 的面板（完整文案见提示）
-        sub.lineBreakMode = .byTruncatingTail; sub.toolTip = sub.stringValue
-        sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let stack = NSStackView(views: [title, sub])
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 1.5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(iconView); container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            iconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 34), iconView.heightAnchor.constraint(equalToConstant: 34),
-            stack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor)
-        ])
+        sub.toolTip = sub.stringValue
+        GeekTheme.placeTwoLineStack(title, sub, x: 44, width: width - 44, centerY: 18, gap: 1.5)
+        container.addSubview(iconView); container.addSubview(title); container.addSubview(sub)
         return container
     }
 
@@ -394,27 +366,24 @@ private final class PillControl: NSView {
     var style: Style { didSet { updateTrackingAreas(); refreshAppearance() } }
     var onClick: (() -> Void)?
 
-    private let labelField = NSTextField(labelWithString: "")
+    private let labelField = NSTextField.msnipLabel(size: 12, weight: .medium, color: .labelColor, align: .center)
     private var isHovered = false { didSet { if oldValue != isHovered { refreshAppearance() } } }
     private var isPressed = false { didSet { if oldValue != isPressed { refreshAppearance() } } }
+    override var isFlipped: Bool { true }
 
-    init(title: String, style: Style, onClick: (() -> Void)? = nil) {
+    init(frame: NSRect, title: String, style: Style, onClick: (() -> Void)? = nil) {
         self.title = title
         self.style = style
         self.onClick = onClick
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-
+        super.init(frame: frame)
         labelField.stringValue = title
-        labelField.alignment = .center
-        labelField.translatesAutoresizingMaskIntoConstraints = false
         addSubview(labelField)
-
-        NSLayoutConstraint.activate([
-            labelField.centerXAnchor.constraint(equalTo: centerXAnchor),
-            labelField.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -0.5)
-        ])
         refreshAppearance()
+    }
+
+    override func layout() {
+        super.layout()
+        GeekTheme.placeCentered(labelField, x: 2, width: max(10, bounds.width - 4), centerY: bounds.midY)
     }
 
     @available(*, unavailable)
@@ -489,22 +458,18 @@ final class CircleIconButton: NSView {
     private var isHovered = false { didSet { if oldValue != isHovered { syncTint(); needsDisplay = true } } }
     private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
 
-    init(symbolName: String, showRestingFill: Bool = true, toolTip: String? = nil, onClick: (() -> Void)? = nil) {
+    init(frame: NSRect = .zero, symbolName: String, showRestingFill: Bool = true, toolTip: String? = nil, onClick: (() -> Void)? = nil) {
         self.showRestingFill = showRestingFill
         self.onClick = onClick
-        super.init(frame: .zero)
+        super.init(frame: frame)
         self.toolTip = toolTip
-        translatesAutoresizingMaskIntoConstraints = false
 
-        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.frame = bounds
+        iconView.autoresizingMask = [.width, .height]
+        iconView.imageAlignment = .alignCenter
         iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: toolTip)
         iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         addSubview(iconView)
-
-        NSLayoutConstraint.activate([
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
         syncTint()
     }
 
@@ -551,12 +516,11 @@ private final class PermissionBadgeView: NSView {
     private let kind: Kind
     private let symbolView = NSImageView()
 
-    init(kind: Kind) {
+    init(frame: NSRect, kind: Kind) {
         self.kind = kind
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-
-        symbolView.translatesAutoresizingMaskIntoConstraints = false
+        super.init(frame: frame)
+        symbolView.frame = bounds
+        symbolView.imageAlignment = .alignCenter
         switch kind {
         case .screenRecording:
             symbolView.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: nil)
@@ -568,11 +532,6 @@ private final class PermissionBadgeView: NSView {
             symbolView.contentTintColor = .white
         }
         addSubview(symbolView)
-
-        NSLayoutConstraint.activate([
-            symbolView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            symbolView.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
     }
 
     @available(*, unavailable)
@@ -602,48 +561,22 @@ private final class PermissionBadgeView: NSView {
 /// ChatGPT 风格的独立圆角权限条目卡片（左图标 + 双行说明 + 右侧胶囊按钮）
 private final class PermissionRowView: NSView {
     let actionPill: PillControl
+    override var isFlipped: Bool { true }
 
-    init(kind: PermissionBadgeView.Kind, title: String, subtitle: String, onAction: @escaping () -> Void) {
-        self.actionPill = PillControl(title: L("允许"), style: .primaryButton, onClick: onAction)
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
+    init(frame: NSRect, kind: PermissionBadgeView.Kind, title: String, subtitle: String, onAction: @escaping () -> Void) {
+        self.actionPill = PillControl(
+            frame: NSRect(x: frame.width - 12 - 66, y: round((frame.height - 25) * 0.5), width: 66, height: 25),
+            title: L("允许"), style: .primaryButton, onClick: onAction
+        )
+        super.init(frame: frame)
 
-        let badge = PermissionBadgeView(kind: kind)
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = .labelColor
+        let badge = PermissionBadgeView(frame: NSRect(x: 12, y: round((frame.height - 30) * 0.5), width: 30, height: 30), kind: kind)
+        let titleLabel = NSTextField.msnipLabel(title, size: 13, weight: .semibold, color: .labelColor)
+        let subLabel = NSTextField.msnipLabel(subtitle, size: 11, color: .secondaryLabelColor, truncate: .byTruncatingTail)
+        subLabel.toolTip = subtitle
+        GeekTheme.placeTwoLineStack(titleLabel, subLabel, x: 52, width: actionPill.frame.minX - 8 - 52, centerY: frame.height * 0.5, gap: 1.5)
 
-        let subLabel = NSTextField(labelWithString: subtitle)
-        subLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        subLabel.textColor = .secondaryLabelColor
-        subLabel.lineBreakMode = .byTruncatingTail; subLabel.toolTip = subtitle
-        subLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let textStack = NSStackView(views: [titleLabel, subLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 1.5
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(badge)
-        addSubview(textStack)
-        addSubview(actionPill)
-
-        NSLayoutConstraint.activate([
-            badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            badge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badge.widthAnchor.constraint(equalToConstant: 30),
-            badge.heightAnchor.constraint(equalToConstant: 30),
-
-            textStack.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 10),
-            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: actionPill.leadingAnchor, constant: -8),
-
-            actionPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            actionPill.centerYAnchor.constraint(equalTo: centerYAnchor),
-            actionPill.widthAnchor.constraint(equalToConstant: 66),
-            actionPill.heightAnchor.constraint(equalToConstant: 25)
-        ])
+        addSubview(badge); addSubview(titleLabel); addSubview(subLabel); addSubview(actionPill)
     }
 
     @available(*, unavailable)

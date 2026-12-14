@@ -150,41 +150,26 @@ extension AppController {
         renderedHistoryMenuIDs = currentIDs
         sub.removeAllItems()
         if currentEntries.isEmpty {
-            let empty = NSMenuItem(title: L("暂无截图记录"), action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            sub.addItem(empty)
+            addMenuItem(to: sub, title: L("暂无截图记录")).isEnabled = false
             sub.addItem(.separator())
-            let openDir = NSMenuItem(title: L("打开最近截图目录…"), action: #selector(openHistoryDirectory), keyEquivalent: "")
-            openDir.setVisibleImage(MSnipUITheme.menuSymbol("folder")); openDir.target = self
-            sub.addItem(openDir)
+            addMenuItem(to: sub, title: L("打开最近截图目录…"), symbol: "folder", action: #selector(openHistoryDirectory))
             return
         }
 
-        let tip = NSMenuItem(title: L("点击复制（按住 ⌘贴图 / ⇧识字 / ⌥打开）"), action: nil, keyEquivalent: "")
-        tip.isEnabled = false
-        sub.addItem(tip)
+        addMenuItem(to: sub, title: L("点击复制（按住 ⌘贴图 / ⇧识字 / ⌥打开）")).isEnabled = false
         sub.addItem(.separator())
 
         for (idx, entry) in currentEntries.enumerated() {
             let tag = entry.isCollage ? L("拼图 · ") : ""
             let title = "\(Self.historyTimeFormatter.string(from: entry.createdAt))  ·  \(tag)\(entry.pixelWidth) × \(entry.pixelHeight)"
-            let item = NSMenuItem(title: title, action: #selector(restoreHistoryItem(_:)), keyEquivalent: "")
-            item.tag = idx; item.target = self
+            let item = addMenuItem(to: sub, title: title, action: #selector(restoreHistoryItem(_:)), tag: idx)
             item.setVisibleImage(historyRing.menuThumbnail(for: entry))
-            sub.addItem(item)
         }
 
         sub.addItem(.separator())
-        let openStudio = NSMenuItem(title: L("拼图…"), action: #selector(openCollageStudioWindow), keyEquivalent: "")
-        openStudio.setVisibleImage(MSnipUITheme.menuSymbol("rectangle.split.2x2")); openStudio.target = self
-        sub.addItem(openStudio)
-        let openDir = NSMenuItem(title: L("打开最近截图目录…"), action: #selector(openHistoryDirectory), keyEquivalent: "")
-        openDir.setVisibleImage(MSnipUITheme.menuSymbol("folder")); openDir.target = self
-        sub.addItem(openDir)
-
-        let clear = NSMenuItem(title: L("清空记录"), action: #selector(clearCaptureHistory), keyEquivalent: "")
-        clear.setVisibleImage(MSnipUITheme.menuSymbol("trash")); clear.target = self
-        sub.addItem(clear)
+        addMenuItem(to: sub, title: L("拼图…"), symbol: "rectangle.split.2x2", action: #selector(openCollageStudioWindow))
+        addMenuItem(to: sub, title: L("打开最近截图目录…"), symbol: "folder", action: #selector(openHistoryDirectory))
+        addMenuItem(to: sub, title: L("清空记录"), symbol: "trash", action: #selector(clearCaptureHistory))
     }
 
     func beginMenuInteractiveActivity() {

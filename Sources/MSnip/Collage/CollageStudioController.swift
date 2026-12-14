@@ -133,7 +133,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
 
     @inline(never)
     private func addStudioLbl(in p: NSView, _ text: String, size: CGFloat = 11.2, weight: NSFont.Weight = .medium) -> NSTextField {
-        let l = NSTextField(labelWithString: text); l.font = .systemFont(ofSize: size, weight: weight); p.addSubview(l); return l
+        let l = NSTextField.msnipLabel(text, size: size, weight: weight, color: GeekTheme.inkSecondary); p.addSubview(l); return l
     }
 
     @inline(never)

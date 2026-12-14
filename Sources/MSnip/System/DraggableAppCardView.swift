@@ -128,7 +128,6 @@ final class DraggableAppRowView: NSView, NSDraggingSource {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
         let menu = NSMenu()
         let item = NSMenuItem(title: L("在访达中显示"), action: #selector(revealInFinder), keyEquivalent: "")
         item.target = self

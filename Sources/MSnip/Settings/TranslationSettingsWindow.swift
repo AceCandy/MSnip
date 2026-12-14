@@ -705,11 +705,11 @@ extension TranslationSettingsWindow {
         return (row, pill)
     }
 
-    private func makeSubCard(frame: NSRect) -> GeekFlippedView {
+    @inline(never) private func makeSubCard(frame: NSRect) -> GeekFlippedView {
         GeekSurfaceView(frame: frame, fill: GeekTheme.inputBg, border: GeekTheme.border, cornerRadius: 9.0, borderWidth: 1.0)
     }
 
-    private func makeDynamicRow(label: String, placeholder: String, mono: Bool, width fw: CGFloat) -> (GeekFlippedView, NSTextField, NSTextField) {
+    @inline(never) private func makeDynamicRow(label: String, placeholder: String, mono: Bool, width fw: CGFloat) -> (GeekFlippedView, NSTextField, NSTextField) {
         let row = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: fw, height: 38))
         row.autoresizingMask = [.width]
         let lbl = addRowCaption(label, rowHeight: 38, in: row)
@@ -721,9 +721,8 @@ extension TranslationSettingsWindow {
     }
 
     @discardableResult
-    private func addRowCaption(_ text: String, rowHeight: CGFloat, in parent: NSView) -> NSTextField {
-        let lbl = NSTextField(labelWithString: text)
-        lbl.font = .systemFont(ofSize: 13.0, weight: .medium); lbl.textColor = GeekTheme.inkSecondary; lbl.alignment = .right
+    @inline(never) private func addRowCaption(_ text: String, rowHeight: CGFloat, in parent: NSView) -> NSTextField {
+        let lbl = NSTextField.msnipLabel(text, size: 13.0, weight: .medium, color: GeekTheme.inkSecondary, align: .right)
         lbl.allowsDefaultTighteningForTruncation = true
         GeekTheme.placeCentered(lbl, x: 12, width: 72, centerY: rowHeight * 0.5)
         parent.addSubview(lbl)

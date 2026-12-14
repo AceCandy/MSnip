@@ -84,8 +84,7 @@ extension TranslationSettingsWindow {
         ocrLatex.scrollView = scroll; ocrLatex.contentView = content
 
         // 2) 文字识别 (OCR) —— 按所选引擎动态联动展开对应接口/厂商凭据/通用 HTTP 适配项
-        let ocrHdr = NSTextField(labelWithString: L("文字识别 (OCR)"))
-        ocrHdr.font = .systemFont(ofSize: 12.0, weight: .semibold); ocrHdr.textColor = GeekTheme.inkSecondary
+        let ocrHdr = NSTextField.msnipLabel(L("文字识别 (OCR)"), size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
         GeekTheme.placeCentered(ocrHdr, x: headerX, width: 180, centerY: 0)
         content.addSubview(ocrHdr); ocrLatex.ocrHeaderLabel = ocrHdr
         let ocrCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 3))
@@ -257,7 +256,7 @@ extension TranslationSettingsWindow {
         syncOCRAutoPolicyControls(with: .defaultPolicy)
     }
 
-    func makeTestDynRow(title: String, cardW: CGFloat, in card: GeekCardView, action: @escaping () -> Void) -> (GeekFlippedView, GeekButton, NSTextField) {
+    @inline(never) func makeTestDynRow(title: String, cardW: CGFloat, in card: GeekCardView, action: @escaping () -> Void) -> (GeekFlippedView, GeekButton, NSTextField) {
         let insetX: CGFloat = 16, rowH: CGFloat = 44
         let row = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: rowH))
         row.autoresizingMask = [.width]
@@ -268,30 +267,27 @@ extension TranslationSettingsWindow {
         let btnW = btn.widthFitting(atLeast: 102)
         btn.frame = NSRect(x: insetX, y: 8, width: btnW, height: 28)
         btn.onClick = action; row.addSubview(btn)
-        let lbl = NSTextField(labelWithString: "")
-        lbl.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium); lbl.textColor = GeekTheme.inkSecondary
-        lbl.lineBreakMode = .byTruncatingTail
+        let lbl = NSTextField.msnipLabel(size: 11.5, weight: .medium, color: GeekTheme.inkSecondary, mono: true, truncate: .byTruncatingTail)
         GeekTheme.placeCentered(lbl, x: insetX + btnW + 10, width: cardW - insetX * 2 - btnW - 10, centerY: rowH * 0.5)
         lbl.autoresizingMask = [.width]
         row.addSubview(lbl); card.addSubview(row)
         return (row, btn, lbl)
     }
 
-    func makeOCRLatexDynRow(_ label: String, cardW: CGFloat, in card: GeekCardView, tip: String? = nil) -> GeekFlippedView {
+    @inline(never) func makeOCRLatexDynRow(_ label: String, cardW: CGFloat, in card: GeekCardView, tip: String? = nil) -> GeekFlippedView {
         let insetX: CGFloat = 16, rowH: CGFloat = 44
         let row = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: rowH))
         row.autoresizingMask = [.width]
         let div = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
         div.autoresizingMask = [.width]
         row.addSubview(div)
-        let lbl = NSTextField(labelWithString: label)
-        lbl.font = .systemFont(ofSize: 13.5, weight: .regular); lbl.textColor = GeekTheme.inkPrimary; lbl.sizeToFit(); lbl.toolTip = tip
+        let lbl = NSTextField.msnipLabel(label, size: 13.5, color: GeekTheme.inkPrimary); lbl.sizeToFit(); lbl.toolTip = tip
         GeekTheme.placeCentered(lbl, x: 16, width: lbl.frame.width + 6, centerY: rowH * 0.5)
         row.addSubview(lbl); card.addSubview(row)
         return row
     }
 
-    private func makeAutoThresholdDynRow(
+    @inline(never) private func makeAutoThresholdDynRow(
         _ label: String,
         presets: [Int],
         unit: String,
@@ -327,10 +323,7 @@ extension TranslationSettingsWindow {
         ocrLatex.inlineFieldDelegates.append(del)
         row.addSubview(box)
 
-        let unitLbl = NSTextField(labelWithString: unit)
-        unitLbl.font = .systemFont(ofSize: 12.5, weight: .regular)
-        unitLbl.textColor = GeekTheme.inkSecondary
-        unitLbl.alignment = .right
+        let unitLbl = NSTextField.msnipLabel(unit, size: 12.5, color: GeekTheme.inkSecondary, align: .right)
         GeekTheme.placeCentered(unitLbl, x: box.frame.maxX + 4, width: unitW, centerY: rowH * 0.5)
         unitLbl.autoresizingMask = [.minXMargin]
         row.addSubview(unitLbl)
@@ -380,7 +373,7 @@ extension TranslationSettingsWindow {
         btn.toolTip = btn.title
     }
 
-    func makeVisionModelDynRow(
+    @inline(never) func makeVisionModelDynRow(
         _ label: String, placeholder: String, tip: String? = nil, target: VisionModelTarget,
         cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
     ) -> (GeekFlippedView, GeekInputBox, NSTextField, GeekButton) {
@@ -401,7 +394,7 @@ extension TranslationSettingsWindow {
         return (row, box, tf, pickBtn)
     }
 
-    func makeTextDynRow(
+    @inline(never) func makeTextDynRow(
         _ label: String, placeholder: String, mono: Bool = true, tip: String? = nil,
         cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
     ) -> (GeekFlippedView, NSTextField) {
@@ -413,7 +406,7 @@ extension TranslationSettingsWindow {
         return (row, tf)
     }
 
-    func makeSecretDynRow(
+    @inline(never) func makeSecretDynRow(
         _ label: String, placeholder: String, consoleURL: String?, tip: String? = nil,
         cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
     ) -> (GeekFlippedView, NSSecureTextField) {
@@ -458,8 +451,7 @@ extension TranslationSettingsWindow {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
 
         // 2) LaTeX 公式识别（按所选引擎动态展开对应接口/凭据行）
-        let lxHdr = NSTextField(labelWithString: L("LaTeX 公式识别"))
-        lxHdr.font = .systemFont(ofSize: 12.0, weight: .semibold); lxHdr.textColor = GeekTheme.inkSecondary
+        let lxHdr = NSTextField.msnipLabel(L("LaTeX 公式识别"), size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
         GeekTheme.placeCentered(lxHdr, x: headerX, width: 180, centerY: 0)
         content.addSubview(lxHdr); ocrLatex.latexHeaderLabel = lxHdr
 
@@ -497,9 +489,7 @@ extension TranslationSettingsWindow {
         let offDiv = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
         offDiv.autoresizingMask = [.width]
         offRow.addSubview(offDiv)
-        let offLbl = NSTextField(labelWithString: L("完全离线运行（基于 Apple Vision + 数学符号转换），无需联网，适合基础行内公式"))
-        offLbl.font = .systemFont(ofSize: 12.0); offLbl.textColor = GeekTheme.inkSecondary
-        offLbl.lineBreakMode = .byTruncatingTail
+        let offLbl = NSTextField.msnipLabel(L("完全离线运行（基于 Apple Vision + 数学符号转换），无需联网，适合基础行内公式"), size: 12.0, color: GeekTheme.inkSecondary, truncate: .byTruncatingTail)
         offLbl.toolTip = offLbl.stringValue
         GeekTheme.placeCentered(offLbl, x: insetX, width: cardW - insetX * 2, centerY: 19)
         offLbl.autoresizingMask = [.width]

@@ -47,15 +47,24 @@ public enum MSnipL10n {
         init(language: Language, table: [String: String], phrases: [String: String] = [:]) {
             self.language = language
             if language == .traditionalChinese {
-                var (entries, mergedPhrases) = MSnipL10n.splitTraditionalTable(table)
-                for (k, v) in phrases { mergedPhrases[k] = v }
+                let (entries, basePhrases) = MSnipL10n.splitTraditionalTable(table)
+                var mergedPhrases = basePhrases
+                for (k, v) in phrases where !k.isEmpty { mergedPhrases[k] = v }
                 self.table = entries
                 self.phrases = mergedPhrases
             } else {
                 self.table = table
                 self.phrases = phrases
             }
-            phraseLengths = Set(self.phrases.keys.map(\.count).filter { $0 > 0 }).sorted(by: >)
+            var lengths: [Int] = []
+            for k in self.phrases.keys {
+                let n = k.count
+                guard n > 0 else { continue }
+                var idx = 0
+                while idx < lengths.count && lengths[idx] > n { idx += 1 }
+                if idx == lengths.count || lengths[idx] != n { lengths.insert(n, at: idx) }
+            }
+            phraseLengths = lengths
         }
 
         /// 从左到右在每个位置取最长的规则片段替换，规则没覆盖的连续部分交给 ICU 逐字转换

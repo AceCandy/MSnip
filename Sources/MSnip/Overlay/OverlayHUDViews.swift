@@ -136,11 +136,9 @@ final class OverlayCaliperLayerView: NSView {
     }
 
     private static func drawBadge(ctx: CGContext, rect: CGRect, text: String, bg: NSColor) {
-        let p = CGPath(roundedRect: rect, cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 4, color: MSnipUITheme.rgba(0x00000052).cgColor)
-        ctx.setFillColor(bg.cgColor)
-        ctx.addPath(p); ctx.fillPath()
+        ctx.fillRoundedRect(rect, radius: 5.0, color: bg.cgColor)
         ctx.restoreGState()
 
         GeekTheme.drawText(

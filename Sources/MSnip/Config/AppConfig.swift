@@ -65,6 +65,22 @@ struct AppConfig: Codable {
 
     init() {}
 
+    @inline(never) private static func decodeBool(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, _ fallback: Bool) -> Bool {
+        (try? c.decodeIfPresent(Bool.self, forKey: key)) ?? fallback
+    }
+
+    @inline(never) private static func decodeInt(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, _ fallback: Int) -> Int {
+        (try? c.decodeIfPresent(Int.self, forKey: key)) ?? fallback
+    }
+
+    @inline(never) private static func decodeCGFloat(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, _ fallback: CGFloat) -> CGFloat {
+        (try? c.decodeIfPresent(CGFloat.self, forKey: key)) ?? fallback
+    }
+
+    @inline(never) private static func decodeString(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, _ fallback: String) -> String {
+        (try? c.decodeIfPresent(String.self, forKey: key)) ?? fallback
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // 逐字段宽松解码：单个字段类型异常或出现本版本未知的枚举值（如降级运行）时仅该项回退默认，不再整份偏好重置
@@ -72,8 +88,8 @@ struct AppConfig: Codable {
             try? c.decodeIfPresent(type, forKey: key)
         }
         hotKeyPreset = value(HotKeyPreset.self, .hotKeyPreset) ?? .optASD
-        hotKeysEnabled = value(Bool.self, .hotKeysEnabled) ?? true
-        forcePriorityHotKeys = value(Bool.self, .forcePriorityHotKeys) ?? false
+        hotKeysEnabled = Self.decodeBool(c, .hotKeysEnabled, true)
+        forcePriorityHotKeys = Self.decodeBool(c, .forcePriorityHotKeys, false)
         var overrides = value([String: HotKeyBindingOverride].self, .globalHotKeyOverrides) ?? [:]
         if overrides[GlobalHotKeyAction.capture.rawValue] == nil, let cap = value(KeyCombo.self, .customCaptureCombo) {
             overrides[GlobalHotKeyAction.capture.rawValue] = .custom(cap)
@@ -86,52 +102,52 @@ struct AppConfig: Codable {
         }
         globalHotKeyOverrides = HotKeyBindingOverride.disablingClashingNewDefaults(overrides, preset: hotKeyPreset, newActions: [.textTranslate, .translateReplace])
         customCanvasKeys = value([String: String].self, .customCanvasKeys) ?? [:]
-        defaultColorIndex = value(Int.self, .defaultColorIndex) ?? 0
-        defaultLineWidth = value(CGFloat.self, .defaultLineWidth) ?? 3.0
+        defaultColorIndex = Self.decodeInt(c, .defaultColorIndex, 0)
+        defaultLineWidth = Self.decodeCGFloat(c, .defaultLineWidth, 3.0)
         lastSaveDirectory = value(String.self, .lastSaveDirectory)
         recentSaveDirectories = value([String].self, .recentSaveDirectories) ?? []
         colorCopyFormat = value(ColorCopyFormat.self, .colorCopyFormat) ?? .hex
-        showShortcutTips = value(Bool.self, .showShortcutTips) ?? true
-        autoSnapEnabled = value(Bool.self, .autoSnapEnabled) ?? true
-        showMenuBarIcon = value(Bool.self, .showMenuBarIcon) ?? true
+        showShortcutTips = Self.decodeBool(c, .showShortcutTips, true)
+        autoSnapEnabled = Self.decodeBool(c, .autoSnapEnabled, true)
+        showMenuBarIcon = Self.decodeBool(c, .showMenuBarIcon, true)
         preferredRecordingFormat = value(RecordingFormat.self, .preferredRecordingFormat) ?? .gif
-        recordInteractionHUD = value(Bool.self, .recordInteractionHUD) ?? true
+        recordInteractionHUD = Self.decodeBool(c, .recordInteractionHUD, true)
         recordingOptions = value(RecordingOptions.self, .recordingOptions) ?? RecordingOptions()
-        defaultTextCapsule = value(Bool.self, .defaultTextCapsule) ?? false
-        let legacyDualOCR = value(Bool.self, .ocrAutoOpenDualPane) ?? false
+        defaultTextCapsule = Self.decodeBool(c, .defaultTextCapsule, false)
+        let legacyDualOCR = Self.decodeBool(c, .ocrAutoOpenDualPane, false)
         // 已移除的「原位划词」(inPlace) 解码失败，与缺省一样回落到默认的静默直拷
         ocrPresentation = value(OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .auto)
         // 「静默直拷」只在 v1.0.10–v1.0.12 当过默认值，存着它的多半没手动选过：升级到「自动」。选了双栏的保持不变
-        if (value(Int.self, .ocrPresentationRevision) ?? 0) < 2, ocrPresentation == .silentCopy { ocrPresentation = .auto }
+        if Self.decodeInt(c, .ocrPresentationRevision, 0) < 2, ocrPresentation == .silentCopy { ocrPresentation = .auto }
         ocrAutoOpenDualPane = (ocrPresentation == .dualPane)
         ocrAutoPolicy = value(OCRAutoOpenPolicy.self, .ocrAutoPolicy) ?? .defaultPolicy
-        translateAutoOpenDualPane = value(Bool.self, .translateAutoOpenDualPane) ?? false
-        selectionBubbleEnabled = value(Bool.self, .selectionBubbleEnabled) ?? true
-        textTranslateShowDictionary = value(Bool.self, .textTranslateShowDictionary) ?? true
+        translateAutoOpenDualPane = Self.decodeBool(c, .translateAutoOpenDualPane, false)
+        selectionBubbleEnabled = Self.decodeBool(c, .selectionBubbleEnabled, true)
+        textTranslateShowDictionary = Self.decodeBool(c, .textTranslateShowDictionary, true)
         textTranslatePlacement = value(TextTranslateWindowPlacement.self, .textTranslatePlacement) ?? .followCursor
         exportImageFormat = value(CaptureExportFormat.self, .exportImageFormat) ?? .png
-        exportAt1xScale = value(Bool.self, .exportAt1xScale) ?? false
+        exportAt1xScale = Self.decodeBool(c, .exportAt1xScale, false)
         appearanceMode = value(AppAppearanceMode.self, .appearanceMode) ?? .dark
         surfaceStyle = value(AppSurfaceStyle.self, .surfaceStyle) ?? .classic
-        terminalPasteAdaptEnabled = value(Bool.self, .terminalPasteAdaptEnabled) ?? true
-        filenameTemplate = value(String.self, .filenameTemplate) ?? SaveFilenameTemplate.defaultTemplate
+        terminalPasteAdaptEnabled = Self.decodeBool(c, .terminalPasteAdaptEnabled, true)
+        filenameTemplate = Self.decodeString(c, .filenameTemplate, SaveFilenameTemplate.defaultTemplate)
         backdropAspectRatio = value(BackdropAspectRatio.self, .backdropAspectRatio) ?? .auto
-        backdropWatermark = value(String.self, .backdropWatermark) ?? ""
-        let rawGlow = value(CGFloat.self, .pinGlowStrength) ?? 0.45
+        backdropWatermark = Self.decodeString(c, .backdropWatermark, "")
+        let rawGlow = Self.decodeCGFloat(c, .pinGlowStrength, 0.45)
         pinGlowStrength = min(1.0, max(0.0, rawGlow))
-        let rawCorner = value(CGFloat.self, .captureCornerRadiusRatio) ?? 0
+        let rawCorner = Self.decodeCGFloat(c, .captureCornerRadiusRatio, 0)
         captureCornerRadiusRatio = (rawCorner.isFinite && rawCorner >= 0.005) ? min(1.0, rawCorner) : 0
-        let legacyShelfHover = value(Bool.self, .topShelfHoverEnabled) ?? true
+        let legacyShelfHover = Self.decodeBool(c, .topShelfHoverEnabled, true)
         topShelfTriggerMode = value(TopShelfTriggerMode.self, .topShelfTriggerMode)
             ?? (legacyShelfHover ? .topEdgeHover : .manualOnly)
         topShelfHoverEnabled = (topShelfTriggerMode != .manualOnly)
         topShelfTriggerZone = value(TopShelfTriggerZone.self, .topShelfTriggerZone) ?? .auto
-        let legacyQuickAccess = value(Bool.self, .showQuickAccessOverlay) ?? true
+        let legacyQuickAccess = Self.decodeBool(c, .showQuickAccessOverlay, true)
         quickAccessMode = value(QuickAccessDisplayMode.self, .quickAccessMode)
             ?? (legacyQuickAccess ? .saveAndCapture : .off)
         showQuickAccessOverlay = (quickAccessMode != .off)
         toastDurationSeconds = ToastDurationPolicy.clamped(value(Double.self, .toastDurationSeconds) ?? ToastDurationPolicy.defaultSeconds)
-        captureHistoryLimit = CaptureHistoryLimitPolicy.clamped(value(Int.self, .captureHistoryLimit) ?? CaptureHistoryLimitPolicy.defaultLimit)
+        captureHistoryLimit = CaptureHistoryLimitPolicy.clamped(Self.decodeInt(c, .captureHistoryLimit, CaptureHistoryLimitPolicy.defaultLimit))
         collageOptions = value(CollageOptions.self, .collageOptions) ?? CollageOptions()
         if let savedWM = value(CaptureWatermarkConfig.self, .captureWatermark) {
             captureWatermark = savedWM

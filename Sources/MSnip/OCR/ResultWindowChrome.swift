@@ -215,14 +215,14 @@ enum ResultWindowChrome {
         return btn
     }
 
-    static func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
+    @inline(never) static func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
         let lbl = NSTextField(labelWithString: text)
         lbl.font = NSFont.systemFont(ofSize: size, weight: weight)
         lbl.textColor = color
         return lbl
     }
 
-    static func makeCardContainer(cornerRadius: CGFloat = 11) -> NSView {
+    @inline(never) static func makeCardContainer(cornerRadius: CGFloat = 11) -> NSView {
         let v = NSView()
         v.wantsLayer = true
         v.layer?.cornerRadius = cornerRadius
@@ -231,7 +231,7 @@ enum ResultWindowChrome {
         return v
     }
 
-    static func styleCardLayer(_ view: NSView?, dark: Bool) {
+    @inline(never) static func styleCardLayer(_ view: NSView?, dark: Bool) {
         switch GeekTheme._effectiveSurfaceStyle {
         case .classic:
             view?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.cardSolid, dark: dark)
@@ -271,7 +271,7 @@ enum ResultWindowChrome {
 
     /// 在非翻转（`isFlipped == false`）容器内将单行 `NSTextField` 按真实文字高度垂直居中到 `centerY`
     @MainActor
-    static func placeCenteredNonFlipped(_ field: NSTextField, x: CGFloat, width: CGFloat, centerY: CGFloat) {
+    @inline(never) static func placeCenteredNonFlipped(_ field: NSTextField, x: CGFloat, width: CGFloat, centerY: CGFloat) {
         let naturalH = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 600, height: 40)).height ?? 16)
         field.frame = NSRect(x: x, y: GeekTheme.snap(centerY - naturalH * 0.5), width: width, height: naturalH)
     }

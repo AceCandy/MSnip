@@ -696,15 +696,11 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
         let trackRect = CGRect(x: trackMinX, y: round(cy - trackH * 0.5), width: trackW, height: trackH)
 
         ctx.saveGState()
-        let bgTrack = CGPath(roundedRect: trackRect, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)
-        ctx.setFillColor(MSnipUITheme.sidebarBg.cgColor); ctx.addPath(bgTrack); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.borderHairline.cgColor); ctx.setLineWidth(1.0); ctx.addPath(bgTrack); ctx.strokePath()
+        ctx.drawRoundedRect(trackRect, radius: 2.5, fill: MSnipUITheme.sidebarBg.cgColor, stroke: MSnipUITheme.borderHairline.cgColor)
 
         let fillW = max(0, min(trackW, trackW * ratio))
         if fillW > 1.0 {
-            let fillRect = CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH)
-            ctx.setFillColor(MSnipUITheme.accent.cgColor)
-            ctx.addPath(CGPath(roundedRect: fillRect, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)); ctx.fillPath()
+            ctx.fillRoundedRect(CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH), radius: 2.5, color: MSnipUITheme.accent.cgColor)
         }
 
         let thumbR: CGFloat = (isDraggingThumb || hoveredTrack) ? 6.8 : 5.8

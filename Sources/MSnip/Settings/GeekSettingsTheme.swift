@@ -194,7 +194,7 @@ final class GeekCardView: NSView, SurfaceRefreshable {
         layer?.borderColor = GeekTheme.resolvedCGColor(GeekTheme.border, for: self)
     }
 
-    @discardableResult
+    @discardableResult @inline(never)
     func addHairline(atY y: CGFloat, insetX: CGFloat = 16) -> GeekSurfaceView {
         let line = GeekSurfaceView(frame: NSRect(x: insetX, y: y, width: bounds.width - insetX * 2, height: 1), fill: GeekTheme.divider)
         line.autoresizingMask = [.width]
@@ -393,6 +393,7 @@ extension GeekTheme {
     }
 
     /// 测量单行文本精确排版宽度
+    @inline(never)
     static func measureTextWidth(_ text: String, font: NSFont) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
@@ -408,6 +409,7 @@ extension GeekTheme {
         measureTextWidth(text, font: font) * minShrinkScale <= width
     }
 
+    @inline(never)
     static func drawText(
         _ text: String,
         in rect: CGRect,
@@ -530,6 +532,7 @@ extension GeekTheme {
     }
 
     @MainActor
+    @inline(never)
     static func drawSymbol(
         _ name: String,
         pointSize: CGFloat = 12.0,
@@ -558,12 +561,14 @@ extension GeekTheme {
     }
 
     /// 将单行 `NSTextField` 精确垂直居中放置于指定 `centerY`
+    @inline(never)
     static func placeCentered(_ field: NSTextField, x: CGFloat, width: CGFloat, centerY: CGFloat) {
         let naturalH = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 600, height: 40)).height ?? 18)
         field.frame = NSRect(x: x, y: snap(centerY - naturalH * 0.5), width: width, height: naturalH)
     }
 
     /// 将主副标题双行 `NSTextField` 作为整体精确垂直居中于 `centerY`
+    @inline(never)
     static func placeTwoLineStack(
         _ primary: NSTextField,
         _ secondary: NSTextField,

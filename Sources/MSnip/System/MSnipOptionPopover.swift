@@ -320,28 +320,20 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             let hasSub = (headerSubtitle?.isEmpty == false)
             let headerH: CGFloat = hasSub ? 44 : 30
 
-            let tLbl = NSTextField(labelWithString: title)
-            tLbl.font = .systemFont(ofSize: 12.0, weight: .semibold)
-            tLbl.textColor = isDark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary
-            tLbl.lineBreakMode = .byTruncatingTail
+            let tLbl = NSTextField.msnipLabel(title, size: 12.0, weight: .semibold, color: isDark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary, truncate: .byTruncatingTail)
             let badgeW: CGFloat = (isMultiSelect && maxSelectionCount != nil) ? 40 : 0
             GeekTheme.placeCentered(tLbl, x: 12, width: W - 24 - badgeW, centerY: hasSub ? 15.5 : headerH * 0.5)
             root.addSubview(tLbl)
 
             if isMultiSelect, maxSelectionCount != nil {
-                let badge = NSTextField(labelWithString: "")
-                badge.font = .monospacedDigitSystemFont(ofSize: 11.0, weight: .semibold)
-                badge.alignment = .right
+                let badge = NSTextField.msnipLabel(size: 11.0, weight: .semibold, color: isDark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary, align: .right, mono: true)
                 GeekTheme.placeCentered(badge, x: W - 50, width: 38, centerY: hasSub ? 15.5 : headerH * 0.5)
                 root.addSubview(badge)
                 headerBadgeLabel = badge
             }
 
             if let sub = headerSubtitle, !sub.isEmpty {
-                let sLbl = NSTextField(labelWithString: sub)
-                sLbl.font = .systemFont(ofSize: 10.5, weight: .regular)
-                sLbl.textColor = isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
-                sLbl.lineBreakMode = .byTruncatingTail
+                let sLbl = NSTextField.msnipLabel(sub, size: 10.5, color: isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, truncate: .byTruncatingTail)
                 GeekTheme.placeCentered(sLbl, x: 12, width: W - 24, centerY: 32.0)
                 root.addSubview(sLbl)
             }

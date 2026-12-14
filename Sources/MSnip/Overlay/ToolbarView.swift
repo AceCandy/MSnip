@@ -303,28 +303,17 @@ extension ToolbarView {
     static let inkDark = MSnipUITheme.inkPrimary
     static let accentBlue = MSnipUITheme.accent
 
+    @inline(never)
     static func drawButtonBg(ctx: CGContext, rect: CGRect, active: Bool, hovered: Bool, darkSurface: Bool = false) {
         guard active || hovered else { return }
-        let path = CGPath(roundedRect: rect, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
         ctx.saveGState()
         if darkSurface {
-            let color = active ? accentBlue.withAlphaComponent(0.88) : MSnipUITheme.rgba(0xFFFFFF26)
-            ctx.setFillColor(color.cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
+            ctx.fillRoundedRect(rect, radius: 5.5, color: (active ? accentBlue.withAlphaComponent(0.88) : MSnipUITheme.rgba(0xFFFFFF26)).cgColor)
         } else if active {
-            ctx.setFillColor(MSnipUITheme.activeSoftFill.cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
-            let strokePath = CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.0, cornerHeight: 5.0, transform: nil)
-            ctx.setStrokeColor(accentBlue.withAlphaComponent(0.35).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(strokePath)
-            ctx.strokePath()
+            ctx.fillRoundedRect(rect, radius: 5.5, color: MSnipUITheme.activeSoftFill.cgColor)
+            ctx.strokeRoundedRect(rect.insetBy(dx: 0.5, dy: 0.5), radius: 5.0, color: accentBlue.withAlphaComponent(0.35).cgColor)
         } else {
-            ctx.setFillColor(MSnipUITheme.hoverFill.cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
+            ctx.fillRoundedRect(rect, radius: 5.5, color: MSnipUITheme.hoverFill.cgColor)
         }
         ctx.restoreGState()
     }
@@ -358,12 +347,12 @@ extension ToolbarView {
         ctx.restoreGState()
     }
 
-    static func drawSymbol(_ name: String, in rect: CGRect, pointSize: CGFloat = 12.2, alpha: CGFloat = 0.94, tint: NSColor = ToolbarView.inkDark) {
+    @inline(never) static func drawSymbol(_ name: String, in rect: CGRect, pointSize: CGFloat = 12.2, alpha: CGFloat = 0.94, tint: NSColor = ToolbarView.inkDark) {
         GeekTheme.drawSymbol(name, pointSize: pointSize, weight: .medium, in: rect, alpha: alpha, tint: tint)
     }
 
     /// 截图主工具栏居中字号图标渲染（14pt 基准 + 按符号墨迹密度微调字号与字重，让整排图标视觉大小与清晰度齐平）
-    static func drawToolbarIcon(_ name: String, in rect: CGRect, baseSize: CGFloat = 14.0, alpha: CGFloat = 0.96, tint: NSColor = ToolbarView.inkDark) {
+    @inline(never) static func drawToolbarIcon(_ name: String, in rect: CGRect, baseSize: CGFloat = 14.0, alpha: CGFloat = 0.96, tint: NSColor = ToolbarView.inkDark) {
         let (delta, weight): (CGFloat, NSFont.Weight) = {
             switch name {
             case "pencil":
@@ -423,18 +412,11 @@ extension ToolbarView {
         let trackH: CGFloat = 4.5
         let trackW = trackMaxX - trackMinX
         let trackRect = CGRect(x: trackMinX, y: round(cy - trackH * 0.5), width: trackW, height: trackH)
-        let bgPath = CGPath(roundedRect: trackRect, cornerWidth: 2.25, cornerHeight: 2.25, transform: nil)
-        ctx.setFillColor(MSnipUITheme.sidebarBg.cgColor)
-        ctx.addPath(bgPath); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.borderHairline.cgColor)
-        ctx.setLineWidth(1.0); ctx.addPath(bgPath); ctx.strokePath()
+        ctx.drawRoundedRect(trackRect, radius: 2.25, fill: MSnipUITheme.sidebarBg.cgColor, stroke: MSnipUITheme.borderHairline.cgColor)
 
         let fillW = max(0, min(trackW, trackW * ratio))
         if fillW > 1.0 {
-            let fillRect = CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH)
-            ctx.setFillColor(MSnipUITheme.accent.cgColor)
-            ctx.addPath(CGPath(roundedRect: fillRect, cornerWidth: 2.25, cornerHeight: 2.25, transform: nil))
-            ctx.fillPath()
+            ctx.fillRoundedRect(CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH), radius: 2.25, color: MSnipUITheme.accent.cgColor)
         }
 
         let thumbR: CGFloat = highlighted ? 6.8 : 5.8

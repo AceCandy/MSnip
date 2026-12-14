@@ -176,28 +176,16 @@ final class TextTranslateModeBar: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         if slotRects.count != modes.count { recomputeSlots() }
         let outer = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let outerPath = CGPath(roundedRect: outer, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
         ctx.saveGState()
-        ctx.setFillColor(ResultTheme.subtleFill.cgColor)
-        ctx.addPath(outerPath); ctx.fillPath()
-        ctx.setStrokeColor(ResultTheme.borderHairline.cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(outerPath); ctx.strokePath()
+        ctx.drawRoundedRect(outer, radius: 5.5, fill: ResultTheme.subtleFill.cgColor, stroke: ResultTheme.borderHairline.cgColor)
 
         for (i, mode) in modes.enumerated() {
             let rect = slotRects[i]
             let active = (mode == selectedMode)
             if active {
-                let pill = CGPath(roundedRect: rect, cornerWidth: 4.0, cornerHeight: 4.0, transform: nil)
-                ctx.setFillColor(ResultTheme.cardSolid.cgColor)
-                ctx.addPath(pill); ctx.fillPath()
-                ctx.setStrokeColor(ResultTheme.borderStrong.cgColor)
-                ctx.setLineWidth(0.75)
-                ctx.addPath(pill); ctx.strokePath()
+                ctx.drawRoundedRect(rect, radius: 4.0, fill: ResultTheme.cardSolid.cgColor, stroke: ResultTheme.borderStrong.cgColor, lineWidth: 0.75)
             } else if hoveredIndex == i {
-                let pill = CGPath(roundedRect: rect, cornerWidth: 4.0, cornerHeight: 4.0, transform: nil)
-                ctx.setFillColor(ResultTheme.activeSoftFill.withAlphaComponent(0.35).cgColor)
-                ctx.addPath(pill); ctx.fillPath()
+                ctx.fillRoundedRect(rect, radius: 4.0, color: ResultTheme.activeSoftFill.withAlphaComponent(0.35).cgColor)
             }
             GeekTheme.drawText(
                 mode.title,
