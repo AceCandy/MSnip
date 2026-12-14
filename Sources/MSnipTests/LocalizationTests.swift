@@ -50,24 +50,26 @@ func testLocalization() {
     check(japanese?.localizedName == "日語", "语种名在繁体界面应转成繁体字")
     check(japanese?.matches("日語") == true, "繁体界面按界面上显示的繁体语种名应能搜到该语种")
 
-    // 词组规则：整条译文优先，其余从左到右取最长片段，规则没覆盖的部分逐字转繁体
-    MSnipL10n.setOverrideTable(["下载": "下載項目"], phrases: ["文件": "檔案", "文件夹": "資料夾", "意大利": "義大利"], language: .traditionalChinese)
+    // 词组规则：整条译文优先，其余从左到右取最长片段，规则没覆盖的部分逐字转繁体（同时校验空词组键不会死循环）
+    MSnipL10n.setOverrideTable(["下载": "下載項目", "\t文件": "檔案"], phrases: ["": "BAD", "文件夹": "資料夾", "意大利": "義大利"], language: .traditionalChinese)
     check(L("下载") == "下載項目", "整条译文应优先于词组规则")
     check(L("打开文件夹") == "打開資料夾" && L("复制 %@ 个文件", 2) == "複製 2 個檔案", "应取最长的规则片段，其余部分逐字转成繁体")
     check(TranslationLanguageCatalog.entry(for: "it")?.localizedName == "義大利語", "语种名应与界面文案走同一套转换，用上词组规则")
 
-    // 仓库里实际的繁体数据（整条译文 + 词组规则）应译出台湾用语
-    let (entries, phrases) = traditionalChineseTables()
-    MSnipL10n.setOverrideTable(entries, phrases: phrases, language: .traditionalChinese)
+    // 仓库里实际的繁体数据（合并后的单一 Localizable.strings：整条译文 + \t 前缀词组规则）应译出台湾用语
+    let (rawZhHant, entries, phrases) = traditionalChineseTables()
+    MSnipL10n.setOverrideTable(rawZhHant, language: .traditionalChinese)
     check(L("✓ 已复制 %@ 文件", 3) == "✓ 已複製 3 檔案", "词组规则应把「复制」「文件」译成「複製」「檔案」并保留占位符")
     check(L("专用 OCR 接口") == "專用 OCR API" && L("接口 URL") == "API URL", "「接口」应译成「API」，不能变成「介面」")
     check(L("下载") == "下載項目", "规则表达不了的键应取整条译文")
     check(L("关闭全部贴图（%@）", 2) == "關閉全部貼圖（2）" && L("Apple 离线翻译") == "Apple 離線翻譯", "规则没覆盖的键应逐字转成繁体")
+    check(L("已复位为屏幕中央，下次打开生效") == "已復位為螢幕中央，下次開啟生效", "新增的打开类文案应按规则译为開啟")
     // 新加的文案不重新生成也要能用：不是键的文字按规则加 ICU 转换，规则只把片段转成繁体，不删字也不换错词
     for (text, expected) in [("区别", "區別"), ("中文", "中文"), ("便捷", "便捷"), ("东南亚", "東南亞")] {
         check(MSnipL10n.lookup(text) == expected, "不是键的文字应正常转成繁体: \(text) → \(MSnipL10n.lookup(text))，应为 \(expected)")
     }
     check(TranslationLanguageCatalog.entry(for: "zh-Hans")?.localizedName == "簡體中文", "语种名套上实际词组规则也应正常转成繁体")
+    check(!entries.isEmpty && !phrases.isEmpty, "单一繁体表应同时包含整条译文与词组规则")
 
     MSnipL10n.setOverrideTable(nil)
     check(legacy.displayName == "macOS 原生离线翻译（免费）", "中文界面应原样显示服务名")
@@ -76,9 +78,13 @@ func testLocalization() {
     // 选简体中文时不能借用英文表（系统 Bundle 查表会回落到开发语言 en，曾导致切回中文仍显示英文）
     check(MSnipL10n.resolveLanguage(preferredLocalizations: ["zh-Hans"]) == .simplifiedChinese, "首选简体中文时应显示中文原文")
     check(MSnipL10n.resolveLanguage(preferredLocalizations: ["en"]) == .english
-          && MSnipL10n.resolveLanguage(preferredLocalizations: ["en-GB", "zh-Hans"]) == .english, "首选英文时应使用英文译文表")
-    check(["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK"].allSatisfy { MSnipL10n.resolveLanguage(preferredLocalizations: [$0]) == .traditionalChinese },
-          "首选繁体中文（含台湾、香港地区写法）时应使用繁体界面")
+          && MSnipL10n.resolveLanguage(preferredLocalizations: ["EN"]) == .english
+          && MSnipL10n.resolveLanguage(preferredLocalizations: ["en-GB", "zh-Hans"]) == .english
+          && MSnipL10n.resolveLanguage(preferredLocalizations: ["eng"]) == .simplifiedChinese, "首选英文应识别大小写且不误判非 en 语言代码")
+    check(["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK", "zh_TW", "zh_Hant", "zh-tw", "zh-hant"].allSatisfy {
+        MSnipL10n.resolveLanguage(preferredLocalizations: [$0]) == .traditionalChinese
+    }, "首选繁体中文（含下划线、小写及港台地区写法）时应使用繁体界面")
+    check(MSnipL10n.resolveLanguage(preferredLocalizations: ["zh-Hans-HK"]) == .simplifiedChinese, "明确带 Hans 的语言标签应识别为简体中文")
     check(MSnipL10n.resolveLanguage(preferredLocalizations: []) == .simplifiedChinese, "无首选本地化时回落中文原文")
 
     // 3) 界面语言偏好写入/清除本应用域的 AppleLanguages
@@ -134,22 +140,23 @@ private func auditLocalizationTables() {
 
 private let zhHantDir = repoRoot.appendingPathComponent("Resources/zh-Hant.lproj")
 
-/// 繁体界面的整条译文表与词组规则（由 scripts/generate-zh-hant.swift 生成）
-private func traditionalChineseTables() -> (entries: [String: String], phrases: [String: String]) {
-    let entries = MSnipL10n.loadTable(contentsOf: zhHantDir.appendingPathComponent("Localizable.strings"))
-    let phrases = MSnipL10n.loadTable(contentsOf: zhHantDir.appendingPathComponent("Phrases.strings"))
-    check(entries != nil && phrases?.isEmpty == false, "无法解析繁体整条译文表或词组规则（.strings 语法错误？）: \(zhHantDir.path)")
-    return (entries ?? [:], phrases ?? [:])
+/// 繁体界面的单一译文表（\t 前缀键为词组规则，其余为整条译文，由 scripts/generate-zh-hant.swift 生成）
+private func traditionalChineseTables() -> (raw: [String: String], entries: [String: String], phrases: [String: String]) {
+    let url = zhHantDir.appendingPathComponent("Localizable.strings")
+    let raw = MSnipL10n.loadTable(contentsOf: url)
+    let split = raw.map(MSnipL10n.splitTraditionalTable)
+    check(raw != nil && split?.phrases.isEmpty == false, "无法解析繁体单一译文表（.strings 语法错误？）: \(url.path)")
+    return (raw ?? [:], split?.entries ?? [:], split?.phrases ?? [:])
 }
 
-/// 繁体没有全量译文表：整条译文表只能含仍在使用的键；每个键经运行时转换后，
+/// 繁体没有全量译文表：整条译文只能含仍在使用的键；每个键经运行时转换后，
 /// 占位符、换行 / 引号 / 反斜杠与提示语气都应与简体原文一致
 private func auditTraditionalChinese(usedKeys: Set<String>) {
-    let (entries, phrases) = traditionalChineseTables()
+    let (raw, entries, _) = traditionalChineseTables()
     let unused = Set(entries.keys).subtracting(usedKeys).sorted()
-    check(unused.isEmpty, "zh-Hant 整条译文表中有 \(unused.count) 条键已不在源码中使用，请重新生成:\n  " + unused.prefix(30).joined(separator: "\n  "))
+    check(unused.isEmpty, "zh-Hant 整条译文中有 \(unused.count) 条键已不在源码中使用，请重新生成:\n  " + unused.prefix(30).joined(separator: "\n  "))
 
-    MSnipL10n.setOverrideTable(entries, phrases: phrases, language: .traditionalChinese)
+    MSnipL10n.setOverrideTable(raw, language: .traditionalChinese)
     defer { MSnipL10n.setOverrideTable(nil) }
     let escapes: (String) -> String = { $0.filter { "\n\"\\".contains($0) } }
     var badValues: [String] = []
@@ -165,7 +172,7 @@ private func auditTraditionalChinese(usedKeys: Set<String>) {
         }
     }
     check(badValues.isEmpty, "zh-Hant 转换结果有误（共 \(badValues.count) 条）:\n  " + badValues.prefix(30).joined(separator: "\n  "))
-    checkCompressedTableLoading(source: zhHantDir.appendingPathComponent("Phrases.strings"), expected: phrases)
+    checkCompressedTableLoading(source: zhHantDir.appendingPathComponent("Localizable.strings"), expected: raw)
 }
 
 private func sourceLocalizationKeys() -> (keys: Set<String>, problems: [String]) {

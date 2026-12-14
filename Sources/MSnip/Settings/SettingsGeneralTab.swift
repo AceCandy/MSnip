@@ -13,7 +13,7 @@ final class GeneralModeControls {
     var terminalAdaptSwitch: GeekToggleSwitch?
     var appearanceSegment: GeekSegmentControl?
     var surfaceStyleSegment: GeekSegmentControl?
-    var languageSegment: GeekSegmentControl?
+    var languagePill: GeekDropdownPill?
     var themeToggleBtn: GeekButton?
     var gifPresetSegment: GeekSegmentControl?
     var mp4ResSegment: GeekSegmentControl?
@@ -80,8 +80,8 @@ extension TranslationSettingsWindow {
             guard AppSurfaceStyle.allCases.indices.contains(idx) else { return }
             self?.applySurfaceStyle(AppSurfaceStyle.allCases[idx], persist: true)
         }
-        modeControls.languageSegment = addSegmentRow(
-            L("界面语言"), row: 2, width: 276, items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
+        modeControls.languagePill = addDropdownRow(
+            L("界面语言"), row: 2, width: 276, symbol: "globe", items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
             tip: L("切换 MSnip 的界面语言（重启后生效）；「跟随系统」时按 macOS 首选语言自动选择"), in: baseCard
         ) { idx in
             let all = MSnipInterfaceLanguage.allCases
@@ -139,19 +139,15 @@ extension TranslationSettingsWindow {
         y = baseCard.frame.maxY + sectionGap
         let fmtCard = makeSettingsCard(title: L("格式与安全"), rows: 4, y: y, cardX: cardX, cardW: cardW, in: content)
 
-        addRowLabel(L("截图保存格式"), y: 0, height: rowH, in: fmtCard)
         let supportedFmts = CaptureExportFormat.supportedFormats
-        let expPill = GeekDropdownPill(symbol: "photo", items: supportedFmts.map(\.menuTitle), selectedIndex: 0)
-        expPill.toolTip = L("快存与另存为的默认图片格式（按当前 macOS 原生硬件编码能力自动列出支持格式，低版本系统安全兼容）")
-        expPill.frame = NSRect(x: cardW - insetX - 276, y: segY, width: 276, height: segH)
-        expPill.autoresizingMask = [.minXMargin]
-        expPill.onSelect = { [weak self] idx in
+        modeControls.exportFmtPill = addDropdownRow(
+            L("截图保存格式"), row: 0, width: 276, symbol: "photo", items: supportedFmts.map(\.menuTitle),
+            tip: L("快存与另存为的默认图片格式（按当前 macOS 原生硬件编码能力自动列出支持格式，低版本系统安全兼容）"), in: fmtCard
+        ) { [weak self] idx in
             guard let self, supportedFmts.indices.contains(idx) else { return }
             self.onAppConfigMutated? { $0.exportImageFormat = supportedFmts[idx] }
             self.updateFilenamePreview()
         }
-        modeControls.exportFmtPill = expPill
-        fmtCard.addSubview(expPill)
 
         modeControls.export1xSwitch = addBoolSwitchRow(
             L("高分屏保存缩为标准尺寸"), row: 1,
@@ -185,7 +181,7 @@ extension TranslationSettingsWindow {
         menuBarIconSwitch?.isOn = cfg.showMenuBarIcon
         tipsSwitch.isOn = cfg.showShortcutTips
         autoSnapSwitch.isOn = cfg.autoSnapEnabled
-        modeControls.languageSegment?.selectedIndex = MSnipInterfaceLanguage.allCases.firstIndex(of: .current()) ?? 0
+        modeControls.languagePill?.selectedIndex = MSnipInterfaceLanguage.allCases.firstIndex(of: .current()) ?? 0
         keychainSwitch?.isOn = draft.preferKeychainStorage
         if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: cfg.ocrPresentation) { modeControls.ocrModeSegment?.selectedIndex = oIdx }
         modeControls.translateModeSegment?.selectedIndex = cfg.translateAutoOpenDualPane ? 1 : 0
@@ -319,6 +315,24 @@ extension TranslationSettingsWindow {
         seg.onSelect = onSelect
         card.addSubview(seg)
         return seg
+    }
+
+    @inline(never)
+    func addDropdownRow(
+        _ title: String, row: Int, width: CGFloat, symbol: String? = nil, items: [String],
+        selectedIndex: Int = 0, tip: String? = nil, in card: GeekCardView,
+        onSelect: @escaping (Int) -> Void
+    ) -> GeekDropdownPill {
+        let y = 44 * CGFloat(row)
+        if row > 0 { card.addHairline(atY: y) }
+        addRowLabel(title, y: y, height: 44, in: card, toolTip: tip)
+        let pill = GeekDropdownPill(symbol: symbol, items: items, selectedIndex: selectedIndex)
+        pill.helpText = tip
+        pill.frame = NSRect(x: card.bounds.width - 16 - width, y: y + 8, width: width, height: 28)
+        pill.autoresizingMask = [.minXMargin]
+        pill.onSelect = onSelect
+        card.addSubview(pill)
+        return pill
     }
 
     func changeCredentialStorage(to keychain: Bool) {

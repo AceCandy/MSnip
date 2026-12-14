@@ -1,18 +1,26 @@
 import Foundation
 
 /// 界面文案本地化：源码以简体中文原文作键，`Resources/<语言>.lproj/Localizable.strings` 提供英文译文；
-/// 繁体界面在运行时把简体原文转成台湾繁体（`zh-Hant.lproj` 的词组规则加 ICU「Hans-Hant」逐字转换，规则表达不了的键整条译出）。
+/// 繁体界面在运行时把简体原文转成台湾繁体（`zh-Hant.lproj/Localizable.strings` 中 `\t` 前缀的词组规则加 ICU「Hans-Hant」逐字转换，规则表达不了的键整条译出）。
 /// 当前语言没有译文时回落中文原文。插值文案写成 `L("已复制 %@ 项", count)`，译文可用 `%1$@` 调整参数顺序。
 public enum MSnipL10n {
+    /// 繁体单一译文表中词组规则条目的键前缀（源码 `L()` 键均不以 `\t` 开头，与整条译文无冲突）
+    public static let phraseKeyPrefix = "\t"
+
     /// 已解析的界面语言（不含「跟随系统」）
     public enum Language: Sendable, Equatable {
         case simplifiedChinese, traditionalChinese, english
 
         init?(identifier: String) {
-            if identifier.hasPrefix("en") { self = .english; return }
-            guard identifier.hasPrefix("zh") else { return nil }
-            let traditional = ["zh-Hant", "zh-TW", "zh-HK", "zh-MO"].contains { identifier.hasPrefix($0) }
-            self = traditional ? .traditionalChinese : .simplifiedChinese
+            let parts = identifier.replacingOccurrences(of: "_", with: "-").lowercased().split(separator: "-")
+            switch parts.first {
+            case "en": self = .english
+            case "zh":
+                let traditional = !parts.contains("hans")
+                    && parts.dropFirst().contains { ["hant", "tw", "hk", "mo"].contains($0) }
+                self = traditional ? .traditionalChinese : .simplifiedChinese
+            default: return nil
+            }
         }
 
         var tableLocalization: String? {
@@ -38,9 +46,16 @@ public enum MSnipL10n {
 
         init(language: Language, table: [String: String], phrases: [String: String] = [:]) {
             self.language = language
-            self.table = table
-            self.phrases = phrases
-            phraseLengths = Set(phrases.keys.map(\.count)).sorted(by: >)
+            if language == .traditionalChinese {
+                var (entries, mergedPhrases) = MSnipL10n.splitTraditionalTable(table)
+                for (k, v) in phrases { mergedPhrases[k] = v }
+                self.table = entries
+                self.phrases = mergedPhrases
+            } else {
+                self.table = table
+                self.phrases = phrases
+            }
+            phraseLengths = Set(self.phrases.keys.map(\.count).filter { $0 > 0 }).sorted(by: >)
         }
 
         /// 从左到右在每个位置取最长的规则片段替换，规则没覆盖的连续部分交给 ICU 逐字转换
@@ -107,21 +122,34 @@ public enum MSnipL10n {
         preferredLocalizations.first.flatMap(Language.init(identifier:)) ?? .simplifiedChinese
     }
 
+    /// 拆分繁体单一译文表：`\t` 前缀键为词组规则，其余为整条译文
+    public static func splitTraditionalTable(_ raw: [String: String]) -> (entries: [String: String], phrases: [String: String]) {
+        var entries: [String: String] = [:], phrases: [String: String] = [:]
+        for (k, v) in raw {
+            if k.hasPrefix(phraseKeyPrefix) {
+                let phrase = String(k.dropFirst(phraseKeyPrefix.count))
+                if !phrase.isEmpty { phrases[phrase] = v }
+            } else {
+                entries[k] = v
+            }
+        }
+        return (entries, phrases)
+    }
+
     /// 不走 `Bundle.localizedString`：zh-Hans.lproj 没有 Localizable.strings 时，系统会回落到开发语言（en）的表，
     /// 导致选了简体中文仍显示英文。
     private static let bundleCatalog: Catalog = {
         let language = resolveLanguage(preferredLocalizations: Bundle.main.preferredLocalizations)
-        let table = language.tableLocalization.flatMap { bundleTable("Localizable", localization: $0) }
-        // 单测进程的主 Bundle 没有 lproj，读不到英文表时界面显示的是中文原文
-        if language == .english && table == nil { return Catalog(language: .simplifiedChinese, table: [:]) }
-        let phrases = language == .traditionalChinese ? bundleTable("Phrases", localization: "zh-Hant") : nil
-        return Catalog(language: language, table: table ?? [:], phrases: phrases ?? [:])
+        let table = language.tableLocalization.flatMap(bundleTable(localization:))
+        // 单测进程的主 Bundle 没有 lproj，读不到对应表时回落简体中文原文
+        if language != .simplifiedChinese && table == nil { return Catalog(language: .simplifiedChinese, table: [:]) }
+        return Catalog(language: language, table: table ?? [:])
     }()
 
-    /// 打包后是 `bundle.sh` 压出的 `<名称>.strings.lzma`，未经打包的开发构建读原始 `.strings`
-    private static func bundleTable(_ name: String, localization: String) -> [String: String]? {
-        (Bundle.main.url(forResource: name + ".strings", withExtension: "lzma", subdirectory: nil, localization: localization)
-            ?? Bundle.main.url(forResource: name, withExtension: "strings", subdirectory: nil, localization: localization))
+    /// 打包后是 `bundle.sh` 压出的 `Localizable.strings.lzma`，未经打包的开发构建读原始 `.strings`
+    private static func bundleTable(localization: String) -> [String: String]? {
+        (Bundle.main.url(forResource: "Localizable.strings", withExtension: "lzma", subdirectory: nil, localization: localization)
+            ?? Bundle.main.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: localization))
             .flatMap(loadTable(contentsOf:))
     }
 

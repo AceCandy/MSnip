@@ -25,9 +25,7 @@ enum DebugSettingsSnapshot {
                 fputs("cannot read \(table.path)\n", stderr)
                 exit(1)
             }
-            // 繁体界面另有词组规则（英文没有这个文件）
-            let phrases = MSnipL10n.loadTable(contentsOf: lproj.appendingPathComponent("Phrases.strings")) ?? [:]
-            MSnipL10n.setOverrideTable(dict, phrases: phrases, language: MSnipL10n.resolveLanguage(preferredLocalizations: [lang]))
+            MSnipL10n.setOverrideTable(dict, language: MSnipL10n.resolveLanguage(preferredLocalizations: [lang]))
             suffix = lang
         }
         if let sFlag = args.firstIndex(of: "--surface"), sFlag + 1 < args.count,

@@ -35,7 +35,7 @@
   - `TranslationPatchLayout.swift`：原位翻译译文底色块排版（译文按原字号放不下时先向右、再向下扩进原图上的纯底色空白处，不压住其他段落与内容；底色块完全不透明，原文不会透出残影）。
   - `RowLabelMatcher.swift`：设置页「行标签 → 控件」配对（开关、下拉、滑块、输入框本身没有文字，旁白靠同一行左侧的说明文字读出名称）。
   - `UpdateCheck.swift`：检查更新的版本号比较、GitHub `releases/latest` 解析（只认本仓库发布页链接，过滤草稿与预发布）与每天一次的检查间隔。
-  - `Localization.swift`：`L()` 界面文案本地化（中文原文作键、只认 `%@` 占位符的防崩溃格式化；界面语言解析为简体 / 繁体 / 英文 `MSnipL10n.Language`；繁体在运行时转换：键有整条译文就用它，否则按 `Phrases.strings` 的词组规则从左到右取最长片段替换，其余部分用 ICU「Hans-Hant」逐字转换，结果按键缓存；语种名（`chineseForDisplay`）也走这套转换）与界面语言偏好 `MSnipInterfaceLanguage`。
+  - `Localization.swift`：`L()` 界面文案本地化（中文原文作键、只认 `%@` 占位符的防崩溃格式化；界面语言解析为简体 / 繁体 / 英文 `MSnipL10n.Language`；繁体在运行时转换：键有整条译文就用它，否则按单一 `zh-Hant.lproj/Localizable.strings` 中 `\t` 前缀的词组规则从左到右取最长片段替换，其余部分用 ICU「Hans-Hant」逐字转换，结果按键缓存；语种名（`chineseForDisplay`）也走这套转换）与界面语言偏好 `MSnipInterfaceLanguage`。
 - `Sources/MSnip/`：macOS AppKit 平台接入层：
   - `App/`：菜单栏 `NSStatusItem`、应用主控制器生命周期、快存与各子会话路由；`AppOCRRouting.swift` 是识字的统一出口（静默识字时提示一直显示到出结果，两秒后带上已等待秒数，可点「改看双栏」放弃静默改开双栏）。
   - `Config/`：本地 JSON 偏好配置、导出导入/诊断报告与开机自启封装（`SMAppService` / `LaunchAgents`）。
@@ -51,7 +51,7 @@
   - `Debug/`：仅 Debug 构建的离屏检查：`--debug-render-settings` 的窗口渲染与截断审计、实况文本对位、设置保存次数审计。
   - `System/`：`MSnipOptionPopover` 全应用统一下拉菜单（换到另一个下拉时旧菜单立即关闭，关闭回调按弹出序号只清理自己）、Carbon/CGEventTap 全局热键、剪贴板/保存面板、全局外观协调、权限引导、Toast HUD、悬浮速览卡、诊断日志接入（`DiagnosticLogging`）与检查更新（`UpdateChecker`：打开设置面板或展开状态栏菜单超过 10 分钟冷却后静默检查一次并复用 ETag，有新版时点亮设置窗左上角版本胶囊并原位刷新菜单顶部入口；点击更新前若缓存超过 30 秒先核对 `releases/latest` 防止连续发版后误装旧包；后台不轮询、开发构建不联网）。
 - `Sources/MSnipTests/`：零外部测试框架依赖的自动化单测套件（兼容仅安装 CommandLineTools 的环境）。
-- `Resources/<语言>.lproj/`：`Localizable.strings`（英文译文表，键为源码中的中文原文）与 `InfoPlist.strings`（权限说明）；繁体中文没有全量译文表，`zh-Hant.lproj` 里的 `Phrases.strings`（简体片段 → 台湾繁体片段的词组规则，每条都是片段单独转换的结果，套在任何文字上都成立）与 `Localizable.strings`（规则表达不了的整条译文）都由 `swift scripts/generate-zh-hant.swift` 生成，用语改 `scripts/zh-hant-terms.tsv`，不要手改；`bundle.sh` 去掉整行注释后以 UTF-8 文本拷入 App（比二进制 plist 小约 20%），因此注释必须写在单行 `/* … */` 内；除 `InfoPlist.strings` 外的表再用 LZMA 压成 `<名称>.strings.lzma`（约省 2/3，由 `MSnipL10n.loadTable` 解压读取），`InfoPlist.strings` 由系统读取，保持原样。
+- `Resources/<语言>.lproj/`：`Localizable.strings`（英文译文表，键为源码中的中文原文）与 `InfoPlist.strings`（权限说明）；繁体中文没有全量译文表，`zh-Hant.lproj/Localizable.strings` 将 `\t` 前缀的词组规则（简体片段 → 台湾繁体片段，每条都是片段单独转换的结果，套在任何文字上都成立）与规则表达不了的整条译文合并在同一个文件里，由 `swift scripts/generate-zh-hant.swift` 生成，用语改 `scripts/zh-hant-terms.tsv`，不要手改；`bundle.sh` 去掉整行注释后以 UTF-8 文本拷入 App（比二进制 plist 小约 20%），因此注释必须写在单行 `/* … */` 内；`Localizable.strings` 再用 LZMA 压成 `Localizable.strings.lzma`（约省 2/3，由 `MSnipL10n.loadTable` 解压读取），`InfoPlist.strings` 由系统读取，保持原样。
 - `scripts/`：`bundle.sh`（单文件行数守门、按芯片单架构构建（默认本机架构，`--arch x86_64` 交叉编译 Intel 版；arm64 ≤ 3.6 MB、x86_64 ≤ 5.0 MB 体积守门）、纯矢量图标 `.icns` 生成（切片存为调色板 PNG，超过 256 色的大尺寸只合并抗锯齿边缘色，误差超限自动回退真彩）与签名；本地构建也开启加固运行时，`--release` 改用 Developer ID 签名并公证）、`notarize.sh`（Developer ID 签名、Apple 公证、盖章与 Gatekeeper 复核）、`install.sh`（本机安装须带 `--rebuild` 走本机固定证书签名，避免误装 ad-hoc 包清掉权限）、`setup-cert.sh`、`generate-zh-hant.swift`（经 OpenCC `s2twp` 与台湾用语表算出每个键的繁体译文，再反推成词组规则（只取片段单独转换的结果）与少量整条译文，并按运行时的算法逐条核对与译文一致，需 `brew install opencc`；重复运行结果逐字节相同）、`update-cask.sh`（按 Release 上 arm64 与 x86_64 两个包生成按芯片分发的 Cask，并核对包内版本与架构）。
 - `.github/workflows/`：`ci.yml`（行数守门、单测与 arm64 / x86_64 打包；只改 `Casks/`、`docs/` 或 Markdown 时不运行，推送标签也不运行，同一分支或 PR 有新提交时取消旧任务）、`release.yml`（推送 `v*` 标签时签名公证、上传草稿 Release 并提 Cask PR；仓库变量 `MSNIP_RELEASE_SIGNING=true` 才运行，配置见 `docs/RELEASING.md`）。
 
@@ -82,7 +82,7 @@ bash scripts/bundle.sh                  # 本机单架构极致瘦身打包（�
 bash scripts/bundle.sh --arch x86_64    # 交叉编译 Intel 版（≤ 5.0 MB）；不加参数打本机架构
 bash scripts/bundle.sh --arch arm64 --release  # 发版包：Developer ID 签名 + Apple 公证（需证书与凭据，见 docs/RELEASING.md）
 bash scripts/install.sh --rebuild       # 用本机固定证书重编并安装启动至 /Applications/MSnip.app（必带 --rebuild，防止误装 bundle.sh 留下的 ad-hoc 包而清空权限）
-swift scripts/generate-zh-hant.swift    # 按英文表的键重新生成繁体词组规则 Resources/zh-Hant.lproj/Phrases.strings 与整条译文 Localizable.strings（需 brew install opencc；用语改 scripts/zh-hant-terms.tsv）
+swift scripts/generate-zh-hant.swift    # 按英文表的键重新生成繁体单一转换表 Resources/zh-Hant.lproj/Localizable.strings（需 brew install opencc；用语改 scripts/zh-hant-terms.tsv）
 bash scripts/update-cask.sh             # 上传 Release 后，用线上 arm64 / x86_64 两个 Zip 重新生成 Casks/msnip.rb
 swift run MSnip --debug-render-settings /tmp/shots --lang en  # 仅 Debug：离屏渲染设置窗口（含各服务/引擎表单与三个弹窗）、权限引导、各工具栏、速览卡、暂存架与拼图窗口，并做截断审计、窗口控制器回收检查与识字窗口实况文本对位检查（只读，不碰用户配置；有截断退出码 2，控制器未释放退出码 3，高亮字块与拖选偏离原图退出码 4，设置表单联动出错（切换服务后密钥仍以明文显示、改导出格式后文件名示例未刷新）退出码 5，控件缺旁白名称或键盘 / 旁白操作失效退出码 6）
 ```

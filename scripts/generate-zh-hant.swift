@@ -1,9 +1,10 @@
 #!/usr/bin/env swift
 // 生成繁体中文（台湾用语）界面的运行时转换数据：
 //   1. 对 en 表的每个键（简体原文）按 scripts/zh-hant-terms.tsv 与 OpenCC s2twp 算出目标译文（只在内存中，规则见用语表开头）；
-//   2. 由目标译文反推「简体片段 → 繁体片段」词组规则，写入 Resources/zh-Hant.lproj/Phrases.strings；
+//   2. 由目标译文反推「简体片段 → 繁体片段」词组规则（键加 `\t` 前缀），与规则表达不了的整条译文合并写入单个
+//      Resources/zh-Hant.lproj/Localizable.strings（单文件减少磁盘块与签名开销）：
 //      每条规则都等于这个片段单独转换的结果，所以对任何文字都安全：新加的键不重新生成时按 ICU 加这些规则转换，
-//      重新生成后新键的台湾用语才齐全；规则表达不了的键整条写入 Resources/zh-Hant.lproj/Localizable.strings；
+//      重新生成后新键的台湾用语才齐全；
 //   3. 用与 MSnipL10n 相同的算法（整条译文优先，否则从左到右取最长规则片段，其余交给 ICU「Hans-Hant」）
 //      转换全部键，与目标译文逐字比对，有任何一条不同即失败。
 // 用法：swift scripts/generate-zh-hant.swift（需先 brew install opencc，从 PATH 中查找）；重复运行结果逐字节相同。
@@ -118,7 +119,10 @@ func parseStrings(_ text: String) -> [String: String]? {
 }
 
 func escaped(_ text: String) -> String {
-    text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n")
+    text.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+        .replacingOccurrences(of: "\n", with: "\\n")
+        .replacingOccurrences(of: "\t", with: "\\t")
 }
 guard let golden = parseStrings(keys.indices.map { "\"\(keys[$0])\" = \"\(values[$0])\";" }.joined(separator: "\n")),
       let enParsed = parseStrings(enText), Set(golden.keys) == Set(enParsed.keys)
@@ -320,13 +324,12 @@ func write(_ table: [String: String], header: [String], to name: String) {
     try! text.write(to: url, atomically: true, encoding: .utf8)
 }
 
-write(rules, header: [
-    "/* MSnip 繁體中文（台灣）介面的詞組規則：簡體片段 → 台灣繁體片段。由 scripts/generate-zh-hant.swift 生成，請改 scripts/zh-hant-terms.tsv 後重新生成，不要直接編輯。 */",
-    "/* 執行時從左到右在每個位置取最長的片段替換，其餘部分交給 ICU「Hans-Hant」逐字轉換；每條規則都是該片段單獨轉換的結果，套在任何文字上都成立。 */",
-], to: "Phrases.strings")
-write(entries, header: [
-    "/* MSnip 繁體中文（台灣）介面中詞組規則表達不了、需要整條譯出的文案。由 scripts/generate-zh-hant.swift 生成，請改 scripts/zh-hant-terms.tsv 後重新生成，不要直接編輯。 */",
-    "/* 鍵是 Swift 裡傳給 L(\"…\") 的簡體原文；其餘的鍵在執行時按 Phrases.strings 與 ICU 轉成繁體。 */",
+var combined = entries
+for (k, v) in rules { combined["\t" + k] = v }
+write(combined, header: [
+    "/* MSnip 繁體中文（台灣）介面的執行時轉換資料：\\t 前綴鍵為詞組規則（簡體片段 → 台灣繁體片段），其餘為詞組規則表達不了的整條譯文。 */",
+    "/* 由 scripts/generate-zh-hant.swift 生成，請改 scripts/zh-hant-terms.tsv 後重新生成，不要直接編輯。 */",
 ], to: "Localizable.strings")
-print("✓ 已生成 \(outDir.path)/Phrases.strings（词组规则 \(rules.count) 条）与 Localizable.strings（整条译文 \(entries.count) 条），"
+try? FileManager.default.removeItem(at: outDir.appendingPathComponent("Phrases.strings"))
+print("✓ 已生成 \(outDir.path)/Localizable.strings（整条译文 \(entries.count) 条 + 词组规则 \(rules.count) 条），"
       + "\(golden.count) 个键逐字一致（用语表：转换前规则 \(sources.count) 条、词组规则 \(phrases.count) 条、整条覆盖 \(overrides.count) 条）")
