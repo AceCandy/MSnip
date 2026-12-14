@@ -1907,3 +1907,7 @@
 "内置与免 Key" = "Built-in & Free";
 "AI 大模型" = "AI LLMs";
 "专用翻译接口" = "Translation APIs";
+"在菜单栏中显示" = "Show in Menu Bar";
+"隐藏后快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置" = "Shortcuts keep working when hidden; open MSnip again from Launchpad or Finder to get back to Settings";
+"菜单栏图标已隐藏" = "Menu bar icon hidden";
+"快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置" = "Shortcuts keep working; open MSnip again from Launchpad or Finder to get back to Settings";

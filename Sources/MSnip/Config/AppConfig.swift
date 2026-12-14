@@ -18,6 +18,7 @@ struct AppConfig: Codable {
     var colorCopyFormat: ColorCopyFormat = .hex
     var showShortcutTips: Bool = true
     var autoSnapEnabled: Bool = true
+    var showMenuBarIcon: Bool = true
     var preferredRecordingFormat: RecordingFormat = .gif
     var recordInteractionHUD: Bool = true
     var recordingOptions: RecordingOptions = RecordingOptions()
@@ -53,7 +54,7 @@ struct AppConfig: Codable {
         case hotKeyPreset, hotKeysEnabled, forcePriorityHotKeys, globalHotKeyOverrides, customCanvasKeys
         case customCaptureCombo, customPinCombo, customOCRCombo
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
-        case colorCopyFormat, showShortcutTips, autoSnapEnabled, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
+        case colorCopyFormat, showShortcutTips, autoSnapEnabled, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
         case selectionBubbleEnabled, textTranslateShowDictionary
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
@@ -92,6 +93,7 @@ struct AppConfig: Codable {
         colorCopyFormat = value(ColorCopyFormat.self, .colorCopyFormat) ?? .hex
         showShortcutTips = value(Bool.self, .showShortcutTips) ?? true
         autoSnapEnabled = value(Bool.self, .autoSnapEnabled) ?? true
+        showMenuBarIcon = value(Bool.self, .showMenuBarIcon) ?? true
         preferredRecordingFormat = value(RecordingFormat.self, .preferredRecordingFormat) ?? .gif
         recordInteractionHUD = value(Bool.self, .recordInteractionHUD) ?? true
         recordingOptions = value(RecordingOptions.self, .recordingOptions) ?? RecordingOptions()
@@ -153,6 +155,7 @@ struct AppConfig: Codable {
         try c.encode(colorCopyFormat, forKey: .colorCopyFormat)
         try c.encode(showShortcutTips, forKey: .showShortcutTips)
         try c.encode(autoSnapEnabled, forKey: .autoSnapEnabled)
+        try c.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
         try c.encode(preferredRecordingFormat, forKey: .preferredRecordingFormat)
         try c.encode(recordInteractionHUD, forKey: .recordInteractionHUD)
         try c.encode(recordingOptions, forKey: .recordingOptions)

@@ -121,8 +121,12 @@ extension AppController {
             guard let self else { return }
             let oldGlow = self.config.pinGlowStrength
             let oldHistoryLimit = self.config.captureHistoryLimit
+            let oldShowMenuBarIcon = self.config.showMenuBarIcon
             mutate(&self.config)
             self.config.save()
+            if self.config.showMenuBarIcon != oldShowMenuBarIcon {
+                self.applyMenuBarIconVisibility(announce: true)
+            }
             SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
             ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
             if self.config.captureHistoryLimit != oldHistoryLimit {

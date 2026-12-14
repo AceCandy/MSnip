@@ -212,6 +212,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         installStatusBarMenuPreHook()
         rebuildMenu()
+        applyMenuBarIconVisibility(announce: false)
+    }
+
+    /// 按设置显示或隐藏菜单栏图标；隐藏后全局快捷键照常工作，再次打开 App（`applicationShouldHandleReopen`）会打开设置
+    func applyMenuBarIconVisibility(announce: Bool) {
+        statusItem?.isVisible = config.showMenuBarIcon
+        guard announce, !config.showMenuBarIcon else { return }
+        ToastHUD.show(message: L("菜单栏图标已隐藏"), subtitle: L("快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置"), essential: true)
     }
 
     func updateMenuBarRecordingState(_ recording: Bool) {
