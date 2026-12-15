@@ -485,30 +485,30 @@ extension OverlayView {
         }
         let wasToolbarHidden = toolbar.isHidden
         toolbar.isHidden = false
-        let barSize = toolbar.frame.size
+        repositionToolbarPanels()
+        if wasToolbarHidden { MSnipUITheme.animateFloatingReveal(toolbar, dy: 3.0) }
+    }
+
+    /// 手动拖动横条时只更新跟随它的浮层，不重建主工具栏按钮。
+    func repositionToolbarPanels(duringDrag: Bool = false) {
+        guard let sel = selection, !toolbar.isHidden else { return }
         let sf = snapshot.screen.frame
         let vf = snapshot.screen.visibleFrame
         let safeTop = max(12, sf.maxY - vf.maxY + 8)
         let safeBottom = bounds.height - max(12, vf.minY - sf.minY + 12)
-        if let manual = manualToolbarOrigin {
-            let cx = min(max(6, manual.x), bounds.width - barSize.width - 6)
-            let cy = min(max(safeTop, manual.y), safeBottom - barSize.height)
-            toolbar.setFrameOrigin(NSPoint(x: round(cx), y: round(cy)))
-        } else {
-            let x = min(max(16, sel.maxX - barSize.width), bounds.width - barSize.width - 16)
-            let belowY = sel.maxY + 10
-            let aboveY = sel.minY - barSize.height - 10
-            let y: CGFloat
-            if belowY + barSize.height + 40 <= safeBottom {
-                y = belowY
-            } else if aboveY >= safeTop {
-                y = aboveY
+        let safe = CGRect(x: 6, y: safeTop, width: bounds.width - 12, height: safeBottom - safeTop)
+        var layout = OverlayToolbarLayout(selection: sel, pillSize: sidePills.frame.size, safeBounds: safe)
+        // 拖动时 ToolbarView 已按鼠标位置移动，保留抓取点。
+        if !duringDrag {
+            let barSize = toolbar.frame.size
+            if let manual = manualToolbarOrigin {
+                let cx = min(max(safe.minX, manual.x), safe.maxX - barSize.width)
+                let cy = min(max(safeTop, manual.y), safeBottom - barSize.height)
+                toolbar.setFrameOrigin(NSPoint(x: round(cx), y: round(cy)))
             } else {
-                y = max(safeTop, min(sel.maxY - barSize.height - 12, safeBottom - barSize.height))
+                toolbar.setFrameOrigin(layout.automaticOrigin(size: barSize, showPills: !isRecordingMode))
             }
-            toolbar.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
         }
-        if wasToolbarHidden { MSnipUITheme.animateFloatingReveal(toolbar, dy: 3.0) }
         repositionSubbar()
 
         if isRecordingMode {
@@ -519,44 +519,6 @@ extension OverlayView {
             syncSnapOverlayLayersOnly()
             return
         }
-
-        let wasSidePillsHidden = sidePills.isHidden
-        sidePills.isHidden = false
-        let pillSz = OverlaySidePillsView.viewSize
-        let rightX = sel.maxX + 10
-        let leftX = sel.minX - pillSz.width - 10
-        let px: CGFloat
-        let py: CGFloat
-        if rightX + pillSz.width + 6 <= bounds.width {
-            px = rightX
-            py = min(max(safeTop, sel.minY + 2), safeBottom - pillSz.height)
-        } else if leftX >= 8 {
-            px = leftX
-            py = min(max(safeTop, sel.minY + 2), safeBottom - pillSz.height)
-        } else {
-            px = max(8, min(sel.maxX - pillSz.width - 12, bounds.width - pillSz.width - 8))
-            py = min(max(safeTop + 4, sel.minY + 12), safeBottom - pillSz.height)
-        }
-        sidePills.setFrameOrigin(NSPoint(x: round(px), y: round(py)))
-        if wasSidePillsHidden { MSnipUITheme.animateFloatingReveal(sidePills, dy: 2.0) }
-
-        if activeSideSlider == .corner {
-            let wasCornerHidden = cornerSlider.isHidden
-            cornerSlider.ratio = cornerRadiusRatio
-            cornerSlider.isHidden = false
-            let sSz = OverlayCornerSliderView.barSize
-            let preferRightX = sidePills.frame.maxX + 8
-            let altLeftX = sidePills.frame.minX - sSz.width - 8
-            let sx = (preferRightX + sSz.width + 6 <= bounds.width)
-                ? preferRightX
-                : max(6, min(altLeftX, bounds.width - sSz.width - 6))
-            let sy = min(max(safeTop, sidePills.frame.minY + OverlaySidePillsView.slotCenterY(0) - sSz.height * 0.5), safeBottom - sSz.height)
-            cornerSlider.setFrameOrigin(NSPoint(x: round(sx), y: round(sy)))
-            if wasCornerHidden { MSnipUITheme.animateFloatingReveal(cornerSlider, dy: 2.0) }
-        } else {
-            cornerSlider.isHidden = true
-        }
-        repositionWatermarkAndQRPanels(sel: sel, safeTop: safeTop, safeBottom: safeBottom)
 
         if isSaveMenuVisible {
             let wasSaveHidden = saveMenu.isHidden
@@ -574,6 +536,26 @@ extension OverlayView {
             saveMenu.isHidden = true
         }
 
+        layout.obstacles.append(toolbar.frame)
+        if !subbar.isHidden { layout.obstacles.append(subbar.frame) }
+        if !saveMenu.isHidden { layout.obstacles.append(saveMenu.frame) }
+        let wasSidePillsHidden = sidePills.isHidden
+        sidePills.isHidden = false
+        let pills = layout.pills()
+        sidePills.setFrameOrigin(pills.origin)
+        if wasSidePillsHidden { MSnipUITheme.animateFloatingReveal(sidePills, dy: 2.0) }
+
+        if activeSideSlider == .corner {
+            let wasCornerHidden = cornerSlider.isHidden
+            cornerSlider.ratio = cornerRadiusRatio
+            cornerSlider.isHidden = false
+            let panel = layout.panel(beside: pills, slotCenterY: OverlaySidePillsView.slotCenterY(0), size: cornerSlider.frame.size)
+            cornerSlider.setFrameOrigin(panel.origin)
+            if wasCornerHidden { MSnipUITheme.animateFloatingReveal(cornerSlider, dy: 2.0) }
+        } else {
+            cornerSlider.isHidden = true
+        }
+        repositionWatermarkAndQRPanels(sel: sel, layout: layout)
         if let trV = inPlaceTranslateView { trV.frame = sel }
         syncSnapOverlayLayersOnly()
         syncShortcutTipsView()
@@ -631,7 +613,7 @@ extension OverlayView {
         subbar.textCapsule = style.textCapsule
     }
 
-    func repositionSubbar() {
+    private func repositionSubbar() {
         let shouldShow = !isRecordingMode && !toolbar.isHidden && !toolbar.inPlaceTranslateActive && (activeTool != nil || selectedObjectIndex != nil)
         guard shouldShow else {
             subbar.isHidden = true

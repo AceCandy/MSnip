@@ -278,7 +278,7 @@ extension OverlayView {
         toolbar.onAction = { [weak self] action in self?.handleToolbarAction(action) }
         toolbar.onDraggedOrigin = { [weak self] origin in
             self?.manualToolbarOrigin = origin
-            self?.repositionSubbar()
+            self?.repositionToolbarPanels(duringDrag: true)
         }
 
         subbar.colorIndex = initialColorIndex

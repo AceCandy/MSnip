@@ -212,6 +212,107 @@ public struct DetectedBarcode: Equatable, Sendable {
     }
 }
 
+/// 截图浮层使用左上角原点。横条在屏幕左缘会伸到选区右侧，矮选区的三个侧边按钮也可能高过选区。
+public struct OverlayToolbarLayout {
+    public let safeBounds: CGRect
+    public var obstacles: [CGRect] = []
+    private let selection: CGRect
+    private let anchor: CGRect
+    private let gap: CGFloat = 8
+
+    public init(selection: CGRect, pillSize: CGSize, safeBounds safe: CGRect) {
+        safeBounds = safe
+        self.selection = selection
+        let left = selection.minX - pillSize.width - 10
+        var x = selection.maxX + 10, y = selection.minY + 2
+        if x + pillSize.width > safe.maxX {
+            if left >= safe.minX + 2 {
+                x = left
+            } else {
+                // 选区几乎占满整屏时，在框内右上角留出控制柄的位置。
+                x = min(selection.maxX - 12, safe.maxX - 2) - pillSize.width
+                y = max(safe.minY + 4, selection.minY + 12)
+            }
+        }
+        anchor = CGRect(x: x.rounded(), y: y.rounded(), width: pillSize.width, height: pillSize.height)
+    }
+
+    /// 优先放在选区下方。靠近屏幕顶底且两栏横向相撞时，给竖条留出最小高度，避免两栏隔开。
+    public func automaticOrigin(size: CGSize, showPills: Bool) -> CGPoint {
+        let x = min(max(safeBounds.minX + 10, selection.maxX - size.width), safeBounds.maxX - size.width - 10).rounded()
+        var below = selection.maxY + 10
+        var above = selection.minY - 10 - size.height
+        if showPills && x < anchor.maxX + gap && x + size.width + gap > anchor.minX {
+            below = max(below, safeBounds.minY + anchor.height + gap)
+            above = min(above, safeBounds.maxY - anchor.height - gap - size.height)
+        }
+        let y: CGFloat
+        if below + size.height + 40 <= safeBounds.maxY {
+            y = below
+        } else if above >= safeBounds.minY {
+            y = above
+        } else {
+            y = max(safeBounds.minY, min(selection.maxY - size.height - 12, safeBounds.maxY - size.height))
+        }
+        return CGPoint(x: x, y: y.rounded())
+    }
+
+    public func pills() -> CGRect {
+        place(anchor, near: min(selection.midY, anchor.midY))
+    }
+
+    public func panel(beside pills: CGRect, slotCenterY: CGFloat, size: CGSize) -> CGRect {
+        let right = pills.maxX + gap
+        let left = pills.minX - size.width - gap
+        let fitsRight = right + size.width <= safeBounds.maxX
+        let center = pills.minY + slotCenterY
+        let rect = CGRect(x: fitsRight ? right : left, y: center - size.height / 2, width: size.width, height: size.height)
+        // 同侧被长菜单占满时，先尝试贴着按钮的另一侧，最后才绕到菜单边缘。
+        var layout = self
+        layout.obstacles.append(pills)
+        return layout.place(rect, near: center, alternateX: fitsRight ? left : right)
+    }
+
+    /// 优先沿原来的列向上或向下让开。保存菜单占满该列时，才尝试从障碍物两侧绕开。
+    private func place(_ rect: CGRect, near centerY: CGFloat, alternateX: CGFloat? = nil) -> CGRect {
+        let x = max(safeBounds.minX, min(rect.minX.rounded(), safeBounds.maxX - rect.width))
+        let y = max(safeBounds.minY, min(rect.minY.rounded(), safeBounds.maxY - rect.height))
+        let preferred = CGRect(origin: CGPoint(x: x, y: y), size: rect.size)
+        func clear(_ frame: CGRect) -> Bool {
+            let padded = frame.insetBy(dx: -gap, dy: -gap)
+            return !obstacles.contains(where: padded.intersects)
+        }
+        if clear(preferred) { return preferred }
+
+        var best: CGRect?
+        var distance = CGFloat.infinity
+        func tryColumn(_ cx: CGFloat) {
+            guard cx >= safeBounds.minX, cx + rect.width <= safeBounds.maxX else { return }
+            func consider(_ cy: CGFloat) {
+                let frame = CGRect(origin: CGPoint(x: cx, y: cy), size: rect.size)
+                let d = abs(cx - x) + abs(frame.midY - centerY)
+                guard d < distance, safeBounds.contains(frame), clear(frame) else { return }
+                best = frame
+                distance = d
+            }
+            consider(y)
+            for bar in obstacles {
+                consider(bar.minY - gap - rect.height)
+                consider(bar.maxY + gap)
+            }
+        }
+        tryColumn(x)
+        if best == nil, let alternateX { tryColumn(alternateX) }
+        if best == nil {
+            for bar in obstacles {
+                tryColumn(bar.minX - gap - rect.width)
+                tryColumn(bar.maxX + gap)
+            }
+        }
+        return best ?? preferred
+    }
+}
+
 /// 选区内多个原位二维码气泡的居中防重叠排布（优先贴于每个二维码正上方居中，自动避让边缘、工具栏、尺寸胶囊与相邻气泡）
 public enum OverlayQRBannerLayout {
     public static func place(

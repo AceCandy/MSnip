@@ -276,7 +276,7 @@ extension OverlayView {
     }
 
     /// 布局选区右侧快捷水印面板与每个二维码正上方居中的独立微胶囊
-    func repositionWatermarkAndQRPanels(sel: CGRect, safeTop: CGFloat, safeBottom: CGFloat) {
+    func repositionWatermarkAndQRPanels(sel: CGRect, layout: OverlayToolbarLayout) {
         if activeSideSlider == .watermark {
             let wasWatermarkHidden = watermarkPanel.isHidden
             watermarkPanel.activeStyle = activeWatermarkStyle
@@ -285,15 +285,8 @@ extension OverlayView {
             watermarkPanel.sizeScaleValue = watermarkConfig.sizeScale
             watermarkPanel.includeDate = watermarkConfig.includeDate
             watermarkPanel.isHidden = false
-            let wSz = OverlayWatermarkPanelView.panelSize
-            let preferRightX = sidePills.frame.maxX + 8
-            let altLeftX = sidePills.frame.minX - wSz.width - 8
-            let wx = (preferRightX + wSz.width + 6 <= bounds.width)
-                ? preferRightX
-                : max(6, min(altLeftX, bounds.width - wSz.width - 6))
-            let slotCenterY = sidePills.frame.minY + OverlaySidePillsView.slotCenterY(1)
-            let wy = min(max(safeTop, slotCenterY - wSz.height * 0.5), safeBottom - wSz.height)
-            watermarkPanel.setFrameOrigin(NSPoint(x: round(wx), y: round(wy)))
+            let panel = layout.panel(beside: sidePills.frame, slotCenterY: OverlaySidePillsView.slotCenterY(1), size: watermarkPanel.frame.size)
+            watermarkPanel.setFrameOrigin(panel.origin)
             if wasWatermarkHidden { MSnipUITheme.animateFloatingReveal(watermarkPanel, dy: 2.0) }
         } else {
             watermarkPanel.isHidden = true
@@ -321,9 +314,7 @@ extension OverlayView {
         }
         guard !visibleIndices.isEmpty else { return }
 
-        var obstacles: [CGRect] = []
-        if !toolbar.isHidden { obstacles.append(toolbar.frame) }
-        if !subbar.isHidden { obstacles.append(subbar.frame) }
+        var obstacles = layout.obstacles
         if !sidePills.isHidden { obstacles.append(sidePills.frame) }
         if !cornerSlider.isHidden { obstacles.append(cornerSlider.frame) }
         if !watermarkPanel.isHidden { obstacles.append(watermarkPanel.frame) }
@@ -334,8 +325,8 @@ extension OverlayView {
             pillSizes: pillSizes,
             selection: sel,
             canvasWidth: bounds.width,
-            safeTop: safeTop,
-            safeBottom: safeBottom,
+            safeTop: layout.safeBounds.minY,
+            safeBottom: layout.safeBounds.maxY,
             hudPillFrame: hudFrame,
             obstacles: obstacles
         )

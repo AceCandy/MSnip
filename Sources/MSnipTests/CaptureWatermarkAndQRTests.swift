@@ -4,6 +4,8 @@ import MSnipCore
 
 /// 截图快捷水印配置、自适应明暗采样、所见即所得烘焙与结构化二维码解析单测
 func testCaptureWatermarkAndQR() {
+    testOverlaySidePanels()
+
     // 1) 快捷水印配置：样式兜底、透明度钳位、文案与日期拼接、Codable 往返
     let fallbackStyle = CaptureWatermarkConfig(preferredStyle: .none, text: "  @xy  ", opacity: 0.02, sizeScale: 0.1, includeDate: false)
     check(fallbackStyle.preferredStyle == .corner, "水印记忆样式不应存为 .none，默认回落角标")
@@ -301,4 +303,70 @@ func testCaptureWatermarkAndQR() {
     )
     check(topOrigins.count == 1 && abs(topOrigins[0].y - (topQR.maxY + 6)) <= 1.0 && abs((topOrigins[0].x + pillSz.width * 0.5) - topQR.midX) <= 1.0,
           "顶部空间不足时气泡应自动回退到二维码正下方居中: got \(topOrigins)")
+}
+
+private func testOverlaySidePanels() {
+    let safe = CGRect(x: 6, y: 38, width: 988, height: 485)
+    let size = CGSize(width: 28, height: 82)
+    let watermark = CGSize(width: 218, height: 98)
+    let corner = CGSize(width: 168, height: 32)
+    // 2× 屏上 722 × 82 px 的选区，主栏左缘被屏幕夹住，复制按钮正好挡住原来的第三格。
+    let row = CGRect(x: 128, y: 146, width: 361, height: 41)
+    let bar = CGRect(x: 16, y: 197, width: 588, height: 34)
+    func positioned(_ selection: CGRect, _ bars: [CGRect]) -> OverlayToolbarLayout {
+        var layout = OverlayToolbarLayout(selection: selection, pillSize: size, safeBounds: safe)
+        layout.obstacles = bars
+        return layout
+    }
+    let layout = positioned(row, [bar])
+    check(layout.automaticOrigin(size: bar.size, showPills: true) == bar.origin, "矮选区上方有空间时不移动主栏")
+    let pills = layout.pills()
+    check(pills.minX == row.maxX + 10 && pills.maxY == bar.minY - 8, "矮选区侧栏应在右侧向上靠近主栏边缘")
+    for (slot, panelSize) in [(CGFloat(15), corner), (CGFloat(41), watermark)] {
+        let panel = layout.panel(beside: pills, slotCenterY: slot, size: panelSize)
+        check(safe.contains(panel) && panel.minX == pills.maxX + 8 && panel.maxY <= bar.minY - 8,
+              "展开的圆角或水印面板也要避开横条")
+    }
+
+    let clear = positioned(row.offsetBy(dx: 240, dy: 0), [bar.offsetBy(dx: 125, dy: 0)])
+    check(clear.pills().origin == CGPoint(x: 739, y: 148),
+          "主栏右缘已对齐选区时，即使选区很矮也保留原来位置")
+    let top = CGRect(x: 30, y: 41, width: 123, height: 20)
+    let topBar = CGRect(x: 16, y: 71, width: 588, height: 34)
+    let subbar = CGRect(x: 16, y: 110, width: 423, height: 32)
+    let stacked = positioned(top, [topBar, subbar])
+    let below = stacked.pills()
+    check(safe.contains(below) && below.minY >= subbar.maxY + 8, "顶部空间不足时须避开完整的双层工具栏")
+
+    let right = CGRect(x: 754, y: 463, width: 226, height: 41)
+    let aboveBar = CGRect(x: 392, y: 419, width: 588, height: 34)
+    let mirrored = positioned(right, [aboveBar])
+    let left = mirrored.pills()
+    check(left.maxX == right.minX - 10 && left.maxY <= aboveBar.minY - 8 && safe.contains(left),
+          "选区贴右下角时左侧竖条要避开上方工具栏和 Dock")
+
+    for selection in [top, right] {
+        var automatic = positioned(selection, [])
+        let origin = automatic.automaticOrigin(size: bar.size, showPills: true)
+        let primary = CGRect(origin: origin, size: bar.size)
+        automatic.obstacles = [primary]
+        let side = automatic.pills()
+        check(safe.contains(primary) && safe.contains(side) && !side.intersects(primary),
+              "贴边时主栏须给竖条留足位置")
+        check(side.minY < selection.maxY && side.maxY > selection.minY, "贴边时竖条应紧靠选区，不能隔着主栏")
+    }
+    check(stacked.automaticOrigin(size: bar.size, showPills: false) == topBar.origin, "录屏不显示竖条，无需预留空间")
+
+    let menu = CGRect(x: 346, y: 90, width: 204, height: 101)
+    let dragged = positioned(row, [bar, menu])
+    let moved = dragged.pills()
+    check(moved.minY >= bar.maxY + 8 && !moved.intersects(menu), "手动拖动横条后须一起避开上方弹出的保存菜单")
+
+    var compact = OverlayToolbarLayout(selection: CGRect(x: 44, y: 210, width: 266, height: 281),
+                                       pillSize: size, safeBounds: CGRect(x: 6, y: 38, width: 774, height: 458))
+    compact.obstacles = [CGRect(x: 50, y: 132, width: 639, height: 34), CGRect(x: 431, y: 172, width: 204, height: 243)]
+    let strip = compact.pills()
+    let panel = compact.panel(beside: strip, slotCenterY: 41, size: watermark)
+    check(compact.safeBounds.contains(panel) && panel.maxX == strip.minX - 8 &&
+          !compact.obstacles.contains(where: panel.intersects), "同侧上下都放不下水印面板时要换到竖条另一侧")
 }
