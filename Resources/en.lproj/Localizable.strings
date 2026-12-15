@@ -692,9 +692,9 @@
 "有道 OCR" = "Youdao OCR";
 "自定义 OCR" = "Custom OCR";
 "纯 LaTeX" = "Plain";
-"$ 行内 $" = "$ … $";
-"$$ 行间 $$" = "$$ … $$";
-"\\[ 块级 \\]" = "\\[ … \\]";
+"$行内$" = "$ … $";
+"$$行间$$" = "$$ … $$";
+"\\[块级\\]" = "\\[ … \\]";
 "SimpleTex 专用公式识别" = "SimpleTex formula recognition";
 "Mathpix 学术公式识别" = "Mathpix formula recognition";
 "视觉大模型" = "Vision LLM";

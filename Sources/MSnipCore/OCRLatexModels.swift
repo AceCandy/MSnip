@@ -190,9 +190,9 @@ public enum LatexWrapFormat: String, CaseIterable, Codable, Sendable {
     public var shortTitle: String {
         switch self {
         case .raw:             return L("纯 LaTeX")
-        case .inlineDollar:    return L("$ 行内 $")
-        case .blockDollar:     return L("$$ 行间 $$")
-        case .displayBrackets: return L("\\[ 块级 \\]")
+        case .inlineDollar:    return L("$行内$")
+        case .blockDollar:     return L("$$行间$$")
+        case .displayBrackets: return L("\\[块级\\]")
         }
     }
 

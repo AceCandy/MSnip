@@ -30,6 +30,7 @@ final class GeekSegmentControl: NSView {
         }
     }
     var monoFont: Bool = false { didSet { labelsView.needsDisplay = true } }
+    var fontSize: CGFloat? = nil { didSet { syncSubviews(animated: false); labelsView.needsDisplay = true } }
     /// 强制各段按文字宽度分配；为 false 时等宽，但等宽放不下（如较长译文）会自动改为按文字宽度分配
     var proportional: Bool = false {
         didSet {
@@ -104,11 +105,16 @@ final class GeekSegmentControl: NSView {
 
     fileprivate static let pad: CGFloat = 2.5
 
+    fileprivate func segmentFont(active: Bool) -> NSFont {
+        let weight: NSFont.Weight = active ? .semibold : .regular
+        return monoFont
+            ? .monospacedSystemFont(ofSize: fontSize ?? 12.0, weight: weight)
+            : .systemFont(ofSize: fontSize ?? 12.5, weight: weight)
+    }
+
     /// 单段完整显示文字（按选中态粗体）与图标所需的宽度
     private func contentWidths() -> [CGFloat] {
-        let font: NSFont = monoFont
-            ? .monospacedSystemFont(ofSize: 12.0, weight: .semibold)
-            : .systemFont(ofSize: 12.5, weight: .semibold)
+        let font = segmentFont(active: true)
         return items.enumerated().map { i, label in
             let iconW: CGFloat = (symbols?.indices.contains(i) == true) ? 14 + 5 : 0
             return GeekTheme.measureTextWidth(label, font: font) + 2 + iconW + 12
@@ -129,8 +135,14 @@ final class GeekSegmentControl: NSView {
         var widths = Array(repeating: inner / CGFloat(max(1, items.count)), count: items.count)
         if proportional || fittingWidth > bounds.width + 0.5 {
             let content = contentWidths()
-            let extra = max(0, inner - content.reduce(0, +)) / CGFloat(max(1, items.count))
-            widths = content.map { $0 + extra }
+            let total = content.reduce(0, +)
+            if total > inner, total > 0 {
+                let scale = inner / total
+                widths = content.map { $0 * scale }
+            } else {
+                let extra = max(0, inner - total) / CGFloat(max(1, items.count))
+                widths = content.map { $0 + extra }
+            }
         }
         var x = Self.pad
         return widths.map { w in
@@ -250,9 +262,9 @@ private final class GeekSegmentLabelsView: NSView {
         guard let owner, !owner.items.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let rects = owner.segmentRects()
         #if DEBUG
-        // 各段按文字宽度分配后仍超出控件：文字没被截断，但右侧几段会画到控件外，截断审计要把它报出来
-        if let last = rects.last, last.maxX > bounds.width - GeekSegmentControl.pad + 0.5 {
-            TruncationAudit.record(owner.items.joined(separator: " | "), needed: last.maxX + GeekSegmentControl.pad, available: bounds.width)
+        // 各段按文字宽度分配后仍超出控件：记录到截断审计，避免窄宽度下静默挤压
+        if owner.proportionalFittingWidth > bounds.width + 0.5 {
+            TruncationAudit.record(owner.items.joined(separator: " | "), needed: owner.proportionalFittingWidth, available: bounds.width)
         }
         #endif
         ctx.saveGState()
@@ -264,9 +276,7 @@ private final class GeekSegmentLabelsView: NSView {
                 ctx.setFillColor(GeekTheme.hoverSoft.cgColor)
                 ctx.addPath(p); ctx.fillPath()
             }
-            let font: NSFont = owner.monoFont
-                ? .monospacedSystemFont(ofSize: 12.0, weight: active ? .semibold : .regular)
-                : .systemFont(ofSize: 12.5, weight: active ? .semibold : .regular)
+            let font = owner.segmentFont(active: active)
             let fg = active ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
             let scale = GeekTheme.contextScale(ctx)
             if let syms = owner.symbols, syms.indices.contains(i),

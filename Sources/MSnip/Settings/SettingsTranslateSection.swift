@@ -10,7 +10,7 @@ extension TranslationSettingsWindow {
         cardX: CGFloat, cardW: CGFloat, headerX: CGFloat
     ) {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
-        let segW: CGFloat = 220, segX = cardW - insetX - segW
+        let segW: CGFloat = 276, segX = cardW - insetX - segW
 
         // 1) 翻译（聚合截图翻译与划词/文本翻译，顶栏右侧直达划词快捷键）
         let trHdr = NSTextField(labelWithString: L("翻译"))
