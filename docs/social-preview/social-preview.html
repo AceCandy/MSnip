@@ -1,34 +1,284 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{width:1280px;height:640px;overflow:hidden}
-body{font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;color:#fff;
- background:radial-gradient(900px 520px at 85% 15%,#2b3a8f 0%,transparent 60%),radial-gradient(700px 500px at 0% 100%,#3b1d6e 0%,transparent 60%),#0b0f1e;position:relative}
-.left{position:absolute;left:64px;top:64px;width:520px}
-.brand{display:flex;align-items:center;gap:20px}
-.brand img{width:92px;height:92px;filter:drop-shadow(0 8px 24px rgba(0,0,0,.45))}
-.name{font-size:64px;font-weight:800;letter-spacing:-1.5px;line-height:1}
-.name small{font-size:30px;font-weight:600;color:#a9b4d6;margin-left:12px;letter-spacing:0}
-.tag{margin-top:34px;font-size:30px;font-weight:700;line-height:1.25}
-.tagzh{margin-top:8px;font-size:22px;color:#b8c1e0;font-weight:500}
-.eq{margin-top:30px;display:grid;grid-template-columns:28px auto;row-gap:10px;align-items:center;font-size:19px;font-weight:600;justify-items:start}
-.chip{padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
-.chip b{color:#7fb2ff}
-.op{color:#8d97b8;font-weight:700;font-size:22px}
-.stats{position:absolute;left:64px;bottom:56px;display:flex;gap:10px;font-size:16px;font-weight:600;color:#d6dcf0}
-.stats span{padding:7px 12px;border-radius:999px;background:rgba(99,102,241,.22);border:1px solid rgba(129,140,248,.45)}
-.card{position:absolute;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.14)}
-.card img{display:block;width:100%}
-.hero{left:610px;top:60px;width:610px}
-.tr{left:800px;top:290px;width:430px;border-radius:12px}
-.lbl{position:absolute;font-size:14px;font-weight:700;color:#cfd6ee;letter-spacing:.3px}
-</style></head><body>
-<div class="left">
- <div class="brand"><img src="../msnip-icon.png"><div class="name">MSnip<small>麦截</small></div></div>
- <div class="tag">Native macOS screenshot &amp;<br>translation app in ~3 MB</div>
- <div class="tagzh">原生 macOS 截图与翻译工具</div>
- <div class="eq"><span class="op">≈</span><span class="chip"><b>Snipaste</b>&#8209;style capture &amp; pins</span><span class="op">+</span><span class="chip"><b>Bob</b>&#8209;style selection translation</span><span class="op">+</span><span class="chip">scrolling capture · recording · offline OCR</span></div>
-</div>
-<div class="stats"><span>~3 MB</span><span>0% idle CPU</span><span>zero deps</span><span>offline by default</span><span>free for personal use</span></div>
-<div class="card hero"><img src="../showcase/hero-en.png"></div>
-<div class="card tr"><img src="translation-frame.png"></div>
-</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    color: #0b1220;
+    background:
+      radial-gradient(640px 520px at 78% 52%, rgba(29, 99, 237, 0.085) 0%, rgba(29, 99, 237, 0) 70%),
+      radial-gradient(460px 420px at 14% 12%, rgba(59, 130, 246, 0.045) 0%, rgba(59, 130, 246, 0) 72%),
+      linear-gradient(135deg, #ffffff 0%, #f8fafd 58%, #f1f5fb 100%);
+    position: relative;
+  }
+  /* Subtle precision grid */
+  .grid-bg {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(15, 23, 42, 0.028) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 23, 42, 0.028) 1px, transparent 1px);
+    background-size: 40px 40px;
+    mask-image: radial-gradient(ellipse 92% 88% at 50% 50%, #000 55%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 92% 88% at 50% 50%, #000 55%, transparent 100%);
+    pointer-events: none;
+  }
+  .frame-border {
+    position: absolute;
+    inset: 0;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    pointer-events: none;
+  }
+
+  .layout {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 100%;
+    padding: 48px 44px 48px 56px;
+    gap: 36px;
+  }
+
+  .left {
+    width: 508px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    height: 100%;
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .brand-icon {
+    width: 62px;
+    height: 62px;
+    border-radius: 15px;
+    filter: drop-shadow(0 8px 18px rgba(15, 23, 42, 0.14));
+    flex-shrink: 0;
+  }
+  .brand-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .brand-name-line {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .brand-name {
+    font-size: 38px;
+    font-weight: 800;
+    letter-spacing: -1.2px;
+    line-height: 1;
+    color: #0b1220;
+  }
+  .brand-zh {
+    font-size: 22px;
+    font-weight: 600;
+    color: #64748b;
+    letter-spacing: 0.5px;
+  }
+  .brand-eyebrow {
+    font-size: 14px;
+    font-weight: 600;
+    color: #64748b;
+    letter-spacing: 0.15px;
+  }
+
+  .headline {
+    margin-top: 30px;
+    font-size: 40px;
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -1.1px;
+    color: #0b1220;
+  }
+  .headline .accent {
+    color: #1d63ed;
+  }
+
+  .points {
+    margin-top: 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+  .point {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 19px;
+    font-weight: 500;
+    line-height: 1.35;
+    color: #334155;
+    letter-spacing: -0.2px;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #1d63ed;
+    flex-shrink: 0;
+  }
+
+  .footer {
+    margin-top: 34px;
+    padding-top: 18px;
+    border-top: 1px solid rgba(15, 23, 42, 0.08);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #64748b;
+  }
+  .footer .site {
+    color: #0f172a;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-weight: 700;
+  }
+  .footer .sep {
+    color: #94a3b8;
+  }
+
+  .right {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  .shot-wrap {
+    width: 650px;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0d1117;
+    box-shadow:
+      0 32px 72px -12px rgba(15, 23, 42, 0.24),
+      0 12px 28px -8px rgba(15, 23, 42, 0.14),
+      0 0 0 1px rgba(15, 23, 42, 0.12);
+  }
+  .shot-wrap img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  /* 1200x630 variant for Open Graph share cards */
+  body.og1200 {
+    width: 1200px;
+    height: 630px;
+  }
+  body.og1200 .layout {
+    padding: 44px 40px 44px 52px;
+    gap: 32px;
+  }
+  body.og1200 .left {
+    width: 472px;
+  }
+  body.og1200 .headline {
+    font-size: 38px;
+  }
+  body.og1200 .point {
+    font-size: 18px;
+  }
+  body.og1200 .shot-wrap {
+    width: 604px;
+  }
+  body.zh .headline {
+    font-size: 42px;
+    letter-spacing: -0.6px;
+    line-height: 1.22;
+  }
+  body.zh.og1200 .headline {
+    font-size: 40px;
+  }
+  body.zh .point {
+    font-size: 19px;
+    letter-spacing: 0;
+  }
+</style>
+</head>
+<body>
+  <div class="grid-bg"></div>
+  <div class="layout">
+    <div class="left">
+      <div class="brand-row">
+        <img class="brand-icon" src="../msnip-icon.png" alt="MSnip icon">
+        <div class="brand-text">
+          <div class="brand-name-line">
+            <span class="brand-name">MSnip</span>
+            <span class="brand-zh" id="brand-zh" style="display:none">麦截</span>
+          </div>
+          <div class="brand-eyebrow" id="eyebrow">macOS 14+ · Native Swift · Free for Personal Use</div>
+        </div>
+      </div>
+
+      <h1 class="headline" id="headline">
+        <span class="accent">~3 MB</span> Native macOS<br>Screenshot &amp; Translation
+      </h1>
+
+      <div class="points" id="points">
+        <div class="point"><span class="dot"></span><span>In-place, selection &amp; multi-engine translation</span></div>
+        <div class="point"><span class="dot"></span><span>Pins, scrolling capture, GIF/MP4 &amp; offline OCR</span></div>
+        <div class="point"><span class="dot"></span><span>Zero dependencies · 0% idle CPU · Local-first</span></div>
+      </div>
+
+      <div class="footer">
+        <span class="site">msnip.online</span>
+        <span class="sep">·</span>
+        <span id="footer-meta">Apple Silicon &amp; Intel</span>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="shot-wrap">
+        <img id="shot-img" src="../showcase/hero-en.png" alt="MSnip screenshot and in-place translation">
+      </div>
+    </div>
+  </div>
+  <div class="frame-border"></div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const lang = params.get('lang') || 'en';
+    const size = params.get('size') || '1280';
+    if (size === '1200') {
+      document.documentElement.style.width = '1200px';
+      document.documentElement.style.height = '630px';
+      document.body.classList.add('og1200');
+    }
+    if (lang === 'zh') {
+      document.documentElement.lang = 'zh-CN';
+      document.body.classList.add('zh');
+      document.getElementById('brand-zh').style.display = '';
+      document.getElementById('eyebrow').textContent = 'macOS 14+ · 纯原生 Swift · 个人免费';
+      document.getElementById('headline').innerHTML = '<span class="accent">约 3 MB</span> 的原生 Mac<br>截图与翻译工具';
+      document.getElementById('points').innerHTML = [
+        '截图原位覆盖翻译 · 划词多引擎对照 · 输入框直译',
+        '贴图 · 双向长截图 · 录屏标注 · 离线 OCR 打码',
+        '零第三方依赖 · 闲置 0% CPU · 终端粘贴图片路径'
+      ].map(t => `<div class="point"><span class="dot"></span><span>${t}</span></div>`).join('');
+      document.getElementById('footer-meta').textContent = '源码公开 · Apple 芯片与 Intel';
+      document.getElementById('shot-img').src = '../showcase/hero.png';
+    }
+  </script>
+</body>
+</html>
