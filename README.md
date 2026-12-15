@@ -22,7 +22,7 @@ Native macOS 26/27 Liquid Glass · Dynamic Island–aware shelf · Zero third-pa
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
-[**🌐 Website**](https://msnip.online/?lang=en) · [**⬇️ Install**](#quick-install) · [Compare](#how-it-compares) · [In action](#see-it-in-action) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
+[**🌐 Website**](https://msnip.online/en/) · [**⬇️ Install**](#quick-install) · [Compare](#how-it-compares) · [In action](#see-it-in-action) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
 
 </div>
 
@@ -76,7 +76,9 @@ Release builds use `-Osize`, LLVM Outliner, and symbol stripping, with a size ch
 <a id="see-it-in-action"></a>
 ## See it in action
 
-Recorded on macOS using [msnip.online](https://msnip.online/?lang=en) plus sample code and config files. [Full bilingual gallery](docs/showcase/README.md) · [Download the 7 translation clips (MP4s in a ZIP)](docs/showcase/outputs/translation-clips.zip?raw=true)
+Recorded on macOS using [msnip.online](https://msnip.online/en/) plus sample code and config files. [Full bilingual gallery](docs/showcase/README.md) · [Download the 7 translation clips (MP4s in a ZIP)](docs/showcase/outputs/translation-clips.zip?raw=true)
+
+[Step-by-step guides](https://msnip.online/en/guides/) · [Scrolling screenshots on Mac](https://msnip.online/en/guides/mac-scrolling-screenshot/) · [Translate a screenshot](https://msnip.online/en/guides/mac-screenshot-translate/) · [Paste screenshots into Claude Code or Codex CLI](https://msnip.online/en/guides/claude-code-paste-image/)
 
 ### Everyday tools
 

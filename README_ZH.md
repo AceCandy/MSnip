@@ -82,6 +82,8 @@ MSnip 没有引入第三方依赖，只调用 macOS 自带框架（AppKit、Scre
 
 以下素材均为 MSnip 本机实录（取景自 [msnip.online](https://msnip.online/) 与虚构代码/配置）。[完整双语实录](docs/showcase/README.md) · [翻译素材包（7 段 MP4）](docs/showcase/outputs/translation-clips.zip?raw=true)
 
+[使用教程](https://msnip.online/guides/) · [Mac 滚动长截图](https://msnip.online/guides/mac-scrolling-screenshot/) · [截图原位翻译](https://msnip.online/guides/mac-screenshot-translate/) · [在 Claude Code 或 Codex CLI 里粘贴截图](https://msnip.online/guides/claude-code-paste-image/)
+
 ### 常用效率功能
 
 <table>
