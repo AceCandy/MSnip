@@ -30,6 +30,7 @@ final class GeekSegmentControl: NSView {
             labelsView.needsDisplay = true
         }
     }
+    var isBorderless = false { didSet { needsDisplay = true; labelsView.needsDisplay = true } }
     var monoFont: Bool = false { didSet { labelsView.needsDisplay = true } }
     var fontSize: CGFloat? = nil { didSet { syncSubviews(animated: false); labelsView.needsDisplay = true } }
     /// 强制各段按文字宽度分配；为 false 时等宽，但等宽放不下（如较长译文）会自动改为按文字宽度分配
@@ -238,6 +239,10 @@ final class GeekSegmentControl: NSView {
         hasDrawnOnce = true
         guard let ctx = NSGraphicsContext.current?.cgContext, !items.isEmpty else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        if isBorderless {
+            ctx.fillRoundedRect(r, radius: 8, color: GeekTheme.segTrackBg.cgColor)
+            return
+        }
         let glass = GeekTheme.usesGlassSurface
         ctx.saveGState()
         ctx.drawRoundedRect(r, radius: 8.0, fill: GeekTheme.segTrackBg.cgColor,
@@ -260,7 +265,7 @@ final class GeekSegmentControl: NSView {
                 ctx.fillRoundedRect(sr, radius: 6.0, color: GeekTheme.hoverSoft.cgColor)
             }
             let font = segmentFont(active: active)
-            let fg = active ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
+            let fg = active ? (isBorderless ? ResultTheme.selectedInk : GeekTheme.inkPrimary) : GeekTheme.inkSecondary
             let scale = GeekTheme.contextScale(ctx)
             if let syms = symbols, syms.indices.contains(i),
                let entry = GeekTheme.symbolEntry(syms[i], pointSize: 11.5, weight: .semibold, scale: scale) {

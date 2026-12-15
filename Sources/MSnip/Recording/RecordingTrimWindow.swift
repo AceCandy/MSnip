@@ -66,8 +66,12 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     var stageView: GeekCustomDrawView?
     var previewViewport: NSView?
     var cropOverlay: EditorCropOverlayView?
-    var metaPill: GeekCustomDrawView?
-    var metaPillText: String = ""
+    private let heading = ResultWindowChrome.makeLabel("", size: 13, weight: .semibold, color: ResultTheme.inkPrimary)
+    let mediaInfo = ResultWindowChrome.makeLabel("", size: 11, weight: .regular, color: ResultTheme.inkMuted)
+    private let formatLabel = ResultWindowChrome.makeLabel(L("导出"), size: 11, weight: .medium, color: ResultTheme.inkMuted)
+    private let qualityLabel = ResultWindowChrome.makeLabel(L("画质"), size: 11, weight: .medium, color: ResultTheme.inkMuted)
+    private let speedLabel = ResultWindowChrome.makeLabel(L("倍速"), size: 11.5, weight: .medium, color: ResultTheme.inkMuted)
+    private let toolSeparators = [NSBox(), NSBox()]
 
     // 时间轴与常规编辑条
     var appearanceObserver: NSObjectProtocol?
@@ -162,10 +166,11 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
 
     @inline(never)
     private func addTrimBtn(
-        _ title: String, symbol: String? = nil, style: GeekButton.Style = .subtle,
+        _ title: String, symbol: String? = nil, style: GeekButton.Style = .ghost,
         a11y: String? = nil, tip: String? = nil, in root: NSView, onClick: @escaping () -> Void
     ) -> GeekButton {
         let b = GeekButton(title: title, symbol: symbol, style: style)
+        b.usesCompactSpacing = true
         if let a11y { b.setAccessibilityLabel(a11y) }
         if let tip { b.toolTip = tip }
         b.onClick = onClick; root.addSubview(b); return b
@@ -177,6 +182,8 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         onSelect: @escaping (Int) -> Void
     ) -> GeekSegmentControl {
         let s = GeekSegmentControl(items: items, selectedIndex: sel, mono: mono)
+        s.fontSize = 11
+        s.isBorderless = true
         s.setAccessibilityLabel(a11y); s.toolTip = tip; s.onSelect = onSelect; root.addSubview(s); return s
     }
 
@@ -185,7 +192,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         let vf = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let frame = NSRect(x: round(vf.midX - W * 0.5), y: round(vf.midY - H * 0.5), width: W, height: H)
         let win = TrimPanel(contentRect: frame, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        win.title = sourceFormat == .mp4 ? L("编辑录屏 MP4") : L("编辑动图 GIF")
+        win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
         win.hidesOnDeactivate = false
@@ -208,11 +215,16 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         win.contentView = root
         self.window = win
         applyWindowSurfaceAppearance()
+        ResultWindowChrome.alignTrafficLights(in: win, barHeight: 36)
+        mediaInfo.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        mediaInfo.lineBreakMode = .byTruncatingTail
+        for label in [heading, mediaInfo, formatLabel, qualityLabel, speedLabel] { root.addSubview(label) }
+        for line in toolSeparators { line.boxType = .separator; root.addSubview(line) }
 
         // 1) 预览舞台 + 所见即所得裁切视口 + 剪映式 L 型手柄裁剪覆盖层
         let stageFrame = NSRect(x: 16, y: 178, width: W - 32, height: H - 214)
         let stage = GeekCustomDrawView(frame: stageFrame, flipped: false, allowWindowDrag: false)
-        stage.styleRoundedLayer(radius: 9, fill: MSnipUITheme.rgba(0x0E1116FF).cgColor, border: MSnipUITheme.rgba(0xFFFFFF14).cgColor)
+        stage.styleRoundedLayer(radius: 10, fill: MSnipUITheme.rgba(0x0E1116FF).cgColor, border: MSnipUITheme.rgba(0xFFFFFF14).cgColor)
         stage.layer?.masksToBounds = true
         stage.onMouseDown = { [weak self] in self?.togglePlay() }
         root.addSubview(stage)
@@ -247,18 +259,10 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         cropView.onCropChanged = { [weak self] norm in
             guard let self else { return }
             self.cropDraftRect = norm
-            self.syncMetaBadge()
+            self.syncMediaInfo()
         }
         stage.addSubview(cropView)
         self.cropOverlay = cropView
-
-        let pill = GeekCustomDrawView(frame: NSRect(x: stage.bounds.width - 180, y: stage.bounds.height - 30, width: 170, height: 22), allowWindowDrag: false) { [weak self] _, ctx, b in
-            guard let text = self?.metaPillText, !text.isEmpty else { return }
-            ctx.drawRoundedRect(b.insetBy(dx: 0.5, dy: 0.5), radius: 6, fill: MSnipUITheme.rgba(0x141A24C7).cgColor, stroke: MSnipUITheme.rgba(0xFFFFFF29).cgColor)
-            GeekTheme.drawText(text, in: b.insetBy(dx: 6, dy: 0), font: .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold), color: MSnipUITheme.rgba(0xFFFFFFEB), align: .center)
-        }
-        stage.addSubview(pill)
-        self.metaPill = pill
 
         // 2) 剪映式时间轴顶部操作条（紧贴时间轴上方 y = 138）
         let undo = addTrimBtn("", symbol: "arrow.uturn.backward", style: .ghost, a11y: L("撤销"), tip: L("撤销上一步编辑 (⌘Z)"), in: root) { [weak self] in self?.performUndo() }
@@ -281,9 +285,12 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
 
         // 裁剪模式专属条（进入裁剪模式时替换常规编辑条）
         let ratioSeg = addTrimSeg(CropAspectPreset.allCases.map(\.title), sel: 0, a11y: L("裁剪比例"), tip: L("切换自由裁剪或常用画面比例"), in: root) { [weak self] idx in self?.handleCropAspectSelected(index: idx) }
+        ratioSeg.fontSize = 11.5
         let resetCrop = addTrimBtn(L("还原全画面"), symbol: "arrow.counterclockwise", in: root) { [weak self] in self?.resetDraftCrop() }
         let cancelCrop = addTrimBtn(L("取消"), tip: L("放弃本次画面裁切修改 (Esc)"), in: root) { [weak self] in self?.exitCropMode(commit: false) }
-        let confirmCrop = addTrimBtn(L("确定裁剪"), symbol: "checkmark", style: .accent, tip: L("确认裁剪并直接预览裁后画面 (↩)"), in: root) { [weak self] in self?.exitCropMode(commit: true) }
+        let confirmCrop = addTrimBtn(L("确定裁剪"), symbol: "checkmark", style: .primary, tip: L("确认裁剪并直接预览裁后画面 (↩)"), in: root) { [weak self] in self?.exitCropMode(commit: true) }
+
+        confirmCrop.shortcutHint = "↩"
 
         // 3) 剪映式磁吸片段时间轴（y = 62, h = 68）
         let bar = RecordingTimelineView(frame: NSRect(x: 16, y: 62, width: W - 32, height: 68))
@@ -318,16 +325,15 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         let fwd = addTrimBtn("", symbol: "chevron.right", style: .ghost, a11y: L("前进一帧"), tip: L("前进一帧 / 0.1s（→ 键，按住 ⇧ 步进 1s）"), in: root) { [weak self] in self?.stepPlayhead(direction: 1, largeStep: NSEvent.modifierFlags.contains(.shift)) }
 
         let lbl = NSTextField(labelWithString: "")
-        lbl.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        lbl.textColor = .secondaryLabelColor
+        lbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        lbl.textColor = ResultTheme.inkMuted
         lbl.lineBreakMode = .byTruncatingTail
         root.addSubview(lbl)
 
         let resetAll = addTrimBtn(L("重置"), style: .ghost, tip: L("恢复为原始未剪辑状态（可 ⌘Z 撤回）"), in: root) { [weak self] in self?.performResetAll() }
-        let save = addTrimBtn(L("保存"), symbol: "square.and.arrow.down", tip: L("保存成品到默认目录（按住 ⌥ 点击另存为）"), in: root) { [weak self] in self?.exportSave() }
-        let copy = addTrimBtn(L("复制成品"), symbol: "checkmark", style: .accent, tip: L("导出并复制到剪贴板 (↩)"), in: root) { [weak self] in self?.exportCopy() }
+        let save = addTrimBtn(L("保存"), style: .subtle, tip: L("保存成品到默认目录（按住 ⌥ 点击另存为）"), in: root) { [weak self] in self?.exportSave() }
+        let copy = addTrimBtn(L("复制成品"), symbol: "doc.on.doc", style: .primary, tip: L("导出并复制到剪贴板 (↩)"), in: root) { [weak self] in self?.exportCopy() }
 
-        self.window = win
         self.undoBtn = undo; self.redoBtn = redo; self.splitBtn = split; self.deleteClipBtn = del
         self.cropBtn = crop; self.snapshotBtn = snap
         self.speedSeg = speed; self.muteBtn = mute; self.gifQualitySeg = gifQ; self.formatSeg = fmtSeg
@@ -357,13 +363,15 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     }
 
     func layoutControlRows() {
-        let W = Self.winW, pad: CGFloat = 16, gap: CGFloat = 6, rowH: CGFloat = 30
+        let W = Self.winW, pad: CGFloat = 16, gap = ResultControlSpacing.actions, rowH: CGFloat = 30
         let barY: CGFloat = 138
         let cropMode = isEditingCrop
 
         // 常规编辑条与裁剪专属条按当前模式切换可见性
-        let normalLeft: [NSView?] = [undoBtn, redoBtn, splitBtn, deleteClipBtn, cropBtn, snapshotBtn]
+        let normalLeft = [undoBtn, redoBtn, splitBtn, deleteClipBtn, cropBtn, snapshotBtn]
         normalLeft.forEach { $0?.isHidden = cropMode }
+        toolSeparators.forEach { $0.isHidden = cropMode }
+        speedLabel.isHidden = cropMode
         speedSeg?.isHidden = cropMode
         formatSeg?.isHidden = cropMode || sourceFormat != .mp4
         let showGIFQuality = !cropMode && (plan.outputFormat == .gif)
@@ -371,6 +379,28 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         muteBtn?.isHidden = cropMode || showGIFQuality || sourceFormat != .mp4
 
         [cropRatioSeg, resetCropBtn, cancelCropBtn, confirmCropBtn].forEach { $0?.isHidden = !cropMode }
+
+        // 元信息、导出格式和画质留在标题栏，画面与裁剪控制柄始终无遮挡。
+        heading.stringValue = cropMode ? L("裁剪画面") : (sourceFormat == .mp4 ? L("录屏剪辑") : L("动图剪辑"))
+        window?.title = heading.stringValue
+        let cy = Self.winH - 18
+        ResultWindowChrome.placeCenteredNonFlipped(heading, x: 78, width: ceil(heading.intrinsicContentSize.width), centerY: cy)
+        var end = W - pad
+        func placeSegment(_ control: GeekSegmentControl?, label: NSTextField, minimum: CGFloat) {
+            label.isHidden = control?.isHidden != false
+            guard let control, !control.isHidden else { return }
+            let w = max(minimum, control.proportionalFittingWidth)
+            end -= w
+            control.frame = NSRect(x: end, y: cy - 12, width: w, height: 24)
+            let labelW = ceil(label.intrinsicContentSize.width)
+            end -= labelW + 6
+            ResultWindowChrome.placeCenteredNonFlipped(label, x: end, width: labelW, centerY: cy)
+            end -= 14
+        }
+        placeSegment(formatSeg, label: formatLabel, minimum: 90)
+        placeSegment(gifQualitySeg, label: qualityLabel, minimum: 141)
+        let infoX = heading.frame.maxX + 10
+        ResultWindowChrome.placeCenteredNonFlipped(mediaInfo, x: infoX, width: max(0, end - infoX), centerY: cy)
 
         if cropMode {
             var lx = pad
@@ -380,63 +410,47 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
                 lx += w + 8
             }
             if let rc = resetCropBtn {
-                let w = rc.widthFitting(atLeast: 96)
+                let w = rc.widthFitting(atLeast: 92)
                 rc.frame = NSRect(x: lx, y: barY, width: w, height: rowH)
             }
             var rx = W - pad
             if let ok = confirmCropBtn {
-                let w = ok.widthFitting(atLeast: 94)
+                let w = ok.widthFitting(atLeast: 104)
                 rx -= w
                 ok.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
                 rx -= gap
             }
             if let cc = cancelCropBtn {
-                let w = cc.widthFitting(atLeast: 68)
+                let w = cc.widthFitting(atLeast: 56)
                 rx -= w
                 cc.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
             }
         } else {
             var lx = pad
-            if let u = undoBtn { u.frame = NSRect(x: lx, y: barY, width: 28, height: rowH); lx += 30 }
-            if let r = redoBtn { r.frame = NSRect(x: lx, y: barY, width: 28, height: rowH); lx += 36 }
-            if let s = splitBtn {
-                let w = s.widthFitting(atLeast: 68)
-                s.frame = NSRect(x: lx, y: barY, width: w, height: rowH)
-                lx += w + gap
-            }
-            if let d = deleteClipBtn { d.frame = NSRect(x: lx, y: barY, width: 30, height: rowH); lx += 30 + 10 }
-            if let c = cropBtn {
-                let w = c.widthFitting(atLeast: 80)
-                c.frame = NSRect(x: lx, y: barY, width: w, height: rowH)
-                lx += w + gap
-            }
-            if let sn = snapshotBtn {
-                let w = sn.widthFitting(atLeast: 80)
-                sn.frame = NSRect(x: lx, y: barY, width: w, height: rowH)
+            for (i, button) in normalLeft.enumerated() {
+                guard let button else { continue }
+                if i == 2 || i == 4 {
+                    toolSeparators[i / 2 - 1].frame = NSRect(x: lx + 4, y: barY + 7, width: 1, height: 16)
+                    lx += 9
+                }
+                let w = button.title.isEmpty ? 30 : button.fittingWidth
+                button.frame = NSRect(x: lx, y: barY, width: w, height: rowH)
+                lx += w + 2
             }
 
             var rx = W - pad
-            if let fs = formatSeg {
-                let w = max(84, fs.fittingWidth)
+            if let muteBtn, !muteBtn.isHidden {
+                let w = muteBtn.widthFitting(atLeast: 64)
                 rx -= w
-                fs.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
-                rx -= gap
+                muteBtn.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
+                rx -= 8
             }
-            if showGIFQuality, let gq = gifQualitySeg {
-                let w = max(124, gq.proportionalFittingWidth)
+            if let speedSeg {
+                let w = max(154, speedSeg.proportionalFittingWidth)
                 rx -= w
-                gq.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
-                rx -= gap
-            } else if let m = muteBtn {
-                let w = m.widthFitting(atLeast: 66)
-                rx -= w
-                m.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
-                rx -= gap
-            }
-            if let sp = speedSeg {
-                let w = max(148, sp.proportionalFittingWidth)
-                rx -= w
-                sp.frame = NSRect(x: rx, y: barY, width: w, height: rowH)
+                speedSeg.frame = NSRect(x: rx, y: barY + 2, width: w, height: 26)
+                let labelW = ceil(speedLabel.intrinsicContentSize.width)
+                ResultWindowChrome.placeCenteredNonFlipped(speedLabel, x: rx - 8 - labelW, width: labelW, centerY: barY + 15)
             }
         }
 
@@ -448,32 +462,33 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
             p.title = L("播放"); let w1 = p.fittingWidth
             p.title = L("暂停"); let w2 = p.fittingWidth
             p.title = orig
-            let playW = max(74, max(w1, w2))
+            let playW = max(66, max(w1, w2))
             p.frame = NSRect(x: flx, y: footY, width: playW, height: rowH)
-            flx += playW + 4
+            flx += playW + ResultControlSpacing.tools
         }
         if let back = stepBackBtn { back.frame = NSRect(x: flx, y: footY, width: 26, height: rowH); flx += 28 }
         if let fwd = stepFwdBtn { fwd.frame = NSRect(x: flx, y: footY, width: 26, height: rowH); flx += 34 }
 
         var rightX = W - pad
         if let c = copyBtn {
-            let orig = c.title
-            c.title = L("复制成品"); let w1 = c.fittingWidth
-            c.title = L("转 GIF 并复制"); let w2 = c.fittingWidth
-            c.title = orig
-            let w = max(100, sourceFormat == .mp4 ? max(w1, w2) : w1)
+            c.style = cropMode ? .ghost : .primary
+            c.shortcutHint = cropMode ? nil : "↩"
+            c.title = (sourceFormat == .mp4 && plan.outputFormat == .gif)
+                ? L("转 GIF 并复制") : L("复制成品")
+            c.toolTip = cropMode ? c.title : L("导出并复制到剪贴板 (↩)")
+            let w = c.widthFitting(atLeast: 100)
             rightX -= w
             c.frame = NSRect(x: rightX, y: footY, width: w, height: rowH)
             rightX -= gap
         }
         if let s = saveBtn {
-            let w = s.widthFitting(atLeast: 76)
+            let w = s.widthFitting(atLeast: 62)
             rightX -= w
             s.frame = NSRect(x: rightX, y: footY, width: w, height: rowH)
             rightX -= gap
         }
         if let ra = resetAllBtn {
-            let w = ra.widthFitting(atLeast: 54)
+            let w = ra.widthFitting(atLeast: 50)
             rightX -= w
             ra.frame = NSRect(x: rightX, y: footY, width: w, height: rowH)
             rightX -= 10
@@ -537,15 +552,10 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
 
     private func applyWindowSurfaceAppearance() {
         guard let win = window, let root = win.contentView else { return }
-        let glass = GeekTheme.usesGlassSurface
-        win.appearance = GeekTheme.windowAppearance
-        win.isOpaque = !glass
-        win.backgroundColor = glass ? .clear : GeekTheme.windowBg
-        MSnipGlassBackdropView.syncWindowBackdrop(in: root, active: glass)
+        ResultWindowChrome.applyAppearance(to: win, dark: GeekTheme.isDark)
         ResultWindowChrome.invalidateSubtree(root)
         timelineView?.needsDisplay = true
         cropOverlay?.needsDisplay = true
-        metaPill?.needsDisplay = true
     }
 
     private func installAppearanceObserver() {

@@ -145,12 +145,12 @@ final class CollageInlinePresetBar: NSView {
             let active = (i == selectedIndex)
             ctx.saveGState()
             if active {
-                ctx.drawRoundedRect(r, radius: r.height * 0.46, fill: GeekTheme.accentSoft.cgColor, stroke: GeekTheme.accent.withAlphaComponent(0.55).cgColor, lineWidth: 0.9)
+                ctx.fillRoundedRect(r, radius: 5.5, color: ResultTheme.activeSoftFill.cgColor)
             } else if hoveredIdx == i {
                 ctx.fillRoundedRect(r, radius: r.height * 0.46, color: GeekTheme.hoverSoft.cgColor)
             }
             GeekTheme.drawText(title, in: r, font: .systemFont(ofSize: 10.2, weight: active ? .semibold : .medium),
-                               color: active ? GeekTheme.accent : GeekTheme.inkMuted, align: .center)
+                               color: active ? ResultTheme.selectedInk : ResultTheme.inkMuted, align: .center)
             ctx.restoreGState()
         }
     }
@@ -185,17 +185,13 @@ final class CollageMiniTogglePill: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         ctx.saveGState()
-        ctx.drawRoundedRect(
-            r, radius: r.height * 0.48,
-            fill: (isOn ? GeekTheme.accentSoft : (hovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg)).cgColor,
-            stroke: (isOn ? GeekTheme.accent.withAlphaComponent(0.55) : GeekTheme.border).cgColor,
-            lineWidth: 0.9
-        )
+        let fill = isOn ? ResultTheme.activeSoftFill : (hovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg)
+        ctx.fillRoundedRect(r, radius: 6, color: fill.cgColor)
         let dotR = CGRect(x: r.minX + 7, y: GeekTheme.snap(r.midY - 2.5), width: 5.0, height: 5.0)
         ctx.setFillColor((isOn ? GeekTheme.accent : GeekTheme.inactiveDot).cgColor); ctx.fillEllipse(in: dotR)
         GeekTheme.drawText(title, in: CGRect(x: dotR.maxX + 4, y: 0, width: r.maxX - dotR.maxX - 7, height: bounds.height),
                            font: .systemFont(ofSize: 10.6, weight: isOn ? .semibold : .medium),
-                           color: isOn ? GeekTheme.accent : GeekTheme.inkSecondary)
+                           color: isOn ? ResultTheme.selectedInk : GeekTheme.inkSecondary)
         ctx.restoreGState()
     }
 }

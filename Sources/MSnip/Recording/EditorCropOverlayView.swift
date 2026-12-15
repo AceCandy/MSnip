@@ -248,22 +248,5 @@ final class EditorCropOverlayView: NSView {
         ctx.move(to: CGPoint(x: cr.maxX, y: cr.midY - barHalf)); ctx.addLine(to: CGPoint(x: cr.maxX, y: cr.midY + barHalf))
         ctx.strokePath()
         ctx.restoreGState()
-
-        // 5) 左下角实时输出像素徽标
-        if mediaPixelSize.width >= 2, mediaPixelSize.height >= 2 {
-            let n = normalizedCropRect ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-            let pw = max(2, Int((n.width * mediaPixelSize.width).rounded()) & ~1)
-            let ph = max(2, Int((n.height * mediaPixelSize.height).rounded()) & ~1)
-            let txt = "\(pw) × \(ph)"
-            let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
-            let bw = ceil(GeekTheme.measureTextWidth(txt, font: font)) + 14
-            if cr.width > bw + 14 && cr.height > 28 {
-                let badge = CGRect(x: cr.minX + 8, y: cr.maxY - 26, width: bw, height: 18)
-                let bp = CGPath(roundedRect: badge, cornerWidth: 5, cornerHeight: 5, transform: nil)
-                ctx.setFillColor(MSnipUITheme.rgba(0x141A26D6).cgColor)
-                ctx.addPath(bp); ctx.fillPath()
-                GeekTheme.drawText(txt, in: badge, font: font, color: .white, align: .center)
-            }
-        }
     }
 }

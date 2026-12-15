@@ -24,7 +24,7 @@ final class ShelfPanelController {
     var onOpenSettings: (() -> Void)?
     var onHistoryMutated: (() -> Void)?
 
-    let store = ShelfStore()
+    private(set) lazy var store = ShelfStore()
     unowned let historyRing: CaptureHistoryRing
     private let edgeWatcher = ShelfEdgeWatcher()
 
@@ -135,7 +135,7 @@ final class ShelfPanelController {
         applyTheme()
         let items = store.mergedItems(historyRing: historyRing)
         let targetRect = computePanelFrame(forItemCount: items.count, on: targetScreen)
-        layoutSubviews(width: targetRect.width, height: targetRect.height)
+        layoutPanel(in: isVisible ? targetRect : targetRect.offsetBy(dx: 0, dy: 14))
         populateCards(items)
         // 仅在短暂自动收起悬停期内保活，常驻/钉住/热键打开均不阻止 macOS App Nap 节能
         if triggerMode != .alwaysShown && !isPinnedOpen && !fromHotkey {
@@ -149,7 +149,6 @@ final class ShelfPanelController {
         startVisibleHoverMonitors()
 
         if !isVisible {
-            panel.setFrame(targetRect.offsetBy(dx: 0, dy: 14), display: false)
             panel.alphaValue = 0.0; panel.orderFrontRegardless(); isVisible = true
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.17; ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -158,7 +157,7 @@ final class ShelfPanelController {
                 MainActor.assumeIsolated { self?.syncHoverWithCurrentMouse() }
             })
         } else {
-            panel.setFrame(targetRect, display: true); panel.orderFrontRegardless()
+            panel.orderFrontRegardless()
             syncHoverWithCurrentMouse()
         }
         edgeWatcher.startAutoHideWatch(peekDuration: peekDuration, fromHotkey: fromHotkey)
@@ -218,13 +217,8 @@ final class ShelfPanelController {
 
     func reloadCards() {
         let items = store.mergedItems(historyRing: historyRing)
-        if let panel, isVisible,
-           let scr = NSScreen.screens.first(where: { activeScreenFrame == $0.frame }) ?? screenUnderCursor() {
-            let rect = computePanelFrame(forItemCount: items.count, on: scr)
-            if abs(panel.frame.width - rect.width) > 2 || abs(panel.frame.origin.x - rect.origin.x) > 2 {
-                panel.setFrame(rect, display: true)
-            }
-            layoutSubviews(width: rect.width, height: rect.height)
+        if isVisible, let scr = NSScreen.screens.first(where: { activeScreenFrame == $0.frame }) ?? screenUnderCursor() {
+            layoutPanel(in: computePanelFrame(forItemCount: items.count, on: scr))
         }
         populateCards(items)
     }
@@ -445,11 +439,13 @@ private final class ShelfClotheslineView: NSView {
 
 /// 顶部实用暂存条布局、翻页对称指示与卡片填充扩展
 extension ShelfPanelController {
-    func layoutSubviews(width w: CGFloat, height h: CGFloat) {
-        effectView?.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        rootView?.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        let railX = w - Self.railWidth
-        rootView?.dividerX = railX
+    /// 先调窗口，再按内容区排版。根视图和材质层由 AppKit 自动伸缩，提前手动设宽会重复加上宽度差。
+    private func layoutPanel(in rect: NSRect) {
+        guard let panel, let rootView else { return }
+        if panel.frame != rect { panel.setFrame(rect, display: false) }
+        let h = rootView.bounds.height
+        let railX = rootView.bounds.width - Self.railWidth
+        rootView.dividerX = railX
 
         // 右侧精炼控制列（10pt 呼吸留白）
         railView?.frame = NSRect(x: railX + 9, y: 8, width: Self.railWidth - 18, height: h - 16)
@@ -467,7 +463,7 @@ extension ShelfPanelController {
 
     func updateScrollNavButtons() {
         guard let sv = scrollView, let doc = sv.documentView, let root = rootView else { return }
-        let railX = root.bounds.width - Self.railWidth
+        let railX = root.dividerX
         let overflow = doc.frame.width > (railX - 16) + 2
         applyScrollFrame(railX: railX, height: root.bounds.height, hasOverflow: overflow)
         let maxX = max(0, doc.frame.width - sv.contentView.bounds.width)
@@ -594,3 +590,47 @@ extension ShelfPanelController {
         if let prev = activeHoveredCard { prev.clearHover(); activeHoveredCard = nil }
     }
 }
+
+#if DEBUG
+extension ShelfPanelController {
+    /// 覆盖 640 点初始窗口放大、缩小、再次展开，以及滚动回调重新布局的路径。
+    static func auditScrollBounds(to dir: URL, suffix: String) -> [String] {
+        let ring = CaptureHistoryRing(directoryURL: dir.appendingPathComponent("shelf-samples"))
+        let shelf = ShelfPanelController(historyRing: ring)
+        defer { withExtendedLifetime(ring) {} }
+        let oldStyle = GeekTheme.currentSurfaceStyle
+        defer { GeekTheme.currentSurfaceStyle = oldStyle }
+        let items = (1...15).map {
+            ShelfCardItem.custom(ShelfCustomItem(kind: .text, title: "#\($0)", textContent: "MSnip \($0)"))
+        }
+        shelf.ensurePanelBuilt()
+        guard let host = shelf.panel?.contentView, let root = shelf.rootView, let rail = shelf.railView,
+              let scroll = shelf.scrollView, let next = shelf.rightNavBtn else { return ["Shelf unavailable"] }
+        var failures: [String] = []
+        for style in [AppSurfaceStyle.frosted, .classic, .liquidGlass] {
+            GeekTheme.currentSurfaceStyle = style
+            shelf.applyTheme()
+            for (width, count) in [(1140, 15), (680, 15), (1140, 2)] {
+                shelf.layoutPanel(in: NSRect(x: 0, y: 0, width: CGFloat(width), height: panelHeight))
+                shelf.populateCards(Array(items.prefix(count)))
+                scroll.contentView.scroll(to: NSPoint(x: count == 15 ? 52 : 0, y: 0))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                scroll.onScrollOffsetChanged?()
+                host.layoutSubtreeIfNeeded()
+                let buttonsOK = [39, 69].allSatisfy {
+                    host.hitTest(rail.convert(CGPoint(x: 18, y: $0), to: host)) === rail
+                }
+                if root.bounds.size != host.bounds.size || shelf.effectView?.bounds.size != host.bounds.size ||
+                    scroll.frame.maxX > root.dividerX || rail.frame.minX < root.dividerX || !buttonsOK ||
+                    next.isHidden != (count == 2) || (!next.isHidden && scroll.frame.maxX > next.frame.minX) {
+                    failures.append("Shelf \(style) \(width)pt / \(count): scroll or action bounds")
+                }
+                if style == .frosted && count == 15 {
+                    DebugSettingsSnapshot.writePNG(host, named: "\(suffix)-shelf-scroll-\(width)", to: dir, background: GeekTheme.windowBg)
+                }
+            }
+        }
+        return failures
+    }
+}
+#endif

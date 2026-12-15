@@ -114,12 +114,14 @@ extension ToolbarView {
             targetTool: eraserActive ? nil : .eraser
         ))
 
-        x = appendDivider(at: x, into: &list)
-
         if isPinEditorMode {
-            list.append(iconAction(x: &x, y: y, h: h, symbol: "xmark", tip: L("放弃修改 (Esc)"), enabled: true, tint: MSnipUITheme.danger, action: .cancel))
-            list.append(primaryConfirmItem(x: &x, y: y, h: h, label: L("完成"), tip: L("更新贴图 (↩)")))
+            if showsPinEditorActions {
+                x = appendDivider(at: x, into: &list)
+                list.append(iconAction(x: &x, y: y, h: h, symbol: "xmark", tip: L("放弃修改 (Esc)"), enabled: true, tint: MSnipUITheme.danger, action: .cancel))
+                list.append(primaryConfirmItem(x: &x, y: y, h: h, label: L("完成"), tip: L("更新贴图 (↩)")))
+            }
         } else {
+            x = appendDivider(at: x, into: &list)
             // 3) 页面内交互与多模态功能键（长截图 / 录视频 / 页内实况识字 / 页内翻译）
             list.append(iconAction(x: &x, y: y, h: h, symbol: "msnip.longshot", tip: L("滚动长截图 (%@)", keyUpper(.longShot)), enabled: true, action: .startLongShot))
             list.append(iconAction(x: &x, y: y, h: h, symbol: "video", tip: L("选区录制 GIF / MP4 视频 (%@)", keyUpper(.record)), enabled: true, action: .startRecording))

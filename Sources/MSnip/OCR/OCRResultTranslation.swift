@@ -125,11 +125,9 @@ extension OCRResultController {
         let shown = (layoutMode == .mergeParagraphs) ? OCRTextFormatter.mergeTranscriptLines(out.text) : out.text
         textView.string = shown
         if !isTranslationActive {
-            if alreadyCopied {
-                setStatusBadge(L("✓ %@ · %@ms · 已复制", out.providerName, out.elapsedMs), color: MSnipUITheme.success)
-            } else {
-                setStatusBadge("✓ \(out.providerName) · \(out.elapsedMs)ms", color: MSnipUITheme.success)
-            }
+            let elapsed = TextTranslationPipeline.elapsedText(milliseconds: out.elapsedMs)
+            let text = alreadyCopied ? L("✓ %@ · %@ · 已复制", out.providerName, elapsed) : "✓ \(out.providerName) · \(elapsed)"
+            setStatusBadge(text, color: MSnipUITheme.success)
         }
         updateStatsLabel(); relayoutContent()
         if isTranslationActive { triggerStreamingTranslation() }
@@ -204,18 +202,12 @@ extension OCRResultController {
         guard let win = window, let root = win.contentView else { return }
         ResultWindowChrome.applyAppearance(to: win, dark: dark)
         if let themeButton { ResultWindowChrome.syncThemeButton(themeButton, dark: dark) }
-        let dividerColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
-        topDivider?.layer?.backgroundColor = dividerColor
-        leftDivider?.layer?.backgroundColor = dividerColor
-        sourceDivider?.layer?.backgroundColor = dividerColor
-        transDivider?.layer?.backgroundColor = dividerColor
-        ResultWindowChrome.styleCardLayer(leftCard, dark: dark)
-        ResultWindowChrome.styleCardLayer(sourceCard, dark: dark)
-        transCard?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.transWellFill, dark: dark)
-        transCard?.layer?.borderColor = dividerColor
-        if let well = leftCard?.subviews.first(where: { $0.identifier?.rawValue == "ImgWell" }) {
-            well.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.subtleFill, dark: dark)
-        }
+        topDivider.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        for card in [leftCard!, sourceCard!, transCard!] { ResultWindowChrome.styleCardLayer(card, dark: dark) }
+        let well = ResultTheme.cgColor(ResultTheme.well, dark: dark)
+        imageWell.layer?.backgroundColor = well
+        languageGroup.styleRoundedLayer(radius: 6, fill: well)
+        engineGroup.styleRoundedLayer(radius: 6, fill: well)
         qrBannerBox?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
         ResultWindowChrome.invalidateSubtree(root)
     }
@@ -224,11 +216,9 @@ extension OCRResultController {
         let card = TextCardView(cornerRadius: 10)
         card.isHidden = true
 
-        let div = NSView(); div.wantsLayer = true
-        card.addSubview(div)
-        self.transDivider = div
-
-        let hdr = ResultWindowChrome.makeLabel(L("译文"), size: 11, weight: .semibold, color: ResultTheme.accent)
+        card.addSubview(languageGroup)
+        card.addSubview(engineGroup)
+        let hdr = ResultWindowChrome.makeLabel(L("译文"), size: 11, weight: .semibold, color: ResultTheme.selectedInk)
         card.addSubview(hdr)
         self.transHeaderLabel = hdr
 
@@ -323,7 +313,7 @@ extension OCRResultController {
         scroll.configureOverlayScroll()
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 340, height: 180))
         tv.configurePlainEditor(
-            minHeight: 60, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.inkTrans,
+            minHeight: 60, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.text,
             inset: NSSize(width: 3, height: 8), lineSpacing: 4.5
         )
         scroll.documentView = tv; card.addSubview(scroll)
@@ -336,13 +326,12 @@ extension OCRResultController {
         let W = transCard.bounds.width, H = transCard.bounds.height
         let hdrH: CGFloat = 28
         let hdrY = H - hdrH
-        transDivider.frame = NSRect(x: 0, y: hdrY, width: W, height: 1)
 
         transHeaderLabel.sizeToFit()
         ResultWindowChrome.placeCenteredNonFlipped(transHeaderLabel, x: 12, width: transHeaderLabel.frame.width + 2, centerY: hdrY + hdrH * 0.5)
 
         let btnY = round(hdrY + (hdrH - 20) * 0.5)
-        let gap: CGFloat = 4
+        let gap = ResultControlSpacing.tools
         copyTransMiniBtn.frame = NSRect(x: W - 8 - 20, y: btnY, width: 20, height: 20)
         retranslateBtn.frame = NSRect(x: copyTransMiniBtn.frame.minX - gap - 20, y: btnY, width: 20, height: 20)
 
@@ -350,40 +339,36 @@ extension OCRResultController {
         let srcTitle = sourceLangPill.customDisplayTitle ?? ""
         let dstTitle = targetLangPill.customDisplayTitle ?? ""
         let engTitle = enginePill.items.indices.contains(enginePill.selectedIndex) ? enginePill.items[enginePill.selectedIndex] : ""
-        var srcW = min(94, max(58, ceil(GeekTheme.measureTextWidth(srcTitle, font: font)) + 26))
-        var dstW = min(94, max(56, ceil(GeekTheme.measureTextWidth(dstTitle, font: font)) + 26))
-        var engW = min(176, max(104, ceil(GeekTheme.measureTextWidth(engTitle, font: font)) + 42))
-
+        let srcW = min(116, max(58, ceil(GeekTheme.measureTextWidth(srcTitle, font: font)) + 28))
+        let dstW = min(116, max(56, ceil(GeekTheme.measureTextWidth(dstTitle, font: font)) + 28))
+        let desiredEngineW = min(176, max(104, ceil(GeekTheme.measureTextWidth(engTitle, font: font)) + 44))
         let swapW: CGFloat = 20
-        let availRight = retranslateBtn.frame.minX - gap
-        let availLeft = transHeaderLabel.frame.maxX + 8
-        let maxPillSpan = max(160, availRight - availLeft - swapW - gap * 3)
-        let needed = srcW + dstW + engW
-        if needed > maxPillSpan {
-            let overflow = needed - maxPillSpan
-            let engCanDrop = max(0, engW - 92)
-            let dropEng = min(overflow, engCanDrop)
-            engW -= dropEng
-            let remain = overflow - dropEng
-            if remain > 0 {
-                let half = ceil(remain * 0.5)
-                srcW = max(54, srcW - half)
-                dstW = max(52, dstW - (remain - half))
-                engW = max(84, maxPillSpan - srcW - dstW)
-            }
-        }
+        let groupW = srcW + dstW + swapW + gap * 2 + ResultControlSpacing.actions
 
+        // 先让出装饰图标。长语种组合再单独占一行，避免引擎名挤掉语言选择器。
+        let space = retranslateBtn.frame.minX - gap - transHeaderLabel.frame.maxX - 8 - groupW
+        let wrapped = desiredEngineW - 16 > space
+        let availRight = wrapped ? W - 8 : retranslateBtn.frame.minX - gap
+        let available = wrapped ? availRight - 8 - groupW : space
+        let showIcon = desiredEngineW <= available
+        enginePill.symbolName = showIcon ? "cpu" : nil
+        let engW = min(available, desiredEngineW - (showIcon ? 0 : 16))
+        let rowY = wrapped ? btnY - 23 : btnY
         let engX = availRight - engW
-        let dstX = engX - gap - dstW
+        let dstX = engX - ResultControlSpacing.actions - dstW
         let swapX = dstX - gap - swapW
         let srcX = swapX - gap - srcW
-        sourceLangPill.frame = NSRect(x: srcX, y: btnY, width: srcW, height: 20)
-        swapLangBtn.frame = NSRect(x: swapX, y: btnY, width: swapW, height: 20)
-        targetLangPill.frame = NSRect(x: dstX, y: btnY, width: dstW, height: 20)
-        enginePill.frame = NSRect(x: engX, y: btnY, width: engW, height: 20)
+        sourceLangPill.frame = NSRect(x: srcX, y: rowY, width: srcW, height: 20)
+        swapLangBtn.frame = NSRect(x: swapX, y: rowY, width: swapW, height: 20)
+        targetLangPill.frame = NSRect(x: dstX, y: rowY, width: dstW, height: 20)
+        enginePill.frame = NSRect(x: engX, y: rowY, width: engW, height: 20)
 
-        transScrollView.frame = NSRect(x: 4, y: 2, width: W - 8, height: max(40, hdrY - 3))
-        transCard.bodyMaxY = hdrY
+        languageGroup.frame = sourceLangPill.frame.union(targetLangPill.frame).insetBy(dx: 0, dy: -0.5)
+        engineGroup.frame = enginePill.frame.insetBy(dx: 0, dy: -0.5)
+
+        let bodyTop = rowY - 4
+        transScrollView.frame = NSRect(x: 4, y: 2, width: W - 8, height: max(40, bodyTop - 3))
+        transCard.bodyMaxY = bodyTop
         TextCardMetrics.syncTextViewBounds(transTextView, in: transScrollView)
     }
 
@@ -416,11 +401,15 @@ extension OCRResultController {
         return "\(eng)|\(srcLang)|\(lang)|\(source)"
     }
 
+    func syncTranslationMode() {
+        translateButton.isToggledOn = isTranslationActive
+        titleLabel.stringValue = isTranslationActive ? L("截图翻译") : L("截图识字")
+        copyButton.title = isTranslationActive ? L("复制译文") : L("复制文本")
+    }
+
     func toggleTranslationPane() {
         isTranslationActive.toggle()
-        translateButton.isToggledOn = isTranslationActive
-        titleLabel.stringValue = isTranslationActive ? L("截图识字与翻译") : L("截图提取文字")
-        copyButton.title = isTranslationActive ? L("复制译文 (⌘↩)") : L("复制文本 (⌘↩)")
+        syncTranslationMode()
         relayoutContent()
         if isTranslationActive {
             refreshTranslationPopups()
@@ -468,7 +457,8 @@ extension OCRResultController {
                 self.transTextView.string = res.translatedText
                 let fbNote = res.usedFallback ? L(" (备选)") : ""
                 let skipNote = res.skippedDefault.map { " · \($0.shortReasonText)" } ?? ""
-                self.setStatusBadge("✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms\(skipNote)", color: MSnipUITheme.success)
+                let elapsed = TextTranslationPipeline.elapsedText(milliseconds: res.elapsedMs)
+                self.setStatusBadge("✓ \(res.providerName)\(fbNote) · \(elapsed)\(skipNote)", color: MSnipUITheme.success)
                 self.relayoutContent()
             } catch {
                 guard !Task.isCancelled, self.translationToken == tToken else { return }
@@ -487,9 +477,7 @@ extension OCRResultController {
         layoutMode = withTranslation ? .mergeParagraphs : .preserveLines
         selectedOCREngine = .appleVision
         mergeModeButton.isToggledOn = (layoutMode == .mergeParagraphs)
-        translateButton.isToggledOn = withTranslation
-        titleLabel.stringValue = withTranslation ? L("截图识字与翻译") : L("截图提取文字")
-        copyButton.title = withTranslation ? L("复制译文 (⌘↩)") : L("复制文本 (⌘↩)")
+        syncTranslationMode()
         ocrEnginePill.selectedIndex = 0
         exactModeButton.isHidden = false
         exactModeButton.isToggledOn = false
@@ -506,7 +494,7 @@ extension OCRResultController {
             enginePill.items = [L("Apple 离线翻译"), "DeepSeek Chat"]
             enginePill.selectedIndex = 0
             transTextView.string = "适用于 macOS 的轻量纯原生截图、离线识字与翻译工具。\n支持离线 Vision 识字、LaTeX 公式识别与双栏流式翻译对照。"
-            setStatusBadge("✓ \(L("Apple 离线翻译")) · 48ms", color: MSnipUITheme.success)
+            setStatusBadge("✓ \(L("Apple 离线翻译")) · 48 ms", color: MSnipUITheme.success)
         } else {
             transTextView.string = ""
             setStatusBadge(L("✓ 识别完成 · %@ 字", textView.string.count), color: MSnipUITheme.success)
@@ -523,6 +511,8 @@ extension OCRResultController {
 final class OCRPillButton: NSView {
     var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var symbolName: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var isBorderless = false { didSet { needsDisplay = true } }
+    var shortcutHint: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var isToggledOn: Bool = false { didSet { needsDisplay = true } }
     var isPrimaryAccent: Bool = false { didSet { needsDisplay = true } }
     var pillHeight: CGFloat = 28 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
@@ -558,6 +548,12 @@ final class OCRPillButton: NSView {
     required convenience init?(coder: NSCoder) { fatalError() }
 
     override var intrinsicContentSize: NSSize {
+        if let shortcutHint {
+            let label = GeekTheme.measureTextWidth(title, font: .systemFont(ofSize: fontSize, weight: .semibold))
+            let keys = GeekTheme.measureTextWidth(shortcutHint, font: .systemFont(ofSize: 10, weight: .medium))
+            let padding = ResultControlSpacing.inset * 2 + ResultControlSpacing.shortcut
+            return NSSize(width: ceil(label + keys) + padding, height: pillHeight)
+        }
         if title.isEmpty, let sym = symbolName {
             let iconPt: CGFloat = pillHeight <= 18 ? 9.5 : (pillHeight <= 20 ? 10.5 : (pillHeight <= 22 ? 11.0 : (pillHeight <= 24 ? 11.5 : 13.0)))
             let symW = GeekTheme.symbolEntry(sym, pointSize: iconPt, weight: .medium)?.pointSize.width ?? 0
@@ -567,7 +563,7 @@ final class OCRPillButton: NSView {
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium)]
         let tw = (title as NSString).size(withAttributes: attrs).width
         let iconW: CGFloat = symbolName != nil ? (fontSize + 3.5) : 0
-        let hPad: CGFloat = pillHeight <= 20 ? 13 : (pillHeight <= 24 ? 16 : 22)
+        let hPad: CGFloat = pillHeight <= 20 ? 13 : (pillHeight <= 24 ? 16 : 18)
         return NSSize(width: ceil(tw + iconW + hPad), height: pillHeight)
     }
 
@@ -621,7 +617,13 @@ final class OCRPillButton: NSView {
 
         ctx.saveGState()
         let fg: NSColor
-        if isPrimaryAccent {
+        if isBorderless {
+            if isToggledOn || hovered {
+                let fill = isToggledOn ? ResultTheme.accent.withAlphaComponent(0.12) : ResultTheme.inkPrimary.withAlphaComponent(0.08)
+                ctx.fillRoundedRect(r, radius: cornerR, color: fill.cgColor)
+            }
+            fg = isToggledOn ? ResultTheme.accent : (hovered ? ResultTheme.inkPrimary : ResultTheme.inkSecondary)
+        } else if isPrimaryAccent {
             MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: cornerR, hovered: hovered)
             fg = .white
         } else if isToggledOn {
@@ -644,6 +646,14 @@ final class OCRPillButton: NSView {
             fg = ResultTheme.inkPrimary
         }
 
+        if let shortcutHint {
+            let content = bounds.insetBy(dx: ResultControlSpacing.inset, dy: 0)
+            GeekTheme.drawText(title, in: content, font: .systemFont(ofSize: fontSize, weight: .semibold), color: fg)
+            GeekTheme.drawText(shortcutHint, in: content, font: .systemFont(ofSize: 10, weight: .medium),
+                               color: fg.withAlphaComponent(isPrimaryAccent ? 0.82 : 0.61), align: .right)
+            ctx.restoreGState()
+            return
+        }
         let iconPt: CGFloat = pillHeight <= 18 ? 9.5 : (pillHeight <= 20 ? 10.5 : (pillHeight <= 22 ? 11.0 : (pillHeight <= 24 ? 11.5 : 13.0)))
         if title.isEmpty, let sym = symbolName {
             GeekTheme.drawSymbol(sym, pointSize: iconPt, weight: .medium, in: bounds, alpha: 0.96, tint: fg)
@@ -655,7 +665,7 @@ final class OCRPillButton: NSView {
         let symPt = max(9.5, fontSize - 0.5)
         let symEntry = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: symPt, weight: .medium) }
         let iconW = symEntry?.pointSize.width ?? 0
-        let gap: CGFloat = symEntry != nil ? 4.5 : 0
+        let gap = symEntry != nil ? ResultControlSpacing.iconTitle : 0
         let textW = GeekTheme.measureTextWidth(title, font: font)
         var startX = max(5, GeekTheme.snap((bounds.width - (iconW + gap + textW)) * 0.5))
 

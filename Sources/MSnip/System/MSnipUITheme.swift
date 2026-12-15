@@ -31,7 +31,7 @@ enum MSnipUITheme {
             0x141923FF, 0xF2F5FAFF, // 13 inkPrimary
             0x515B6DFF, 0xA3AFC2FF, // 14 inkSecondary
             0x798395FF, 0x7A8699FF, // 15 inkMuted
-            0x0E2E5CFF, 0xD0E4FFFF, // 16 inkTrans
+            0x172133FF, 0xEDF2F9FF, // 16 resultText
             0x0C6EF3FF, 0x4A96FFFF, // 17 accent
             0x095DD5FF, 0x3882F2FF, // 18 accentHover
             0x0D9468FF, 0x34D399FF, // 19 success
@@ -53,17 +53,9 @@ enum MSnipUITheme {
     static var porcelainBottom: NSColor { palette[10] };  static var porcelainSpecular: NSColor { palette[11] }
     static var inputWellBg: NSColor { palette[12] };      static var inkPrimary: NSColor { palette[13] }
     static var inkSecondary: NSColor { palette[14] };     static var inkMuted: NSColor { palette[15] }
-    static var inkTrans: NSColor { palette[16] };         static var accent: NSColor { palette[17] }
+    static var resultText: NSColor { palette[16] };       static var accent: NSColor { palette[17] }
     static var accentHover: NSColor { palette[18] };      static var success: NSColor { palette[19] }
     static var warning: NSColor { palette[20] };          static var danger: NSColor { palette[21] }
-
-    static let transWellFill  = NSColor(name: nil) { app in
-        let isDark = app.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if GeekTheme._effectiveGlassActive {
-            return rgba(isDark ? 0x1A38664D : 0xEBF5FF85)
-        }
-        return rgba(isDark ? 0x18202EFF : 0xF3F8FFFF)
-    }
 
     // MARK: - CoreGraphics Primitives
 
@@ -425,6 +417,7 @@ extension MSnipUITheme {
 
 /// 清爽浅色白底自定义下拉胶囊选择器（替代生硬的系统旧式 `NSPopUpButton`）
 final class LightDropdownPill: NSView {
+    var isBorderless = false { didSet { needsDisplay = true } }
     var items: [String] = [] { didSet { needsDisplay = true } }
     var itemSubtitles: [String] = [] { didSet { needsDisplay = true } }
     var selectedIndex: Int = 0 { didSet { needsDisplay = true } }
@@ -522,17 +515,21 @@ final class LightDropdownPill: NSView {
         let compact = bounds.height <= 23
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let cornerR: CGFloat = compact ? 5.5 : 6.5
-        let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
         ctx.saveGState()
-        ctx.setFillColor((hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor)
-        ctx.addPath(path)
-        ctx.fillPath()
-        ctx.setStrokeColor((hovered ? ResultTheme.accent.withAlphaComponent(0.45) : ResultTheme.borderStrong).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(path)
-        ctx.strokePath()
+        if isBorderless {
+            if hovered { ctx.fillRoundedRect(r, radius: cornerR, color: ResultTheme.activeSoftFill.cgColor) }
+        } else {
+            let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+            ctx.setFillColor((hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.setStrokeColor((hovered ? ResultTheme.accent.withAlphaComponent(0.45) : ResultTheme.borderStrong).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(path)
+            ctx.strokePath()
+        }
 
-        var leftX: CGFloat = compact ? 7 : 9
+        var leftX: CGFloat = isBorderless ? 10 : (compact ? 7 : 9)
         if let sym = symbolName {
             let symPt: CGFloat = compact ? 10.5 : 12.0
             let w = max(compact ? 12 : 14, GeekTheme.symbolEntry(sym, pointSize: symPt, weight: .medium)?.pointSize.width ?? (compact ? 12 : 14))

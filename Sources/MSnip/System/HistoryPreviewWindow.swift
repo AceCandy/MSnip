@@ -9,6 +9,13 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     var onWindowClosed: (() -> Void)?
     var isWindowVisible: Bool { window?.isVisible ?? false }
 
+    private static let barHeight: CGFloat = 38
+    private let heading = ResultWindowChrome.makeLabel(L("最近截图"), size: 13, weight: .semibold, color: ResultTheme.inkPrimary)
+    private let dimensions = ResultWindowChrome.makeLabel("", size: 11, weight: .regular, color: ResultTheme.inkMuted)
+    private let position = ResultWindowChrome.makeLabel("", size: 12, weight: .semibold, color: ResultTheme.inkPrimary)
+    private let copyButton = GeekButton(title: L("复制"), symbol: "doc.on.doc", style: .primary)
+    private var previousButton: OCRPillButton?
+    private var nextButton: OCRPillButton?
     private var window: OCRFloatingWindow?
     private var liveImageView: LiveTextImageView?
     private weak var historyRing: CaptureHistoryRing?
@@ -42,11 +49,13 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         if window != nil { return }
         let win = OCRFloatingWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
-            styleMask: [.titled, .closable, .resizable],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.minSize = NSSize(width: 320, height: 220)
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        win.minSize = NSSize(width: 320, height: 220 + Self.barHeight)
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
         win.hidesOnDeactivate = false
@@ -59,13 +68,30 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         win.onStep = { [weak self] delta in self?.step(by: delta) }
         win.onCommandC = { [weak self] in self?.copyCurrent() }
 
+        let root = NSView(frame: NSRect(origin: .zero, size: win.frame.size))
+        root.wantsLayer = true
+        win.contentView = root
         let view = LiveTextImageView(scaling: .scaleProportionallyUpOrDown)
-        view.frame = NSRect(x: 0, y: 0, width: 640, height: 420)
-        view.autoresizingMask = [.width, .height]
-        win.contentView = view
+        root.addSubview(view)
+        root.addSubview(heading)
+        root.addSubview(dimensions)
+        root.addSubview(position)
+        position.alignment = .center
+        position.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        previousButton = ResultWindowChrome.addPill(symbol: "chevron.left", height: 26, tip: L("上一张") + "  ←",
+                                                   a11y: L("上一张"), in: root) { [weak self] in self?.step(by: -1) }
+        nextButton = ResultWindowChrome.addPill(symbol: "chevron.right", height: 26, tip: L("下一张") + "  →",
+                                               a11y: L("下一张"), in: root) { [weak self] in self?.step(by: 1) }
+        previousButton?.isBorderless = true
+        nextButton?.isBorderless = true
+        copyButton.usesCompactSpacing = true
+        copyButton.shortcutHint = "⌘C"
+        copyButton.onClick = { [weak self] in self?.copyCurrent() }
+        root.addSubview(copyButton)
         self.liveImageView = view
         self.window = win
         applyTheme()
+        layoutPreview()
 
         if appearanceObserver == nil {
             appearanceObserver = NotificationCenter.default.addObserver(
@@ -77,8 +103,49 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     }
 
     private func applyTheme() {
-        window?.appearance = GeekTheme.windowAppearance
-        window?.backgroundColor = GeekTheme.windowBg
+        guard let window else { return }
+        ResultWindowChrome.applyAppearance(to: window, dark: GeekTheme.isDark)
+        if let root = window.contentView { ResultWindowChrome.invalidateSubtree(root) }
+    }
+
+    private func updateHeader() {
+        guard entries.indices.contains(currentIndex) else { return }
+        let entry = entries[currentIndex]
+        dimensions.stringValue = "\(entry.pixelWidth) × \(entry.pixelHeight) px"
+        position.stringValue = "\(currentIndex + 1) / \(entries.count)"
+        window?.title = "\(heading.stringValue) · \(position.stringValue) · \(dimensions.stringValue)"
+        layoutPreview()
+    }
+
+    func windowDidResize(_ notification: Notification) { layoutPreview() }
+
+    private func layoutPreview() {
+        guard let root = window?.contentView else { return }
+        let w = root.bounds.width, h = root.bounds.height, cy = h - Self.barHeight / 2
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: Self.barHeight)
+        liveImageView?.frame = NSRect(x: 0, y: 0, width: w, height: max(0, h - Self.barHeight))
+        let copyW = copyButton.widthFitting(atLeast: 84)
+        copyButton.frame = NSRect(x: w - 12 - copyW, y: cy - 13, width: copyW, height: 26)
+
+        // 留足系统按钮、翻页与复制空间，窄窗依次让出分辨率、标题。
+        let right = copyButton.frame.minX - 6
+        let countW = max(40, ceil(position.intrinsicContentSize.width) + 4)
+        let x = min(round((w - countW) / 2), right - 30 - countW)
+        let single = entries.count <= 1
+        position.isHidden = single
+        previousButton?.isHidden = single
+        nextButton?.isHidden = single
+        ResultWindowChrome.placeCenteredNonFlipped(position, x: x, width: countW, centerY: cy)
+        previousButton?.frame = NSRect(x: x - 30, y: cy - 14, width: 30, height: 28)
+        nextButton?.frame = NSRect(x: x + countW, y: cy - 14, width: 30, height: 28)
+
+        let limit = single ? right : x - 36
+        let titleW = ceil(heading.intrinsicContentSize.width)
+        let sizeW = ceil(dimensions.intrinsicContentSize.width)
+        ResultWindowChrome.placeCenteredNonFlipped(heading, x: 78, width: titleW, centerY: cy)
+        ResultWindowChrome.placeCenteredNonFlipped(dimensions, x: heading.frame.maxX + 12, width: sizeW, centerY: cy)
+        heading.isHidden = heading.frame.maxX > limit
+        dimensions.isHidden = dimensions.frame.maxX > limit
     }
 
     private func step(by delta: Int) {
@@ -107,7 +174,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         let targetScreen = (center || !win.isVisible) ? MSnipUITheme.activeScreen : (win.screen ?? MSnipUITheme.activeScreen)
         let vf = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let fit = ImageTransform.fittedPinRect(baseSize: logical, visibleBounds: vf, preferredOrigin: nil, marginX: 80, marginY: 96)
-        let contentSz = NSSize(width: max(320, fit.frame.width), height: max(220, fit.frame.height))
+        let contentSz = NSSize(width: max(320, fit.frame.width), height: max(220, fit.frame.height) + Self.barHeight)
         let frameSz = win.frameRect(forContentRect: NSRect(origin: .zero, size: contentSz)).size
         if center || !win.isVisible {
             let origin = NSPoint(x: round(vf.midX - frameSz.width * 0.5), y: round(vf.midY - frameSz.height * 0.5))
@@ -119,7 +186,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             win.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: frameSz), display: true)
         }
 
-        win.title = "\(idx + 1) / \(entries.count) · \(entry.pixelWidth) × \(entry.pixelHeight)"
+        updateHeader()
         view.configure(cgImage: cg, logicalSize: logical, highlightBlocks: false)
         return true
     }
@@ -138,6 +205,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
         liveImageView?.clearAll()
         liveImageView = nil
+        previousButton = nil
+        nextButton = nil
         currentImage = nil
         entries = []
         historyRing = nil
@@ -147,3 +216,31 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         onWindowClosed?()
     }
 }
+
+#if DEBUG
+extension HistoryPreviewController {
+    func auditHeader(with image: CGImage, to dir: URL, suffix: String) -> [String] {
+        ensureWindowCreated()
+        guard let win = window, let root = win.contentView, let previousButton, let nextButton else {
+            return ["History preview unavailable"]
+        }
+        liveImageView?.setPreviewImageOnly(cgImage: image, logicalSize: NSSize(width: image.width / 2, height: image.height / 2))
+        let sample = CaptureHistoryEntry(pixelWidth: image.width, pixelHeight: image.height, scaleFactor: 2, fileName: "preview")
+        var failures: [String] = []
+        for (width, count) in [(720, 4), (320, 200), (320, 1)] {
+            entries = Array(repeating: sample, count: count)
+            currentIndex = count - 1
+            win.setContentSize(NSSize(width: width, height: width == 720 ? 518 : 258))
+            updateHeader()
+            ResultWindowChrome.applyAppearance(to: win, dark: count == 200)
+            DebugSettingsSnapshot.writePNG(root, named: "\(suffix)-history-\(count)", to: dir, background: ResultTheme.canvasBg)
+            failures += DebugSettingsSnapshot.checkRow([heading, dimensions, previousButton, position, nextButton, copyButton], "History \(count)")
+            if previousButton.isHidden != (count == 1) || nextButton.isHidden != (count == 1) ||
+                (count > 1 && previousButton.frame.minX < 70) || liveImageView?.frame.maxY != root.bounds.height - Self.barHeight {
+                failures.append("History \(count): controls overlap or cover image")
+            }
+        }
+        return failures + GeekAccessibility.audit(in: root)
+    }
+}
+#endif

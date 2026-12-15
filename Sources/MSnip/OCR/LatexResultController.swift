@@ -25,14 +25,17 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
     var leftCard: NSView!
     var imgWell: NSView!
     var imageView: NSImageView!
-    var leftTipLabel: NSTextField!
+    var imageTitleLabel: NSTextField!
 
-    var rightCard: NSView!
+    var previewCard: NSView!
     var previewTitleLabel: NSTextField!
     var previewView: LatexPreviewWebView!
     var noticeBanner: NSView!
     var noticeLabel: NSTextField!
     var noticeActionBtn: OCRPillButton!
+    var codeCard: NSView!
+    var codeTitleLabel: NSTextField!
+    var copyAsLabel: NSTextField!
     var formatButtons: [OCRPillButton] = []
     var codeScrollView: NSScrollView!
     var codeTextView: NSTextView!
@@ -84,7 +87,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         NSApp.activate(ignoringOtherApps: true)
         win.orderFrontRegardless()
         win.makeKeyAndOrderFront(nil)
-        ResultWindowChrome.alignTrafficLights(in: win, barHeight: 42)
+        ResultWindowChrome.alignTrafficLights(in: win, barHeight: ResultPaneLayout.top)
         runRecognition()
     }
 
@@ -121,8 +124,8 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
                     self.statusBadgeLabel.stringValue = L("未识别到公式内容")
                     self.statusBadgeLabel.textColor = MSnipUITheme.warning
                 } else {
-                    self.statusBadgeLabel.stringValue = "✓ \(res.providerName) · \(res.elapsedMs)ms"
-                    self.statusBadgeLabel.textColor = MSnipUITheme.success
+                    let elapsed = TextTranslationPipeline.elapsedText(milliseconds: res.elapsedMs)
+                    ResultWindowChrome.setStatus(self.statusBadgeLabel, text: "✓ \(res.providerName) · \(elapsed)", color: MSnipUITheme.success)
                 }
                 self.relayout()
             } catch {
@@ -153,7 +156,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         for (idx, fmt) in LatexWrapFormat.allCases.enumerated() where formatButtons.indices.contains(idx) {
             formatButtons[idx].isToggledOn = (fmt == config.preferredWrap)
         }
-        copyButton?.title = L("复制 %@ (⌘↩)", config.preferredWrap.shortTitle)
+        copyButton?.title = L("复制 %@", config.preferredWrap.shortTitle)
     }
 
     func adjustCodeFontSize(step: Int) {
@@ -167,17 +170,18 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
     func updateStatsLabel() {
         let len = codeTextView?.string.count ?? 0
         statsLabel?.stringValue = L("%@ 字符 · 编辑源码实时预览", len)
+        statsLabel?.toolTip = statsLabel?.stringValue
     }
 
     func windowDidResize(_ notification: Notification) { relayout() }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: 42)
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: ResultPaneLayout.top)
         if let f = window?.frame { ResultWindowKind.latex.saveFrame(f) }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: 42)
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: ResultPaneLayout.top)
         if let win = window { ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: ResultWindowKind.latex.isAlwaysOnTop) }
     }
 
@@ -202,7 +206,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         currentImage = nil
         currentScreen = nil
         codeTextView?.string = ""
-        codeTextView = nil; leftCard = nil; rightCard = nil
+        codeTextView = nil; leftCard = nil; previewCard = nil; codeCard = nil
         formatButtons.removeAll()
         window?.delegate = nil; window?.contentView = nil; window = nil
         onWindowClosed?()
@@ -260,6 +264,7 @@ extension LatexResultController {
                 self.config = LatexRecognitionConfig.load()
                 self.enginePill?.selectedIndex = LatexEngineKind.allCases.firstIndex(of: self.config.engineKind) ?? 0
                 self.syncFormatPills()
+                self.relayout()
             }
         }
         activationObservers = ResultWindowChrome.observeAppActivation(of: win, kind: .latex)
@@ -272,23 +277,26 @@ extension LatexResultController {
         guard let win = window, let root = win.contentView else { return }
         ResultWindowChrome.applyAppearance(to: win, dark: dark)
         if let themeButton { ResultWindowChrome.syncThemeButton(themeButton, dark: dark) }
-        ResultWindowChrome.styleCardLayer(leftCard, dark: dark)
-        ResultWindowChrome.styleCardLayer(rightCard, dark: dark)
-        imgWell?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.subtleFill, dark: dark)
-        noticeBanner?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
-        codeScrollView?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.subtleFill, dark: dark)
+        for card in [leftCard!, previewCard!, codeCard!] { ResultWindowChrome.styleCardLayer(card, dark: dark) }
+        let fill = ResultTheme.cgColor(ResultTheme.well, dark: dark)
+        imgWell.layer?.backgroundColor = fill
+        noticeBanner.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
+        codeScrollView.layer?.backgroundColor = fill
         previewView?.setDarkMode(dark)
         ResultWindowChrome.invalidateSubtree(root)
     }
 
     private func buildUI(in root: NSView) {
-        titleLabel = makeLabel(L("LaTeX 公式识别"), size: 14, weight: .bold, color: ResultTheme.inkPrimary)
+        titleLabel = ResultWindowChrome.makeLabel(L("LaTeX 公式识别"), size: 13, weight: .semibold, color: ResultTheme.text)
         root.addSubview(titleLabel)
-        statusBadgeLabel = makeLabel("", size: 11.5, weight: .medium, color: MSnipUITheme.success)
+        statusBadgeLabel = ResultWindowChrome.makeLabel("", size: 11, weight: .medium, color: ResultTheme.inkMuted)
         statusBadgeLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(statusBadgeLabel)
 
         enginePill = LightDropdownPill(symbol: "function", items: LatexEngineKind.allCases.map(\.shortName))
+        enginePill.fontSize = 11.5
+        enginePill.isBorderless = true
+        enginePill.setAccessibilityLabel(L("公式识别引擎"))
         enginePill.onSelect = { [weak self] idx in
             guard let self, LatexEngineKind.allCases.indices.contains(idx) else { return }
             self.config.engineKind = LatexEngineKind.allCases[idx]
@@ -298,153 +306,157 @@ extension LatexResultController {
         }
         root.addSubview(enginePill)
 
-        retryButton = ResultWindowChrome.addPill(L("重识"), symbol: "arrow.clockwise", height: 28, in: root) { [weak self] in self?.runRecognition() }
+        retryButton = ResultWindowChrome.addPill(L("重识"), symbol: "arrow.clockwise", height: 24, fontSize: 11.5, in: root) { [weak self] in self?.runRecognition() }
 
         configButton = ResultWindowChrome.addPill(
-            L("设置"), symbol: "slider.horizontal.3", height: 28,
-            tip: L("前往「设置 → 识字与翻译」配置公式引擎与密钥"), in: root
+            symbol: "slider.horizontal.3", height: 24,
+            tip: L("前往「设置 → 识字与翻译」配置公式引擎与密钥"), a11y: L("设置"), in: root
         ) { [weak self] in self?.onOpenLatexSettings?() }
 
         themeButton = ResultWindowChrome.makeThemeButton { [weak self] dark in self?.applyWindowTheme(dark: dark) }
+        themeButton.pillHeight = 24
         root.addSubview(themeButton)
 
         pinTopButton = ResultWindowChrome.makePinButton(kind: .latex) { [weak self] in self?.window }
+        pinTopButton.pillHeight = 24
         root.addSubview(pinTopButton)
 
-        leftCard = makeCard()
+        leftCard = NSView()
         imgWell = NSView(); imgWell.styleRoundedLayer(radius: 8)
         leftCard.addSubview(imgWell)
         imageView = NSImageView(); imageView.imageScaling = .scaleProportionallyDown
         leftCard.addSubview(imageView)
-        leftTipLabel = makeLabel(L("左侧原图对照 · 右侧源码实时联动预览"), size: 11, weight: .medium, color: ResultTheme.inkMuted)
-        leftCard.addSubview(leftTipLabel)
+        imageTitleLabel = ResultWindowChrome.makeLabel(L("原图"), size: 11.5, weight: .semibold, color: ResultTheme.inkMuted)
+        leftCard.addSubview(imageTitleLabel)
         root.addSubview(leftCard)
 
-        rightCard = makeCard()
-        previewTitleLabel = makeLabel(L("公式渲染预览"), size: 11.5, weight: .semibold, color: ResultTheme.inkSecondary)
-        rightCard.addSubview(previewTitleLabel)
+        previewCard = NSView()
+        previewTitleLabel = ResultWindowChrome.makeLabel(L("公式预览"), size: 11.5, weight: .semibold, color: ResultTheme.selectedInk)
+        previewCard.addSubview(previewTitleLabel)
         previewView = LatexPreviewWebView(frame: .zero)
-        rightCard.addSubview(previewView)
+        previewCard.addSubview(previewView)
 
         noticeBanner = NSView(); noticeBanner.styleRoundedLayer(radius: 7)
-        noticeLabel = makeLabel("", size: 11, weight: .medium, color: ResultTheme.inkPrimary)
+        noticeLabel = ResultWindowChrome.makeLabel("", size: 11, weight: .medium, color: ResultTheme.inkPrimary)
         noticeLabel.lineBreakMode = .byTruncatingTail
         noticeBanner.addSubview(noticeLabel)
-        noticeActionBtn = ResultWindowChrome.addPill(L("去设置"), height: 28, in: noticeBanner) { [weak self] in self?.onOpenLatexSettings?() }
+        noticeActionBtn = ResultWindowChrome.addPill(L("去设置"), height: 24, fontSize: 11, in: noticeBanner) { [weak self] in self?.onOpenLatexSettings?() }
         noticeBanner.isHidden = true
-        rightCard.addSubview(noticeBanner)
+        previewCard.addSubview(noticeBanner)
 
+        root.addSubview(previewCard)
+
+        codeCard = NSView()
+        codeTitleLabel = ResultWindowChrome.makeLabel(L("LaTeX 源码"), size: 11.5, weight: .semibold, color: ResultTheme.inkMuted)
+        copyAsLabel = ResultWindowChrome.makeLabel(L("复制为"), size: 10.5, weight: .medium, color: ResultTheme.inkMuted)
+        codeCard.addSubview(codeTitleLabel)
+        codeCard.addSubview(copyAsLabel)
         formatButtons = LatexWrapFormat.allCases.map { fmt in
-            ResultWindowChrome.addPill(fmt.shortTitle, height: 28, in: rightCard) { [weak self] in self?.copyFormula(as: fmt) }
+            ResultWindowChrome.addPill(fmt.shortTitle, height: 22, fontSize: 11.5,
+                                       a11y: L("复制 %@", fmt.shortTitle), in: codeCard) { [weak self] in
+                self?.copyFormula(as: fmt)
+            }
         }
 
         codeScrollView = NSScrollView(); codeScrollView.configureOverlayScroll()
-        codeScrollView.styleRoundedLayer(radius: 8, fill: MSnipUITheme.subtleFill.cgColor)
+        codeScrollView.styleRoundedLayer(radius: 8)
         let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 380, height: 180))
         tv.configurePlainEditor(
-            font: .monospacedSystemFont(ofSize: codeFontSize, weight: .regular), textColor: ResultTheme.inkPrimary,
+            font: .monospacedSystemFont(ofSize: codeFontSize, weight: .regular), textColor: ResultTheme.text,
             inset: NSSize(width: 10, height: 10), lineFragmentPadding: nil
         )
         tv.delegate = self
         codeScrollView.documentView = tv; self.codeTextView = tv
-        rightCard.addSubview(codeScrollView)
-        root.addSubview(rightCard)
+        codeCard.addSubview(codeScrollView)
+        root.addSubview(codeCard)
 
-        statsLabel = makeLabel(L("0 字符"), size: 11.5, weight: .medium, color: ResultTheme.inkSecondary)
+        statsLabel = ResultWindowChrome.makeLabel(L("0 字符"), size: 11, weight: .medium, color: ResultTheme.inkMuted)
+        statsLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(statsLabel)
-        pinButton = ResultWindowChrome.addPill(L("贴原图到桌面"), symbol: "pin", height: 28, in: root) { [weak self] in
+        pinButton = ResultWindowChrome.addPill(L("贴原图到桌面"), symbol: "pin", height: 26, fontSize: 11.5, in: root) { [weak self] in
             guard let self, let img = self.currentImage, let scr = self.currentScreen ?? NSScreen.main ?? NSScreen.screens.first else { return }
             self.onPinImage?(img, self.currentScale, scr)
         }
-        copyButton = ResultWindowChrome.addPill(L("复制公式 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 28, in: root) { [weak self] in
+        copyButton = ResultWindowChrome.addPill(L("复制 %@", config.preferredWrap.shortTitle), primary: true, height: 26, fontSize: 11.5, in: root) { [weak self] in
             guard let self else { return }
             self.copyFormula(as: self.config.preferredWrap)
+        }
+        copyButton.shortcutHint = "⌘↩"
+        for button in [retryButton!, configButton!, themeButton!, pinTopButton!, pinButton!] + formatButtons {
+            button.isBorderless = true
         }
     }
 
     func relayout() {
         guard let root = window?.contentView else { return }
-        let W = root.bounds.width, H = root.bounds.height, pad: CGFloat = 14, topH: CGFloat = 42, botH: CGFloat = 48
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: topH)
-
-        let pinTopSz = pinTopButton.intrinsicContentSize
-        let topY = round(H - topH + (topH - pinTopSz.height) * 0.5)
-        pinTopButton.frame = NSRect(x: W - pad - pinTopSz.width, y: topY, width: pinTopSz.width, height: pinTopSz.height)
-        let thSz = themeButton.intrinsicContentSize
-        themeButton.frame = NSRect(x: pinTopButton.frame.minX - thSz.width - 6, y: topY, width: thSz.width, height: thSz.height)
-        let cfgSz = configButton.intrinsicContentSize
-        configButton.frame = NSRect(x: themeButton.frame.minX - cfgSz.width - 8, y: round(H - topH + (topH - cfgSz.height) * 0.5), width: cfgSz.width, height: cfgSz.height)
-        let rSz = retryButton.intrinsicContentSize
-        retryButton.frame = NSRect(x: configButton.frame.minX - rSz.width - 8, y: configButton.frame.minY, width: rSz.width, height: rSz.height)
-        enginePill.frame = NSRect(x: retryButton.frame.minX - 122 - 8, y: configButton.frame.minY, width: 122, height: cfgSz.height)
-
+        let size = root.bounds.size
+        let panes = ResultPaneLayout(size: size)
+        let pad = ResultPaneLayout.padding, top = ResultPaneLayout.top
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: top)
+        let center = size.height - top / 2
+        var x = size.width - pad
+        for button in [pinTopButton!, themeButton!, configButton!, retryButton!] {
+            let sz = button.intrinsicContentSize
+            button.frame = NSRect(x: x - sz.width, y: round(center - sz.height / 2), width: sz.width, height: sz.height)
+            x = button.frame.minX - ResultControlSpacing.tools
+        }
+        let engineWidth: CGFloat = MSnipL10n.usesEnglish ? 138 : 112
+        enginePill.frame = NSRect(x: x - engineWidth, y: center - 11, width: engineWidth, height: 22)
         titleLabel.sizeToFit()
-        titleLabel.frame.origin = NSPoint(x: 78, y: round(H - topH + (topH - titleLabel.frame.height) * 0.5))
-        statusBadgeLabel.sizeToFit()
-        let bx = titleLabel.frame.maxX + 10
-        statusBadgeLabel.frame = NSRect(
-            x: bx, y: round(H - topH + (topH - statusBadgeLabel.frame.height) * 0.5),
-            width: max(0, min(statusBadgeLabel.frame.width, enginePill.frame.minX - bx - 10)),
-            height: statusBadgeLabel.frame.height
-        )
+        titleLabel.frame.origin = NSPoint(x: 76, y: round(center - titleLabel.frame.height / 2))
+        let statusX = titleLabel.frame.maxX + 10
+        statusBadgeLabel.toolTip = statusBadgeLabel.stringValue
+        ResultWindowChrome.placeCenteredNonFlipped(statusBadgeLabel, x: statusX,
+            width: max(0, enginePill.frame.minX - statusX - 8), centerY: center)
 
-        let bodyH = max(200, H - topH - botH)
-        let leftW = round((W - pad * 2 - 12) * 0.40)
-        leftCard.frame = NSRect(x: pad, y: botH, width: leftW, height: bodyH)
-        imgWell.frame = NSRect(x: 10, y: 30, width: leftW - 20, height: bodyH - 40)
-        imageView.frame = imgWell.frame.insetBy(dx: 8, dy: 8)
-        leftTipLabel.sizeToFit()
-        leftTipLabel.frame.origin = NSPoint(x: 12, y: 10)
+        leftCard.frame = panes.left
+        let bodyH = panes.left.height
+        ResultWindowChrome.placeCenteredNonFlipped(imageTitleLabel, x: 12, width: panes.left.width - 24, centerY: bodyH - 14)
+        imgWell.frame = NSRect(x: 6, y: 6, width: panes.left.width - 12, height: bodyH - 36)
+        imageView.frame = imgWell.frame.insetBy(dx: 7, dy: 7)
 
-        let rightX = leftCard.frame.maxX + 12, rightW = W - rightX - pad
-        rightCard.frame = NSRect(x: rightX, y: botH, width: rightW, height: bodyH)
-        var topCursor = bodyH - 12
-
+        // 提示条只占上方预览卡的空间，下面的复制格式和源码输入区不跟着跳动。
+        let width = panes.right.width
+        let available = bodyH - ResultPaneLayout.cardGap
+        let previewH = round(available * 0.44)
+        previewCard.frame = NSRect(x: panes.right.minX, y: panes.right.maxY - previewH, width: width, height: previewH)
+        ResultWindowChrome.placeCenteredNonFlipped(previewTitleLabel, x: 12, width: width - 24, centerY: previewH - 15)
+        var previewTop = previewH - 30
         if !noticeBanner.isHidden {
-            let bh: CGFloat = 32
-            topCursor -= bh
-            noticeBanner.frame = NSRect(x: 10, y: topCursor, width: rightW - 20, height: bh)
+            previewTop -= 32
+            noticeBanner.frame = NSRect(x: 8, y: previewTop, width: width - 16, height: 32)
             let actSz = noticeActionBtn.intrinsicContentSize
-            noticeActionBtn.frame = NSRect(x: noticeBanner.bounds.width - actSz.width - 6, y: round((bh - actSz.height) * 0.5), width: actSz.width, height: actSz.height)
-            ResultWindowChrome.placeCenteredNonFlipped(noticeLabel, x: 10, width: noticeActionBtn.frame.minX - 16, centerY: bh * 0.5)
-            topCursor -= 8
+            noticeActionBtn.frame = NSRect(x: noticeBanner.bounds.width - actSz.width - 5,
+                                            y: 4, width: actSz.width, height: actSz.height)
+            ResultWindowChrome.placeCenteredNonFlipped(noticeLabel, x: 10, width: noticeActionBtn.frame.minX - 16, centerY: 16)
+            previewTop -= 4
         }
+        previewView.frame = NSRect(x: 8, y: 8, width: width - 16, height: max(48, previewTop - 8))
 
-        previewTitleLabel.sizeToFit()
-        topCursor -= 16
-        previewTitleLabel.frame.origin = NSPoint(x: 12, y: topCursor)
-        topCursor -= 6
-
-        let prevH = min(136, max(88, round(bodyH * 0.30)))
-        topCursor -= prevH
-        previewView.frame = NSRect(x: 10, y: topCursor, width: rightW - 20, height: prevH)
-        topCursor -= 10
-
-        let fmtH: CGFloat = 26
-        topCursor -= fmtH
-        var fx: CGFloat = 10
-        for btn in formatButtons {
-            let bw = btn.intrinsicContentSize.width
-            btn.frame = NSRect(x: fx, y: topCursor, width: bw, height: fmtH)
-            fx += bw + 6
+        let codeH = available - previewH
+        codeCard.frame = NSRect(x: panes.right.minX, y: panes.right.minY, width: width, height: codeH)
+        codeTitleLabel.sizeToFit()
+        copyAsLabel.sizeToFit()
+        let formatWidth = formatButtons.reduce(CGFloat.zero) { $0 + $1.intrinsicContentSize.width + ResultControlSpacing.tools }
+        let wraps = codeTitleLabel.frame.width + copyAsLabel.frame.width + formatWidth + 34 > width
+        let copyCenter = codeH - (wraps ? 40 : 17)
+        ResultWindowChrome.placeCenteredNonFlipped(codeTitleLabel, x: 12, width: codeTitleLabel.frame.width + 2, centerY: codeH - 17)
+        var right = width - 6
+        for button in formatButtons.reversed() {
+            let bw = button.intrinsicContentSize.width
+            button.frame = NSRect(x: right - bw, y: copyCenter - 11, width: bw, height: 22)
+            right -= bw + ResultControlSpacing.tools
         }
-        topCursor -= 8
-        codeScrollView.frame = NSRect(x: 10, y: 10, width: rightW - 20, height: max(64, topCursor - 10))
+        let labelW = copyAsLabel.frame.width + 2
+        ResultWindowChrome.placeCenteredNonFlipped(copyAsLabel, x: right - 5 - labelW, width: labelW, centerY: copyCenter)
+        codeScrollView.frame = NSRect(x: 6, y: 6, width: width - 12, height: max(64, copyCenter - 23))
 
-        statsLabel.sizeToFit()
-        statsLabel.frame.origin = NSPoint(x: pad, y: round((botH - statsLabel.frame.height) * 0.5))
-        let cpSz = copyButton.intrinsicContentSize
-        copyButton.frame = NSRect(x: W - pad - cpSz.width, y: round((botH - cpSz.height) * 0.5), width: cpSz.width, height: cpSz.height)
-        let pinSz = pinButton.intrinsicContentSize
-        pinButton.frame = NSRect(x: copyButton.frame.minX - pinSz.width - 8, y: copyButton.frame.minY, width: pinSz.width, height: pinSz.height)
-    }
-
-    private func makeLabel(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
-        ResultWindowChrome.makeLabel(text, size: size, weight: weight, color: color)
-    }
-
-    private func makeCard() -> NSView {
-        ResultWindowChrome.makeCardContainer(cornerRadius: 10)
+        let pinSz = pinButton.intrinsicContentSize, cpSz = copyButton.intrinsicContentSize
+        pinButton.frame = NSRect(origin: NSPoint(x: pad, y: 8), size: pinSz)
+        copyButton.frame = NSRect(origin: NSPoint(x: size.width - pad - cpSz.width, y: 8), size: cpSz)
+        let statsX = pinButton.frame.maxX + 14
+        ResultWindowChrome.placeCenteredNonFlipped(statsLabel, x: statsX, width: max(0, copyButton.frame.minX - statsX - 8),
+                                                   centerY: ResultPaneLayout.bottom / 2)
     }
 }
 
@@ -465,7 +477,7 @@ final class LatexPreviewWebView: NSView, WKNavigationDelegate {
         let wv = WKWebView(frame: .zero, configuration: cfg)
         self.webView = wv
         super.init(frame: frameRect)
-        styleRoundedLayer(radius: 8, fill: MSnipUITheme.cardSolid.cgColor, border: MSnipUITheme.borderHairline.cgColor)
+        styleRoundedLayer(radius: 8, borderWidth: 0)
         layer?.masksToBounds = true
 
         wv.setValue(false, forKey: "drawsBackground")
@@ -473,6 +485,10 @@ final class LatexPreviewWebView: NSView, WKNavigationDelegate {
         wv.autoresizingMask = [.width, .height]
         wv.frame = bounds
         addSubview(wv)
+        #if DEBUG
+        // 离屏界面审计只检查原生布局，避免为示例公式加载在线资源。
+        if CommandLine.arguments.contains("--debug-render-settings") { return }
+        #endif
         wv.loadHTMLString(Self.shellHTML, baseURL: nil)
     }
 
@@ -487,8 +503,6 @@ final class LatexPreviewWebView: NSView, WKNavigationDelegate {
 
     func setDarkMode(_ dark: Bool) {
         isDarkMode = dark
-        layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.cardSolid, dark: dark)
-        layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
         if isPageLoaded { webView?.evaluateJavaScript("document.documentElement.dataset.theme='\(dark ? "dark" : "light")';", completionHandler: nil) }
     }
 

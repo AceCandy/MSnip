@@ -22,7 +22,11 @@ extension TextTranslateWindowController {
             self?.onOpenSettings?()
         }
 
-        // 语种与引擎单行控制条（22pt 高，左右与卡片边界齐平）
+        // 两组控件各自共用一块底板，弹窗依然锚定在原来的语种 / 引擎按钮上。
+        languageGroup = GeekCustomDrawView(passThrough: true)
+        engineGroup = GeekCustomDrawView(passThrough: true)
+        root.addSubview(languageGroup)
+        root.addSubview(engineGroup)
         sourceLangPill = LightDropdownPill()
         sourceLangPill.fontSize = 11
         sourceLangPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
@@ -59,10 +63,6 @@ extension TextTranslateWindowController {
             }
         }
         root.addSubview(targetLangPill)
-
-        controlDivider = NSView()
-        controlDivider.wantsLayer = true
-        root.addSubview(controlDivider)
 
         enginePill = LightDropdownPill()
         enginePill.fontSize = 11
@@ -108,11 +108,9 @@ extension TextTranslateWindowController {
         }
         root.addSubview(axBanner)
 
-        // 原文卡片（内置 1px 分割线、12pt 统一左轴线与朗读/合行/拆词小按钮）
-        let srcCard = TextCardView(cornerRadius: 9)
+        // 原文卡片，标题栏与译文使用相同的图标和留白。
+        let srcCard = TextCardView(cornerRadius: 10)
         sourceCard = srcCard
-        sourceDivider = NSView(); sourceDivider.wantsLayer = true
-        sourceCard.addSubview(sourceDivider)
         sourceHeaderLabel = ResultWindowChrome.makeLabel(L("原文"), size: 10.5, weight: .semibold, color: ResultTheme.inkSecondary)
         sourceCard.addSubview(sourceHeaderLabel)
         sourceCountLabel = ResultWindowChrome.makeLabel("", size: 10, weight: .regular, color: ResultTheme.inkMuted)
@@ -145,6 +143,11 @@ extension TextTranslateWindowController {
         }()
         translateNowBtn = ResultWindowChrome.addPill(symbol: translateSymbol, height: 18, tip: L("立即翻译 (↩)"), a11y: L("立即翻译"), in: sourceCard) { [weak self] in self?.triggerTranslation(forceRefresh: true) }
         translateNowBtn.isToggledOn = true
+        for button in [pinBtn!, themeBtn!, historyBtn!, settingsBtn!, swapLangBtn!, compareBtn!,
+                       mergeLinesBtn!, splitCodeBtn!, sourceSpeakBtn!, clearBtn!, translateNowBtn!] {
+            button.isBorderless = true
+        }
+        for dropdown in [sourceLangPill!, targetLangPill!, enginePill!] { dropdown.isBorderless = true }
 
         let (srcScroll, srcTV) = makeSourceEditor()
         srcTV.delegate = self
@@ -194,14 +197,16 @@ extension TextTranslateWindowController {
         root.addSubview(hintLabel)
 
         pasteBackBtn = ResultWindowChrome.addPill(
-            L("回填 (⌥↩)"), symbol: "return", height: 24, fontSize: 11,
+            L("回填"), height: 24, fontSize: 11,
             tip: L("将译文直接粘贴回呼出前的应用选区或光标处"), in: root
         ) { [weak self] in self?.performPasteBack() }
+        pasteBackBtn.shortcutHint = "⌥↩"
 
         copyBtn = ResultWindowChrome.addPill(
-            L("复制 (⌘↩)"), symbol: "doc.on.doc", primary: true, height: 24, fontSize: 11,
+            L("复制"), primary: true, height: 24, fontSize: 11,
             tip: L("复制当前译文到剪贴板 (⌘↩)"), in: root
         ) { [weak self] in self?.copyActiveResult(closeAfterIfUnpinned: false) }
+        copyBtn.shortcutHint = "⌘↩"
     }
 
     func rebuildResultCards() {
@@ -288,7 +293,7 @@ extension TextTranslateWindowController {
 
         let tv = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.configurePlainEditor(
-            minHeight: 40, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.inkPrimary,
+            minHeight: 40, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.text,
             inset: NSSize(width: 3, height: 7), lineSpacing: 4.0
         )
         scroll.documentView = tv
@@ -365,7 +370,7 @@ extension TextTranslateWindowController {
             let sz = btn.intrinsicContentSize
             rightX -= sz.width
             btn.frame = NSRect(x: rightX, y: topBtnY, width: sz.width, height: sz.height)
-            rightX -= 3
+            rightX -= ResultControlSpacing.tools
         }
         let modeX = pad + 20
         let modeW = min(modeBar.intrinsicContentSize.width, max(120, rightX - modeX - 6))
@@ -373,17 +378,19 @@ extension TextTranslateWindowController {
 
         // 2) 紧凑语种与引擎行（含并行对比图标按钮，左右与卡片边界严丝合缝）
         let rowY = H - topH - rowH - 1
-        let swapW: CGFloat = 22, cmpW: CGFloat = 22, smallGap: CGFloat = 4, divGap: CGFloat = 6, divW: CGFloat = 1
-        let pillsSpan = max(170, finalContentW - swapW - cmpW - smallGap * 2 - divGap * 2 - divW - 3)
-        let srcW = round(pillsSpan * 0.25)
+        let swapW: CGFloat = 22, cmpW: CGFloat = 22, smallGap = ResultControlSpacing.tools, groupGap: CGFloat = 10
+        let pillsSpan = max(170, finalContentW - swapW - cmpW - smallGap * 2 - groupGap - 3)
+        // 最窄窗口也为英文 Auto-detect 留出文字、内边距和下拉箭头的位置。
+        let srcW = max(86, round(pillsSpan * 0.25))
         let dstW = round(pillsSpan * 0.26)
         let engW = pillsSpan - srcW - dstW
         sourceLangPill.frame = NSRect(x: pad, y: rowY, width: srcW, height: rowH)
         swapLangBtn.frame = NSRect(x: sourceLangPill.frame.maxX + smallGap, y: rowY, width: swapW, height: rowH)
         targetLangPill.frame = NSRect(x: swapLangBtn.frame.maxX + smallGap, y: rowY, width: dstW, height: rowH)
-        controlDivider.frame = NSRect(x: targetLangPill.frame.maxX + divGap, y: rowY + 4, width: divW, height: rowH - 8)
-        enginePill.frame = NSRect(x: controlDivider.frame.maxX + divGap, y: rowY, width: engW, height: rowH)
-        compareBtn.frame = NSRect(x: enginePill.frame.maxX + 3, y: rowY, width: cmpW, height: rowH)
+        languageGroup.frame = sourceLangPill.frame.union(targetLangPill.frame)
+        enginePill.frame = NSRect(x: languageGroup.frame.maxX + groupGap, y: rowY, width: engW, height: rowH)
+        compareBtn.frame = NSRect(x: enginePill.frame.maxX, y: rowY + 1, width: cmpW, height: rowH - 2)
+        engineGroup.frame = NSRect(x: enginePill.frame.minX, y: rowY, width: engW + cmpW + 3, height: rowH)
 
         var availTopY = rowY - 7
 
@@ -425,20 +432,20 @@ extension TextTranslateWindowController {
         let cardHeaderH: CGFloat = 24
         sourceCard.frame = NSRect(x: pad, y: availTopY - srcH, width: finalContentW, height: srcH)
         let hdrY = srcH - cardHeaderH
-        sourceDivider.frame = NSRect(x: 0, y: hdrY, width: finalContentW, height: 1)
+        let headerCenterY = hdrY + cardHeaderH * 0.5 - 2
         var sRightX = finalContentW - 5
-        let miniBtnY = round(hdrY + (cardHeaderH - 18) * 0.5)
+        let miniBtnY = round(headerCenterY - 9)
         for btn in [translateNowBtn!, clearBtn!, sourceSpeakBtn!, splitCodeBtn!, mergeLinesBtn!] {
             let sz = btn.intrinsicContentSize
             sRightX -= sz.width
             btn.frame = NSRect(x: sRightX, y: miniBtnY, width: sz.width, height: sz.height)
-            sRightX -= 3
+            sRightX -= ResultControlSpacing.tools
         }
         sourceHeaderLabel.sizeToFit()
-        ResultWindowChrome.placeCenteredNonFlipped(sourceHeaderLabel, x: 12, width: sourceHeaderLabel.frame.width + 2, centerY: hdrY + cardHeaderH * 0.5)
+        ResultWindowChrome.placeCenteredNonFlipped(sourceHeaderLabel, x: 12, width: sourceHeaderLabel.frame.width + 2, centerY: headerCenterY)
         sourceCountLabel.sizeToFit()
         let cntX = sourceHeaderLabel.frame.maxX + 6
-        ResultWindowChrome.placeCenteredNonFlipped(sourceCountLabel, x: cntX, width: max(0, min(sourceCountLabel.frame.width + 2, sRightX - cntX - 4)), centerY: hdrY + cardHeaderH * 0.5)
+        ResultWindowChrome.placeCenteredNonFlipped(sourceCountLabel, x: cntX, width: max(0, min(sourceCountLabel.frame.width + 2, sRightX - cntX - 4)), centerY: headerCenterY)
 
         sourceScrollView.frame = NSRect(x: 4, y: 2, width: finalContentW - 8, height: max(36, hdrY - 3))
         (sourceCard as? TextCardView)?.bodyMaxY = hdrY
@@ -510,7 +517,7 @@ extension TextTranslateWindowController {
         var leftEdgeX = copyBtn.frame.minX - 8
         if !pasteBackBtn.isHidden {
             let pbSz = pasteBackBtn.intrinsicContentSize
-            pasteBackBtn.frame = NSRect(x: copyBtn.frame.minX - pbSz.width - 5, y: botBtnY, width: pbSz.width, height: 24)
+            pasteBackBtn.frame = NSRect(x: copyBtn.frame.minX - pbSz.width - ResultControlSpacing.actions, y: botBtnY, width: pbSz.width, height: 24)
             leftEdgeX = pasteBackBtn.frame.minX - 8
         }
         hintLabel.sizeToFit()
@@ -521,9 +528,8 @@ extension TextTranslateWindowController {
         guard let win = window, let root = win.contentView else { return }
         ResultWindowChrome.applyAppearance(to: win, dark: dark)
         ResultWindowChrome.syncThemeButton(themeBtn, dark: dark)
-        let dividerColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
-        controlDivider.layer?.backgroundColor = dividerColor
-        sourceDivider.layer?.backgroundColor = dividerColor
+        ResultWindowChrome.styleCardLayer(languageGroup, dark: dark, radius: 8)
+        ResultWindowChrome.styleCardLayer(engineGroup, dark: dark, radius: 8)
         axBanner.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
         ResultWindowChrome.styleCardLayer(sourceCard, dark: dark)
         dictionaryCard.applyTheme(dark: dark)
@@ -533,7 +539,10 @@ extension TextTranslateWindowController {
 
     #if DEBUG
     func debugPrepareForAudit() {
+        // 单引擎样例不沿用本机勾选的并行服务，避免额外的空卡片干扰截图。
+        compareProfileIDs = []
         ensureWindowCreated()
+        enginePill.customDisplayTitle = L("Apple 离线翻译")
         needsAccessibilityBanner = true
         setSourceTextProgrammatically("serendipity")
         let sampleEntry = SystemDictionaryEntry(
@@ -546,7 +555,7 @@ extension TextTranslateWindowController {
         dictionaryCard.isHidden = false
         if let first = resultCards.first {
             first.textView.string = "机缘巧合；意外发现珍奇事物的运气。"
-            first.badgeLabel.stringValue = "✓ \(L("Apple 离线翻译")) · 42ms"
+            first.setBadge("✓ \(L("Apple 离线翻译")) · 42 ms", color: MSnipUITheme.success)
         }
         pasteBackBtn.isHidden = false
         updateSourceMetaAndPlaceholder(autoResize: true)
@@ -566,13 +575,13 @@ extension TextTranslateWindowController {
         ]
         for c in resultCards { resultsDocView.addSubview(c) }
         selectedResultCardKey = resultCards.first?.cardKey
-        enginePill.customDisplayTitle = L("并行 · %@ 引擎", 2)
+        enginePill.customDisplayTitle = L("并行 · %@ 个引擎", 2)
         compareBtn.isToggledOn = true
         setSourceTextProgrammatically("Lightweight native screenshot and translation tool for macOS.")
         resultCards[0].textView.string = "适用于 macOS 的轻量原生截图与翻译工具。"
-        resultCards[0].badgeLabel.stringValue = "✓ 38ms"
+        resultCards[0].setBadge("✓ \(TextTranslationPipeline.elapsedText(milliseconds: 238))", color: MSnipUITheme.success)
         resultCards[1].textView.string = "专为 macOS 打造的轻量化纯原生截图与翻译工具。"
-        resultCards[1].badgeLabel.stringValue = "✓ 310ms"
+        resultCards[1].setBadge("✓ \(TextTranslationPipeline.elapsedText(milliseconds: 1465))", color: MSnipUITheme.success)
         pasteBackBtn.isHidden = false
         updateResultCardSelectionBorder()
         updateSourceMetaAndPlaceholder(autoResize: true)

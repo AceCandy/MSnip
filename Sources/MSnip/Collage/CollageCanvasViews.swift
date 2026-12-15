@@ -108,36 +108,7 @@ final class CollagePreviewCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let isDark = GeekTheme.isDark
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let bgPath = CGPath(roundedRect: r, cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
-
-        ctx.saveGState()
-        let boardBg = isDark
-            ? MSnipUITheme.rgba(0x16191FFF)
-            : MSnipUITheme.rgba(0xECEFF4FF)
-        ctx.setFillColor(boardBg.cgColor)
-        ctx.addPath(bgPath); ctx.fillPath()
-        ctx.addPath(bgPath); ctx.clip()
-
-        // 细腻点阵暗房底纹（16pt 栅格微点，增强成品卡片悬浮层次）
-        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : MSnipUITheme.rgba(0x1A294711)).cgColor)
-        let step: CGFloat = 16
-        var gy: CGFloat = 12
-        while gy < bounds.height - 6 {
-            var gx: CGFloat = 12
-            while gx < bounds.width - 6 {
-                ctx.fillEllipse(in: CGRect(x: gx, y: gy, width: 1.3, height: 1.3))
-                gx += step
-            }
-            gy += step
-        }
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.setStrokeColor(GeekTheme.border.cgColor)
-        ctx.setLineWidth(1.0); ctx.addPath(bgPath); ctx.strokePath()
-        ctx.restoreGState()
-
+        Self.drawBoard(in: bounds, ctx: ctx)
         if let cg = previewImage { drawCollagePreview(cg, in: ctx, isDark: isDark) }
         else { drawEmptyHint(in: ctx) }
 
@@ -155,8 +126,45 @@ final class CollagePreviewCanvasView: NSView {
         }
     }
 
+    /// 成品预览和内嵌标注使用相同的点阵画布。
+    static func drawBoard(in bounds: CGRect, ctx: CGContext, shadow: CGRect? = nil) {
+        let isDark = GeekTheme.isDark
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let bgPath = CGPath(roundedRect: r, cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
+
+        ctx.saveGState()
+        let boardBg = MSnipUITheme.rgba(isDark ? 0x1D2430FF : 0xE8EDF4FF)
+        ctx.setFillColor(boardBg.cgColor)
+        ctx.addPath(bgPath); ctx.fillPath()
+        ctx.addPath(bgPath); ctx.clip()
+
+        // 细腻点阵暗房底纹（16pt 栅格微点，增强成品卡片悬浮层次）
+        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : MSnipUITheme.rgba(0x1A294711)).cgColor)
+        let step: CGFloat = 16
+        var gy: CGFloat = 12
+        while gy < bounds.height - 6 {
+            var gx: CGFloat = 12
+            while gx < bounds.width - 6 {
+                ctx.fillEllipse(in: CGRect(x: gx, y: gy, width: 1.3, height: 1.3))
+                gx += step
+            }
+            gy += step
+        }
+        if let shadow, shadow.width > 4, shadow.height > 4 {
+            ctx.setShadow(offset: CGSize(width: 0, height: 5), blur: 18, color: NSColor.black.withAlphaComponent(isDark ? 0.5 : 0.16).cgColor)
+            ctx.setFillColor(MSnipUITheme.rgba(0x00000033).cgColor)
+            ctx.fill(shadow)
+        }
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.setStrokeColor(GeekTheme.border.cgColor)
+        ctx.setLineWidth(0.5); ctx.addPath(bgPath); ctx.strokePath()
+        ctx.restoreGState()
+    }
+
     private func drawCollagePreview(_ cg: CGImage, in ctx: CGContext, isDark: Bool) {
-        let inset = bounds.insetBy(dx: 8, dy: 8)
+        let inset = bounds.insetBy(dx: 12, dy: 12)
         let iw = CGFloat(cg.width), ih = CGFloat(cg.height)
         let sc = min(inset.width / max(1, iw), inset.height / max(1, ih))
         let dw = round(iw * sc), dh = round(ih * sc)
@@ -171,7 +179,7 @@ final class CollagePreviewCanvasView: NSView {
 
         ctx.saveGState()
         ctx.addPath(clip); ctx.clip()
-        if showsCheckerboard { drawCheckerboard(in: dst, ctx: ctx, isDark: isDark) }
+        if showsCheckerboard { Self.drawCheckerboard(in: dst, ctx: ctx, isDark: isDark) }
         NSImage(cgImage: cg, size: dst.size).draw(in: dst, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
         ctx.restoreGState()
 
@@ -214,12 +222,16 @@ final class CollagePreviewCanvasView: NSView {
     }
 
     private func drawEmptyHint(in ctx: CGContext) {
-        let iconR = CGRect(x: round(bounds.midX - 15), y: round(bounds.midY - 28), width: 30, height: 30)
-        GeekTheme.drawSymbol("photo.on.rectangle.angled", pointSize: 22, weight: .light, in: iconR, alpha: 0.46, tint: GeekTheme.inkMuted)
-        GeekTheme.drawText(L("拖入图片 · ⌘V 粘贴 · 点击下方加图"), in: CGRect(x: 20, y: round(bounds.midY + 6), width: bounds.width - 40, height: 20), font: .systemFont(ofSize: 12.2, weight: .medium), color: GeekTheme.inkMuted, align: .center)
+        let mid = round(bounds.midY)
+        GeekTheme.drawSymbol("photo.on.rectangle.angled", pointSize: 33, weight: .regular,
+                             in: CGRect(x: bounds.midX - 23, y: mid - 53, width: 46, height: 44), alpha: 0.85, tint: ResultTheme.accent)
+        GeekTheme.drawText(L("将图片拖到这里"), in: CGRect(x: 10, y: mid - 1, width: bounds.width - 20, height: 23),
+                           font: .systemFont(ofSize: 15, weight: .semibold), color: ResultTheme.inkPrimary, align: .center)
+        GeekTheme.drawText(L("用 ⌘V 粘贴，或点「添加图片」选择文件"), in: CGRect(x: 10, y: mid + 25, width: bounds.width - 20, height: 20),
+                           font: .systemFont(ofSize: 12, weight: .medium), color: ResultTheme.inkMuted, align: .center)
     }
 
-    private func drawCheckerboard(in rect: CGRect, ctx: CGContext, isDark: Bool) {
+    static func drawCheckerboard(in rect: CGRect, ctx: CGContext, isDark: Bool) {
         let cell: CGFloat = 10
         ctx.setFillColor((isDark ? NSColor(white: 0.22, alpha: 1) : NSColor(white: 0.96, alpha: 1)).cgColor); ctx.fill(rect)
         ctx.setFillColor((isDark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.87, alpha: 1)).cgColor)
@@ -374,55 +386,48 @@ extension CollageStudioController {
         guard let root = rootView else { return }
         let w = root.bounds.width, h = root.bounds.height
         // 英文标签更长：侧栏略放宽，其余控件再按文字实际宽度排布
-        let barH: CGFloat = 38, pad: CGFloat = 10, gap: CGFloat = 9, sideW: CGFloat = MSnipL10n.usesEnglish ? 260 : 240
+        let barH: CGFloat = 38, pad: CGFloat = 12, gap: CGFloat = 10, sideW: CGFloat = MSnipL10n.usesEnglish ? 260 : 240
         topBarView?.frame = NSRect(x: 0, y: 0, width: w, height: barH)
-        topBarDivider?.frame = NSRect(x: 0, y: barH, width: w, height: 1)
         layoutTopBarMeta()
 
         if inlineEditor.isActive {
             [canvasView, stripCard, inspectorCard].forEach { $0?.isHidden = true }
             inlineEditor.isHidden = false
-            inlineEditor.frame = NSRect(x: 0, y: barH + 1, width: w, height: max(200, h - barH - 1))
+            inlineEditor.frame = NSRect(x: 0, y: barH, width: w, height: max(200, h - barH))
             inlineEditor.layoutEditor()
             return
         }
         inlineEditor.isHidden = true
         [canvasView, stripCard, inspectorCard].forEach { $0?.isHidden = false }
 
-        let workY = barH + 1 + pad, workH = max(340, h - workY - pad)
+        let workY = barH, workH = max(340, h - workY - pad)
         let leftW = max(420, w - sideW - pad * 2 - gap), stripH: CGFloat = 66
         let canvasH = max(240, workH - stripH - 8)
 
         canvasView?.frame = NSRect(x: pad, y: workY, width: leftW, height: canvasH)
         stripCard?.frame = NSRect(x: pad, y: workY + canvasH + 8, width: leftW, height: stripH)
-        let railW = max(100, addClipBtn?.fittingWidth ?? 0, (addRecentBtn?.fittingWidth ?? 0) + 32), railX = leftW - railW - 8
-        stripDivider?.frame = NSRect(x: railX - 8, y: 9, width: 1, height: stripH - 18)
-        stripScrollView?.frame = NSRect(x: 8, y: 7, width: max(120, railX - 24), height: 52)
-        addClipBtn?.frame = NSRect(x: railX, y: 7, width: railW, height: 24)
-        addRecentBtn?.frame = NSRect(x: railX, y: 35, width: railW - 32, height: 24)
-        clearBtn?.frame = NSRect(x: railX + railW - 28, y: 35, width: 28, height: 24)
+        layoutFilmstrip()
 
         let rx = pad + leftW + gap
         inspectorCard?.frame = NSRect(x: rx, y: workY, width: sideW, height: workH)
         let ix: CGFloat = 10, inW = sideW - 20
 
         // 1) 底部操作按钮固定在卡片底部
-        let row2Y = workH - 10 - 27, row1Y = row2Y - 5 - 30, thirdW = floor((inW - 10) / 3.0)
-        copyBtn?.frame = NSRect(x: ix, y: row1Y, width: inW, height: 30)
-        // 三等分放不下较长译文时按各自所需宽度比例分配
-        let trio = [annotateBtn, pinBtn, saveBtn].compactMap { $0 }
-        let needs = trio.map(\.fittingWidth)
-        let widths = needs.contains(where: { $0 > thirdW }) && !needs.isEmpty
-            ? needs.map { floor($0 * (inW - 10) / needs.reduce(0, +)) }
-            : Array(repeating: thirdW, count: trio.count)
-        var bx = ix
-        for (i, btn) in trio.enumerated() {
-            let bw = (i == trio.count - 1) ? (ix + inW - bx) : widths[i]
-            btn.frame = NSRect(x: bx, y: row2Y, width: bw, height: 27)
-            bx += bw + 5
+        let copyY = workH - 42, toolsY = copyY - 35, thirdW = floor(inW / 3)
+        copyBtn?.frame = NSRect(x: ix, y: copyY, width: inW, height: 31)
+        // 三个按钮等宽；较长的译文放不下时按实际文字和图标宽度分配。
+        if let annotateBtn, let pinBtn, let saveBtn {
+            let annotateW = annotateBtn.fittingWidth, pinW = pinBtn.fittingWidth, saveW = saveBtn.fittingWidth
+            let even = max(annotateW, pinW, saveW) <= thirdW
+            let scale = inW / (annotateW + pinW + saveW)
+            let first = even ? thirdW : floor(annotateW * scale)
+            let second = even ? thirdW : floor(pinW * scale)
+            annotateBtn.frame = NSRect(x: ix, y: toolsY, width: first, height: 28)
+            pinBtn.frame = NSRect(x: ix + first, y: toolsY, width: second, height: 28)
+            saveBtn.frame = NSRect(x: ix + first + second, y: toolsY, width: inW - first - second, height: 28)
         }
-        let actionsTop = row1Y - 8
-        divExport?.frame = NSRect(x: ix, y: actionsTop, width: inW, height: 1)
+        let actionsTop = toolsY - 7
+        divExport?.frame = NSRect(x: ix, y: actionsTop, width: inW, height: 0.5)
 
         // 2) 设置区按分组排在可滚动的容器里：布局 / 样式 / 角标与水印 / 导出
         let showCols = (options.layout == .grid)
@@ -434,10 +439,10 @@ extension CollageStudioController {
         syncFillControls(); syncPresetHighlight()
         // 行标题列按最宽标题统一放宽，右侧分段控件随之收窄
         let rowLabels = [alignLabel, aspectLabel, badgeLabel, watermarkLabel].compactMap { $0 }
-        let labelW = max(30, rowLabels.map { ceil($0.intrinsicContentSize.width) + 2 }.max() ?? 30)
+        let labelW = rowLabels.reduce(CGFloat(30)) { max($0, ceil($1.intrinsicContentSize.width) + 2) }
         let segX = ix + labelW + 3, segW = inW - labelW - 3
         let sliders = [gapRow, padRow, radiusRow, exportScaleRow].compactMap { $0 }
-        let sliderTitleW = max(34, sliders.map(\.titleFittingWidth).max() ?? 34)
+        let sliderTitleW = sliders.reduce(CGFloat(34)) { max($0, $1.titleFittingWidth) }
         sliders.forEach { $0.titleColumnWidth = sliderTitleW }
         // 间距在宽松与紧凑之间按需取值：先按宽松的排；内容多（网格列数、水印文字、自定义微调）或窗口矮、放不下时，
         // 只收紧到刚好放下为止（多一行只收一点，切换选项时面板不会整体跳一下），紧凑也放不下才出滚动条。
@@ -470,7 +475,7 @@ extension CollageStudioController {
         }
         /// 分组之间的细线：与上一组最后一行、下一组标题各隔 `around`
         func divider(_ d: NSView?, _ y: inout CGFloat) {
-            y += max(0, sp.around - sp.row); d?.frame = NSRect(x: ix, y: y, width: inW, height: 1); y += 1 + sp.around
+            y += max(0, sp.around - sp.row); d?.frame = NSRect(x: ix, y: y, width: inW, height: 0.5); y += 1 + sp.around
         }
         /// 标题行右侧的小控件（恢复默认、快捷倍数）与标题垂直居中
         func trailing(_ view: NSView?, headerY: CGFloat, width: CGFloat, height: CGFloat, nudge: CGFloat = 0) {
@@ -541,8 +546,25 @@ extension CollageStudioController {
         inspectorBody?.frame = NSRect(x: 0, y: 0, width: sideW, height: max(visibleH, bodyH))
     }
 
+    /// 单独更新可视宽度，不在窗口缩放过程中重建卡片或打断拖动。
+    private func layoutFilmstrip() {
+        guard let card = stripCard, let doc = stripDocView, let scroll = stripScrollView, let hint = stripHint else { return }
+        let w = card.bounds.width
+        clearBtn?.isHidden = items.isEmpty
+        clearBtn?.frame = NSRect(x: w - 41, y: 18, width: 30, height: 30)
+        let contentW = CGFloat(items.count) * CollageFilmstripCardView.step + 54
+        let right = w - (items.isEmpty ? 12 : 52)
+        let hintW = ceil(hint.intrinsicContentSize.width)
+        let hintX = items.isEmpty ? 78 : right - hintW
+        hint.isHidden = hintX < contentW + 19 || hintX + hintW > right
+        GeekTheme.placeCentered(hint, x: hintX, width: hintW, centerY: 33)
+        let end = hint.isHidden ? right : hintX - 10
+        scroll.frame = NSRect(x: 9, y: 7, width: max(54, end - 9), height: 52)
+        doc.frame = NSRect(x: 0, y: 0, width: max(scroll.bounds.width, contentW), height: scroll.bounds.height)
+    }
+
     func reloadFilmstrip() {
-        guard let doc = stripDocView, let sv = stripScrollView else { return }
+        guard let doc = stripDocView else { return }
         doc.subviews.forEach { $0.removeFromSuperview() }
         let hasItems = !items.isEmpty
         [copyBtn, annotateBtn, pinBtn, saveBtn, clearBtn].forEach { $0?.isEnabled = hasItems }
@@ -568,7 +590,9 @@ extension CollageStudioController {
         let addTile = CollageAddTileView(frame: NSRect(x: addX, y: 2, width: 50, height: CollageFilmstripCardView.cardSize.height))
         addTile.onClick = { [weak self] in self?.pickImageFiles() }
         doc.addSubview(addTile)
-        doc.frame = NSRect(x: 0, y: 0, width: max(sv.bounds.width, addX + 54), height: sv.bounds.height)
+        stripHint?.stringValue = hasItems ? L("点按预览 · 拖动排序") : L("添加图片后，可拖动缩略图调整顺序")
+        layoutFilmstrip()
+        layoutTopBarMeta()
     }
 
     func handleCardDragMove(from: Int, midX: CGFloat) {

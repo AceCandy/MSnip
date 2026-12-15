@@ -86,6 +86,12 @@ func testReviewHardening() {
     check(LLMProtocolHelpers.utf8Snippet(zh, maxBytes: 100) == "参数错误", "未截断时应原样返回")
     check(LLMProtocolHelpers.utf8Snippet(Data(), maxBytes: 10).isEmpty, "空响应体应返回空串")
 
+    check(TextTranslationPipeline.elapsedText(milliseconds: 0) == "0 ms", "即时完成的翻译保留零毫秒")
+    check(TextTranslationPipeline.elapsedText(milliseconds: 999) == "999 ms", "未满一秒时保留毫秒")
+    check(TextTranslationPipeline.elapsedText(milliseconds: 1000) == "1.00 s", "整秒保留两位小数")
+    check(TextTranslationPipeline.elapsedText(milliseconds: 1465) == "1.47 s", "翻译耗时按百分之一秒四舍五入")
+    check(TextTranslationPipeline.elapsedText(milliseconds: 1999) == "2.00 s", "耗时舍入正确进位")
+
     // 5) 多引擎并行对照排序：已选置顶按序排列、上下移动与拖拽排序边界保护
     let p1 = TranslationProviderProfile.makePreset(.appleNative)
     let p2 = TranslationProviderProfile.makePreset(.youdao)

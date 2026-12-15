@@ -200,7 +200,6 @@ final class DictionaryCardView: NSView {
     var onDismiss: (() -> Void)?
 
     private var currentEntry: SystemDictionaryEntry?
-    private let divider = NSView()
     private let headwordLabel: NSTextField
     private let phoneticLabel: NSTextField
     private let speakBtn: OCRPillButton
@@ -224,13 +223,8 @@ final class DictionaryCardView: NSView {
         textView = tv
         super.init(frame: frameRect)
 
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1.0
-
-        divider.wantsLayer = true
-        addSubview(divider)
+        speakBtn.isBorderless = true
+        dismissBtn.isBorderless = true
         addSubview(headwordLabel)
         addSubview(phoneticLabel)
 
@@ -266,7 +260,6 @@ final class DictionaryCardView: NSView {
 
     func applyTheme(dark: Bool) {
         ResultWindowChrome.styleCardLayer(self, dark: dark)
-        divider.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
     }
 
     func measuredTextHeight(forCardWidth width: CGFloat) -> CGFloat {
@@ -277,21 +270,21 @@ final class DictionaryCardView: NSView {
         let W = bounds.width, H = bounds.height
         let hdrH: CGFloat = 24
         let hdrY = H - hdrH
-        divider.frame = NSRect(x: 0, y: hdrY, width: W, height: 1)
 
-        let btnY = round(hdrY + (hdrH - 18) * 0.5)
+        let centerY = hdrY + hdrH * 0.5 - 2
+        let btnY = round(centerY - 9)
         dismissBtn.frame = NSRect(x: W - 5 - 18, y: btnY, width: 18, height: 18)
-        speakBtn.frame = NSRect(x: dismissBtn.frame.minX - 3 - 18, y: btnY, width: 18, height: 18)
+        speakBtn.frame = NSRect(x: dismissBtn.frame.minX - ResultControlSpacing.tools - 18, y: btnY, width: 18, height: 18)
         let rightLimit = speakBtn.frame.minX - 6
 
         headwordLabel.sizeToFit()
         let hwW = min(headwordLabel.frame.width + 2, max(40, rightLimit - 12))
-        ResultWindowChrome.placeCenteredNonFlipped(headwordLabel, x: 12, width: hwW, centerY: hdrY + hdrH * 0.5)
+        ResultWindowChrome.placeCenteredNonFlipped(headwordLabel, x: 12, width: hwW, centerY: centerY)
 
         phoneticLabel.sizeToFit()
         let phX = headwordLabel.frame.maxX + 6
         let phW = max(0, min(phoneticLabel.frame.width + 2, rightLimit - phX))
-        ResultWindowChrome.placeCenteredNonFlipped(phoneticLabel, x: phX, width: phW, centerY: hdrY + hdrH * 0.5)
+        ResultWindowChrome.placeCenteredNonFlipped(phoneticLabel, x: phX, width: phW, centerY: centerY)
 
         scrollView.frame = NSRect(x: 4, y: 2, width: max(20, W - 8), height: max(24, hdrY - 3))
         TextCardMetrics.syncTextViewBounds(textView, in: scrollView)
@@ -316,7 +309,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
     let cardKey: String
     let profileID: UUID?
     var isParallelCard: Bool
-    var isSelectedCard: Bool = false { didSet { applyTheme(dark: ResultWindowChrome.prefersDarkAppearance) } }
+    var isSelectedCard = false
     var isCollapsed: Bool = false { didSet { syncCollapseVisualState() } }
     /// 这张卡片显示的是完整译文（不是占位、流式中途或错误信息）；只有这时才能复制或回填
     var hasFinishedResult = false
@@ -328,7 +321,6 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
     var onCopy: ((String) -> Void)?
     var onRetranslate: (() -> Void)?
 
-    private let divider = NSView()
     private let collapseChevron = GeekCustomDrawView(passThrough: true, allowWindowDrag: false)
     private var headerClickRect: NSRect = .zero
     private var headerToolTipTag: NSView.ToolTipTag?
@@ -348,7 +340,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         self.profileID = profileID
         self.isParallelCard = isParallel
 
-        titleLabel = Self.makeHeaderLabel(title, size: 10.5, weight: .semibold, color: ResultTheme.accent)
+        titleLabel = Self.makeHeaderLabel(title, size: 11, weight: .semibold, color: ResultTheme.selectedInk)
         badgeLabel = Self.makeHeaderLabel("", size: 10, weight: .medium, color: ResultTheme.inkMuted)
 
         speakBtn = OCRPillButton(title: "", symbol: "speaker.wave.2", height: 18)
@@ -362,7 +354,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
 
         let tv = ResultCardTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.configurePlainEditor(
-            minHeight: isParallel ? 28 : 40, font: .systemFont(ofSize: fontSize), textColor: ResultTheme.inkTrans,
+            minHeight: isParallel ? 28 : 40, font: .systemFont(ofSize: fontSize), textColor: ResultTheme.text,
             inset: NSSize(width: 3, height: isParallel ? 6 : 7), lineSpacing: 4.0
         )
         scroll.documentView = tv
@@ -377,13 +369,9 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
             self.onContentHeightChanged?()
         }
 
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1.0
-
-        divider.wantsLayer = true
-        addSubview(divider)
+        speakBtn.isBorderless = true
+        copyBtn.isBorderless = true
+        retranslateBtn.isBorderless = true
 
         collapseChevron.onDraw = { [weak self] _, _, b in
             guard let self else { return }
@@ -432,7 +420,6 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
 
     private func syncCollapseVisualState() {
         collapseChevron.needsDisplay = true
-        divider.isHidden = isParallelCard && isCollapsed
         scrollView.isHidden = isParallelCard && isCollapsed
     }
 
@@ -463,19 +450,22 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         speakBtn.symbolName = active ? "stop.circle" : "speaker.wave.2"
     }
 
+    func setBadge(_ text: String, color: NSColor) {
+        ResultWindowChrome.setStatus(badgeLabel, text: text, color: color)
+    }
+
     func applyFontSize(_ size: CGFloat) {
         let font = NSFont.systemFont(ofSize: size)
         textView.font = font
         if let para = textView.defaultParagraphStyle {
-            textView.typingAttributes = [.font: font, .foregroundColor: ResultTheme.inkTrans, .paragraphStyle: para]
+            textView.typingAttributes = [.font: font, .foregroundColor: ResultTheme.text, .paragraphStyle: para]
         }
     }
 
     func applyTheme(dark: Bool) {
-        layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.transWellFill, dark: dark)
-        let border = (isParallelCard && isSelectedCard) ? ResultTheme.accent.withAlphaComponent(0.55) : ResultTheme.borderHairline
-        layer?.borderColor = ResultTheme.cgColor(border, dark: dark)
-        divider.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
+        let selected = isParallelCard && isSelectedCard
+        ResultWindowChrome.styleCardLayer(self, dark: dark, selected: selected)
+        titleLabel.textColor = selected ? ResultTheme.selectedInk : ResultTheme.text
         collapseChevron.needsDisplay = true
     }
 
@@ -493,16 +483,13 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         let collapsed = isParallelCard && isCollapsed
         let hdrH: CGFloat = collapsed ? H : 24
         let hdrY: CGFloat = collapsed ? 0 : (H - hdrH)
-        let hdrCenterY = hdrY + hdrH * 0.5
-        divider.isHidden = collapsed
-        divider.frame = NSRect(x: 0, y: hdrY, width: W, height: 1)
-
+        let hdrCenterY = hdrY + hdrH * 0.5 - (collapsed ? 0 : 2)
         var rightX = W - 5
-        let btnY = round(hdrY + (hdrH - 18) * 0.5)
+        let btnY = round(hdrCenterY - 9)
         for b in [retranslateBtn, copyBtn, speakBtn] {
             rightX -= 18
             b.frame = NSRect(x: rightX, y: btnY, width: 18, height: 18)
-            rightX -= 3
+            rightX -= ResultControlSpacing.tools
         }
         let rightLimit = rightX - 3
 

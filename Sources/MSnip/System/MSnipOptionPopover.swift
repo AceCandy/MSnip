@@ -166,7 +166,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
     }
 
-    /// 弹出多选对照清单（点击行实时切换勾选状态，支持拖拽或上下箭头调整顺序，尺寸全程锁定不抖动）
+    /// 弹出多选对照清单（点击行实时切换勾选状态，支持拖动或 ⌥↑ / ⌥↓ 调整顺序，尺寸全程锁定不抖动）
     @inline(never)
     func showMultiSelect(
         anchoredTo anchor: NSView,
@@ -314,7 +314,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
                 continue
             }
             var rowW = leadW + GeekTheme.measureTextWidth(item.title, font: titleFont) + 20
-            if onReorderMulti != nil { rowW += OptionRowView.reorderWidth - 6 }
+            if onReorderMulti != nil { rowW += OptionRowView.gripWidth }
             if let sub = item.subtitle, !sub.isEmpty {
                 rowW += 18 + GeekTheme.measureTextWidth(sub, font: subFont)
             }
@@ -625,7 +625,6 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard filteredIndices.indices.contains(row) else { return nil }
         let item = allItems[filteredIndices[row]]
-        let reorderN = reorderableSelectedCount
         return OptionRowView(
             item: item,
             multiSelect: isMultiSelect,
@@ -633,9 +632,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             keyboardFocused: row == highlightedRow,
             dark: isDark,
             isFirstRow: row == 0,
-            showReorderControls: row < reorderN,
-            canMoveUp: row > 0,
-            canMoveDown: row + 1 < reorderN
+            showsGrip: row < reorderableSelectedCount
         )
     }
 

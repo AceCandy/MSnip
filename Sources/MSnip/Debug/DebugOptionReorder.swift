@@ -22,10 +22,10 @@ extension DebugSettingsSnapshot {
             var moves = 0, toggles = 0
             MSnipOptionPopover.shared.showMultiSelect(
                 anchoredTo: anchor, dark: dark, headerTitle: L("多引擎并行对照"),
-                headerSubtitle: L("勾选 2–%@ 个服务，拖动或点箭头排序", cap),
+                headerSubtitle: L("勾选 2–%@ 个服务，拖动排序", cap),
                 maxSelection: cap, itemsProvider: { items },
                 footerProvider: { MSnipOptionFooterAction(title: L("切回单引擎模式"), symbol: "arrow.uturn.backward") },
-                minWidth: 268, maxWidth: 344,
+                minWidth: 236, maxWidth: 344,
                 onReorder: { from, to in
                     moves += 1
                     let moved = items.remove(at: from)
@@ -70,16 +70,11 @@ extension DebugSettingsSnapshot {
                 return ["Compare: missing first row"]
             }
             let grip = first.gripRect.midX
-            let up = first.bounds.width - OptionRowView.reorderWidth + 12
-            let down = up + 24
-            for x in [up, grip] {
-                mouse(.leftMouseDown, row: 0, x: x)
-                mouse(.leftMouseUp, row: 0, x: x)
-            }
-            mouse(.leftMouseDown, row: 2, x: down)
-            mouse(.leftMouseUp, row: 2, x: down)
-            mouse(.leftMouseDown, row: 0, x: down)
-            mouse(.leftMouseUp, row: 0, x: up)
+            let edge = first.gripRect.minX
+            mouse(.leftMouseDown, row: 0, x: grip)
+            mouse(.leftMouseUp, row: 0, x: grip)
+            mouse(.leftMouseDown, row: 0, x: edge - 1)
+            mouse(.leftMouseUp, row: 0, x: edge + 1)
             mouse(.leftMouseDown, row: 1, x: grip)
             mouse(.leftMouseDragged, row: 2, x: grip)
             mouse(.leftMouseDragged, row: 0, x: grip)
@@ -89,7 +84,7 @@ extension DebugSettingsSnapshot {
             mouse(.leftMouseDragged, row: 2, x: grip, dy: -9)
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             snapshot("-drag")
-            if moves != 0 || toggles != 0 { failures.append("Compare: preview or inactive controls changed selection") }
+            if moves != 0 || toggles != 0 { failures.append("Compare: grip clicks and drag previews must not change selection") }
             mouse(.leftMouseUp, row: 2, x: grip, dy: -9)
             if moves != 1 || items.map(\.id) != ["llm", "apple", "google", "cloud", "deepseek"] {
                 failures.append("Compare: dropping must commit exactly once at the previewed position")
@@ -101,17 +96,17 @@ extension DebugSettingsSnapshot {
             mouse(.leftMouseUp, row: 0, x: 50)
             if moves != 1 || toggles != 0 { failures.append("Compare: Escape must cancel without toggling a service") }
             key(126)
-            mouse(.leftMouseDown, row: 1, x: up)
-            mouse(.leftMouseUp, row: 1, x: up)
-            if moves != 3 || items[0].id != "google" { failures.append("Compare: Option-Up and arrow must move one position each") }
+            key(126)
+            if moves != 3 || items[0].id != "google" { failures.append("Compare: Option-Up must follow the moved service") }
             let ax = table.accessibilityChildren() as? [NSAccessibilityElement] ?? []
             let actions = ax.first?.accessibilityCustomActions() ?? []
             if ax.count != items.count || actions.map(\.name) != [L("下移")] || actions.first?.handler?() != true || items[1].id != "google"
                 || ax[3].accessibilityCustomActions()?.isEmpty == false {
                 failures.append("Compare: VoiceOver should expose only valid moves")
             }
-            mouse(.leftMouseDown, row: 1, x: 50)
-            mouse(.leftMouseUp, row: 1, x: 50)
+            // 手柄左侧已是行内容，不保留上移 / 下移按钮的隐形点击区。
+            mouse(.leftMouseDown, row: 1, x: edge - 12)
+            mouse(.leftMouseUp, row: 1, x: edge - 12)
             if toggles != 1 || moves != 4 { failures.append("Compare: simple clicks must still toggle exactly once") }
             mouse(.leftMouseDown, row: 0, x: 50)
             mouse(.leftMouseDragged, row: 4, x: 50)

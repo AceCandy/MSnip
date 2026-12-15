@@ -104,7 +104,7 @@ final class OptionPopoverTableView: NSTableView {
         didSet { choices = nil }
     }
     private var choices: [OptionAXChoice]?
-    private var press: (row: Int, start: NSPoint, part: OptionRowView.Part)?
+    private var press: (row: Int, start: NSPoint)?
     private var preview: OptionReorderPreview?
 
     // NSTableView 的 AXRow 是 AppKit 生成的代理，不会转发行视图的标签与按下动作。
@@ -143,17 +143,15 @@ final class OptionPopoverTableView: NSTableView {
         let point = convert(event.locationInWindow, from: nil)
         let index = row(at: point)
         guard options.indices.contains(index), options[index].isEnabled else { return }
-        guard index < reorderableCount,
-              let cell = view(atColumn: 0, row: index, makeIfNecessary: true) as? OptionRowView else {
+        guard index < reorderableCount else {
             _ = onRowClicked?(index)
             return
         }
-        let part = cell.part(at: cell.convert(point, from: self))
-        press = (index, point, part)
+        press = (index, point)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let press, press.part == .body || press.part == .grip else { return }
+        guard let press else { return }
         let dy = convert(event.locationInWindow, from: nil).y - press.start.y
         if preview == nil {
             guard abs(dy) >= 4 else { return }
@@ -178,16 +176,11 @@ final class OptionPopoverTableView: NSTableView {
             moveOption(from: press.row, to: target)
             return
         }
-        guard row(at: point) == press.row,
-              let cell = view(atColumn: 0, row: press.row, makeIfNecessary: false) as? OptionRowView,
-              cell.part(at: cell.convert(point, from: self)) == press.part else { return }
-        switch press.part {
-        case .up: moveOption(from: press.row, to: press.row - 1)
-        case .down: moveOption(from: press.row, to: press.row + 1)
-        case .body:
-            if abs(point.x - press.start.x) < 5 { _ = onRowClicked?(press.row) }
-        case .grip, .disabled: break
-        }
+        // 重排后行视图可能还未重建，直接用列的几何范围判断，按下或松开在手柄上都不切换勾选。
+        let frame = frameOfCell(atColumn: 0, row: press.row)
+        guard row(at: point) == press.row, abs(point.x - press.start.x) < 5,
+              max(press.start.x, point.x) < OptionRowView.gripFrame(in: frame).minX else { return }
+        _ = onRowClicked?(press.row)
     }
 
     func cancelReorder() {
@@ -240,8 +233,7 @@ private final class OptionReorderPreview: GeekFlippedView {
         for index in 0..<count {
             table.view(atColumn: 0, row: index, makeIfNecessary: true)?.isHidden = true
             let cell = OptionRowView(item: table.options[index], multiSelect: true, showLeadingGutter: true,
-                                     keyboardFocused: false, dark: table.isDark, showReorderControls: true,
-                                     canMoveUp: index > 0, canMoveDown: index + 1 < count, preview: true)
+                                     keyboardFocused: false, dark: table.isDark, showsGrip: true, preview: true)
             cell.frame = CGRect(x: 0, y: CGFloat(index) * step, width: bounds.width, height: first.height)
             cells.append(cell)
             if index != source { addSubview(cell) }
@@ -274,9 +266,6 @@ private final class OptionReorderPreview: GeekFlippedView {
             for (index, cell) in cells.enumerated() where index != source {
                 let slot = index - (index > source ? 1 : 0)
                 let row = slot + (slot >= target ? 1 : 0)
-                cell.canMoveUp = row > 0
-                cell.canMoveDown = row + 1 < cells.count
-                cell.needsDisplay = true
                 let origin = NSPoint(x: 0, y: CGFloat(row) * step)
                 if animate { cell.animator().setFrameOrigin(origin) } else { cell.setFrameOrigin(origin) }
             }
@@ -335,29 +324,25 @@ private final class OptionAXChoice: NSAccessibilityElement {
 }
 
 final class OptionRowView: NSView {
-    enum Part { case body, grip, up, down, disabled }
-
     let item: MSnipOptionItem
     let multiSelect: Bool
     let showLeadingGutter: Bool
     let keyboardFocused: Bool
     let dark: Bool
     let isFirstRow: Bool
-    let showReorderControls: Bool
-    var canMoveUp: Bool
-    var canMoveDown: Bool
+    let showsGrip: Bool
     var floatingPosition = 0 { didSet { needsDisplay = true } }
-    static let reorderWidth: CGFloat = 78
-    // 浮起的行和悬停按钮都使用白色前景，深色外观下也要保证底色足够深。
+    static let gripWidth: CGFloat = 24
+    // 浮起的行使用白色前景，深色外观下也要保证底色足够深。
     private static let dragFill = MSnipUITheme.rgba(0x1365D6FF)
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    private var hoveredPart = Part.body { didSet { if oldValue != hoveredPart { needsDisplay = true } } }
+    private var gripHovered = false { didSet { if oldValue != gripHovered { needsDisplay = true } } }
     override var isFlipped: Bool { true }
 
     init(
         item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool,
         keyboardFocused: Bool, dark: Bool, isFirstRow: Bool = false,
-        showReorderControls: Bool = false, canMoveUp: Bool = false, canMoveDown: Bool = false, preview: Bool = false
+        showsGrip: Bool = false, preview: Bool = false
     ) {
         self.item = item
         self.multiSelect = multiSelect
@@ -365,14 +350,12 @@ final class OptionRowView: NSView {
         self.keyboardFocused = keyboardFocused
         self.dark = dark
         self.isFirstRow = isFirstRow
-        self.showReorderControls = showReorderControls
-        self.canMoveUp = canMoveUp
-        self.canMoveDown = canMoveDown
+        self.showsGrip = showsGrip
         super.init(frame: .zero)
         guard !preview else { return }
         toolTip = item.isSectionHeader ? nil : rowTip
         var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
-        if showReorderControls { opts.insert(.mouseMoved) }
+        if showsGrip { opts.insert(.mouseMoved) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: opts, owner: self, userInfo: nil))
     }
 
@@ -387,82 +370,50 @@ final class OptionRowView: NSView {
         return dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
     }
 
-    private var arrows: CGRect {
-        CGRect(x: bounds.width - Self.reorderWidth, y: round(bounds.midY - 11), width: 48, height: 22)
+    static func gripFrame(in row: CGRect) -> CGRect {
+        CGRect(x: row.maxX - 6 - gripWidth, y: row.minY, width: gripWidth, height: row.height)
     }
-    var gripRect: CGRect { CGRect(x: arrows.maxX, y: 0, width: 24, height: bounds.height) }
+    var gripRect: CGRect { Self.gripFrame(in: bounds) }
 
     override func resetCursorRects() {
         guard item.isEnabled else { return }
-        guard showReorderControls else { addCursorRect(bounds, cursor: .pointingHand); return }
-        addCursorRect(CGRect(x: 0, y: 0, width: arrows.minX, height: bounds.height), cursor: .pointingHand)
-        if canMoveUp { addCursorRect(arrows.divided(atDistance: 24, from: .minXEdge).slice, cursor: .pointingHand) }
-        if canMoveDown { addCursorRect(arrows.divided(atDistance: 24, from: .maxXEdge).slice, cursor: .pointingHand) }
-        addCursorRect(gripRect, cursor: .openHand)
+        guard showsGrip else { addCursorRect(bounds, cursor: .pointingHand); return }
+        let (body, handle) = bounds.divided(atDistance: gripRect.minX, from: .minXEdge)
+        addCursorRect(body, cursor: .pointingHand)
+        addCursorRect(handle, cursor: .openHand)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) {
         if item.isEnabled { hovered = true; mouseMoved(with: event) }
     }
     override func mouseMoved(with event: NSEvent) {
-        guard showReorderControls else { return }
-        let next = part(at: convert(event.locationInWindow, from: nil))
-        guard next != hoveredPart else { return }
-        hoveredPart = next
-        switch next {
-        case .up: toolTip = L("上移") + "  ⌥↑"
-        case .down: toolTip = L("下移") + "  ⌥↓"
-        case .grip: toolTip = L("拖动排序")
-        case .disabled: toolTip = nil
-        case .body: toolTip = rowTip
-        }
+        guard showsGrip else { return }
+        let onGrip = convert(event.locationInWindow, from: nil).x >= gripRect.minX
+        guard onGrip != gripHovered else { return }
+        gripHovered = onGrip
+        toolTip = onGrip ? L("拖动排序") + "  ⌥↑ / ⌥↓" : rowTip
     }
     override func mouseExited(with event: NSEvent) {
         hovered = false
-        if hoveredPart != .body { hoveredPart = .body; toolTip = rowTip }
+        if gripHovered { gripHovered = false; toolTip = rowTip }
     }
 
-    // 箭头间的分界、首尾禁用的方向和按钮边缘都不能落入复选框的点击逻辑。
-    func part(at pt: NSPoint) -> Part {
-        guard showReorderControls, pt.x >= arrows.minX else { return .body }
-        if pt.x >= arrows.maxX { return .grip }
-        guard arrows.insetBy(dx: 0, dy: -3).contains(pt) else { return .disabled }
-        if pt.x < arrows.midX { return canMoveUp ? .up : .disabled }
-        return canMoveDown ? .down : .disabled
-    }
-
-    private func drawReorderControls(_ ctx: CGContext, accent: NSColor) {
-        let ink = dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary
+    private func drawGrip(_ ctx: CGContext, accent: NSColor) {
         let grip = gripRect
-        let lifted = floatingPosition > 0
-        if hoveredPart == .grip {
+        if floatingPosition > 0 {
+            GeekTheme.drawText("#\(floatingPosition)", in: grip, font: .monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+                               color: .white, align: .center)
+            return
+        }
+        let ink = dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary
+        if gripHovered {
             ctx.fillRoundedRect(grip.insetBy(dx: 3, dy: 4), radius: 5, color: accent.withAlphaComponent(0.16).cgColor)
         }
-        ctx.setFillColor((lifted ? NSColor.white : (hoveredPart == .grip ? accent : ink)).cgColor)
+        ctx.setFillColor((gripHovered ? accent : ink).cgColor)
         for dx: CGFloat in [-2.25, 2.25] {
             for dy: CGFloat in [-4.5, 0, 4.5] {
                 ctx.fillEllipse(in: CGRect(x: grip.midX + dx - 1.25, y: grip.midY + dy - 1.25, width: 2.5, height: 2.5))
             }
-        }
-        if lifted {
-            let badge = arrows.insetBy(dx: 8, dy: 1)
-            ctx.fillRoundedRect(badge, radius: 6, color: NSColor.black.withAlphaComponent(0.16).cgColor)
-            GeekTheme.drawText("#\(floatingPosition)", in: badge, font: .monospacedDigitSystemFont(ofSize: 11, weight: .bold),
-                               color: .white, align: .center)
-            return
-        }
-        let edge = dark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong
-        let bg = dark ? GeekTheme.controlBg : MSnipUITheme.cardSolid
-        ctx.drawRoundedRect(arrows, radius: 6, fill: bg.cgColor, stroke: edge.cgColor, lineWidth: 0.8)
-        ctx.setFillColor(edge.cgColor)
-        ctx.fill(CGRect(x: arrows.midX, y: arrows.minY + 4, width: 1, height: 14))
-        for direction in [Part.up, .down] {
-            let enabled = direction == .up ? canMoveUp : canMoveDown
-            let rect = arrows.divided(atDistance: 24, from: direction == .up ? .minXEdge : .maxXEdge).slice
-            let active = hoveredPart == direction
-            if active { ctx.fillRoundedRect(rect, radius: 5.5, color: Self.dragFill.cgColor) }
-            GeekTheme.drawSymbol(direction == .up ? "arrow.up" : "arrow.down", pointSize: 11.5, weight: .bold,
-                                 in: rect, alpha: enabled ? 1 : 0.3, tint: active ? .white : (enabled ? accent : ink))
         }
     }
 
@@ -499,7 +450,7 @@ final class OptionRowView: NSView {
                 fill = (dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill).withAlphaComponent(dark ? 0.11 : 0.08)
             }
             ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
-            if keyboardFocused && showReorderControls {
+            if keyboardFocused && showsGrip {
                 ctx.strokeRoundedRect(r, radius: 7, color: accent.withAlphaComponent(0.65).cgColor)
             }
         }
@@ -537,11 +488,8 @@ final class OptionRowView: NSView {
         }
 
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: item.isSelected ? .semibold : .medium)
-        var rightEdge = bounds.width - 14
-        if showReorderControls {
-            drawReorderControls(ctx, accent: accent)
-            rightEdge = arrows.minX - 8
-        }
+        if showsGrip { drawGrip(ctx, accent: accent) }
+        let rightEdge = showsGrip ? gripRect.minX - 4 : bounds.width - 14
         var maxTitleRight = rightEdge
         if let sub = item.subtitle, !sub.isEmpty {
             let subFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)

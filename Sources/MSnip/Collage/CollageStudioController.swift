@@ -24,19 +24,15 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     var window: CollageStudioWindow?
     var onWindowClosed: (() -> Void)?
     var isWindowVisible: Bool { window?.isVisible ?? false }
-    var rootView, topBarView, topBarDivider: GeekSurfaceView?
-    var titleLabel: NSTextField?
-    var metaPill: GeekCustomDrawView?
-    var metaPillText: String = ""
+    var rootView, topBarView: GeekSurfaceView?
+    var titleLabel, countLabel, stripHint: NSTextField?
 
     var canvasView: CollagePreviewCanvasView?
-    var stripCard: GeekCardView?
+    var stripCard, inspectorCard: GeekFlippedView?
     var stripScrollView: ShelfHorizontalScrollView?
-    var stripDivider: GeekSurfaceView?
     var stripDocView: GeekFlippedView?
-    var addClipBtn, addRecentBtn, clearBtn: GeekButton?
+    var addFileBtn, addClipBtn, addRecentBtn, clearBtn: GeekButton?
 
-    var inspectorCard: GeekCardView?
     var layoutSeg, colsSeg, alignSeg, aspectSeg, badgeSeg, watermarkSeg: GeekSegmentControl?
     var div1, div2, div3, divExport: GeekSurfaceView?
     var alignLabel, aspectLabel, badgeLabel, watermarkLabel: NSTextField?
@@ -123,13 +119,15 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     }
 
     @inline(never)
-    private func addStudioBtn(in p: NSView, _ title: String, sym: String? = nil, style: GeekButton.Style = .subtle, tip: String? = nil, action: @escaping () -> Void) -> GeekButton {
-        let b = GeekButton(title: title, symbol: sym, style: style); b.toolTip = tip; b.onClick = action; p.addSubview(b); return b
+    private func addStudioBtn(in p: NSView, _ title: String, sym: String? = nil, style: GeekButton.Style = .ghost, tip: String? = nil, action: @escaping () -> Void) -> GeekButton {
+        let b = GeekButton(title: title, symbol: sym, style: style)
+        b.usesCompactSpacing = true
+        b.toolTip = tip; b.onClick = action; p.addSubview(b); return b
     }
 
     @inline(never)
     private func addStudioDiv(in p: NSView) -> GeekSurfaceView {
-        let d = GeekSurfaceView(frame: .zero, fill: GeekTheme.divider); p.addSubview(d); return d
+        let d = GeekSurfaceView(frame: .zero, fill: ResultTheme.borderHairline); p.addSubview(d); return d
     }
 
     @inline(never)
@@ -140,6 +138,8 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     @inline(never)
     private func addStudioSeg(in p: NSView, _ items: [String], symbols: [String]? = nil, sel: Int = 0, tip: String? = nil, onSelect: @escaping (Int) -> Void) -> GeekSegmentControl {
         let s = GeekSegmentControl(items: items, symbols: symbols, selectedIndex: sel)
+        s.isBorderless = true
+        s.fontSize = symbols == nil ? 11 : 11.5
         s.toolTip = tip; s.onSelect = onSelect; p.addSubview(s); return s
     }
 
@@ -179,17 +179,13 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
             } else { self.exportCollage(action: .save) }
         }
 
-        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: 920, height: 600), fill: GeekTheme.windowBg)
-        let tBar = GeekSurfaceView(frame: .zero, fill: GeekTheme.barBg); root.addSubview(tBar)
-        let tDiv = GeekSurfaceView(frame: .zero, fill: GeekTheme.divider); root.addSubview(tDiv)
-        let tLbl = NSTextField(labelWithString: L("拼图")); tLbl.font = .systemFont(ofSize: 12.5, weight: .semibold); tBar.addSubview(tLbl)
-        let mPill = GeekCustomDrawView(frame: .zero) { [weak self] _, ctx, b in
-            guard let text = self?.metaPillText, !text.isEmpty else { return }
-            let r = b.insetBy(dx: 0.5, dy: 0.5)
-            ctx.drawRoundedRect(r, radius: r.height * 0.5, fill: GeekTheme.pillSubtle.cgColor, stroke: GeekTheme.border.cgColor, lineWidth: 0.75)
-            GeekTheme.drawText(text, in: r, font: .monospacedDigitSystemFont(ofSize: 10.2, weight: .medium), color: GeekTheme.inkSecondary, align: .center)
-        }
-        tBar.addSubview(mPill)
+        let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: 920, height: 600))
+        let tBar = GeekSurfaceView(frame: .zero); root.addSubview(tBar)
+        let tLbl = addStudioLbl(in: tBar, L("拼图"), size: 13, weight: .semibold)
+        let count = addStudioLbl(in: tBar, "", size: 11.5)
+        let fileBtn = addStudioBtn(in: tBar, L("添加图片"), sym: "plus") { [weak self] in self?.pickImageFiles() }
+        let cBtn = addStudioBtn(in: tBar, L("从剪贴板添加"), sym: "doc.on.clipboard", tip: L("粘贴剪贴板图片或文件 (⌘V)")) { [weak self] in self?.appendFromClipboard() }
+        let rBtn = addStudioBtn(in: tBar, L("最近截图"), sym: "clock", tip: L("从最近截图中挑选添加")) { [weak self] in self?.showRecentCapturesPicker() }
         tBar.addSubview(inlineEditor.topControlsView)
 
         let canvas = CollagePreviewCanvasView(frame: .zero)
@@ -201,21 +197,18 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         root.addSubview(inlineEditor)
         wireInlineEditorCallbacks()
 
-
-        let sCard = GeekCardView(frame: .zero); root.addSubview(sCard)
+        let sCard = GeekFlippedView(frame: .zero); root.addSubview(sCard)
         let sv = ShelfHorizontalScrollView(frame: .zero)
         sv.configureOverlayScroll(vertical: false, horizontalElasticity: .automatic)
         let doc = GeekFlippedView(frame: .zero); sv.documentView = doc; sCard.addSubview(sv)
-        let sDiv = addStudioDiv(in: sCard)
-        let cBtn = addStudioBtn(in: sCard, L("剪贴板"), sym: "doc.on.clipboard", tip: L("粘贴剪贴板图片或文件 (⌘V)")) { [weak self] in self?.appendFromClipboard() }
-        let rBtn = addStudioBtn(in: sCard, L("最近"), sym: "clock", tip: L("从最近截图中挑选添加")) { [weak self] in self?.showRecentCapturesPicker() }
+        let hint = addStudioLbl(in: sCard, "", size: 11)
         let clrBtn = addStudioBtn(in: sCard, "", sym: "trash", style: .ghost, tip: L("清空所有素材")) { [weak self] in self?.clearAllItems() }
 
-        let iCard = GeekCardView(frame: .zero); root.addSubview(iCard)
+        let iCard = GeekFlippedView(frame: .zero); root.addSubview(iCard)
         let iScroll = NSScrollView(frame: .zero)
         iScroll.configureOverlayScroll(horizontalElasticity: .automatic)
         let iBody = GeekFlippedView(frame: .zero); iScroll.documentView = iBody; iCard.addSubview(iScroll)
-        let lyHdr = addStudioLbl(in: iBody, L("布局"), size: 11.5, weight: .semibold)
+        let lyHdr = addStudioLbl(in: iBody, L("布局"), size: 12, weight: .semibold)
         let lSeg = addStudioSeg(in: iBody, [L("横向"), L("纵向"), L("网格")], symbols: ["rectangle.split.2x1", "rectangle.split.1x2", "square.grid.2x2"]) { [weak self] idx in
             guard let self, CollageLayoutMode.allCases.indices.contains(idx) else { return }
             self.options.layout = CollageLayoutMode.allCases[idx]; self.layoutUI(); self.invalidateCollageEditsAndRender()
@@ -225,7 +218,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         }
         let d1 = addStudioDiv(in: iBody)
 
-        let stSec = addStudioLbl(in: iBody, L("样式"), size: 11.5, weight: .semibold)
+        let stSec = addStudioLbl(in: iBody, L("样式"), size: 12, weight: .semibold)
         let pBar = CollageInlinePresetBar(items: Self.presets.map(\.title) + [L("自定义")], selectedIndex: 1)
         pBar.toolTip = L("留白与圆角")
         pBar.onSelect = { [weak self] idx in
@@ -270,7 +263,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         }
         let d3 = addStudioDiv(in: iBody)
 
-        let lbSec = addStudioLbl(in: iBody, L("角标与水印"), size: 11.5, weight: .semibold)
+        let lbSec = addStudioLbl(in: iBody, L("角标与水印"), size: 12, weight: .semibold)
         let bLbl = addStudioLbl(in: iBody, L("角标"))
         let bSeg = addStudioSeg(in: iBody, [L("无"), L("序号"), L("对比")]) { [weak self] idx in
             self?.options.badge = CollageBadgeStyle(rawValue: idx) ?? .none; self?.invalidateCollageEditsAndRender()
@@ -288,7 +281,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         let wmBox = GeekInputBox(frame: NSRect(x: 0, y: 0, width: 206, height: 25), field: wmField, placeholder: L("水印文字（留空默认 MSnip）"), mono: false)
         iBody.addSubview(wmBox)
 
-        let exSec = addStudioLbl(in: iBody, L("导出"), size: 11.5, weight: .semibold)
+        let exSec = addStudioLbl(in: iBody, L("导出"), size: 12, weight: .semibold)
         let exCap = NSTextField(labelWithString: ""); exCap.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         iBody.addSubview(exCap)
         let exQuick = CollageInlinePresetBar(items: CollageExportSizing.quickScales.map { L("%@×", $0 == 0.5 ? "0.5" : String(Int($0))) }, selectedIndex: 1)
@@ -301,19 +294,20 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         let exRow = CollageFineSliderRow(title: L("缩放"), min: 25, max: 200, value: 100, defaultValue: 100, unit: "%")
         exRow.onChange = { [weak self] v in self?.setExportScale(Double(v) / 100) }
         iBody.addSubview(exRow)
-        let rsBtn = addStudioBtn(in: iBody, L("恢复默认"), sym: "arrow.counterclockwise", style: .ghost,
+        let rsBtn = addStudioBtn(in: iBody, L("重置"), sym: "arrow.counterclockwise", style: .ghost,
                                  tip: L("布局、留白、底色、角标和导出尺寸恢复默认，水印文字保留")) { [weak self] in self?.resetCollageStyle() }
         let dExp = addStudioDiv(in: iCard)
 
-        let cpBtn = addStudioBtn(in: iCard, L("复制拼图 (⌘C)"), sym: "doc.on.doc", style: .accent) { [weak self] in self?.exportCollage(action: .copy) }
-        let anBtn = addStudioBtn(in: iCard, L("标注"), sym: "pencil", style: .subtle, tip: L("直接在当前窗口内对合成拼图画箭头/红框/裁剪/打码")) { [weak self] in self?.openCollageEditor() }
-        let pnBtn = addStudioBtn(in: iCard, L("贴图"), sym: "pin", style: .subtle, tip: L("将合成拼图贴到桌面")) { [weak self] in self?.exportCollage(action: .pin) }
-        let svBtn = addStudioBtn(in: iCard, L("保存"), sym: "square.and.arrow.down", style: .subtle, tip: L("保存高清拼图文件 (⌘S)")) { [weak self] in self?.exportCollage(action: .save) }
+        let cpBtn = addStudioBtn(in: iCard, L("复制拼图"), sym: "doc.on.doc", style: .primary) { [weak self] in self?.exportCollage(action: .copy) }
+        cpBtn.shortcutHint = "⌘C"
+        let anBtn = addStudioBtn(in: iCard, L("标注"), sym: "pencil", tip: L("直接在当前窗口内对合成拼图画箭头/红框/裁剪/打码")) { [weak self] in self?.openCollageEditor() }
+        let pnBtn = addStudioBtn(in: iCard, L("贴图"), sym: "pin", tip: L("将合成拼图贴到桌面")) { [weak self] in self?.exportCollage(action: .pin) }
+        let svBtn = addStudioBtn(in: iCard, L("保存"), sym: "square.and.arrow.down", tip: L("保存高清拼图文件 (⌘S)")) { [weak self] in self?.exportCollage(action: .save) }
 
         win.contentView = root
-        window = win; rootView = root; topBarView = tBar; topBarDivider = tDiv; titleLabel = tLbl; metaPill = mPill
-        canvasView = canvas; stripCard = sCard; stripScrollView = sv; stripDocView = doc; stripDivider = sDiv
-        addClipBtn = cBtn; addRecentBtn = rBtn; clearBtn = clrBtn; inspectorCard = iCard
+        window = win; rootView = root; topBarView = tBar; titleLabel = tLbl; countLabel = count
+        canvasView = canvas; stripCard = sCard; stripScrollView = sv; stripDocView = doc; stripHint = hint
+        addFileBtn = fileBtn; addClipBtn = cBtn; addRecentBtn = rBtn; clearBtn = clrBtn; inspectorCard = iCard
         layoutSeg = lSeg; colsSeg = cSeg; div1 = d1; presetBar = pBar
         gapRow = gRow; padRow = pRow; radiusRow = rdRow; shadowPill = shPill; div2 = d2; customFillBtn = cFill
         alignLabel = alLbl; alignSeg = alSeg; aspectLabel = asLbl; aspectSeg = asSeg; div3 = d3
@@ -397,7 +391,16 @@ extension CollageStudioController {
         guard let tBar = topBarView else { return }
         let barH: CGFloat = 38, editing = inlineEditor.isActive
         titleLabel?.isHidden = editing
-        metaPill?.isHidden = editing || metaPillText.isEmpty
+        countLabel?.isHidden = editing || items.isEmpty
+        var right = tBar.bounds.width - 10
+        for button in [addRecentBtn, addClipBtn, addFileBtn] {
+            guard let button else { continue }
+            button.isHidden = editing
+            let width = button.fittingWidth
+            right -= width
+            button.frame = NSRect(x: right, y: 6, width: width, height: 26)
+            right -= ResultControlSpacing.tools
+        }
         inlineEditor.topControlsView.isHidden = !editing
         inlineEditor.topControlsView.frame = NSRect(x: 74, y: 0, width: max(200, tBar.bounds.width - 74), height: barH)
         if !editing {
@@ -405,27 +408,25 @@ extension CollageStudioController {
             if let tLbl = titleLabel {
                 GeekTheme.placeCentered(tLbl, x: 78, width: titleW, centerY: barH * 0.5)
             }
-            let pillW: CGFloat = metaPillText.isEmpty ? 0 : ceil(GeekTheme.measureTextWidth(metaPillText, font: .monospacedDigitSystemFont(ofSize: 10.2, weight: .medium))) + 14
-            metaPill?.frame = NSRect(x: 78 + titleW + 8, y: GeekTheme.snap((barH - 20) * 0.5), width: pillW, height: 20)
+            if let countLabel, !items.isEmpty {
+                countLabel.stringValue = L("%@ 张图片", items.count) + (editedCollageOverride == nil ? "" : " · " + L("已标注"))
+                let x = 78 + titleW + 10
+                GeekTheme.placeCentered(countLabel, x: x, width: max(0, right - x), centerY: barH * 0.5)
+            }
         }
         ResultWindowChrome.alignTrafficLights(in: window, barHeight: barH, customX: [14, 34, 54])
     }
 
     func applyTheme() {
-        let glass = GeekTheme.usesGlassSurface
-        window?.appearance = GeekTheme.windowAppearance
-        window?.isOpaque = !glass
-        window?.backgroundColor = glass ? .clear : GeekTheme.windowBg
-        if let root = rootView {
-            root.fillColor = glass ? nil : GeekTheme.windowBg
-            MSnipGlassBackdropView.syncWindowBackdrop(in: root, active: glass)
-            ResultWindowChrome.invalidateSubtree(root)
-        }
-        titleLabel?.textColor = GeekTheme.inkPrimary
-        [layoutHeader, styleSection, labelsSection, exportSection].forEach { $0?.textColor = GeekTheme.inkPrimary }
-        [alignLabel, aspectLabel, badgeLabel, watermarkLabel].forEach { $0?.textColor = GeekTheme.inkSecondary }
-        exportCaption?.textColor = GeekTheme.inkMuted; quickFillRow?.needsDisplay = true; customFillBtn?.needsDisplay = true
-        [rootView, topBarView, topBarDivider, metaPill, canvasView, stripDivider, div1, div2, div3, divExport].forEach { $0?.needsDisplay = true }
+        guard let window, let rootView else { return }
+        let dark = GeekTheme.isDark
+        rootView.fillColor = GeekTheme.usesGlassSurface ? nil : ResultTheme.canvasBg
+        ResultWindowChrome.applyAppearance(to: window, dark: dark)
+        ResultWindowChrome.invalidateSubtree(rootView)
+        if let stripCard { ResultWindowChrome.styleCardLayer(stripCard, dark: dark) }
+        if let inspectorCard { ResultWindowChrome.styleCardLayer(inspectorCard, dark: dark) }
+        [titleLabel, layoutHeader, styleSection, labelsSection, exportSection].forEach { $0?.textColor = ResultTheme.inkPrimary }
+        [countLabel, stripHint, alignLabel, aspectLabel, badgeLabel, watermarkLabel, exportCaption].forEach { $0?.textColor = ResultTheme.inkMuted }
     }
 
     func syncControlsFromOptions() {
@@ -488,15 +489,15 @@ extension CollageStudioController {
         exportQuickBar?.selectedIndex = CollageExportSizing.quickScales.firstIndex { abs($0 - scale) < 0.001 } ?? -1
     }
 
-    /// 顶栏与「导出」分组都显示实际导出的像素尺寸（已按缩放倍数换算）
+    /// 像素尺寸只在「导出」区显示，与实际缩放结果同步。
     func refreshExportCaption() {
-        guard let raw = lastRawExportSize, !items.isEmpty else { exportCaption?.stringValue = ""; return }
-        let out = CollageExportSizing.scaledSize(width: raw.width, height: raw.height, scale: options.exportScale)
-        exportCaption?.stringValue = L("导出 %@ × %@ px", out.width, out.height)
-        metaPillText = editedCollageOverride == nil ? L("%@ 张 · %@×%@", items.count, out.width, out.height)
-            : L("%@ 张 · %@×%@ · 已标注", items.count, out.width, out.height)
-        metaPill?.needsDisplay = true
         layoutTopBarMeta()
+        guard let raw = lastRawExportSize, !items.isEmpty else {
+            exportCaption?.stringValue = L("等待添加图片")
+            return
+        }
+        let out = CollageExportSizing.scaledSize(width: raw.width, height: raw.height, scale: options.exportScale)
+        exportCaption?.stringValue = "\(out.width) × \(out.height) px"
     }
 
     func resetCollageStyle() {
@@ -624,11 +625,14 @@ extension CollageStudioController {
             hasPendingPreviewRender = false
             canvasView?.previewImage = edited
             lastRawExportSize = (edited.width, edited.height); refreshExportCaption()
-            layoutTopBarMeta(); return
+            return
         }
         if items.isEmpty {
             hasPendingPreviewRender = false
-            canvasView?.previewImage = nil; metaPillText = ""; metaPill?.needsDisplay = true; lastRawExportSize = nil; exportCaption?.stringValue = ""; layoutTopBarMeta(); return
+            canvasView?.previewImage = nil
+            lastRawExportSize = nil
+            refreshExportCaption()
+            return
         }
         if isRenderingPreview { hasPendingPreviewRender = true; return }
         runNextCoalescedPreviewRender()

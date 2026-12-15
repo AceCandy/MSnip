@@ -37,6 +37,8 @@
 "顶部暂存架" = "Top Shelf";
 "拼图…" = "Collage…";
 "最近截图" = "Recent Screenshots";
+"上一张" = "Previous screenshot";
+"下一张" = "Next screenshot";
 "设置…" = "Settings…";
 "退出 MSnip" = "Quit MSnip";
 "暂无截图记录" = "No screenshots yet";
@@ -951,8 +953,10 @@
 "正在封装 %@…" = "Finishing %@…";
 
 /* Recording/RecordingTrimWindow.swift */
-"编辑录屏 MP4" = "Edit MP4 Recording";
-"编辑动图 GIF" = "Edit GIF Recording";
+"录屏剪辑" = "Video Editor";
+"动图剪辑" = "GIF Editor";
+"画质" = "Quality";
+"倍速" = "Speed";
 "自由" = "Free";
 "入点 %@" = "In %@";
 "出点 %@" = "Out %@";
@@ -1073,25 +1077,24 @@
 /* OCR/LatexResultController.swift */
 "正在识别 LaTeX 公式…" = "Recognizing the LaTeX formula…";
 "未识别到公式内容" = "No formula recognized";
-"✓ %@ · %@ms · 已复制" = "✓ %@ · %@ ms · Copied";
+"✓ %@ · %@ · 已复制" = "✓ %@ · %@ · Copied";
 "✓ 已复制（%@）" = "✓ Copied (%@)";
-"复制 %@ (⌘↩)" = "Copy %@ (⌘↩)";
+"复制 %@" = "Copy %@";
 "%@ 字符 · 编辑源码实时预览" = "%@ char(s) · Edit the source to update the preview";
 "重识" = "Retry";
 "设置" = "Settings";
 "前往「设置 → 识字与翻译」配置公式引擎与密钥" = "Set the formula engine and keys in Settings › OCR & Translate";
-"左侧原图对照 · 右侧源码实时联动预览" = "Original on the left · Source and live preview on the right";
+"LaTeX 源码" = "LaTeX Source";
+"公式预览" = "Formula Preview";
 "公式渲染预览" = "Preview";
 "去设置" = "Settings";
 "0 字符" = "0 chars";
 "贴原图到桌面" = "Pin Image";
-"复制公式 (⌘↩)" = "Copy Formula (⌘↩)";
+"复制为" = "Copy as";
 
 /* OCR/OCRResultController.swift */
-"截图识字与翻译" = "Text & Translation";
-"截图提取文字" = "Extracted Text";
-"复制译文 (⌘↩)" = "Copy Translation (⌘↩)";
-"复制文本 (⌘↩)" = "Copy Text (⌘↩)";
+"复制译文" = "Copy Translation";
+"复制文本" = "Copy Text";
 "正在离线识别…" = "Recognizing offline…";
 "等待文字识别后立即翻译…" = "Will translate as soon as the text is recognized…";
 "正在按防纠错原样重识…" = "Re-reading in exact (code) mode…";
@@ -1113,7 +1116,7 @@
 "展开或收起下方译文对照区" = "Show or hide the translation pane below";
 "将此截图按数学公式重新识别 (LaTeX)" = "Re-recognize this screenshot as a LaTeX formula";
 "原图" = "Image";
-"可直接划选 (⌘C)" = "Select text (⌘C)";
+"划选后按 ⌘C 复制" = "Select text and press ⌘C to copy";
 "复制码值" = "Copy Code";
 "✓ 二维码内容已复制" = "✓ QR code content copied";
 "打开链接" = "Open Link";
@@ -1424,7 +1427,10 @@
 "全尺寸大图预览" = "View Full Size";
 "松手即可加入拼图素材" = "Drop to add to the collage";
 "大图" = "Zoom";
-"拖入图片 · ⌘V 粘贴 · 点击下方加图" = "Drag images here · ⌘V to paste · or click Add below";
+"将图片拖到这里" = "Drop images here";
+"用 ⌘V 粘贴，或点「添加图片」选择文件" = "Paste with ⌘V or click Add Images to choose files.";
+"添加图片后，可拖动缩略图调整顺序" = "Add images, then drag thumbnails to reorder.";
+"点按预览 · 拖动排序" = "Click to preview · Drag to reorder";
 "%@ · %@×%@\n单击看大图 · 左下 ✎ 编辑/裁剪 · 拖拽换序 · 右键更多" = "%@ · %@×%@\nClick to view · ✎ bottom left to edit/crop · Drag to reorder · Right-click for more";
 "编辑 / 裁剪 / 标注此图…" = "Edit / Crop / Annotate…";
 "顺时针旋转 90°" = "Rotate 90° Clockwise";
@@ -1460,11 +1466,10 @@
 "复制标注后的成品到剪贴板 (⌘C)" = "Copy the result to the clipboard (⌘C)";
 "将标注后的成品贴到桌面" = "Pin the result to the desktop";
 "保存标注后的高清图片 (⌘S)" = "Save the result (⌘S)";
-"完成 (↩)" = "Done (↩)";
 "应用当前修改并返回 (↩)" = "Apply changes and go back (↩)";
 "未检测到敏感信息" = "No sensitive info found";
 "✓ 已自动遮盖 %@ 处隐私信息" = "✓ Redacted %@ item(s)";
-"应用修改 (↩)" = "Apply (↩)";
+"应用修改" = "Apply Changes";
 "拼图参数已调整，原合成标注已暂存" = "Layout changed · Your collage annotations are set aside";
 "恢复标注 ›" = "Restore Annotations ›";
 "已标注" = "Edited";
@@ -1476,7 +1481,8 @@
 "适中" = "Normal";
 "展示" = "Wide";
 "粘贴剪贴板图片或文件 (⌘V)" = "Paste an image or file from the clipboard (⌘V)";
-"最近" = "Recent";
+"添加图片" = "Add Images";
+"从剪贴板添加" = "Add from Clipboard";
 "从最近截图中挑选添加" = "Add from recent screenshots";
 "清空所有素材" = "Remove all images";
 "横向" = "Row";
@@ -1491,7 +1497,7 @@
 "更多颜色：色盘、#HEX、渐变与吸色" = "More colors: color wheel, #HEX, gradients and eyedropper";
 "缩放" = "Scale";
 "%@×" = "%@×";
-"导出 %@ × %@ px" = "Export %@ × %@ px";
+"等待添加图片" = "No images yet";
 "0.5× 即截图在屏幕上看起来的大小，适合发聊天和贴文档；放大只增加像素，不会更清晰" = "0.5× is the size the screenshots appear on screen, good for chats and documents; scaling up only adds pixels and doesn't sharpen anything";
 "布局" = "Layout";
 "样式" = "Style";
@@ -1517,7 +1523,7 @@
 "角落" = "Corner";
 "平铺" = "Tiled";
 "水印文字（留空默认 MSnip）" = "Watermark (default: MSnip)";
-"复制拼图 (⌘C)" = "Copy Collage (⌘C)";
+"复制拼图" = "Copy Collage";
 "直接在当前窗口内对合成拼图画箭头/红框/裁剪/打码" = "Draw arrows and boxes, crop or redact the collage in this window";
 "将合成拼图贴到桌面" = "Pin the collage to the desktop";
 "保存高清拼图文件 (⌘S)" = "Save the collage (⌘S)";
@@ -1532,8 +1538,7 @@
 "取消" = "Cancel";
 "暂无最近截图" = "No recent screenshots";
 "拼图合成失败" = "Failed to create the collage";
-"%@ 张 · %@×%@ · 已标注" = "%@ images · %@×%@ · Annotated";
-"%@ 张 · %@×%@" = "%@ images · %@×%@";
+"%@ 张图片" = "%@ image(s)";
 
 /* MSnipCore/Annotation.swift */
 "矩形 (1)" = "Rectangle (1)";
@@ -1651,7 +1656,7 @@
 "切换当前翻译引擎（点击右侧图标可勾选多引擎并行对照）" = "Switch translation service (click the icon on the right for side-by-side multi-engine comparison)";
 "多引擎并行对照：勾选 2–%@ 个已启用服务同屏对比结果" = "Compare 2–%@ enabled services side by side";
 "多引擎并行对照" = "Parallel Comparison";
-"勾选 2–%@ 个服务，拖动或点箭头排序" = "Pick 2–%@ services · drag or use arrows to reorder";
+"勾选 2–%@ 个服务，拖动排序" = "Pick 2–%@ services · drag to reorder";
 "上移" = "Move Up";
 "下移" = "Move Down";
 "拖动排序" = "Drag to Reorder";
@@ -1660,7 +1665,7 @@
 "暂无可用选项" = "No options available";
 "搜索…" = "Search…";
 "没有匹配的选项" = "No matching options";
-"并行 · %@ 引擎" = "Parallel · %@";
+"并行 · %@ 个引擎" = "Parallel · %@ engines";
 "翻译" = "Translate";
 "润色" = "Polish";
 "纠错" = "Fix";
@@ -1691,8 +1696,7 @@
 "立即翻译" = "Translate Now";
 "输入或粘贴文字，按 ↩ 翻译（⇧↩ 换行）" = "Type or paste text, press ↩ to translate (⇧↩ for newline)";
 "↩ 翻译 · ⇧↩ 换行" = "↩ Translate · ⇧↩ Newline";
-"回填 (⌥↩)" = "Paste (⌥↩)";
-"复制 (⌘↩)" = "Copy (⌘↩)";
+"回填" = "Paste";
 "复制当前译文到剪贴板 (⌘↩)" = "Copy translation to clipboard (⌘↩)";
 "将译文直接粘贴回呼出前的应用选区或光标处" = "Paste the translation back into the previous app";
 "当前已固定置顶（点击取消固定，失焦后自动收起）" = "Pinned on top (click to unpin and auto-hide when unfocused)";

@@ -2,20 +2,21 @@ import AppKit
 import Foundation
 import MSnipCore
 
-/// OCR 与 LaTeX 双栏窗口自适应深浅色调色板（浅色 Daylight Porcelain / 深色 Carbon Dark）
+/// 文本翻译、双栏识字、公式、最近截图和编辑器共用的结果窗口配色。
 enum ResultTheme {
     private static let palette: [NSColor] = {
         let pairs: [(NSColor, UInt32)] = [
-            (MSnipUITheme.canvasBg,       0x13161BFF), // 0 canvasBg
-            (MSnipUITheme.sidebarBg,      0x20252EFF), // 1 sidebarBg
-            (MSnipUITheme.subtleFill,     0x232832FF), // 2 subtleFill
-            (MSnipUITheme.transWellFill,  0x18202EFF), // 3 transWellFill
-            (MSnipUITheme.activeSoftFill, 0x247AFA38), // 4 activeSoftFill
-            (MSnipUITheme.borderHairline, 0xFFFFFF17), // 5 borderHairline
-            (MSnipUITheme.inkPrimary,     0xEEF2F8FF), // 6 inkPrimary
-            (MSnipUITheme.inkSecondary,   0xA6B1C3FF), // 7 inkSecondary
-            (MSnipUITheme.inkMuted,       0x7D8A9DFF), // 8 inkMuted
-            (MSnipUITheme.accent,         0x4A9CFFFF)  // 9 accent
+            (MSnipUITheme.rgba(0xF1F4F8FF), 0x171C25FF), // 0 canvasBg
+            (MSnipUITheme.rgba(0xF2F5F9FF), 0x1C222DFF), // 1 well
+            (MSnipUITheme.subtleFill,       0x232832FF), // 2 subtleFill
+            (MSnipUITheme.rgba(0x1469DAFF), 0x65AEFFFF), // 3 selectedInk
+            (MSnipUITheme.activeSoftFill,   0x247AFA38), // 4 activeSoftFill
+            (MSnipUITheme.borderHairline,   0xFFFFFF17), // 5 borderHairline
+            (MSnipUITheme.inkPrimary,       0xEEF2F8FF), // 6 inkPrimary
+            (MSnipUITheme.inkSecondary,     0xA6B1C3FF), // 7 inkSecondary
+            (MSnipUITheme.rgba(0x657287FF), 0x92A0B5FF), // 8 inkMuted
+            (MSnipUITheme.accent,           0x4A9CFFFF), // 9 accent
+            (MSnipUITheme.rgba(0x168D64FF), 0x59CBA1FF)  // 10 success
         ]
         return pairs.map { light, hex in
             let dark = MSnipUITheme.rgba(hex)
@@ -23,14 +24,20 @@ enum ResultTheme {
         }
     }()
 
-    static var canvasBg: NSColor { palette[0] };       static var sidebarBg: NSColor { palette[1] }
-    static var cardSolid: NSColor { MSnipUITheme.cardSolid }
-    static var subtleFill: NSColor { palette[2] };     static var transWellFill: NSColor { palette[3] }
-    static var activeSoftFill: NSColor { palette[4] }; static var borderHairline: NSColor { palette[5] }
-    static var borderStrong: NSColor { MSnipUITheme.borderStrong }
-    static var inkPrimary: NSColor { palette[6] };     static var inkSecondary: NSColor { palette[7] }
-    static var inkMuted: NSColor { palette[8] };       static var inkTrans: NSColor { MSnipUITheme.inkTrans }
+    static var canvasBg: NSColor { palette[0] }
+    static var well: NSColor { palette[1] }
+    static var subtleFill: NSColor { palette[2] }
+    static var selectedInk: NSColor { palette[3] }
+    static var activeSoftFill: NSColor { palette[4] }
+    static var borderHairline: NSColor { palette[5] }
+    static var inkPrimary: NSColor { palette[6] }
+    static var inkSecondary: NSColor { palette[7] }
+    static var inkMuted: NSColor { palette[8] }
     static var accent: NSColor { palette[9] }
+    static var success: NSColor { palette[10] }
+    static var cardSolid: NSColor { MSnipUITheme.cardSolid }
+    static var borderStrong: NSColor { MSnipUITheme.borderStrong }
+    static var text: NSColor { MSnipUITheme.resultText }
 
     static func cgColor(_ color: NSColor, dark: Bool) -> CGColor {
         let app = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
@@ -108,6 +115,33 @@ enum ResultWindowKind: String {
     func saveFixedFrame(_ frame: NSRect) {
         guard frame.width >= 300, frame.height >= 200 else { return }
         UserDefaults.standard.set(NSStringFromRect(frame), forKey: fixedFrameKey)
+    }
+}
+
+/// 结果窗口按内容排版。图标按钮保留原有点击范围，只调整相邻控件的空隙。
+enum ResultControlSpacing {
+    static let inset: CGFloat = 8
+    static let iconTitle: CGFloat = 4.5
+    static let shortcut: CGFloat = 7
+    static let tools: CGFloat = 3
+    static let actions: CGFloat = 5
+}
+
+/// 识字与公式窗口共用左右对照区。默认窗口和最小窗口都给原图留出 42%。
+struct ResultPaneLayout {
+    static let padding: CGFloat = 12
+    static let top: CGFloat = 38
+    static let bottom: CGFloat = 42
+    static let cardGap: CGFloat = 8
+    let left: CGRect
+    let right: CGRect
+
+    init(size: CGSize) {
+        let width = size.width - 2 * Self.padding - 10
+        let height = max(180, size.height - Self.top - Self.bottom)
+        let imageWidth = round(width * 0.42)
+        left = CGRect(x: Self.padding, y: Self.bottom, width: imageWidth, height: height)
+        right = CGRect(x: left.maxX + 10, y: Self.bottom, width: width - imageWidth, height: height)
     }
 }
 
@@ -218,31 +252,34 @@ enum ResultWindowChrome {
         return lbl
     }
 
-    @inline(never) static func makeCardContainer(cornerRadius: CGFloat = 11) -> NSView {
-        let v = NSView()
-        v.wantsLayer = true
-        v.layer?.cornerRadius = cornerRadius
-        v.layer?.cornerCurve = .continuous
-        v.layer?.borderWidth = 1.0
-        return v
+    @MainActor @inline(never) static func styleCardLayer(_ view: NSView, dark: Bool, selected: Bool = false, radius: CGFloat = 10) {
+        let fill = MSnipUITheme.rgba(selected ? (dark ? 0x222D40FF : 0xFAFCFFFF) : (dark ? 0x242A36FF : 0xFFFFFFFF))
+        let edge = MSnipUITheme.rgba(selected ? (dark ? 0x4784D5FF : 0x70A8F3FF) : (dark ? 0xFFFFFF20 : 0x1523421A))
+        let opacity: CGFloat
+        switch GeekTheme._effectiveSurfaceStyle {
+        case .classic: opacity = 1
+        case .frosted: opacity = 0.84
+        case .liquidGlass: opacity = 0.76
+        }
+        view.styleRoundedLayer(radius: radius, fill: fill.withAlphaComponent(opacity).cgColor, border: edge.cgColor,
+                               borderWidth: selected ? 0.85 : 0.5)
+        view.layer?.masksToBounds = true
     }
 
-    @inline(never) static func styleCardLayer(_ view: NSView?, dark: Bool) {
-        switch GeekTheme._effectiveSurfaceStyle {
-        case .classic:
-            view?.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.cardSolid, dark: dark)
-            view?.layer?.borderColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
-        case .frosted:
-            let fill = dark ? NSColor(white: 1.0, alpha: 0.105) : NSColor(white: 1.0, alpha: 0.58)
-            let border = dark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0x0F1A2E1D)
-            view?.layer?.backgroundColor = fill.cgColor
-            view?.layer?.borderColor = border.cgColor
-        case .liquidGlass:
-            let fill = dark ? NSColor(white: 1.0, alpha: 0.08) : NSColor(white: 1.0, alpha: 0.44)
-            let border = dark ? MSnipUITheme.rgba(0xFFFFFF3D) : MSnipUITheme.rgba(0x0F1A2E22)
-            view?.layer?.backgroundColor = fill.cgColor
-            view?.layer?.borderColor = border.cgColor
+    /// 仅成功对勾着色，来源与耗时用次要文字色。请求中、失败等状态仍用各自的提示色。
+    @MainActor @inline(never)
+    static func setStatus(_ label: NSTextField, text: String, color: NSColor) {
+        guard text.first == "✓" else {
+            label.stringValue = text
+            label.textColor = color
+            return
         }
+        let badge = NSMutableAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: label.font?.pointSize ?? 11, weight: .regular),
+            .foregroundColor: ResultTheme.inkMuted
+        ])
+        badge.addAttribute(.foregroundColor, value: ResultTheme.success, range: NSRange(location: 0, length: 1))
+        label.attributedStringValue = badge
     }
 
     @MainActor

@@ -3,6 +3,12 @@ import Foundation
 
 /// 纯文本翻译预处理、隐私应用过滤与轻量内存历史环（零外部依赖，100% 可单测）
 public enum TextTranslationPipeline {
+    /// 卡片短耗时保留毫秒，满一秒按百分之一秒显示，先按 10 ms 取整避免浮点临界值舍入偏差。
+    public static func elapsedText(milliseconds: Int) -> String {
+        guard milliseconds >= 1_000 else { return "\(max(0, milliseconds)) ms" }
+        return String(format: "%.2f s", (Double(milliseconds) / 10).rounded() / 100)
+    }
+
     /// 智能合并 PDF / 终端复制带来的硬换行：单行文本原样清洗零宽字符，多行复用 `OCRTextFormatter.mergeTranscriptLines`
     public static func mergeLineBreaks(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -423,7 +429,7 @@ public enum CompareEngineSelection {
         return out
     }
 
-    /// 调整并行列表内某项的上下顺序（支持拖拽与上下箭头）
+    /// 调整已勾选服务的顺序，供拖动、键盘和旁白共用。
     public static func reorder(
         from sourceIndex: Int,
         to destinationIndex: Int,

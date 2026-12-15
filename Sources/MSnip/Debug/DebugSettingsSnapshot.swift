@@ -72,13 +72,14 @@ enum DebugSettingsSnapshot {
                 ocr.applyWindowTheme(dark: true)
                 writePNG(root, named: "\(suffix)-ocr-translate-dark", to: outDir, background: ResultTheme.canvasBg)
             }
+            accessibilityFailures += auditNarrowOCR(ocr, to: outDir, suffix: suffix)
             ocr.teardownWindowState()
             let latex = LatexResultController(); latexProbe = latex
-            latex.ensureWindowCreated()
-            latex.window?.delegate = nil
-            latex.previewView?.teardown()
+            accessibilityFailures += auditFormula(latex, sample: ocrSample, to: outDir, suffix: suffix)
             let preview = HistoryPreviewController(); previewProbe = preview
-            preview.ensureWindowCreated()
+            if let ocrSample {
+                accessibilityFailures += preview.auditHeader(with: ocrSample, to: outDir, suffix: suffix)
+            }
             preview.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             let textTrans = TextTranslateWindowController(); textTranslateProbe = textTrans
             textTrans.debugPrepareForAudit()
@@ -88,53 +89,67 @@ enum DebugSettingsSnapshot {
                 textTrans.applyWindowTheme(dark: true)
                 writePNG(root, named: "\(suffix)-text-translate-dark", to: outDir, background: ResultTheme.canvasBg)
                 textTrans.debugPrepareParallelForAudit()
+                textTrans.applyWindowTheme(dark: false)
+                writePNG(root, named: "\(suffix)-text-translate-parallel-light", to: outDir, background: ResultTheme.canvasBg)
                 textTrans.applyWindowTheme(dark: true)
                 writePNG(root, named: "\(suffix)-text-translate-parallel-dark", to: outDir, background: ResultTheme.canvasBg)
+                if let panel = textTrans.window {
+                    panel.setContentSize(NSSize(width: panel.minSize.width, height: root.bounds.height))
+                    textTrans.relayoutContent()
+                    writePNG(root, named: "\(suffix)-text-translate-narrow", to: outDir, background: ResultTheme.canvasBg)
+                }
             }
             textTrans.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             if let stageSample = sampleImage(width: 640, height: 360) {
                 let trimMP4 = RecordingTrimWindowController(); trimMP4Probe = trimMP4
                 trimMP4.debugPrepareForAudit(format: .mp4, sampleImage: stageSample)
                 if let root = trimMP4.window?.contentView {
-                    trimMP4.window?.appearance = NSAppearance(named: .darkAqua)
+                    if let panel = trimMP4.window { ResultWindowChrome.applyAppearance(to: panel, dark: true) }
                     writePNG(root, named: "\(suffix)-recording-editor-mp4-dark", to: outDir, background: NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1))
                     accessibilityFailures += GeekAccessibility.audit(in: root).map { "RecordEditorMP4: " + $0 }
-                    trimMP4.window?.appearance = NSAppearance(named: .aqua)
+                    if let panel = trimMP4.window { ResultWindowChrome.applyAppearance(to: panel, dark: false) }
                     writePNG(root, named: "\(suffix)-recording-editor-mp4-light", to: outDir, background: NSColor(srgbRed: 0.96, green: 0.965, blue: 0.975, alpha: 1))
                     trimMP4.handleOutputFormatSelected(index: 1)
                     writePNG(root, named: "\(suffix)-recording-editor-mp4-gif-light", to: outDir, background: NSColor(srgbRed: 0.96, green: 0.965, blue: 0.975, alpha: 1))
                 }
+                accessibilityFailures += auditEditing(trimMP4)
                 trimMP4.cancelAndClose()
 
                 let trimCrop = RecordingTrimWindowController(); trimCropProbe = trimCrop
                 trimCrop.debugPrepareForAudit(format: .mp4, sampleImage: stageSample, enterCrop: true)
                 if let root = trimCrop.window?.contentView {
-                    trimCrop.window?.appearance = NSAppearance(named: .darkAqua)
+                    if let panel = trimCrop.window { ResultWindowChrome.applyAppearance(to: panel, dark: true) }
                     writePNG(root, named: "\(suffix)-recording-editor-crop-dark", to: outDir, background: NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1))
                     accessibilityFailures += GeekAccessibility.audit(in: root).map { "RecordEditorCrop: " + $0 }
-                    trimCrop.window?.appearance = NSAppearance(named: .aqua)
+                    if let panel = trimCrop.window { ResultWindowChrome.applyAppearance(to: panel, dark: false) }
                     writePNG(root, named: "\(suffix)-recording-editor-crop-light", to: outDir, background: NSColor(srgbRed: 0.96, green: 0.965, blue: 0.975, alpha: 1))
                 }
+                accessibilityFailures += auditEditing(trimCrop)
                 trimCrop.cancelAndClose()
 
                 let trimGIF = RecordingTrimWindowController(); trimGIFProbe = trimGIF
                 trimGIF.debugPrepareForAudit(format: .gif, sampleImage: stageSample)
                 if let root = trimGIF.window?.contentView {
-                    trimGIF.window?.appearance = NSAppearance(named: .darkAqua)
+                    if let panel = trimGIF.window { ResultWindowChrome.applyAppearance(to: panel, dark: true) }
                     writePNG(root, named: "\(suffix)-recording-editor-gif-dark", to: outDir, background: .windowBackgroundColor)
                     accessibilityFailures += GeekAccessibility.audit(in: root).map { "RecordEditorGIF: " + $0 }
                 }
+                accessibilityFailures += auditEditing(trimGIF)
                 trimGIF.cancelAndClose()
             }
         }
         formFailures += auditLongShotDelivery()
         formFailures += auditLongShotSelection()
         formFailures += LongShotSession.auditEdgeExport()
+        accessibilityFailures += ShelfPanelController.auditScrollBounds(to: outDir, suffix: suffix)
         accessibilityFailures += LongShotControlBarView.auditControls()
         formFailures += auditQuickSaveDelivery()
         renderCustomBars(to: outDir, suffix: suffix)
         autoreleasepool {
-            let studio = renderCollageStudio(to: outDir, suffix: suffix); collageProbe = studio
+            let studio = CollageStudioController(); collageProbe = studio
+            if let sample = sampleImage(width: 640, height: 400) {
+                accessibilityFailures += auditCollage(studio, sample: sample, to: outDir, suffix: suffix)
+            }
             if let root = studio.window?.contentView { accessibilityFailures += GeekAccessibility.audit(in: root).map { "Collage: " + $0 } }
         }
         accessibilityFailures += renderPopovers(to: outDir, suffix: suffix)
@@ -391,28 +406,7 @@ enum DebugSettingsSnapshot {
         writePNG(rail, named: "\(suffix)-bar-shelf-rail-selected", to: dir, background: GeekTheme.windowBg)
     }
 
-    /// 拼图工作台：默认布局、网格 + 水印输入与窗内编辑器顶栏
-    @MainActor
-    private static func renderCollageStudio(to dir: URL, suffix: String) -> CollageStudioController {
-        let studio = CollageStudioController()
-        studio.ensureWindowBuilt()
-        guard let win = studio.window, let root = win.contentView else { return studio }
-        win.delegate = nil
-        studio.syncControlsFromOptions(); studio.applyTheme(); studio.layoutUI()
-        writePNG(root, named: "\(suffix)-collage-default", to: dir, background: GeekTheme.windowBg)
-        studio.options.layout = .grid
-        studio.options.watermark = .corner
-        studio.syncControlsFromOptions(); studio.applyTheme(); studio.layoutUI()
-        writePNG(root, named: "\(suffix)-collage-grid", to: dir, background: GeekTheme.windowBg)
-        if let img = sampleImage(width: 640, height: 400) {
-            studio.inlineEditor.enter(title: L("素材 #%@", 1), cgImage: img, scaleFactor: 2, mode: .sourceItem(index: 0, hasBackup: true))
-            studio.layoutUI()
-            writePNG(root, named: "\(suffix)-collage-editor", to: dir, background: GeekTheme.windowBg)
-        }
-        return studio
-    }
-
-    /// 设置里的三个弹窗：目标语种、添加服务 / 大模型预设、热键冲突体检（不探测注册热键，只读系统与运行中应用）
+    /// 设置里的三个弹窗只读检查，不探测注册热键。
     @MainActor
     private static func renderPopovers(to dir: URL, suffix: String) -> [String] {
         var failures: [String] = []

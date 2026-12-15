@@ -18,11 +18,11 @@ extension TextTranslateWindowController {
         let parallel = modeCompareProfiles
         compareBtn.isToggledOn = configuredParallel.count >= 2
         if parallel.count >= 2 {
-            enginePill.customDisplayTitle = L("并行 · %@ 引擎", parallel.count)
+            enginePill.customDisplayTitle = L("并行 · %@ 个引擎", parallel.count)
         } else if configuredParallel.count >= 2 {
             enginePill.customDisplayTitle = parallel.first?.displayName
                 ?? TranslationService.shared.firstReadyLLMProfile?.displayName
-                ?? L("并行 · %@ 引擎", configuredParallel.count)
+                ?? L("并行 · %@ 个引擎", configuredParallel.count)
         } else {
             enginePill.customDisplayTitle = nil
             if let id = currentSingleEngineID, let idx = enabled.firstIndex(where: { $0.id == id }) {
@@ -92,7 +92,7 @@ extension TextTranslateWindowController {
             anchoredTo: anchor,
             dark: ResultWindowChrome.prefersDarkAppearance,
             headerTitle: L("多引擎并行对照"),
-            headerSubtitle: L("勾选 2–%@ 个服务，拖动或点箭头排序", cap),
+            headerSubtitle: L("勾选 2–%@ 个服务，拖动排序", cap),
             maxSelection: cap,
             itemsProvider: { [weak self] in
                 guard let self else { return [] }
@@ -127,7 +127,7 @@ extension TextTranslateWindowController {
                     isEnabled: false
                 )
             },
-            minWidth: 268,
+            minWidth: 236,
             maxWidth: 344,
             onDidClose: { [weak self] in
                 self?.flushPendingAutoHeightIfNeeded()
@@ -335,9 +335,8 @@ extension TextTranslateWindowController {
 
     private func setCardState(_ card: TranslationResultCardView, text: String, badge: String, finished: Bool, color: NSColor, relayoutCard: Bool = false, scrollToTop: Bool = false) {
         card.textView.string = text
-        card.badgeLabel.stringValue = badge
+        card.setBadge(badge, color: color)
         card.hasFinishedResult = finished
-        card.badgeLabel.textColor = color
         if scrollToTop { card.scrollView.contentView.scroll(to: .zero) }
         if relayoutCard || scrollToTop { card.layoutCard() }
     }
@@ -399,8 +398,9 @@ extension TextTranslateWindowController {
                 guard !Task.isCancelled, self.translationToken == token else { return }
                 let fbNote = res.usedFallback ? L(" (备选)") : ""
                 let skipNote = res.skippedDefault.map { " · \($0.shortReasonText)" } ?? ""
-                let singleBadge = "✓ \(res.providerName)\(fbNote) · \(res.elapsedMs)ms\(skipNote)"
-                let parallelBadge = "✓ \(res.elapsedMs)ms"
+                let elapsed = TextTranslationPipeline.elapsedText(milliseconds: res.elapsedMs)
+                let singleBadge = "✓ \(res.providerName)\(fbNote) · \(elapsed)\(skipNote)"
+                let parallelBadge = "✓ \(elapsed)"
                 self.storeSessionCache(text: res.translatedText, parallelBadge: parallelBadge, singleBadge: singleBadge,
                                        source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: engID)
                 if let actualID = res.profileID, actualID != engID {
@@ -445,8 +445,9 @@ extension TextTranslateWindowController {
                 }
             )
             guard !Task.isCancelled, self.translationToken == token else { return }
-            let pBadge = "✓ \(res.elapsedMs)ms"
-            let sBadge = "✓ \(res.providerName) · \(res.elapsedMs)ms"
+            let elapsed = TextTranslationPipeline.elapsedText(milliseconds: res.elapsedMs)
+            let pBadge = "✓ \(elapsed)"
+            let sBadge = "✓ \(res.providerName) · \(elapsed)"
             storeSessionCache(text: res.translatedText, parallelBadge: pBadge, singleBadge: sBadge,
                               source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: profile.id)
             setCardState(card, text: res.translatedText, badge: pBadge, finished: true, color: MSnipUITheme.success)
@@ -755,7 +756,7 @@ extension TextTranslateWindowController {
         let font = NSFont.systemFont(ofSize: size)
         sourceTextView?.font = font
         if let para = sourceTextView?.defaultParagraphStyle {
-            sourceTextView?.typingAttributes = [.font: font, .foregroundColor: ResultTheme.inkPrimary, .paragraphStyle: para]
+            sourceTextView?.typingAttributes = [.font: font, .foregroundColor: ResultTheme.text, .paragraphStyle: para]
         }
         for card in resultCards { card.applyFontSize(size) }
     }

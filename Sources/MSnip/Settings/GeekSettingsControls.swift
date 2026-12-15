@@ -5,10 +5,14 @@ import MSnipCore
 
 /// 极客微按钮（13pt 清晰字号，图标真实墨迹宽度与文字整体光学居中）
 final class GeekButton: NSView {
-    enum Style { case ghost, subtle, accent, emeraldSoft, amberSoft, dangerSoft }
+    enum Style { case ghost, subtle, accent, emeraldSoft, amberSoft, dangerSoft, primary }
     var title: String { didSet { needsDisplay = true } }
     var symbolName: String? { didSet { needsDisplay = true } }
     var style: Style { didSet { needsDisplay = true } }
+    var shortcutHint: String? { didSet { needsDisplay = true } }
+    /// 仅结果窗口启用，设置和其他面板保持各自的尺寸。
+    var usesCompactSpacing = false
+    private var iconTitleGap: CGFloat { usesCompactSpacing ? ResultControlSpacing.iconTitle : 5.5 }
     var mono: Bool = false
     var contentAlignment: NSTextAlignment = .center { didSet { needsDisplay = true } }
     var isEnabled: Bool = true { didSet { needsDisplay = true } }
@@ -37,12 +41,19 @@ final class GeekButton: NSView {
             : .systemFont(ofSize: 12.5, weight: (style == .subtle || style == .ghost) ? .medium : .semibold)
     }
 
+    private var shortcutFont: NSFont { .systemFont(ofSize: 10.5, weight: .medium) }
+    private var shortcutWidth: CGFloat {
+        guard let shortcutHint else { return 0 }
+        return GeekTheme.measureTextWidth(shortcutHint, font: shortcutFont) + ResultControlSpacing.shortcut + 1
+    }
+
     /// 完整显示图标与标题所需的最小宽度（英文等较长文案据此放宽固定宽度）
     var fittingWidth: CGFloat {
         let symPt: CGFloat = title.isEmpty ? 12.5 : 11.5
         let iconW = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: symPt, weight: .semibold) }?.pointSize.width ?? 0
-        let gap: CGFloat = (iconW > 0 && !title.isEmpty) ? 5.5 : 0
-        return ceil(iconW + gap + GeekTheme.measureTextWidth(title, font: titleFont) + 2 + 20)
+        let gap = (iconW > 0 && !title.isEmpty) ? iconTitleGap : 0
+        let inset = usesCompactSpacing ? ResultControlSpacing.inset : 10
+        return ceil(iconW + gap + GeekTheme.measureTextWidth(title, font: titleFont) + shortcutWidth + 2 * inset + 2)
     }
 
     /// 在设计宽度基础上按需放宽，返回最终宽度
@@ -67,6 +78,12 @@ final class GeekButton: NSView {
         ctx.saveGState()
         let fg: NSColor
         switch style {
+        case .primary:
+            ctx.saveGState()
+            ctx.setAlpha(alpha)
+            MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: 7, hovered: hovered && isEnabled)
+            ctx.restoreGState()
+            fg = .white
         case .emeraldSoft:
             ctx.drawRoundedRect(r, radius: 7.0, fill: (hovered ? GeekTheme.emerald.withAlphaComponent(0.24) : GeekTheme.emeraldSoft).cgColor,
                                 stroke: GeekTheme.emerald.withAlphaComponent(0.38).cgColor)
@@ -107,8 +124,10 @@ final class GeekButton: NSView {
         let symEntry = symbolName.flatMap { GeekTheme.symbolEntry($0, pointSize: symPt, weight: .semibold) }
         let iconW = symEntry?.pointSize.width ?? 0
         let textW = GeekTheme.measureTextWidth(title, font: font)
-        let gap: CGFloat = (symEntry != nil && !title.isEmpty) ? 5.5 : 0
-        let totalW = iconW + gap + textW
+        let gap = (symEntry != nil && !title.isEmpty) ? iconTitleGap : 0
+        let labelW = iconW + gap + textW
+        let keysW = shortcutWidth
+        let totalW = labelW + keysW + 12 <= bounds.width ? labelW + keysW : labelW
         // 放不下时图标仍留在按钮内（文字随后缩字或截断），并把完整标题放进提示
         var sx: CGFloat = (contentAlignment == .left) ? 8.0 : max(6, GeekTheme.snap((bounds.width - totalW) * 0.5))
         syncTruncationToolTip(fits: fittingWidth <= bounds.width + 0.5 || GeekTheme.fitsWithShrink(title, font: font, width: bounds.width - (totalW - textW) - 14))
@@ -117,6 +136,10 @@ final class GeekButton: NSView {
             sx += iconW + gap
         }
         if !title.isEmpty {
+            if totalW > labelW, let shortcutHint {
+                GeekTheme.drawText(shortcutHint, in: CGRect(x: sx + textW + ResultControlSpacing.shortcut, y: 0, width: keysW, height: bounds.height),
+                                   font: shortcutFont, color: fg.withAlphaComponent(alpha * (style == .primary ? 0.82 : 0.7)))
+            }
             let maxTextW = max(16, bounds.width - sx - 6)
             GeekTheme.drawText(title, in: CGRect(x: sx, y: 0, width: min(textW + 2, maxTextW), height: bounds.height), font: font, color: fg.withAlphaComponent(alpha))
         }

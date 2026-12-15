@@ -255,7 +255,7 @@ extension RecordingTrimWindowController {
         timelineView?.selectedClipIndex = min(max(0, selectedClipIndex), max(0, plan.clips.count - 1))
         timelineView?.playheadTimelineSec = min(plan.sourceKeptDuration, max(0, playheadTimelineSec))
         updateTimeLabel()
-        syncMetaBadge()
+        syncMediaInfo()
     }
 
     func syncEditingControlsState() {
@@ -265,7 +265,7 @@ extension RecordingTrimWindowController {
         splitBtn?.isEnabled = interactive
         deleteClipBtn?.isEnabled = interactive && plan.clips.count > 1
         cropBtn?.isEnabled = interactive
-        cropBtn?.style = plan.hasCrop ? .accent : .subtle
+        cropBtn?.style = plan.hasCrop ? .accent : .ghost
         snapshotBtn?.isEnabled = interactive
 
         playBtn?.isEnabled = interactive
@@ -278,13 +278,12 @@ extension RecordingTrimWindowController {
         if let m = muteBtn {
             let canMute = interactive && hasAudioTrack
             m.isEnabled = canMute
-            m.style = plan.muteAudio ? .amberSoft : .subtle
+            m.style = plan.muteAudio ? .amberSoft : .ghost
             m.symbolName = plan.muteAudio ? "speaker.slash.fill" : "speaker.wave.2"
             m.toolTip = hasAudioTrack
                 ? (plan.muteAudio ? L("已静音：导出将移除音轨（点击恢复声音）") : L("点击一键静音并移除导出音轨"))
                 : L("当前视频不含音轨")
         }
-        copyBtn?.title = (sourceFormat == .mp4 && plan.outputFormat == .gif) ? L("转 GIF 并复制") : L("复制成品")
     }
 
     func updateTimeLabel() {
@@ -298,26 +297,19 @@ extension RecordingTrimWindowController {
         }
     }
 
-    func syncMetaBadge() {
+    func syncMediaInfo() {
         var parts: [String] = [sourceFormat.badgeTitle]
         if mediaPixelSize.width >= 2 && mediaPixelSize.height >= 2 {
             var tempPlan = plan
             if isEditingCrop { tempPlan.normalizedCropRect = cropDraftRect }
             let outSize = tempPlan.pixelCropRect(for: mediaPixelSize, evenAligned: true).size
-            parts.append("\(Int(outSize.width))×\(Int(outSize.height))")
+            parts.append("\(Int(outSize.width)) × \(Int(outSize.height))")
         }
         if let track = gifTrack { parts.append(L("%@ 帧", track.frameCount)) }
         if plan.speed != .normal { parts.append(plan.speed.label) }
         if plan.muteAudio && plan.outputFormat == .mp4 { parts.append(L("静音")) }
         if sourceFormat == .mp4 && plan.outputFormat == .gif { parts.append("→ GIF") }
-        metaPillText = parts.joined(separator: " · ")
-        if let pill = metaPill {
-            let w = ceil(GeekTheme.measureTextWidth(metaPillText, font: .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold))) + 16
-            if let parent = pill.superview {
-                pill.frame = NSRect(x: parent.bounds.width - w - 10, y: parent.bounds.height - 30, width: w, height: 22)
-            }
-            pill.needsDisplay = true
-        }
+        mediaInfo.stringValue = parts.joined(separator: " · ")
     }
 
     enum ExportTarget { case copy, quickSave, saveAs }
@@ -516,7 +508,7 @@ extension RecordingTrimWindowController {
         layoutControlRows()
         updatePreviewViewportLayout()
         syncEditingControlsState()
-        syncMetaBadge()
+        syncMediaInfo()
     }
 
     func exitCropMode(commit: Bool) {
@@ -536,7 +528,7 @@ extension RecordingTrimWindowController {
         layoutControlRows()
         updatePreviewViewportLayout()
         syncEditingControlsState()
-        syncMetaBadge()
+        syncMediaInfo()
     }
 
     func handleCropAspectSelected(index: Int) {
@@ -546,7 +538,7 @@ extension RecordingTrimWindowController {
         if let fitted = preset.centeredNormalizedRect(for: mediaPixelSize) {
             cropDraftRect = fitted
             cropOverlay?.normalizedCropRect = fitted
-            syncMetaBadge()
+            syncMediaInfo()
         }
     }
 
@@ -556,7 +548,7 @@ extension RecordingTrimWindowController {
         cropOverlay?.aspectPreset = .free
         cropRatioSeg?.selectedIndex = 0
         cropOverlay?.normalizedCropRect = nil
-        syncMetaBadge()
+        syncMediaInfo()
     }
 
     func handleEscapePriority() -> Bool {
@@ -613,7 +605,7 @@ extension RecordingTrimWindowController {
             return true
         }
         syncEditingControlsState()
-        syncMetaBadge()
+        syncMediaInfo()
     }
 
     func toggleMute() {
@@ -621,7 +613,7 @@ extension RecordingTrimWindowController {
         _ = history.commit { p in p.muteAudio.toggle(); return true }
         player?.isMuted = plan.muteAudio
         syncEditingControlsState()
-        syncMetaBadge()
+        syncMediaInfo()
     }
 
     func handleOutputFormatSelected(index: Int) {

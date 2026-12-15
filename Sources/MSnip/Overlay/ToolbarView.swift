@@ -75,6 +75,8 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     var pinHint: String = "⌥T" { didSet { if oldValue != pinHint { markItemsDirty() } } }
     var canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap { didSet { if oldValue != canvasKeyMap { markItemsDirty() } } }
     var isPinEditorMode: Bool = false { didSet { if oldValue != isPinEditorMode { markItemsDirty() } } }
+    /// 拼图内嵌标注已在窗口顶部提供返回和完成。
+    var showsPinEditorActions = true { didSet { if oldValue != showsPinEditorActions { markItemsDirty() } } }
     var showsDragHandle: Bool = true { didSet { if oldValue != showsDragHandle { markItemsDirty() } } }
 
     func keyUpper(_ action: CanvasAction) -> String {

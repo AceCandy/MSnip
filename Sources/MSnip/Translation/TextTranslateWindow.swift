@@ -27,7 +27,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var themeBtn: OCRPillButton!
     var pinBtn: OCRPillButton!
 
-    var controlDivider: NSView!
+    var languageGroup: NSView!
+    var engineGroup: NSView!
     var sourceLangPill: LightDropdownPill!
     var swapLangBtn: OCRPillButton!
     var targetLangPill: LightDropdownPill!
@@ -41,7 +42,6 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     // 原文卡片
     var sourceCard: NSView!
-    var sourceDivider: NSView!
     var sourceHeaderLabel: NSTextField!
     var sourceCountLabel: NSTextField!
     var mergeLinesBtn: OCRPillButton!
