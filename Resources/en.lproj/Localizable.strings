@@ -684,12 +684,7 @@
 "原刷" = "Native";
 
 /* MSnipCore/OCRLatexModels.swift */
-"Apple 原生离线 Vision（极速 · 免费）" = "Apple Vision, offline (fast · free)";
 "视觉大模型（复用「模型与服务」）" = "Vision LLM (from the Services tab)";
-"百度智能云 OCR（高精度 · 含免费额度）" = "Baidu AI Cloud OCR (accurate · free quota)";
-"腾讯云 OCR（通用高精度 · TC3 签名）" = "Tencent Cloud OCR (accurate · TC3 signing)";
-"有道智云 OCR（通用图文识别）" = "Youdao OCR (general)";
-"自定义 HTTP OCR（通用适配接口）" = "Custom HTTP OCR";
 "Apple 离线" = "Apple Offline";
 "AI 视觉" = "AI Vision";
 "百度 OCR" = "Baidu OCR";
@@ -702,7 +697,6 @@
 "\\[ 块级 \\]" = "\\[ … \\]";
 "SimpleTex 专用公式识别" = "SimpleTex formula recognition";
 "Mathpix 学术公式识别" = "Mathpix formula recognition";
-"离线基础转换（Apple Vision）" = "Basic offline (Apple Vision)";
 "视觉大模型" = "Vision LLM";
 "离线基础" = "Offline Basic";
 

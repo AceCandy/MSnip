@@ -74,6 +74,7 @@ extension TranslationSettingsWindow {
         let cardX: CGFloat = 28, cardW = page.bounds.width - 56, insetX: CGFloat = 16, headerX = cardX + insetX
         let rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
         let ctrlW: CGFloat = 396, ctrlX = cardW - insetX - ctrlW
+        let pillW: CGFloat = 276, pillX = cardW - insetX - pillW
 
         let scroll = NSScrollView(frame: page.bounds)
         scroll.autoresizingMask = [.width, .height]
@@ -94,7 +95,7 @@ extension TranslationSettingsWindow {
         let engTip = L("支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置")
         addRowLabel(L("默认识字引擎"), y: 0, height: rowH, in: ocrCard, toolTip: engTip)
         let ocrEngPill = GeekDropdownPill(symbol: "text.viewfinder", items: [])
-        ocrEngPill.helpText = engTip; ocrEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
+        ocrEngPill.helpText = engTip; ocrEngPill.frame = NSRect(x: pillX, y: ctrlY, width: pillW, height: ctrlH)
         ocrEngPill.autoresizingMask = [.minXMargin]
         ocrEngPill.onCustomClick = { [weak self] anchor in self?.presentOCREngineMenu(anchoredTo: anchor) }
         ocrCard.addSubview(ocrEngPill); ocrLatex.ocrEnginePill = ocrEngPill
@@ -171,7 +172,7 @@ extension TranslationSettingsWindow {
         let ocrTip = L("自动：小块区域直接复制；大区域、长截图或识别出大量文字时打开双栏对照。静默直拷：关闭截图并复制，不打开双栏。双栏面板：总是打开双栏对照窗。截图、长截图、贴图、速览卡与暂存架的识字都按这里执行，按住 ⌥ 点击可换成另一种")
         let modeRow = makeOCRLatexDynRow(L("默认展示方式"), cardW: cardW, in: ocrCard, tip: ocrTip)
         let modeSeg = GeekSegmentControl(items: OCRDefaultPresentation.allCases.map(\.title), selectedIndex: 0)
-        modeSeg.toolTip = ocrTip; modeSeg.frame = NSRect(x: cardW - insetX - 276, y: ctrlY, width: 276, height: ctrlH)
+        modeSeg.toolTip = ocrTip; modeSeg.frame = NSRect(x: pillX, y: ctrlY, width: pillW, height: ctrlH)
         modeSeg.autoresizingMask = [.minXMargin]
         modeSeg.onSelect = { [weak self] idx in
             let all = OCRDefaultPresentation.allCases
@@ -449,6 +450,7 @@ extension TranslationSettingsWindow {
         ctrlX: CGFloat, ctrlW: CGFloat
     ) {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
+        let pillW: CGFloat = 276, pillX = cardW - insetX - pillW
 
         // 2) LaTeX 公式识别（按所选引擎动态展开对应接口/凭据行）
         let lxHdr = NSTextField.msnipLabel(L("LaTeX 公式识别"), size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
@@ -461,7 +463,7 @@ extension TranslationSettingsWindow {
 
         addRowLabel(L("公式识别引擎"), y: 0, height: rowH, in: lxCard)
         let lxEngPill = GeekDropdownPill(symbol: "function", items: [])
-        lxEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
+        lxEngPill.frame = NSRect(x: pillX, y: ctrlY, width: pillW, height: ctrlH)
         lxEngPill.autoresizingMask = [.minXMargin]
         lxEngPill.onCustomClick = { [weak self] anchor in self?.presentLatexEngineMenu(anchoredTo: anchor) }
         ocrLatex.latexEnginePill = lxEngPill; lxCard.addSubview(lxEngPill)
@@ -497,7 +499,7 @@ extension TranslationSettingsWindow {
 
         let wrapRow = makeOCRLatexDynRow(L("默认复制格式"), cardW: cardW, in: lxCard)
         let wrapSeg = GeekSegmentControl(items: LatexWrapFormat.allCases.map(\.shortTitle), selectedIndex: 2, mono: true)
-        wrapSeg.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
+        wrapSeg.frame = NSRect(x: pillX, y: ctrlY, width: pillW, height: ctrlH)
         wrapSeg.autoresizingMask = [.minXMargin]
         wrapSeg.onSelect = { [weak self] idx in
             guard let self, LatexWrapFormat.allCases.indices.contains(idx) else { return }
@@ -510,7 +512,7 @@ extension TranslationSettingsWindow {
         ) { [weak self] in self?.onTestLatexClicked() }
 
         buildTranslateAndSelectionSections(
-            in: content, cardX: cardX, cardW: cardW, headerX: headerX, ctrlX: ctrlX, ctrlW: ctrlW
+            in: content, cardX: cardX, cardW: cardW, headerX: headerX
         )
     }
 

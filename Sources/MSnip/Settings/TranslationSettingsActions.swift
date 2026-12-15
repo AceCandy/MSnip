@@ -523,15 +523,15 @@ extension TranslationSettingsWindow {
         let kind = ocrLatex.ocrConfig.engineKind
         var items: [MSnipOptionItem] = [
             MSnipOptionItem(id: "sec:offline", title: L("离线"), isSectionHeader: true),
-            MSnipOptionItem(id: "kind:\(OCREngineKind.appleVision.rawValue)", title: L("Apple 原生离线 Vision"), subtitle: L("极速 · 免费"), symbol: "text.viewfinder", isSelected: kind == .appleVision)
+            MSnipOptionItem(id: "kind:\(OCREngineKind.appleVision.rawValue)", title: OCREngineKind.appleVision.displayName, subtitle: L("极速 · 免费"), symbol: "text.viewfinder", isSelected: kind == .appleVision)
         ]
         items += buildVisionLLMMenuItems(currentIsLLM: kind == .visionLLM, savedProfileID: ocrLatex.ocrConfig.visionProfileID)
         items += [
             MSnipOptionItem(id: "sec:cloud", title: L("专用 OCR 接口"), isSectionHeader: true),
-            MSnipOptionItem(id: "kind:\(OCREngineKind.baiduOCR.rawValue)", title: L("百度智能云 OCR"), subtitle: L("高精度 · 含免费额度"), symbol: "cloud", isSelected: kind == .baiduOCR),
-            MSnipOptionItem(id: "kind:\(OCREngineKind.tencentOCR.rawValue)", title: L("腾讯云 OCR"), subtitle: L("通用高精度"), symbol: "cloud", isSelected: kind == .tencentOCR),
-            MSnipOptionItem(id: "kind:\(OCREngineKind.youdaoOCR.rawValue)", title: L("有道智云 OCR"), subtitle: L("通用图文识别"), symbol: "cloud", isSelected: kind == .youdaoOCR),
-            MSnipOptionItem(id: "kind:\(OCREngineKind.customHTTP.rawValue)", title: L("自定义 HTTP OCR"), subtitle: L("通用适配接口"), symbol: "network", isSelected: kind == .customHTTP)
+            MSnipOptionItem(id: "kind:\(OCREngineKind.baiduOCR.rawValue)", title: OCREngineKind.baiduOCR.displayName, subtitle: L("高精度 · 含免费额度"), symbol: "cloud", isSelected: kind == .baiduOCR),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.tencentOCR.rawValue)", title: OCREngineKind.tencentOCR.displayName, subtitle: L("通用高精度"), symbol: "cloud", isSelected: kind == .tencentOCR),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.youdaoOCR.rawValue)", title: OCREngineKind.youdaoOCR.displayName, subtitle: L("通用图文识别"), symbol: "cloud", isSelected: kind == .youdaoOCR),
+            MSnipOptionItem(id: "kind:\(OCREngineKind.customHTTP.rawValue)", title: OCREngineKind.customHTTP.displayName, subtitle: L("通用适配接口"), symbol: "network", isSelected: kind == .customHTTP)
         ]
         MSnipOptionPopover.shared.showSingleSelect(
             anchoredTo: anchor, dark: GeekTheme.isDark, items: items,
@@ -564,9 +564,9 @@ extension TranslationSettingsWindow {
         var items = buildVisionLLMMenuItems(currentIsLLM: kind == .autoVisionLLM, savedProfileID: ocrLatex.latexConfig.visionProfileID)
         items += [
             MSnipOptionItem(id: "sec:latex", title: L("专用公式与离线引擎"), isSectionHeader: true),
-            MSnipOptionItem(id: "kind:\(LatexEngineKind.simpleTex.rawValue)", title: L("SimpleTex 专用公式识别"), subtitle: L("印刷体 / 手写公式"), symbol: "function", isSelected: kind == .simpleTex),
-            MSnipOptionItem(id: "kind:\(LatexEngineKind.mathpix.rawValue)", title: L("Mathpix 学术公式识别"), subtitle: L("论文复杂排版"), symbol: "function", isSelected: kind == .mathpix),
-            MSnipOptionItem(id: "kind:\(LatexEngineKind.offlineBasic.rawValue)", title: L("离线基础转换"), subtitle: L("Apple Vision · 免费"), symbol: "text.viewfinder", isSelected: kind == .offlineBasic)
+            MSnipOptionItem(id: "kind:\(LatexEngineKind.simpleTex.rawValue)", title: LatexEngineKind.simpleTex.displayName, subtitle: L("印刷体 / 手写公式"), symbol: "function", isSelected: kind == .simpleTex),
+            MSnipOptionItem(id: "kind:\(LatexEngineKind.mathpix.rawValue)", title: LatexEngineKind.mathpix.displayName, subtitle: L("论文复杂排版"), symbol: "function", isSelected: kind == .mathpix),
+            MSnipOptionItem(id: "kind:\(LatexEngineKind.offlineBasic.rawValue)", title: LatexEngineKind.offlineBasic.displayName, subtitle: L("Apple Vision · 免费"), symbol: "text.viewfinder", isSelected: kind == .offlineBasic)
         ]
         MSnipOptionPopover.shared.showSingleSelect(
             anchoredTo: anchor, dark: GeekTheme.isDark, items: items,

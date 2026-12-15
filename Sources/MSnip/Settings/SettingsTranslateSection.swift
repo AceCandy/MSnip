@@ -7,9 +7,10 @@ import MSnipCore
 extension TranslationSettingsWindow {
     func buildTranslateAndSelectionSections(
         in content: GeekFlippedView,
-        cardX: CGFloat, cardW: CGFloat, headerX: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat
+        cardX: CGFloat, cardW: CGFloat, headerX: CGFloat
     ) {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
+        let segW: CGFloat = 220, segX = cardW - insetX - segW
 
         // 1) 翻译（聚合截图翻译与划词/文本翻译，顶栏右侧直达划词快捷键）
         let trHdr = NSTextField(labelWithString: L("翻译"))
@@ -31,7 +32,7 @@ extension TranslationSettingsWindow {
         addRowLabel(L("默认翻译引擎"), y: 0, height: rowH, in: trCard, toolTip: trEngTip)
         let trEngPill = GeekDropdownPill(symbol: "apple.logo", items: [])
         trEngPill.helpText = trEngTip
-        trEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
+        trEngPill.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
         trEngPill.autoresizingMask = [.minXMargin]
         trEngPill.onCustomClick = { [weak self] anchor in self?.presentTranslationEngineMenu(anchoredTo: anchor) }
         ocrLatex.transEnginePill = trEngPill; trCard.addSubview(trEngPill)
@@ -40,12 +41,11 @@ extension TranslationSettingsWindow {
         addRowLabel(L("默认目标语言"), y: rowH, height: rowH, in: trCard)
         targetLangPill = GeekDropdownPill(symbol: "globe")
         targetLangPill.customDisplayTitle = draft.targetLang.displayName
-        targetLangPill.frame = NSRect(x: ctrlX, y: rowH + ctrlY, width: ctrlW, height: ctrlH)
+        targetLangPill.frame = NSRect(x: segX, y: rowH + ctrlY, width: segW, height: ctrlH)
         targetLangPill.autoresizingMask = [.minXMargin]
         targetLangPill.onCustomClick = { [weak self] anchor in self?.presentTargetLanguagePicker(from: anchor) }
         trCard.addSubview(targetLangPill)
 
-        let segW: CGFloat = 220
         ocrLatex.transModeSegment = addSegmentRow(
             L("截图翻译展示方式"), row: 2, width: segW, items: [L("原位译文"), L("双栏面板")],
             tip: L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板"),
