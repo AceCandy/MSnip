@@ -465,9 +465,10 @@ func testTranslationConfigAndModels() {
     check(collapsedParallel.perResultCardHeights[0] == 28 && collapsedParallel.perResultCardHeights[1] == 262,
           "已折叠并行卡片应收拢为 28pt 紧凑标题栏、其余卡片保持完整展开，实际: \(collapsedParallel.perResultCardHeights)")
     let longSingle = TextTranslateAutoHeightPlan.compute(
-        chromeHeight: 96, sourceContentHeight: 110, dictionaryContentHeight: nil, resultContentHeights: [400]
+        chromeHeight: 96, sourceContentHeight: 110, dictionaryContentHeight: nil, resultContentHeights: [400], maxWindowHeight: 680
     )
-    check(longSingle.perResultCardHeights == [260], "单引擎长译文仍保持 260pt 初始高度上限、卡内单滚")
+    check(longSingle.perResultCardHeights == [442] && longSingle.resultsAreaHeight > 380 && longSingle.windowHeight == 680,
+          "单引擎长译文应随窗口高度上限自然撑开不再硬截在 260pt，实际: \(longSingle)")
 
     let pA = TranslationProviderProfile.makePreset(.appleNative)
     let pB = TranslationProviderProfile.makePreset(.openAICompatible, llmPreset: .deepseek)
@@ -741,4 +742,59 @@ func testTranslationConfigAndModels() {
     hookProf.isEnabled = true
     hookProf.customBodyTemplate = ""
     check(hookProf.unreadyReason == .missingBodyTemplate, "自定义接口缺少请求模板时应识别为 .missingBodyTemplate")
+
+    // 系统朗读音色择优：解析 macOS 辅助功能交替数组 / 字典偏好 + 自动优先 Siri/神经网络/高质量音色
+    let axArrayPref: [Any] = [
+        "en", ["_type": "Speech.VoiceSelection", "voiceId": "com.apple.voice.premium.en-GB.Daniel"],
+        "zh-Hans", ["_type": "Speech.VoiceSelection", "voiceId": "com.apple.siri.natural.zh-CN-D"]
+    ]
+    check(SpeechVoiceSelector.preferredVoiceIdentifier(for: "en-US", from: axArrayPref) == "com.apple.voice.premium.en-GB.Daniel",
+          "辅助功能交替数组中的 en 偏好应匹配 en-US")
+    check(SpeechVoiceSelector.preferredVoiceIdentifier(for: "zh-CN", from: axArrayPref) == "com.apple.siri.natural.zh-CN-D",
+          "辅助功能中的 zh-Hans 偏好应匹配 zh-CN")
+    check(SpeechVoiceSelector.preferredVoiceIdentifier(for: "zh-TW", from: axArrayPref) == nil,
+          "简体中文偏好不应串台匹配到繁体 zh-TW")
+    check(SpeechVoiceSelector.preferredVoiceIdentifier(for: "ja-JP", from: ["ja-JP": "com.apple.voice.enhanced.ja-JP.Kyoko"]) == "com.apple.voice.enhanced.ja-JP.Kyoko",
+          "字典格式的辅助功能偏好也应正常解析")
+
+    let sampleVoices: [SpeechVoiceCandidate] = [
+        .init(identifier: "com.apple.voice.super-compact.en-US.Samantha", language: "en-US", quality: 1),
+        .init(identifier: "com.apple.eloquence.en-US.Eddy", language: "en-US", quality: 2),
+        .init(identifier: "com.apple.speech.synthesis.voice.Fred", language: "en-US", quality: 3),
+        .init(identifier: "com.apple.voice.novelty.en-US.Bells", language: "en-US", quality: 3, isNovelty: true),
+        .init(identifier: "com.apple.siri.natural.en-US-G", language: "en-US", quality: 2),
+        .init(identifier: "com.apple.ttsbundle.gryphon-neural_Simone_en-US_premium", language: "en-US", quality: 2),
+        .init(identifier: "com.apple.voice.premium.en-GB.Daniel", language: "en-GB", quality: 3),
+        .init(identifier: "com.apple.voice.compact.zh-CN.Tingting", language: "zh-CN", quality: 1),
+        .init(identifier: "com.apple.siri.natural.Li-Mu", language: "zh-CN", quality: 2),
+        .init(identifier: "com.apple.ttsbundle.gryphon-neural_Chenghan_zh-TW_premium", language: "zh-TW", quality: 2)
+    ]
+    check(SpeechVoiceSelector.bestVoiceIdentifier(for: "en-US", candidates: sampleVoices) == "com.apple.ttsbundle.gryphon-neural_Simone_en-US_premium",
+          "未指定系统偏好时，en-US 应优先选同地区最高质量神经网络音色并跳过新奇/Eloquence/MacinTalk")
+    check(SpeechVoiceSelector.bestVoiceIdentifier(for: "en-US", candidates: sampleVoices, preferredID: "com.apple.voice.premium.en-GB.Daniel") == "com.apple.voice.premium.en-GB.Daniel",
+          "用户在辅助功能中为英文指定英式音色时应优先尊重系统偏好")
+    check(SpeechVoiceSelector.bestVoiceIdentifier(for: "en-US", candidates: sampleVoices, preferredID: "com.apple.siri.natural.Li-Mu") == "com.apple.ttsbundle.gryphon-neural_Simone_en-US_premium",
+          "跨语种不兼容偏好（中文音色读英文）应被安全忽略并回退到英文最优音色")
+    check(SpeechVoiceSelector.bestVoiceIdentifier(for: "zh-CN", candidates: sampleVoices) == "com.apple.siri.natural.Li-Mu",
+          "zh-CN 应优先选用同地区 Siri 自然音色而非紧凑机械音或台湾腔")
+    let compactOnly: [SpeechVoiceCandidate] = [
+        .init(identifier: "com.apple.voice.super-compact.zh-CN.Tingting", language: "zh-CN", quality: 1),
+        .init(identifier: "com.apple.voice.compact.zh-CN.Tingting", language: "zh-CN", quality: 1)
+    ]
+    check(SpeechVoiceSelector.bestVoiceIdentifier(for: "zh-CN", candidates: compactOnly) == "com.apple.voice.compact.zh-CN.Tingting",
+          "同为默认质量时应优先 compact 而非 super-compact")
+
+    // 润色 / 纠错 / 解释模式下自动过滤非大模型并行引擎，翻译模式保持全部
+    let mixedParallel = [
+        TranslationProviderProfile.makePreset(.openAICompatible),
+        TranslationProviderProfile.makePreset(.youdao),
+        TranslationProviderProfile.makePreset(.googleFree)
+    ]
+    check(CompareEngineSelection.profilesForMode(mixedParallel, mode: .translate).count == 3,
+          "翻译模式应保留全部并行引擎")
+    for llmMode in TranslationTaskMode.allCases where llmMode.requiresLLM {
+        let filtered = CompareEngineSelection.profilesForMode(mixedParallel, mode: llmMode)
+        check(filtered.count == 1 && filtered[0].kind == .openAICompatible,
+              "\(llmMode.rawValue) 模式应仅保留大模型服务并跳过非大模型服务")
+    }
 }

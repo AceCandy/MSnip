@@ -93,6 +93,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private var currentFooter: MSnipOptionFooterAction?
     private var onSelectSingle: ((Int, MSnipOptionItem) -> Void)?
     private var onToggleMulti: ((Int, MSnipOptionItem) -> Void)?
+    private var onReorderMulti: ((Int, Int) -> Void)?
     private var onDidClose: (() -> Void)?
 
     private var headerBadgeLabel: NSTextField?
@@ -127,6 +128,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     }
 
     /// 弹出单选下拉列表（点击即选中并无闪烁收起）
+    @inline(never)
     func showSingleSelect(
         anchoredTo anchor: NSView,
         preferredEdge: NSRectEdge = .maxY,
@@ -164,7 +166,8 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
     }
 
-    /// 弹出多选对照清单（点击行实时切换勾选状态，尺寸全程锁定不抖动）
+    /// 弹出多选对照清单（点击行实时切换勾选状态，支持拖拽或上下箭头调整顺序，尺寸全程锁定不抖动）
+    @inline(never)
     func showMultiSelect(
         anchoredTo anchor: NSView,
         preferredEdge: NSRectEdge = .maxY,
@@ -177,6 +180,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         minWidth: CGFloat = 256,
         maxWidth: CGFloat = 330,
         onDidClose: (() -> Void)? = nil,
+        onReorder: ((Int, Int) -> Void)? = nil,
         onToggle: @escaping (Int, MSnipOptionItem) -> Void
     ) {
         if shouldConsumeToggleBounce(for: anchor) { return }
@@ -195,9 +199,19 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         self.currentFooter = footerProvider?()
         self.hasFooterSlot = (footerProvider != nil)
         self.onToggleMulti = onToggle
+        self.onReorderMulti = onReorder
         self.onDidClose = onDidClose
         self.maxListHeight = 310
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
+    }
+
+    private var reorderableSelectedCount: Int {
+        guard isMultiSelect, onReorderMulti != nil else { return 0 }
+        var n = 0
+        for item in allItems {
+            if item.isSelected { n += 1 } else { break }
+        }
+        return n >= 2 ? n : 0
     }
 
     private func shouldConsumeToggleBounce(for anchor: NSView) -> Bool {
@@ -300,6 +314,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
                 continue
             }
             var rowW = leadW + GeekTheme.measureTextWidth(item.title, font: titleFont) + 20
+            if onReorderMulti != nil { rowW += OptionRowView.reorderWidth - 6 }
             if let sub = item.subtitle, !sub.isEmpty {
                 rowW += 18 + GeekTheme.measureTextWidth(sub, font: subFont)
             }
@@ -333,7 +348,10 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             }
 
             if let sub = headerSubtitle, !sub.isEmpty {
-                let sLbl = NSTextField.msnipLabel(sub, size: 10.5, color: isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, truncate: .byTruncatingTail)
+                let ink = onReorderMulti != nil
+                    ? (isDark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
+                    : (isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted)
+                let sLbl = NSTextField.msnipLabel(sub, size: 10.5, color: ink, truncate: .byTruncatingTail)
                 GeekTheme.placeCentered(sLbl, x: 12, width: W - 24, centerY: 32.0)
                 root.addSubview(sLbl)
             }
@@ -355,8 +373,8 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             )
             root.addSubview(box)
 
-            let icon = GeekSymbolIconView(
-                symbol: "magnifyingglass", pointSize: 12.0, alpha: 0.88,
+            let icon = GeekCustomDrawView.symbol(
+                "magnifyingglass", pointSize: 12.0, alpha: 0.88,
                 tint: isDark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary,
                 frame: NSRect(x: 8, y: 0, width: 15, height: 30)
             )
@@ -397,11 +415,26 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tv.dataSource = self
         tv.delegate = self
         tv.multiSelect = isMultiSelect
+        tv.isDark = isDark
         tv.onRowClicked = { [weak self, weak tv] row in
             guard let self, let tv, self.tableView === tv else { return false }
             return self.activateRow(at: row)
         }
-        tv.onMoveHighlight = { [weak self] delta in self?.moveHighlight(by: delta) }
+        if onReorderMulti != nil {
+            tv.onReorder = { [weak self, weak tv] from, to in
+                guard let self, let tv, self.tableView === tv else { return }
+                self.reorderRow(from: from, to: to)
+            }
+        }
+        tv.onMoveHighlight = { [weak self, weak tv] delta, reorder in
+            guard let self, let tv, self.tableView === tv else { return }
+            if reorder && tv.reorderableCount > 0 {
+                let row = max(0, self.highlightedRow)
+                tv.moveOption(from: row, to: row + delta)
+            } else {
+                self.moveHighlight(by: delta)
+            }
+        }
         tv.onConfirmHighlight = { [weak self] in self?.confirmHighlightedRow() }
         tv.onCancel = { [weak self] in self?.closeIfShown() }
         scroll.documentView = tv
@@ -455,6 +488,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             }
         }
         updateHeaderBadge()
+        tableView?.reorderableCount = reorderableSelectedCount
         tableView?.options = filteredIndices.map { allItems[$0] }
         tableView?.reloadData()
         if let tableView { NSAccessibility.post(element: tableView, notification: .layoutChanged) }
@@ -490,20 +524,32 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
 
         if isMultiSelect {
             onToggleMulti?(origIdx, item)
-            if let provider = itemsProvider {
-                allItems = provider()
-                filteredIndices = Array(allItems.indices)
-            }
-            if let fProvider = footerProvider {
-                currentFooter = fProvider()
-            }
-            refreshDynamicContent()
+            reloadMultiSelectItems()
         } else {
             let callback = onSelectSingle
             closeImmediately()
             callback?(origIdx, item)
         }
         return true
+    }
+
+    private func reorderRow(from: Int, to: Int) {
+        guard !isClosing, isMultiSelect, let handler = onReorderMulti else { return }
+        handler(from, to)
+        highlightedRow = to
+        reloadMultiSelectItems()
+        tableView?.scrollRowToVisible(to)
+    }
+
+    private func reloadMultiSelectItems() {
+        if let provider = itemsProvider {
+            allItems = provider()
+            filteredIndices = Array(allItems.indices)
+        }
+        if let fProvider = footerProvider {
+            currentFooter = fProvider()
+        }
+        refreshDynamicContent()
     }
 
     private func triggerFooterAction() {
@@ -579,19 +625,24 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard filteredIndices.indices.contains(row) else { return nil }
         let item = allItems[filteredIndices[row]]
+        let reorderN = reorderableSelectedCount
         return OptionRowView(
             item: item,
             multiSelect: isMultiSelect,
             showLeadingGutter: showLeadingGutter,
             keyboardFocused: row == highlightedRow,
             dark: isDark,
-            isFirstRow: row == 0
+            isFirstRow: row == 0,
+            showReorderControls: row < reorderN,
+            canMoveUp: row > 0,
+            canMoveDown: row + 1 < reorderN
         )
     }
 
     // MARK: - NSPopoverDelegate（零驻留清理）
 
     func popoverWillClose(_ notification: Notification) {
+        tableView?.cancelReorder()
         closingGeneration = presentGeneration
         isClosing = true
         lastClosedAnchorID = currentAnchorID
@@ -608,6 +659,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     }
 
     private func resetState() {
+        tableView?.cancelReorder()
         isClosing = false
         currentAnchorID = nil
         allItems.removeAll()
@@ -619,6 +671,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         hasFooterSlot = false
         onSelectSingle = nil
         onToggleMulti = nil
+        onReorderMulti = nil
         onDidClose = nil
         headerBadgeLabel = nil
         searchField = nil

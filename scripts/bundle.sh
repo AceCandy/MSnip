@@ -60,15 +60,29 @@ fi
 echo "  ✓ 所有 Swift 源文件均符合 ≤ 800 行护栏"
 
 echo "==> [2/5] 构建 Release 二进制 (-Osize + 单单元 LLVM 优化 + 符号表裁剪)..."
-rm -rf "$DIST_DIR"
-mkdir -p "$MACOS_DIR" "$RES_DIR"
+# 用宿主机运行文案生成器，交叉打包 Intel 版也不依赖 Rosetta。生成的编号只在临时包内有效。
+PACK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/msnip-package.XXXXXXXX")"
+trap 'rm -rf "$PACK_DIR"' EXIT
+swiftc -O -package-name MSnip -parse-as-library \
+    scripts/pack-localizations.swift Sources/MSnipTests/LocalizationScanner.swift \
+    Sources/MSnipCore/{Localization,CompactSort,IndexedStrings}.swift -o "$PACK_DIR/pack-localizations"
+"$PACK_DIR/pack-localizations" "$PACK_DIR"
+cp Package.swift "$PACK_DIR/"
+mkdir "$PACK_DIR/scripts"
+cp -R scripts/longshot-replay "$PACK_DIR/scripts/"
 
-# 保留完整 Swift 反射元数据以确保 SwiftUI / Translation / VisionKit 运行期 100% 安全，
-# 通过单 LLVM 单元合并 + 跨模块优化 + 仅导出 _main 实现极致瘦身。
+# 原文压缩后直接放进只读段，省去 Base64 编码开销。主程序和宿主机验证包使用同一份数据。
+L10N_LINK_FLAGS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __msnip_l10n -Xlinker "$PACK_DIR/Source.lzma")
+# 通过单 LLVM 单元合并、跨模块优化和仅导出 _main 缩小体积。
 BUILD_FLAGS=(
+    "${L10N_LINK_FLAGS[@]}"
+    --package-path "$PACK_DIR"
     -c release --product "$APP_NAME"
+    -Xswiftc -DMSNIP_INDEXED_LOCALIZATION
     -Xswiftc -Osize
     -Xswiftc -gnone
+    # 只省略存储属性和枚举成员的反射名称，保留 SwiftUI 识别动态属性所需的字段信息。
+    -Xswiftc -Xfrontend -Xswiftc -disable-reflection-names
     -Xswiftc -cross-module-optimization
     -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission
     # 把重复的 LLVM 指令序列与等价函数合并，并开启 Machine Outliner 二次扫描（arm64 可额外净减约 29 KB）。
@@ -102,7 +116,7 @@ if [ "$TARGET_ARCH" = "x86_64" ]; then
     )
 else
     # arm64 共用函数序言、尾声及 ObjC 类消息桩，合并相同的机器码。
-    # 对长截图的逐帧核验，限制重复内联并合并分支中的公共计算。保留反射信息及运行时检查。
+    # 对长截图的逐帧核验，限制重复内联并合并分支中的公共计算。保留运行时检查。
     BUILD_FLAGS+=(
         -Xswiftc -Xllvm -Xswiftc -homogeneous-prolog-epilog
         -Xswiftc -Xllvm -Xswiftc -enable-global-merge-func
@@ -134,6 +148,8 @@ if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
 fi
 swift build "${BUILD_FLAGS[@]}"
 BUILT_SRC="$(swift build "${BUILD_FLAGS[@]}" --show-bin-path)/$APP_NAME"
+rm -rf "$DIST_DIR"
+mkdir -p "$MACOS_DIR" "$RES_DIR"
 FINAL_BIN="$DIST_DIR/${APP_NAME}_bin"
 cp "$BUILT_SRC" "$FINAL_BIN"
 /usr/bin/vtool -set-build-version macos "$MIN_MACOS" "$SDK_VER" -replace -output "$FINAL_BIN" "$FINAL_BIN" 2>/dev/null || true
@@ -149,18 +165,34 @@ cp "$FINAL_BIN" "$MACOS_DIR/$APP_NAME"
 rm -f "$FINAL_BIN"
 chmod +x "$MACOS_DIR/$APP_NAME"
 
+# 交叉构建时不能直接运行成品，核对链接、vtool 和 strip 后的实际段内容。
+SOURCE_SECTION="$(otool -l "$MACOS_DIR/$APP_NAME" | awk '
+    $1 == "sectname" { found = ($2 == "__msnip_l10n") }
+    found && $1 == "segname" { found = ($2 == "__TEXT") }
+    found && $1 == "size" { bytes = $2 }
+    found && $1 == "offset" { print bytes, $2; found = 0 }
+')"
+if [[ ! "$SOURCE_SECTION" =~ ^(0x[0-9a-fA-F]+)[[:space:]]+([0-9]+)$ ]] ||
+   ! dd if="$MACOS_DIR/$APP_NAME" bs=1 skip="${BASH_REMATCH[2]}" count="$((BASH_REMATCH[1]))" 2>/dev/null | cmp -s - "$PACK_DIR/Source.lzma"; then
+    echo "  ❌ 主程序未完整嵌入简中文案" >&2
+    exit 1
+fi
+
 echo "==> [3/5] 生成纯矢量调色板 PNG 应用图标 AppIcon.icns 并编译本地化文案..."
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RES_DIR/AppIcon.icns"
 # Resources/<语言>.lproj/*.strings 以 UTF-8 文本打包并去掉整行注释与空行：
 # 二进制 plist 会把含「·」「…」等非 ASCII 字符的英文整串存成 UTF-16，反而比 UTF-8 文本大约 20%。
 # 打包后再校验语法与条目数，与源文件不一致直接中断。
-# Localizable.strings 只由 MSnipL10n 自己读取，再用 LZMA 压成 Localizable.strings.lzma（约省 2/3）；
-# InfoPlist.strings 由系统读取，必须保持原样。
+# 英文只装入与主程序配套的有序译文，繁体保留词组和整条译文，InfoPlist.strings 由系统读取。
 for LPROJ in "$ROOT_DIR"/Resources/*.lproj; do
     LPROJ_DEST="$RES_DIR/$(basename "$LPROJ")"
     mkdir -p "$LPROJ_DEST"
     for STRINGS in "$LPROJ"/*.strings; do
         OUT="$LPROJ_DEST/$(basename "$STRINGS")"
+        if [ "$STRINGS" = "$ROOT_DIR/Resources/en.lproj/Localizable.strings" ]; then
+            cp "$PACK_DIR/Localizable.values.lzma" "$LPROJ_DEST/"
+            continue
+        fi
         sed -e '/^\/\*.*\*\/$/d' -e '/^[[:space:]]*$/d' "$STRINGS" > "$OUT"
         SRC_N="$(plutil -p "$STRINGS" 2>/dev/null | grep -c ' => ' || true)"
         OUT_N="$(plutil -p "$OUT" 2>/dev/null | grep -c ' => ' || true)"
@@ -239,6 +271,19 @@ cat > "$CONTENTS/Info.plist" << EOF
 </dict>
 </plist>
 EOF
+
+# 在临时验证包中运行宿主机版本，不启动主应用，也不需要运行交叉编译出的可执行文件。
+CHECK_CONTENTS="$PACK_DIR/Check.app/Contents"
+mkdir -p "$CHECK_CONTENTS/MacOS"
+cp "$CONTENTS/Info.plist" "$CHECK_CONTENTS/"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID.localization-check" "$CHECK_CONTENTS/Info.plist"
+cp -R "$RES_DIR" "$CHECK_CONTENTS/Resources"
+swiftc -Osize -package-name MSnip -parse-as-library -DMSNIP_INDEXED_LOCALIZATION \
+    scripts/verify-localizations.swift "$PACK_DIR"/Sources/MSnipCore/{Localization,CompactSort,IndexedStrings,BundledLocalization}.swift \
+    "${L10N_LINK_FLAGS[@]}" -o "$CHECK_CONTENTS/MacOS/$APP_NAME"
+for LANGUAGE in zh-Hans zh-Hant en; do
+    "$CHECK_CONTENTS/MacOS/$APP_NAME" "$LANGUAGE" -AppleLanguages "(\"$LANGUAGE\")"
+done
 
 ENTITLEMENTS="$ROOT_DIR/Resources/MSnip.entitlements"
 if [ ! -f "$ENTITLEMENTS" ]; then

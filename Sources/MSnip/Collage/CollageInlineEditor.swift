@@ -23,8 +23,9 @@ final class CollageInlineEditorView: NSView {
     var copyOutBtn, pinOutBtn, saveOutBtn, primaryBtn: GeekButton?
     var titleLabel: NSTextField?
 
-    fileprivate var stageWell: CollageEditorBackdropWellView?
-    fileprivate var imageStageView: CollageEditorImageStageView?
+    var stageWell: GeekCustomDrawView?
+    var imageStageView: GeekCustomDrawView?
+    private var stageImageFrame: NSRect = .zero
     var annotationCanvas: PinAnnotationCanvasView?
     var cropOverlay: PinCropOverlayView?
     var botDiv, bottomDock: GeekSurfaceView?
@@ -72,9 +73,49 @@ final class CollageInlineEditorView: NSView {
         saveOutBtn = tBtn(L("保存"), sym: "square.and.arrow.down", tip: L("保存标注后的高清图片 (⌘S)")) { [weak self] in self?.finishWithExport(.save) }
         primaryBtn = tBtn(L("完成 (↩)"), sym: "checkmark", style: .accent, tip: L("应用当前修改并返回 (↩)")) { [weak self] in self?.commitPrimaryAction() }
 
-        let well = CollageEditorBackdropWellView(frame: .zero)
+        let well = GeekCustomDrawView(allowWindowDrag: false) { [weak self] _, ctx, b in
+            let isDark = GeekTheme.isDark
+            let r = b.insetBy(dx: 0.5, dy: 0.5)
+            let p = CGPath(roundedRect: r, cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
+            ctx.saveGState()
+            let bg = isDark ? MSnipUITheme.rgba(0x16191FFF) : MSnipUITheme.rgba(0xECEFF4FF)
+            ctx.setFillColor(bg.cgColor); ctx.addPath(p); ctx.fillPath()
+            ctx.addPath(p); ctx.clip()
+            ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : MSnipUITheme.rgba(0x1A294711)).cgColor)
+            var gy: CGFloat = 12
+            while gy < b.height - 6 {
+                var gx: CGFloat = 12
+                while gx < b.width - 6 { ctx.fillEllipse(in: CGRect(x: gx, y: gy, width: 1.3, height: 1.3)); gx += 16 }
+                gy += 16
+            }
+            if let imgF = self?.stageImageFrame, imgF.width > 4, imgF.height > 4 {
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: 5), blur: 18, color: NSColor.black.withAlphaComponent(isDark ? 0.50 : 0.16).cgColor)
+                ctx.setFillColor(MSnipUITheme.rgba(0x00000033).cgColor)
+                ctx.fill(imgF)
+                ctx.restoreGState()
+            }
+            ctx.restoreGState()
+            ctx.saveGState()
+            ctx.setStrokeColor(GeekTheme.border.cgColor); ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+            ctx.restoreGState()
+        }
         addSubview(well)
-        let imgV = CollageEditorImageStageView(frame: .zero)
+        let imgV = GeekCustomDrawView(allowWindowDrag: false) { [weak self] _, ctx, b in
+            guard let cg = self?.baseImage else { return }
+            ctx.saveGState()
+            let isDark = GeekTheme.isDark
+            ctx.setFillColor((isDark ? NSColor(white: 0.22, alpha: 1) : NSColor(white: 0.96, alpha: 1)).cgColor); ctx.fill(b)
+            ctx.setFillColor((isDark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.88, alpha: 1)).cgColor)
+            var y: CGFloat = 0, row = 0
+            while y < b.height {
+                var x: CGFloat = (row % 2 == 0) ? 0 : 10
+                while x < b.width { ctx.fill(CGRect(x: x, y: y, width: 10, height: 10)); x += 20 }
+                y += 10; row += 1
+            }
+            NSImage(cgImage: cg, size: b.size).draw(in: b, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+            ctx.restoreGState()
+        }
         well.addSubview(imgV)
 
         let bDiv = GeekSurfaceView(frame: .zero, fill: GeekTheme.divider); addSubview(bDiv)
@@ -122,8 +163,8 @@ final class CollageInlineEditorView: NSView {
         cropOverlay?.removeFromSuperview(); cropOverlay = nil; cropBtn?.style = .subtle
         annotationCanvas?.commitTextField()
         annotationCanvas?.removeFromSuperview(); annotationCanvas = nil
-        imageStageView?.cgImage = nil
         baseImage = nil
+        imageStageView?.needsDisplay = true
         AnnotationRenderer.purgeCaches()
     }
 
@@ -192,88 +233,9 @@ final class CollageInlineEditorView: NSView {
             fitZoom = max(0.05, min(availW / max(1, canvas.baseSize.width), availH / max(1, canvas.baseSize.height)))
             let dw = round(canvas.baseSize.width * fitZoom), dh = round(canvas.baseSize.height * fitZoom)
             let imgR = NSRect(x: round((wellRect.width - dw) * 0.5), y: round((wellRect.height - dh) * 0.5), width: dw, height: dh)
-            stageWell?.imageFrame = imgR
+            if stageImageFrame != imgR { stageImageFrame = imgR; stageWell?.needsDisplay = true }
             imageStageView?.frame = imgR; canvas.frame = imgR; cropOverlay?.frame = imgR
         }
-    }
-}
-
-/// 与预览主画布同款的点阵暗房舞台（让进入/退出原窗口内嵌标注毫无割裂感）
-private final class CollageEditorBackdropWellView: NSView {
-    var imageFrame: NSRect = .zero { didSet { if oldValue != imageFrame { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = GeekTheme.isDark
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let p = CGPath(roundedRect: r, cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
-        ctx.saveGState()
-        let bg = isDark ? MSnipUITheme.rgba(0x16191FFF) : MSnipUITheme.rgba(0xECEFF4FF)
-        ctx.setFillColor(bg.cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.addPath(p); ctx.clip()
-        ctx.setFillColor((isDark ? NSColor(white: 1, alpha: 0.055) : MSnipUITheme.rgba(0x1A294711)).cgColor)
-        var gy: CGFloat = 12
-        while gy < bounds.height - 6 {
-            var gx: CGFloat = 12
-            while gx < bounds.width - 6 { ctx.fillEllipse(in: CGRect(x: gx, y: gy, width: 1.3, height: 1.3)); gx += 16 }
-            gy += 16
-        }
-        if imageFrame.width > 4 && imageFrame.height > 4 {
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 5), blur: 18, color: NSColor.black.withAlphaComponent(isDark ? 0.50 : 0.16).cgColor)
-            ctx.setFillColor(MSnipUITheme.rgba(0x00000033).cgColor)
-            ctx.fill(imageFrame)
-            ctx.restoreGState()
-        }
-        ctx.restoreGState()
-        ctx.saveGState()
-        ctx.setStrokeColor(GeekTheme.border.cgColor); ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
-        ctx.restoreGState()
-    }
-}
-
-private final class CollageEditorImageStageView: NSView {
-    var cgImage: CGImage? { didSet { needsDisplay = true } }
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let cg = cgImage, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.saveGState()
-        let isDark = GeekTheme.isDark
-        ctx.setFillColor((isDark ? NSColor(white: 0.22, alpha: 1) : NSColor(white: 0.96, alpha: 1)).cgColor); ctx.fill(bounds)
-        ctx.setFillColor((isDark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.88, alpha: 1)).cgColor)
-        var y: CGFloat = 0, row = 0
-        while y < bounds.height {
-            var x: CGFloat = (row % 2 == 0) ? 0 : 10
-            while x < bounds.width { ctx.fill(CGRect(x: x, y: y, width: 10, height: 10)); x += 20 }
-            y += 10; row += 1
-        }
-        NSImage(cgImage: cg, size: bounds.size).draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-        ctx.restoreGState()
-    }
-}
-
-/// 顶栏标题旁轻量等宽像素元信息胶囊（如 `2 张 · 2448×579`）
-final class CollageMetaPillView: NSView {
-    var text: String = "" { didSet { if oldValue != text { isHidden = text.isEmpty; needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-
-    func fittingWidth() -> CGFloat {
-        guard !text.isEmpty else { return 0 }
-        return ceil(GeekTheme.measureTextWidth(text, font: .monospacedDigitSystemFont(ofSize: 10.2, weight: .medium))) + 14
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard !text.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let p = CGPath(roundedRect: r, cornerWidth: r.height * 0.5, cornerHeight: r.height * 0.5, transform: nil)
-        ctx.saveGState()
-        ctx.setFillColor(GeekTheme.pillSubtle.cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor(GeekTheme.border.cgColor); ctx.setLineWidth(0.75); ctx.addPath(p); ctx.strokePath()
-        GeekTheme.drawText(text, in: r, font: .monospacedDigitSystemFont(ofSize: 10.2, weight: .medium), color: GeekTheme.inkSecondary, align: .center)
-        ctx.restoreGState()
     }
 }
 
@@ -286,7 +248,7 @@ extension CollageInlineEditorView {
         annotationCanvas?.removeFromSuperview(); annotationCanvas = nil
 
         baseImage = cg
-        imageStageView?.cgImage = cg
+        imageStageView?.needsDisplay = true
         if let p = titlePrefix {
             titleLabel?.stringValue = "\(p) · \(cg.width)×\(cg.height)"
         } else if let cur = titleLabel?.stringValue.components(separatedBy: " · ").first {

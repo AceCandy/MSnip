@@ -517,6 +517,41 @@ extension TranslationSettingsWindow {
         return items
     }
 
+    @inline(never)
+    private func showRecognitionEngineMenu(
+        target: VisionModelTarget,
+        items: [MSnipOptionItem],
+        anchoredTo anchor: NSView,
+        onKind: @escaping (String) -> Void
+    ) {
+        MSnipOptionPopover.shared.showSingleSelect(
+            anchoredTo: anchor, dark: GeekTheme.isDark, items: items,
+            footer: MSnipOptionFooterAction(title: L("管理「模型与服务」…"), symbol: "slider.horizontal.3") { [weak self] in self?.switchTab(.translation) },
+            minWidth: max(300, anchor.bounds.width), maxWidth: 420, maxListHeight: 400
+        ) { [weak self] _, picked in
+            guard let self else { return }
+            if picked.id == "action:manage" { self.switchTab(.translation); return }
+            let prevProfID = self.resolvedVisionProfileID(for: target)
+            if picked.id == "llm:auto" || picked.id.hasPrefix("llm:") {
+                let uuid: UUID? = picked.id == "llm:auto" ? nil : UUID(uuidString: String(picked.id.dropFirst(4)))
+                if picked.id == "llm:auto" || uuid != nil {
+                    if target == .ocr {
+                        self.ocrLatex.ocrConfig.engineKind = .visionLLM
+                        self.ocrLatex.ocrConfig.visionProfileID = uuid
+                    } else {
+                        self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
+                        self.ocrLatex.latexConfig.visionProfileID = uuid
+                    }
+                    self.clearIncompatibleVisionOverrideIfNeeded(for: target, previousProfileID: prevProfID)
+                }
+            } else if picked.id.hasPrefix("kind:") {
+                onKind(String(picked.id.dropFirst(5)))
+            }
+            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
+            GeekAccessibility.announceValueChange(anchor)
+        }
+    }
+
     func presentOCREngineMenu(anchoredTo anchor: NSView) {
         commitOCRAndLatexEdits()
         ocrLatex.visionProfiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
@@ -533,27 +568,8 @@ extension TranslationSettingsWindow {
             MSnipOptionItem(id: "kind:\(OCREngineKind.youdaoOCR.rawValue)", title: OCREngineKind.youdaoOCR.displayName, subtitle: L("通用图文识别"), symbol: "cloud", isSelected: kind == .youdaoOCR),
             MSnipOptionItem(id: "kind:\(OCREngineKind.customHTTP.rawValue)", title: OCREngineKind.customHTTP.displayName, subtitle: L("通用适配接口"), symbol: "network", isSelected: kind == .customHTTP)
         ]
-        MSnipOptionPopover.shared.showSingleSelect(
-            anchoredTo: anchor, dark: GeekTheme.isDark, items: items,
-            footer: MSnipOptionFooterAction(title: L("管理「模型与服务」…"), symbol: "slider.horizontal.3") { [weak self] in self?.switchTab(.translation) },
-            minWidth: max(300, anchor.bounds.width), maxWidth: 420, maxListHeight: 400
-        ) { [weak self] _, picked in
-            guard let self else { return }
-            if picked.id == "action:manage" { self.switchTab(.translation); return }
-            let prevProfID = self.resolvedVisionProfileID(for: .ocr)
-            if picked.id == "llm:auto" {
-                self.ocrLatex.ocrConfig.engineKind = .visionLLM
-                self.ocrLatex.ocrConfig.visionProfileID = nil
-                self.clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevProfID)
-            } else if picked.id.hasPrefix("llm:"), let uuid = UUID(uuidString: String(picked.id.dropFirst(4))) {
-                self.ocrLatex.ocrConfig.engineKind = .visionLLM
-                self.ocrLatex.ocrConfig.visionProfileID = uuid
-                self.clearIncompatibleVisionOverrideIfNeeded(for: .ocr, previousProfileID: prevProfID)
-            } else if picked.id.hasPrefix("kind:"), let k = OCREngineKind(rawValue: String(picked.id.dropFirst(5))) {
-                self.ocrLatex.ocrConfig.engineKind = k
-            }
-            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
-            GeekAccessibility.announceValueChange(anchor)
+        showRecognitionEngineMenu(target: .ocr, items: items, anchoredTo: anchor) { [weak self] raw in
+            if let k = OCREngineKind(rawValue: raw) { self?.ocrLatex.ocrConfig.engineKind = k }
         }
     }
 
@@ -568,27 +584,8 @@ extension TranslationSettingsWindow {
             MSnipOptionItem(id: "kind:\(LatexEngineKind.mathpix.rawValue)", title: LatexEngineKind.mathpix.displayName, subtitle: L("论文复杂排版"), symbol: "function", isSelected: kind == .mathpix),
             MSnipOptionItem(id: "kind:\(LatexEngineKind.offlineBasic.rawValue)", title: LatexEngineKind.offlineBasic.displayName, subtitle: L("Apple Vision · 免费"), symbol: "text.viewfinder", isSelected: kind == .offlineBasic)
         ]
-        MSnipOptionPopover.shared.showSingleSelect(
-            anchoredTo: anchor, dark: GeekTheme.isDark, items: items,
-            footer: MSnipOptionFooterAction(title: L("管理「模型与服务」…"), symbol: "slider.horizontal.3") { [weak self] in self?.switchTab(.translation) },
-            minWidth: max(300, anchor.bounds.width), maxWidth: 420, maxListHeight: 400
-        ) { [weak self] _, picked in
-            guard let self else { return }
-            if picked.id == "action:manage" { self.switchTab(.translation); return }
-            let prevProfID = self.resolvedVisionProfileID(for: .latex)
-            if picked.id == "llm:auto" {
-                self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
-                self.ocrLatex.latexConfig.visionProfileID = nil
-                self.clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevProfID)
-            } else if picked.id.hasPrefix("llm:"), let uuid = UUID(uuidString: String(picked.id.dropFirst(4))) {
-                self.ocrLatex.latexConfig.engineKind = .autoVisionLLM
-                self.ocrLatex.latexConfig.visionProfileID = uuid
-                self.clearIncompatibleVisionOverrideIfNeeded(for: .latex, previousProfileID: prevProfID)
-            } else if picked.id.hasPrefix("kind:"), let k = LatexEngineKind(rawValue: String(picked.id.dropFirst(5))) {
-                self.ocrLatex.latexConfig.engineKind = k
-            }
-            self.saveOCRAndLatexConfigs(); self.relayoutOCRLatexCards()
-            GeekAccessibility.announceValueChange(anchor)
+        showRecognitionEngineMenu(target: .latex, items: items, anchoredTo: anchor) { [weak self] raw in
+            if let k = LatexEngineKind(rawValue: raw) { self?.ocrLatex.latexConfig.engineKind = k }
         }
     }
 

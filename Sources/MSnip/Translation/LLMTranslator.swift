@@ -259,7 +259,7 @@ enum LLMTranslator {
 /// 四协议通用 SSE 消费器（兼容 Codex 仅流式网关与非流式 JSON 兜底）
 extension LLMTranslator {
 
-    enum SSEFormat: Sendable {
+    enum SSEFormat: String, Sendable {
         case openAIChat, openAIResponses, anthropic, gemini
 
         func parseDelta(_ payload: String) -> String? {
@@ -346,7 +346,7 @@ extension LLMTranslator {
         }
         if cleaned.isEmpty {
             if let err = streamErr { throw LLMError.httpError(200, err) }
-            MSnipLog.warning(.translation, "Empty SSE stream format=\(format) dataEvents=\(dataEvents) rawLines=\(rawLines) rawChars=\(full.count)")
+            MSnipLog.warning(.translation, "Empty SSE stream format=\(format.rawValue) dataEvents=\(dataEvents) rawLines=\(rawLines) rawChars=\(full.count)")
             throw LLMError.emptyResponse
         }
         onChunk?(cleaned)

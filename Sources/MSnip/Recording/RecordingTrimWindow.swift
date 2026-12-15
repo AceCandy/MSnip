@@ -63,10 +63,11 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     var isPlaying = false
 
     // 预览舞台与裁剪覆盖层
-    var stageView: EditorPreviewStageView?
+    var stageView: GeekCustomDrawView?
     var previewViewport: NSView?
     var cropOverlay: EditorCropOverlayView?
-    var metaPill: EditorStageMetaPill?
+    var metaPill: GeekCustomDrawView?
+    var metaPillText: String = ""
 
     // 时间轴与常规编辑条
     var appearanceObserver: NSObjectProtocol?
@@ -210,8 +211,10 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
 
         // 1) 预览舞台 + 所见即所得裁切视口 + 剪映式 L 型手柄裁剪覆盖层
         let stageFrame = NSRect(x: 16, y: 178, width: W - 32, height: H - 214)
-        let stage = EditorPreviewStageView(frame: stageFrame)
-        stage.onClickTogglePlay = { [weak self] in self?.togglePlay() }
+        let stage = GeekCustomDrawView(frame: stageFrame, flipped: false, allowWindowDrag: false)
+        stage.styleRoundedLayer(radius: 9, fill: MSnipUITheme.rgba(0x0E1116FF).cgColor, border: MSnipUITheme.rgba(0xFFFFFF14).cgColor)
+        stage.layer?.masksToBounds = true
+        stage.onMouseDown = { [weak self] in self?.togglePlay() }
         root.addSubview(stage)
         self.stageView = stage
 
@@ -249,7 +252,11 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         stage.addSubview(cropView)
         self.cropOverlay = cropView
 
-        let pill = EditorStageMetaPill(frame: NSRect(x: stage.bounds.width - 180, y: stage.bounds.height - 30, width: 170, height: 22))
+        let pill = GeekCustomDrawView(frame: NSRect(x: stage.bounds.width - 180, y: stage.bounds.height - 30, width: 170, height: 22), allowWindowDrag: false) { [weak self] _, ctx, b in
+            guard let text = self?.metaPillText, !text.isEmpty else { return }
+            ctx.drawRoundedRect(b.insetBy(dx: 0.5, dy: 0.5), radius: 6, fill: MSnipUITheme.rgba(0x141A24C7).cgColor, stroke: MSnipUITheme.rgba(0xFFFFFF29).cgColor)
+            GeekTheme.drawText(text, in: b.insetBy(dx: 6, dy: 0), font: .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold), color: MSnipUITheme.rgba(0xFFFFFFEB), align: .center)
+        }
         stage.addSubview(pill)
         self.metaPill = pill
 

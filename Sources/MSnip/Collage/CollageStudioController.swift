@@ -26,7 +26,8 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     var isWindowVisible: Bool { window?.isVisible ?? false }
     var rootView, topBarView, topBarDivider: GeekSurfaceView?
     var titleLabel: NSTextField?
-    var metaPill: CollageMetaPillView?
+    var metaPill: GeekCustomDrawView?
+    var metaPillText: String = ""
 
     var canvasView: CollagePreviewCanvasView?
     var stripCard: GeekCardView?
@@ -182,7 +183,13 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         let tBar = GeekSurfaceView(frame: .zero, fill: GeekTheme.barBg); root.addSubview(tBar)
         let tDiv = GeekSurfaceView(frame: .zero, fill: GeekTheme.divider); root.addSubview(tDiv)
         let tLbl = NSTextField(labelWithString: L("拼图")); tLbl.font = .systemFont(ofSize: 12.5, weight: .semibold); tBar.addSubview(tLbl)
-        let mPill = CollageMetaPillView(frame: .zero); tBar.addSubview(mPill)
+        let mPill = GeekCustomDrawView(frame: .zero) { [weak self] _, ctx, b in
+            guard let text = self?.metaPillText, !text.isEmpty else { return }
+            let r = b.insetBy(dx: 0.5, dy: 0.5)
+            ctx.drawRoundedRect(r, radius: r.height * 0.5, fill: GeekTheme.pillSubtle.cgColor, stroke: GeekTheme.border.cgColor, lineWidth: 0.75)
+            GeekTheme.drawText(text, in: r, font: .monospacedDigitSystemFont(ofSize: 10.2, weight: .medium), color: GeekTheme.inkSecondary, align: .center)
+        }
+        tBar.addSubview(mPill)
         tBar.addSubview(inlineEditor.topControlsView)
 
         let canvas = CollagePreviewCanvasView(frame: .zero)
@@ -359,35 +366,6 @@ final class CollageStudioWindow: NSWindow {
     }
 }
 
-/// 大图查看器无边框窗口（支持 Esc/Space 关闭、←/→ 切图、0/1 适应与 1:1、⌘C 复制）
-final class CollageLightboxWindow: NSWindow {
-    enum KeyAction { case close, prev, next, fit, actual100, copy }
-    var onKeyAction: ((KeyAction) -> Void)?
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 53, 49: onKeyAction?(.close)
-        case 123:    onKeyAction?(.prev)
-        case 124:    onKeyAction?(.next)
-        case 29:     onKeyAction?(.fit)
-        case 18:     onKeyAction?(.actual100)
-        default:     super.keyDown(with: event)
-        }
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if flags == .command && ch == "c" { onKeyAction?(.copy); return true }
-        if flags == .command && ch == "0" { onKeyAction?(.fit); return true }
-        if flags == .command && ch == "1" { onKeyAction?(.actual100); return true }
-        if flags.isEmpty && event.keyCode == 53 { onKeyAction?(.close); return true }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
 // MARK: - 右侧参数检查器控件
 
 /// 拼图工作室素材导入与高清拼图导出扩展
@@ -419,7 +397,7 @@ extension CollageStudioController {
         guard let tBar = topBarView else { return }
         let barH: CGFloat = 38, editing = inlineEditor.isActive
         titleLabel?.isHidden = editing
-        metaPill?.isHidden = editing || (metaPill?.text.isEmpty ?? true)
+        metaPill?.isHidden = editing || metaPillText.isEmpty
         inlineEditor.topControlsView.isHidden = !editing
         inlineEditor.topControlsView.frame = NSRect(x: 74, y: 0, width: max(200, tBar.bounds.width - 74), height: barH)
         if !editing {
@@ -427,7 +405,8 @@ extension CollageStudioController {
             if let tLbl = titleLabel {
                 GeekTheme.placeCentered(tLbl, x: 78, width: titleW, centerY: barH * 0.5)
             }
-            metaPill?.frame = NSRect(x: 78 + titleW + 8, y: GeekTheme.snap((barH - 20) * 0.5), width: metaPill?.fittingWidth() ?? 0, height: 20)
+            let pillW: CGFloat = metaPillText.isEmpty ? 0 : ceil(GeekTheme.measureTextWidth(metaPillText, font: .monospacedDigitSystemFont(ofSize: 10.2, weight: .medium))) + 14
+            metaPill?.frame = NSRect(x: 78 + titleW + 8, y: GeekTheme.snap((barH - 20) * 0.5), width: pillW, height: 20)
         }
         ResultWindowChrome.alignTrafficLights(in: window, barHeight: barH, customX: [14, 34, 54])
     }
@@ -514,8 +493,9 @@ extension CollageStudioController {
         guard let raw = lastRawExportSize, !items.isEmpty else { exportCaption?.stringValue = ""; return }
         let out = CollageExportSizing.scaledSize(width: raw.width, height: raw.height, scale: options.exportScale)
         exportCaption?.stringValue = L("导出 %@ × %@ px", out.width, out.height)
-        metaPill?.text = editedCollageOverride == nil ? L("%@ 张 · %@×%@", items.count, out.width, out.height)
+        metaPillText = editedCollageOverride == nil ? L("%@ 张 · %@×%@", items.count, out.width, out.height)
             : L("%@ 张 · %@×%@ · 已标注", items.count, out.width, out.height)
+        metaPill?.needsDisplay = true
         layoutTopBarMeta()
     }
 
@@ -648,7 +628,7 @@ extension CollageStudioController {
         }
         if items.isEmpty {
             hasPendingPreviewRender = false
-            canvasView?.previewImage = nil; metaPill?.text = ""; lastRawExportSize = nil; exportCaption?.stringValue = ""; layoutTopBarMeta(); return
+            canvasView?.previewImage = nil; metaPillText = ""; metaPill?.needsDisplay = true; lastRawExportSize = nil; exportCaption?.stringValue = ""; layoutTopBarMeta(); return
         }
         if isRenderingPreview { hasPendingPreviewRender = true; return }
         runNextCoalescedPreviewRender()

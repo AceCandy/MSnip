@@ -249,7 +249,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         else { return .background }
         let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
         let origin: MSnipLaunchOrigin = prop == OSType(keyAELaunchedAsLogInItem) || prop == OSType(keyAELaunchedAsServiceItem) ? .loginItem : .manual
-        MSnipLog.info(.app, "Launch origin: \(origin)")
+        MSnipLog.info(.app, "Launch origin: \(origin.rawValue)")
         return origin
     }
 

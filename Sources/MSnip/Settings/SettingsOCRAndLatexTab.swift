@@ -110,62 +110,62 @@ extension TranslationSettingsWindow {
         (ocrLatex.baiduKeyRow, ocrLatex.baiduKeyField) = makeTextDynRow(
             "API Key", placeholder: L("粘贴百度智能云 OCR API Key"),
             tip: L("百度智能云通用文字识别（高精度版），每月含免费调用额度"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.baiduSecretRow, ocrLatex.baiduSecretField) = makeSecretDynRow(
             "Secret Key", placeholder: L("粘贴百度智能云 Secret Key"),
             consoleURL: "https://console.bce.baidu.com/ai/#/ai/ocr/overview/index",
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
 
         // 腾讯云 OCR 行
         (ocrLatex.tencentIDRow, ocrLatex.tencentIDField) = makeTextDynRow(
             "SecretId", placeholder: L("粘贴腾讯云 API 密钥 SecretId"),
             tip: L("使用腾讯云 GeneralAccurateOCR（TC3-HMAC-SHA256 签名直连）"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.tencentKeyRow, ocrLatex.tencentKeyField) = makeSecretDynRow(
             "SecretKey", placeholder: L("粘贴腾讯云 SecretKey"),
             consoleURL: "https://console.cloud.tencent.com/ocr",
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.tencentRegionRow, ocrLatex.tencentRegionField) = makeTextDynRow(
             L("服务地域"), placeholder: L("默认 ap-guangzhou（如 ap-shanghai / ap-beijing）"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
 
         // 有道智云 OCR 行
         (ocrLatex.youdaoIDRow, ocrLatex.youdaoIDField) = makeTextDynRow(
             L("应用 ID"), placeholder: L("粘贴有道智云应用 ID (appKey)"),
             tip: L("有道智云通用文字识别（V3 SHA256 签名）"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.youdaoSecretRow, ocrLatex.youdaoSecretField) = makeSecretDynRow(
             L("应用密钥"), placeholder: L("粘贴有道智云应用密钥"),
             consoleURL: "https://ai.youdao.com/console/",
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
 
         // 通用自定义 HTTP OCR 适配器行
         (ocrLatex.customURLRow, ocrLatex.customURLField) = makeTextDynRow(
             L("接口 URL"), placeholder: L("如 http://127.0.0.1:1224/api/ocr"),
             tip: L("兼容 Umi-OCR、PaddleOCR、RapidOCR、阿里云或任意自建 HTTP OCR 接口"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.customHeadersRow, ocrLatex.customHeadersField) = makeTextDynRow(
             L("请求头 JSON"), placeholder: "{\"Content-Type\":\"application/json\"}",
             tip: L("可选自定义请求头（JSON 对象），如 Authorization / X-API-Key"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.customBodyRow, ocrLatex.customBodyField) = makeTextDynRow(
             L("Body 模版"), placeholder: "{\"base64\":\"{{image_base64}}\"}",
             tip: L("支持占位符：{{image_base64}}（纯 PNG Base64）或 {{image_data_uri}}（含 data:image/png;base64, 前缀）"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
         (ocrLatex.customPathRow, ocrLatex.customPathField) = makeTextDynRow(
             L("JSON 路径"), placeholder: L("如 data.*.text 或 words_result.*.words"),
             tip: L("点分路径提取文字，支持 * 数组通配符（自动按行拼接所有匹配项）"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: ocrCard
+            cardW: cardW, in: ocrCard
         )
 
         let ocrTip = L("自动：小块区域直接复制；大区域、长截图或识别出大量文字时打开双栏对照。静默直拷：关闭截图并复制，不打开双栏。双栏面板：总是打开双栏对照窗。截图、长截图、贴图、速览卡与暂存架的识字都按这里执行，按住 ⌥ 点击可换成另一种")
@@ -394,12 +394,16 @@ extension TranslationSettingsWindow {
         return (row, box, tf, pickBtn)
     }
 
+    // 凭据行右侧还要放「粘贴」「获取」。给示例和英文占位提示留足宽度，仍与其他控件右对齐。
+    private static let recognitionInputWidth: CGFloat = 396
+
     @inline(never) func makeTextDynRow(
         _ label: String, placeholder: String, mono: Bool = true, tip: String? = nil,
-        cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
+        cardW: CGFloat, in card: GeekCardView
     ) -> (GeekFlippedView, NSTextField) {
         let row = makeOCRLatexDynRow(label, cardW: cardW, in: card, tip: tip)
         let tf = NSTextField(); tf.delegate = self
+        let ctrlW = Self.recognitionInputWidth, ctrlX = cardW - 16 - ctrlW
         let box = GeekInputBox(frame: NSRect(x: ctrlX, y: 8, width: ctrlW, height: 28), field: tf, placeholder: placeholder, mono: mono)
         box.autoresizingMask = [.minXMargin]
         row.addSubview(box)
@@ -408,11 +412,12 @@ extension TranslationSettingsWindow {
 
     @inline(never) func makeSecretDynRow(
         _ label: String, placeholder: String, consoleURL: String?, tip: String? = nil,
-        cardW: CGFloat, ctrlX: CGFloat, ctrlW: CGFloat, in card: GeekCardView
+        cardW: CGFloat, in card: GeekCardView
     ) -> (GeekFlippedView, NSSecureTextField) {
         let insetX: CGFloat = 16, ctrlY: CGFloat = 8, ctrlH: CGFloat = 28
         let row = makeOCRLatexDynRow(label, cardW: cardW, in: card, tip: tip)
         let sf = NSSecureTextField(); sf.delegate = self
+        let ctrlW = Self.recognitionInputWidth, ctrlX = cardW - insetX - ctrlW
         let hasGet = (consoleURL != nil)
         let boxW = hasGet ? (ctrlW - 132) : (ctrlW - 56)
         let box = GeekInputBox(frame: NSRect(x: ctrlX, y: ctrlY, width: boxW, height: ctrlH), field: sf, placeholder: placeholder, mono: true)
@@ -474,14 +479,14 @@ extension TranslationSettingsWindow {
         (ocrLatex.simpleTexRow, ocrLatex.simpleTexTokenField) = makeSecretDynRow(
             L("UAT 令牌"), placeholder: L("粘贴 SimpleTex UAT Token"), consoleURL: "https://simpletex.cn",
             tip: L("SimpleTex 专攻印刷体与手写数学公式，国内直连极快且每月自带免费额度"),
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
+            cardW: cardW, in: lxCard
         )
         (ocrLatex.mathpixIDRow, ocrLatex.mathpixIDField) = makeTextDynRow(
-            "App ID", placeholder: L("粘贴 Mathpix app_id"), cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
+            "App ID", placeholder: L("粘贴 Mathpix app_id"), cardW: cardW, in: lxCard
         )
         (ocrLatex.mathpixKeyRow, ocrLatex.mathpixKeyField) = makeSecretDynRow(
             "App Key", placeholder: L("粘贴 Mathpix app_key"), consoleURL: "https://console.mathpix.com",
-            cardW: cardW, ctrlX: ctrlX, ctrlW: ctrlW, in: lxCard
+            cardW: cardW, in: lxCard
         )
 
         let offRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 38))
@@ -678,37 +683,29 @@ extension TranslationSettingsWindow {
         if changed { persistence.notify() }
     }
 
-    func onTestOCRClicked() {
-        commitOCRAndLatexEdits(); saveOCRAndLatexConfigs()
-        let cfg = ocrLatex.ocrConfig
-        let activeID = draft.activeProfileID
-        let profiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
-        ocrLatex.ocrTestBtn?.isEnabled = false
-        ocrLatex.ocrTestStatusLabel?.setTextWithTooltip(L("正在探测「%@」…", cfg.engineKind.shortName), color: GeekTheme.inkSecondary)
-        ocrLatex.ocrTestTask?.cancel()
-        ocrLatex.ocrTestTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let res = await OCRLatexTestService.testOCR(config: cfg, activeProfileID: activeID, profiles: profiles)
-            guard !Task.isCancelled else { return }
-            self.ocrLatex.ocrTestBtn?.isEnabled = true
-            self.ocrLatex.ocrTestStatusLabel?.setTextWithTooltip(res.message, color: res.ok ? GeekTheme.emerald : GeekTheme.amber)
-        }
-    }
+    func onTestOCRClicked() { runRecognitionTest(isOCR: true) }
+    func onTestLatexClicked() { runRecognitionTest(isOCR: false) }
 
-    func onTestLatexClicked() {
+    @inline(never)
+    private func runRecognitionTest(isOCR: Bool) {
         commitOCRAndLatexEdits(); saveOCRAndLatexConfigs()
-        let cfg = ocrLatex.latexConfig
         let activeID = draft.activeProfileID
         let profiles = draft.profiles.filter { $0.isEnabled && $0.kind.isLLMProtocol }
-        ocrLatex.latexTestBtn?.isEnabled = false
-        ocrLatex.latexTestStatusLabel?.setTextWithTooltip(L("正在探测「%@」…", cfg.engineKind.shortName), color: GeekTheme.inkSecondary)
-        ocrLatex.latexTestTask?.cancel()
-        ocrLatex.latexTestTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let res = await OCRLatexTestService.testLatex(config: cfg, activeProfileID: activeID, profiles: profiles)
+        let btn = isOCR ? ocrLatex.ocrTestBtn : ocrLatex.latexTestBtn
+        let status = isOCR ? ocrLatex.ocrTestStatusLabel : ocrLatex.latexTestStatusLabel
+        let ocrCfg = ocrLatex.ocrConfig, latexCfg = ocrLatex.latexConfig
+        let name = isOCR ? ocrCfg.engineKind.shortName : latexCfg.engineKind.shortName
+        btn?.isEnabled = false
+        status?.setTextWithTooltip(L("正在探测「%@」…", name), color: GeekTheme.inkSecondary)
+        (isOCR ? ocrLatex.ocrTestTask : ocrLatex.latexTestTask)?.cancel()
+        let task = Task { @MainActor [weak btn, weak status] in
+            let res = isOCR
+                ? await OCRLatexTestService.testOCR(config: ocrCfg, activeProfileID: activeID, profiles: profiles)
+                : await OCRLatexTestService.testLatex(config: latexCfg, activeProfileID: activeID, profiles: profiles)
             guard !Task.isCancelled else { return }
-            self.ocrLatex.latexTestBtn?.isEnabled = true
-            self.ocrLatex.latexTestStatusLabel?.setTextWithTooltip(res.message, color: res.ok ? GeekTheme.emerald : GeekTheme.amber)
+            btn?.isEnabled = true
+            status?.setTextWithTooltip(res.message, color: res.ok ? GeekTheme.emerald : GeekTheme.amber)
         }
+        if isOCR { ocrLatex.ocrTestTask = task } else { ocrLatex.latexTestTask = task }
     }
 }

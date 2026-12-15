@@ -1,9 +1,19 @@
 import Foundation
+#if MSNIP_INDEXED_LOCALIZATION
+import MachO
+#endif
 
 /// 界面文案本地化：源码以简体中文原文作键，`Resources/<语言>.lproj/Localizable.strings` 提供英文译文；
 /// 繁体界面在运行时把简体原文转成台湾繁体（`zh-Hant.lproj/Localizable.strings` 中 `\t` 前缀的词组规则加 ICU「Hans-Hant」逐字转换，规则表达不了的键整条译出）。
 /// 当前语言没有译文时回落中文原文。插值文案写成 `L("已复制 %@ 项", count)`，译文可用 `%1$@` 调整参数顺序。
 public enum MSnipL10n {
+    // 只有 bundle.sh 生成的源码副本使用整数。漏掉的字符串调用会在编译时被拦下。
+    #if MSNIP_INDEXED_LOCALIZATION
+    public typealias Key = Int
+    #else
+    public typealias Key = String
+    #endif
+
     /// 繁体单一译文表中词组规则条目的键前缀（源码 `L()` 键均不以 `\t` 开头，与整条译文无冲突）
     public static let phraseKeyPrefix = "\t"
 
@@ -34,7 +44,10 @@ public enum MSnipL10n {
 
     private struct Catalog {
         let language: Language
-        /// 英文是全量译文表；繁体只含词组规则表达不了、需要整条译出的键
+        #if MSNIP_INDEXED_LOCALIZATION
+        var english: IndexedStrings?
+        #endif
+        /// 开发构建的英文表包含全部键，繁体只含词组规则无法表达的整条译文。
         let table: [String: String]
         /// 繁体词组规则：简体片段 → 台湾繁体片段，由 `scripts/generate-zh-hant.swift` 按 L() 的键反推；
         /// 每条规则都是片段单独转换的结果，套在新加的键和语种名上也成立
@@ -84,6 +97,12 @@ public enum MSnipL10n {
                 i += 1
             }
             return out + MSnipL10n.hanzi(pending)
+        }
+
+        func translate(_ key: String) -> String {
+            if let translated = table[key] { return translated }
+            guard language == .traditionalChinese else { return key }
+            return converted.value(for: key, convert: traditional)
         }
     }
 
@@ -145,17 +164,43 @@ public enum MSnipL10n {
         return (entries, phrases)
     }
 
+    #if MSNIP_INDEXED_LOCALIZATION
+    // 简中原文随主程序保留，英文表丢失或错配仍可使用。英文正常时无需解压原文。
+    private static let originals: IndexedStrings? = {
+        // 两种架构都是 64 位。由系统定位本镜像的只读节，核对长度后复制，不持有裸指针。
+        let header = #dsohandle.assumingMemoryBound(to: mach_header_64.self)
+        var size: UInt = 0
+        guard let raw = getsectiondata(header, "__TEXT", "__msnip_l10n", &size),
+              size == BundledLocalization.sourceSize else { return nil }
+        return IndexedStrings(compressed: Data(bytes: raw, count: BundledLocalization.sourceSize),
+                              digest: BundledLocalization.sourceDigest, count: BundledLocalization.count)
+    }()
+    #endif
+
     /// 不走 `Bundle.localizedString`：zh-Hans.lproj 没有 Localizable.strings 时，系统会回落到开发语言（en）的表，
     /// 导致选了简体中文仍显示英文。
     private static let bundleCatalog: Catalog = {
         let language = resolveLanguage(preferredLocalizations: Bundle.main.preferredLocalizations)
+        #if MSNIP_INDEXED_LOCALIZATION
+        // 原文无法读取时也尝试英文，避免单份资源损坏让整个界面不可用。
+        if language == .english || originals == nil {
+            if let url = Bundle.main.url(forResource: "Localizable.values", withExtension: "lzma", subdirectory: nil, localization: "en"),
+               let data = try? Data(contentsOf: url),
+               let values = IndexedStrings(compressed: data, digest: BundledLocalization.englishDigest, count: BundledLocalization.count) {
+                var catalog = Catalog(language: .english, table: [:])
+                catalog.english = values
+                return catalog
+            }
+            return Catalog(language: .simplifiedChinese, table: [:])
+        }
+        #endif
         let table = language.tableLocalization.flatMap(bundleTable(localization:))
         // 单测进程的主 Bundle 没有 lproj，读不到对应表时回落简体中文原文
         if language != .simplifiedChinese && table == nil { return Catalog(language: .simplifiedChinese, table: [:]) }
         return Catalog(language: language, table: table ?? [:])
     }()
 
-    /// 打包后是 `bundle.sh` 压出的 `Localizable.strings.lzma`，未经打包的开发构建读原始 `.strings`
+    /// 打包后的繁体词组与整条译文共用 Localizable.strings.lzma，开发构建读原始 .strings。
     private static func bundleTable(localization: String) -> [String: String]? {
         (Bundle.main.url(forResource: "Localizable.strings", withExtension: "lzma", subdirectory: nil, localization: localization)
             ?? Bundle.main.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: localization))
@@ -173,17 +218,21 @@ public enum MSnipL10n {
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: String]
     }
 
-    /// 繁体界面：整条译文优先，其余按词组规则加 ICU 转换（结果按键缓存）
-    public static func lookup(_ key: String) -> String {
+    public static func lookup(_ key: Key) -> String {
         let catalog = self.catalog
-        if let translated = catalog.table[key] { return translated }
-        guard catalog.language == .traditionalChinese else { return key }
-        return catalog.converted.value(for: key, convert: catalog.traditional)
+        #if MSNIP_INDEXED_LOCALIZATION
+        if let english = catalog.english, let value = english[key] { return value }
+        guard let text = originals?[key] else { return "⚠︎ MSnip #\(key)" }
+        return catalog.translate(text)
+        #else
+        return catalog.translate(key)
+        #endif
     }
 
     /// 中文文案按界面字形输出：繁体界面与 L() 的键走同一套转换，其余界面原样返回
     static func chineseForDisplay(_ text: String) -> String {
-        language == .traditionalChinese ? lookup(text) : text
+        let catalog = self.catalog
+        return catalog.language == .traditionalChinese ? catalog.translate(text) : text
     }
 
     /// ICU「Hans-Hant」逐字简转繁（不改词汇）
@@ -337,27 +386,27 @@ public enum MessageTone: Sendable, Equatable {
 }
 
 @inline(never)
-public func L(_ key: String) -> String {
+public func L(_ key: MSnipL10n.Key) -> String {
     MSnipL10n.lookup(key)
 }
 
 // 常见的数字和字符串直接传值，把参数数组的构造留在函数内，减少各调用处重复的装箱代码。
 @inline(never)
-public func L(_ key: String, _ value: String) -> String {
+public func L(_ key: MSnipL10n.Key, _ value: String) -> String {
     MSnipL10n.format(MSnipL10n.lookup(key), [value])
 }
 
 @inline(never)
-public func L(_ key: String, _ value: Int) -> String {
+public func L(_ key: MSnipL10n.Key, _ value: Int) -> String {
     MSnipL10n.format(MSnipL10n.lookup(key), [String(value)])
 }
 
 @inline(never)
-public func L(_ key: String, _ first: String, _ second: String) -> String {
+public func L(_ key: MSnipL10n.Key, _ first: String, _ second: String) -> String {
     MSnipL10n.format(MSnipL10n.lookup(key), [first, second])
 }
 
 @inline(never)
-public func L(_ key: String, _ args: CustomStringConvertible...) -> String {
+public func L(_ key: MSnipL10n.Key, _ args: CustomStringConvertible...) -> String {
     MSnipL10n.format(MSnipL10n.lookup(key), args.map { $0.description })
 }

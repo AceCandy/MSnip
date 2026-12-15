@@ -81,7 +81,7 @@ public enum DiagnosticLogText {
         return englishFailureMarkers.contains { lower.contains($0) }
     }
 
-    /// 错误摘要：`域#码` + 底层错误 + 截断后的描述；Swift 原生错误枚举额外保留 case 名，方便定位
+    /// 错误摘要由域、错误码、底层错误和截断后的描述组成。打包时会省略枚举的反射名称，稳定的描述应显式提供。
     public static func describe(_ error: Error) -> String {
         let ns = error as NSError
         var parts = ["\(ns.domain)#\(ns.code)"]

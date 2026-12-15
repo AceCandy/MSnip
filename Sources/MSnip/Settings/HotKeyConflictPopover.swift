@@ -108,7 +108,7 @@ final class HotKeyConflictPopover: NSObject, NSPopoverDelegate, NSTextFieldDeleg
         root.addSubview(tabSegment)
 
         searchContainer = GeekSurfaceView(frame: NSRect(x: 14, y: 98, width: W - 28, height: 32), fill: GeekTheme.inputBg, border: GeekTheme.border, cornerRadius: 7.5, borderWidth: 1.0)
-        searchContainer.addSubview(GeekSymbolIconView(symbol: "magnifyingglass", tint: GeekTheme.inkSecondary, frame: NSRect(x: 10, y: 0, width: 14, height: 32)))
+        searchContainer.addSubview(GeekCustomDrawView.symbol("magnifyingglass", tint: GeekTheme.inkSecondary, frame: NSRect(x: 10, y: 0, width: 14, height: 32)))
         searchField = NSTextField()
         searchField.isBordered = false; searchField.drawsBackground = false; searchField.focusRingType = .none
         searchField.font = .systemFont(ofSize: 12.5); searchField.textColor = GeekTheme.inkPrimary
@@ -323,7 +323,7 @@ extension HotKeyConflictPopover {
                 ? (combo == nil ? L("未启用全局绑定") : L("全局热键总开关已关闭"))
                 : (isOverridden ? L("⚡ 已由 MSnip 优先接管（压过：%@）", top!.detailMessage) : (top?.detailMessage ?? L("无冲突 · 可放心使用")))
 
-            row.addSubview(PopoverStatusDot(color: dotCol, frame: NSRect(x: 14, y: 0, width: 14, height: rowH)))
+            row.addSubview(GeekCustomDrawView.statusDot(color: dotCol, frame: NSRect(x: 14, y: 0, width: 14, height: rowH)))
             let canDismiss = (top?.isDefaultGuess == true && combo != nil && onDismissDefault != nil)
             let dismissBtn: GeekButton? = canDismiss ? GeekButton(title: L("忽略"), style: .ghost) : nil
             let dismissW: CGFloat = dismissBtn.map { $0.widthFitting(atLeast: 46) } ?? 0
@@ -352,7 +352,7 @@ extension HotKeyConflictPopover {
                 row.addSubview(dismissBtn)
                 rightEdge -= (dismissW + 6)
             }
-            row.addSubview(PopoverKeyCapView(text: combo?.displayString ?? "—", highlight: top != nil ? dotCol : nil, frame: NSRect(x: rightEdge - 60, y: 13, width: 60, height: 24)))
+            row.addSubview(GeekCustomDrawView.keyCap(text: combo?.displayString ?? "—", highlight: top != nil ? dotCol : nil, frame: NSRect(x: rightEdge - 60, y: 13, width: 60, height: 24)))
             doc.addSubview(row)
             y += rowH
         }
@@ -382,7 +382,7 @@ extension HotKeyConflictPopover {
                 if i > 0 { addRowDivider(in: row, width: W) }
                 let hitOwn = ownCombos.contains(entry.combo)
                 let hiCol: NSColor? = hitOwn ? ((entry.sourceKind == .runningAppDefault) ? GeekTheme.amber : GeekTheme.danger) : nil
-                row.addSubview(PopoverKeyCapView(text: entry.combo.displayString, highlight: hiCol, frame: NSRect(x: 14, y: 6, width: 72, height: 24)))
+                row.addSubview(GeekCustomDrawView.keyCap(text: entry.combo.displayString, highlight: hiCol, frame: NSRect(x: 14, y: 6, width: 72, height: 24)))
 
                 let mainText = (entry.category == .runningApp) ? "\(entry.owner) · \(entry.feature)" : entry.feature
                 let lbl = NSTextField.msnipLabel(mainText, size: 12.5, weight: hitOwn ? .semibold : .medium,
@@ -468,8 +468,8 @@ enum HotKeyConflictProbeStage {
         container.addSubview(hero)
 
         let badgeColor: NSColor = isListening ? GeekTheme.accent : GeekTheme.inkSecondary
-        let iconBox = GeekSymbolIconView(
-            symbol: isListening ? "waveform" : "scope", pointSize: 15.0, alpha: 0.96, tint: badgeColor,
+        let iconBox = GeekCustomDrawView.symbol(
+            isListening ? "waveform" : "scope", pointSize: 15.0, alpha: 0.96, tint: badgeColor,
             frame: NSRect(x: round((hero.bounds.width - 34) * 0.5), y: 15, width: 34, height: 34)
         )
         iconBox.styleRoundedLayer(radius: 9.0, fill: badgeColor.withAlphaComponent(0.14).cgColor, border: badgeColor.withAlphaComponent(0.35).cgColor)
@@ -547,7 +547,7 @@ enum HotKeyConflictProbeStage {
                 let row = GeekHoverRowView(frame: NSRect(x: 14, y: y, width: W - 28, height: 32))
                 row.styleRoundedLayer(radius: 6.5)
                 row.toolTip = "\(item.title)\n\(item.detail)"
-                row.addSubview(PopoverStatusDot(color: item.color, frame: NSRect(x: 6, y: 0, width: 12, height: 32)))
+                row.addSubview(GeekCustomDrawView.statusDot(color: item.color, frame: NSRect(x: 6, y: 0, width: 12, height: 32)))
                 let lbl = NSTextField.msnipLabel(item.title, size: 12.0, weight: .medium, color: GeekTheme.inkSecondary, truncate: .byTruncatingTail)
                 GeekTheme.placeCentered(lbl, x: 24, width: row.bounds.width - 84, centerY: 16)
                 row.addSubview(lbl)

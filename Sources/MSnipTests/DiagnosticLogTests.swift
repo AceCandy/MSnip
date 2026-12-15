@@ -49,18 +49,31 @@ func testDiagnosticLog() {
     check(!DiagnosticLogText.looksLikeFailure("✓ Copied to the clipboard"), "英文成功提示不应记录")
     check(!DiagnosticLogText.looksLikeFailure("✓ 已复制：Error 500 排查链接"), "以 ✓ 开头的成功提示即便含失败词也不应误判")
 
-    // 3) 错误摘要：域#码 + 底层错误 + 描述；Swift 枚举错误保留 case 名
+    // 3) 错误摘要与事件标识在省略反射名称的打包构建中也应可读
     let underlying = NSError(domain: NSPOSIXErrorDomain, code: 13)
     let cocoa = NSError(domain: NSCocoaErrorDomain, code: 513, userInfo: [
         NSUnderlyingErrorKey: underlying, NSLocalizedDescriptionKey: "没有权限"
     ])
     let cocoaDesc = DiagnosticLogText.describe(cocoa)
     check(cocoaDesc == "NSCocoaErrorDomain#513 · underlying NSPOSIXErrorDomain#13 · 没有权限", "Cocoa 错误摘要格式不符: \(cocoaDesc)")
-    enum SampleError: Error { case httpError(Int) }
+    enum SampleError: Error, CustomStringConvertible {
+        case httpError(Int)
+        var description: String {
+            switch self {
+            case .httpError(let code): return "httpError(\(code))"
+            }
+        }
+    }
     let swiftDesc = DiagnosticLogText.describe(SampleError.httpError(401))
-    check(swiftDesc.contains("httpError(401)"), "Swift 原生错误应保留 case 与关联值: \(swiftDesc)")
+    check(swiftDesc.hasSuffix(" · httpError(401)"), "Swift 错误应保留显式描述与状态码: \(swiftDesc)")
     struct Described: LocalizedError { var errorDescription: String? { "密钥无效" } }
     check(DiagnosticLogText.describe(Described()).hasSuffix("密钥无效"), "LocalizedError 应使用其 errorDescription")
+    check([MSnipLaunchOrigin.manual, .loginItem, .background].map(\.rawValue) == ["manual", "loginItem", "background"],
+          "启动来源的日志标识应保持稳定")
+    check([ScrollAutoPilot.End.edge, .notScrolling, .lost].map(\.rawValue) == ["edge", "notScrolling", "lost"],
+          "自动滚动结束原因的日志标识应保持稳定")
+    check([InputReplacementSnapshot.CaptureKind.axRange, .axTextMarkers, .clipboardFallback].map(\.rawValue)
+          == ["axRange", "axTextMarkers", "clipboardFallback"], "原地替换取词方式的日志标识应保持稳定")
 
     // 4) 单行格式
     let utc8 = TimeZone(secondsFromGMT: 8 * 3600)!

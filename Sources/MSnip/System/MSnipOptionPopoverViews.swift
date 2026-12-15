@@ -1,24 +1,83 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MSnipCore
 
-/// 弹窗共用的轻量辅助视图组（SF Symbol 图标、可点击列表、分组头、选项行与底部动作行）
-final class GeekSymbolIconView: NSView {
-    let symbol: String
-    let pointSize: CGFloat
-    let alpha: CGFloat
-    let tint: NSColor
-    override var isFlipped: Bool { true }
+/// 轻量通用自绘视图：合并全应用多处仅需自定义 draw / 点击穿透 / 禁拖窗的微型 NSView 子类
+final class GeekCustomDrawView: NSView {
+    private let flippedFlag: Bool
+    private let passThrough: Bool
+    private let allowWindowDrag: Bool
+    var onDraw: ((GeekCustomDrawView, CGContext, CGRect) -> Void)?
+    var onMouseDown: (() -> Void)?
 
-    init(symbol: String, pointSize: CGFloat = 12.5, alpha: CGFloat = 0.9, tint: NSColor, frame: NSRect = .zero) {
-        self.symbol = symbol; self.pointSize = pointSize; self.alpha = alpha; self.tint = tint
+    override var isFlipped: Bool { flippedFlag }
+    override var mouseDownCanMoveWindow: Bool { allowWindowDrag }
+    override func hitTest(_ point: NSPoint) -> NSView? { passThrough ? nil : super.hitTest(point) }
+    override func isAccessibilityElement() -> Bool { !passThrough && super.isAccessibilityElement() }
+    override func accessibilityChildren() -> [Any]? { passThrough ? [] : super.accessibilityChildren() }
+    override func mouseDown(with event: NSEvent) {
+        if let onMouseDown { onMouseDown() } else { super.mouseDown(with: event) }
+    }
+
+    init(
+        frame: NSRect = .zero,
+        flipped: Bool = true,
+        passThrough: Bool = false,
+        allowWindowDrag: Bool = true,
+        onDraw: ((GeekCustomDrawView, CGContext, CGRect) -> Void)? = nil
+    ) {
+        self.flippedFlag = flipped
+        self.passThrough = passThrough
+        self.allowWindowDrag = allowWindowDrag
+        self.onDraw = onDraw
         super.init(frame: frame)
     }
 
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol(symbol, pointSize: pointSize, weight: .semibold, in: bounds, alpha: alpha, tint: tint)
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        onDraw?(self, ctx, bounds)
+    }
+
+    static func symbol(_ symbol: String, pointSize: CGFloat = 12.5, alpha: CGFloat = 0.9, tint: NSColor, frame: NSRect = .zero) -> GeekCustomDrawView {
+        GeekCustomDrawView(frame: frame) { _, _, b in
+            GeekTheme.drawSymbol(symbol, pointSize: pointSize, weight: .semibold, in: b, alpha: alpha, tint: tint)
+        }
+    }
+
+    static func listHeader(_ title: String, color: NSColor = GeekTheme.inkMuted, insetX: CGFloat = 12, topPad: CGFloat = 4) -> GeekCustomDrawView {
+        GeekCustomDrawView { _, _, b in
+            GeekTheme.drawText(
+                title, in: CGRect(x: insetX, y: topPad, width: max(40, b.width - insetX * 2), height: b.height - topPad),
+                font: .systemFont(ofSize: 11.0, weight: .semibold), color: color
+            )
+        }
+    }
+
+    static func statusDot(color: NSColor, frame: NSRect) -> GeekCustomDrawView {
+        GeekCustomDrawView(frame: frame) { _, ctx, b in
+            MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: b.midX, y: b.midY), color: color, halo: color != GeekTheme.inkMuted)
+        }
+    }
+
+    static func keyCap(text: String, highlight: NSColor?, frame: NSRect) -> GeekCustomDrawView {
+        GeekCustomDrawView(frame: frame) { _, ctx, b in
+            ctx.drawRoundedRect(
+                b.insetBy(dx: 0.5, dy: 0.5), radius: 5.5,
+                fill: (highlight?.withAlphaComponent(0.14) ?? GeekTheme.inputBg).cgColor,
+                stroke: (highlight?.withAlphaComponent(0.55) ?? GeekTheme.borderStrong).cgColor
+            )
+            GeekTheme.drawText(text, in: b.insetBy(dx: 4, dy: 0), font: .monospacedSystemFont(ofSize: 12.0, weight: .semibold), color: highlight ?? GeekTheme.inkPrimary, align: .center)
+        }
+    }
+
+    static func shortcutBadge(symbol: String, pointSize: CGFloat = 13.0, frame: NSRect) -> GeekCustomDrawView {
+        GeekCustomDrawView(frame: frame) { _, ctx, b in
+            ctx.drawRoundedRect(b.insetBy(dx: 0.5, dy: 0.5), radius: 7.5, fill: GeekTheme.controlBg.cgColor, stroke: GeekTheme.border.cgColor)
+            GeekTheme.drawSymbol(symbol, pointSize: pointSize, weight: .medium, in: b, alpha: 0.94, tint: GeekTheme.inkPrimary)
+        }
     }
 }
 
@@ -30,31 +89,23 @@ final class GeekClickableTableView: NSTableView {
     }
 }
 
-final class GeekListHeaderView: NSView {
-    let title: String; let color: NSColor; let insetX: CGFloat; let topPad: CGFloat
-    override var isFlipped: Bool { true }
-    init(title: String, color: NSColor = GeekTheme.inkMuted, insetX: CGFloat = 12, topPad: CGFloat = 4) {
-        self.title = title; self.color = color; self.insetX = insetX; self.topPad = topPad
-        super.init(frame: .zero)
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawText(
-            title, in: CGRect(x: insetX, y: topPad, width: max(40, bounds.width - insetX * 2), height: bounds.height - topPad),
-            font: .systemFont(ofSize: 11.0, weight: .semibold), color: color
-        )
-    }
-}
-
 final class OptionPopoverTableView: NSTableView {
     var onRowClicked: ((Int) -> Bool)?
-    var onMoveHighlight: ((Int) -> Void)?
+    var onReorder: ((Int, Int) -> Void)?
+    var onMoveHighlight: ((Int, Bool) -> Void)?
     var onConfirmHighlight: (() -> Void)?
     var onCancel: (() -> Void)?
 
     var multiSelect = false
-    var options: [MSnipOptionItem] = [] { didSet { choices = nil } }
+    var isDark = true
+    var reorderableCount = 0
+    var options: [MSnipOptionItem] = [] {
+        willSet { cancelReorder() }
+        didSet { choices = nil }
+    }
     private var choices: [OptionAXChoice]?
+    private var press: (row: Int, start: NSPoint, part: OptionRowView.Part)?
+    private var preview: OptionReorderPreview?
 
     // NSTableView 的 AXRow 是 AppKit 生成的代理，不会转发行视图的标签与按下动作。
     // 直接把逻辑选项暴露为单选 / 复选按钮；只在辅助工具请求时生成，无需实例化屏幕外的行视图。
@@ -73,19 +124,171 @@ final class OptionPopoverTableView: NSTableView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // 拖动时原行会暂时隐藏，让表格持有从按下到松开的整次手势。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return reorderableCount > 0 ? self : hit
+    }
+
+    @discardableResult
+    func moveOption(from row: Int, to target: Int) -> Bool {
+        guard let onReorder, press == nil, row != target,
+              (0..<reorderableCount).contains(row), (0..<reorderableCount).contains(target),
+              options.indices.contains(row), options[row].isEnabled else { return false }
+        onReorder(row, target)
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
-        let r = row(at: convert(event.locationInWindow, from: nil))
-        if r >= 0 { _ = onRowClicked?(r) }
+        let point = convert(event.locationInWindow, from: nil)
+        let index = row(at: point)
+        guard options.indices.contains(index), options[index].isEnabled else { return }
+        guard index < reorderableCount,
+              let cell = view(atColumn: 0, row: index, makeIfNecessary: true) as? OptionRowView else {
+            _ = onRowClicked?(index)
+            return
+        }
+        let part = cell.part(at: cell.convert(point, from: self))
+        press = (index, point, part)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press, press.part == .body || press.part == .grip else { return }
+        let dy = convert(event.locationInWindow, from: nil).y - press.start.y
+        if preview == nil {
+            guard abs(dy) >= 4 else { return }
+            let overlay = OptionReorderPreview(table: self, source: press.row)
+            preview = overlay
+            addSubview(overlay, positioned: .above, relativeTo: nil)
+            NSCursor.closedHand.push()
+        }
+        guard let preview else { return }
+        preview.update(offset: dy)
+        if !visibleRect.contains(rect(ofRow: preview.destination)) {
+            scrollRowToVisible(preview.destination)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let press else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let target = preview?.destination
+        cancelReorder()
+        if let target {
+            moveOption(from: press.row, to: target)
+            return
+        }
+        guard row(at: point) == press.row,
+              let cell = view(atColumn: 0, row: press.row, makeIfNecessary: false) as? OptionRowView,
+              cell.part(at: cell.convert(point, from: self)) == press.part else { return }
+        switch press.part {
+        case .up: moveOption(from: press.row, to: press.row - 1)
+        case .down: moveOption(from: press.row, to: press.row + 1)
+        case .body:
+            if abs(point.x - press.start.x) < 5 { _ = onRowClicked?(press.row) }
+        case .grip, .disabled: break
+        }
+    }
+
+    func cancelReorder() {
+        press = nil
+        guard let preview else { return }
+        preview.removeFromSuperview()
+        self.preview = nil
+        NSCursor.pop()
+        for row in 0..<reorderableCount {
+            view(atColumn: 0, row: row, makeIfNecessary: false)?.isHidden = false
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { cancelReorder() }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func keyDown(with event: NSEvent) {
+        if press != nil {
+            if event.keyCode == 53 { cancelReorder() }
+            return
+        }
         switch event.keyCode {
-        case 125: onMoveHighlight?(1)
-        case 126: onMoveHighlight?(-1)
+        case 125, 126: onMoveHighlight?(event.keyCode == 125 ? 1 : -1, event.modifierFlags.contains(.option))
         case 36, 76, 49: onConfirmHighlight?()
         case 53: onCancel?()
         default: super.keyDown(with: event)
         }
+    }
+}
+
+/// 拖动中只挪动已选服务的临时行。松手前不重排数据源，也不触发翻译或写设置。
+private final class OptionReorderPreview: GeekFlippedView {
+    private let source: Int
+    private let step: CGFloat
+    private let accent: NSColor
+    private var cells: [OptionRowView] = []
+    private(set) var destination: Int
+
+    init(table: OptionPopoverTableView, source: Int) {
+        self.source = source
+        destination = source
+        let count = table.reorderableCount
+        let first = table.rect(ofRow: 0)
+        step = table.rect(ofRow: 1).minY - first.minY
+        accent = table.isDark ? GeekTheme.accent : MSnipUITheme.accent
+        super.init(frame: first.union(table.rect(ofRow: count - 1)))
+        wantsLayer = true
+        for index in 0..<count {
+            table.view(atColumn: 0, row: index, makeIfNecessary: true)?.isHidden = true
+            let cell = OptionRowView(item: table.options[index], multiSelect: true, showLeadingGutter: true,
+                                     keyboardFocused: false, dark: table.isDark, showReorderControls: true,
+                                     canMoveUp: index > 0, canMoveDown: index + 1 < count, preview: true)
+            cell.frame = CGRect(x: 0, y: CGFloat(index) * step, width: bounds.width, height: first.height)
+            cells.append(cell)
+            if index != source { addSubview(cell) }
+        }
+        let lifted = cells[source]
+        lifted.floatingPosition = source + 1
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(table.isDark ? 0.5 : 0.23)
+        shadow.shadowBlurRadius = 5
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        lifted.shadow = shadow
+        addSubview(lifted)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(offset: CGFloat) {
+        let y = min(max(0, CGFloat(source) * step + offset), CGFloat(cells.count - 1) * step)
+        cells[source].setFrameOrigin(NSPoint(x: 0, y: GeekTheme.snap(y)))
+        let target = Int((y / step).rounded())
+        guard target != destination else { return }
+        destination = target
+        cells[source].floatingPosition = target + 1
+        needsDisplay = true
+        let animate = window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for (index, cell) in cells.enumerated() where index != source {
+                let slot = index - (index > source ? 1 : 0)
+                let row = slot + (slot >= target ? 1 : 0)
+                cell.canMoveUp = row > 0
+                cell.canMoveDown = row + 1 < cells.count
+                cell.needsDisplay = true
+                let origin = NSPoint(x: 0, y: CGFloat(row) * step)
+                if animate { cell.animator().setFrameOrigin(origin) } else { cell.setFrameOrigin(origin) }
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let slot = CGRect(x: 6, y: CGFloat(destination) * step + 2, width: bounds.width - 12, height: step - 5)
+        ctx.fillRoundedRect(slot, radius: 7, color: accent.withAlphaComponent(0.1).cgColor)
+        ctx.setLineDash(phase: 0, lengths: [4, 3])
+        ctx.strokeRoundedRect(slot, radius: 7, color: accent.withAlphaComponent(0.75).cgColor)
     }
 }
 
@@ -110,6 +313,16 @@ private final class OptionAXChoice: NSAccessibilityElement {
     }
     override func accessibilityLabel() -> String? { item?.title }
     override func accessibilityHelp() -> String? { item?.subtitle }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        guard let table, row < table.reorderableCount, isAccessibilityEnabled() else { return nil }
+        return [-1, 1].compactMap { delta in
+            guard (0..<table.reorderableCount).contains(row + delta) else { return nil }
+            return NSAccessibilityCustomAction(name: delta < 0 ? L("上移") : L("下移")) { [weak self] in
+                guard let self, self.item != nil else { return false }
+                return self.table?.moveOption(from: self.row, to: self.row + delta) == true
+            }
+        }
+    }
     override func isAccessibilityEnabled() -> Bool { item?.isEnabled == true }
     override func accessibilityValue() -> Any? {
         item?.isSectionHeader == true ? nil : NSNumber(value: item?.isSelected == true)
@@ -122,32 +335,136 @@ private final class OptionAXChoice: NSAccessibilityElement {
 }
 
 final class OptionRowView: NSView {
+    enum Part { case body, grip, up, down, disabled }
+
     let item: MSnipOptionItem
     let multiSelect: Bool
     let showLeadingGutter: Bool
     let keyboardFocused: Bool
     let dark: Bool
     let isFirstRow: Bool
+    let showReorderControls: Bool
+    var canMoveUp: Bool
+    var canMoveDown: Bool
+    var floatingPosition = 0 { didSet { needsDisplay = true } }
+    static let reorderWidth: CGFloat = 78
+    // 浮起的行和悬停按钮都使用白色前景，深色外观下也要保证底色足够深。
+    private static let dragFill = MSnipUITheme.rgba(0x1365D6FF)
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
+    private var hoveredPart = Part.body { didSet { if oldValue != hoveredPart { needsDisplay = true } } }
     override var isFlipped: Bool { true }
 
-    init(item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool, keyboardFocused: Bool, dark: Bool, isFirstRow: Bool = false) {
+    init(
+        item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool,
+        keyboardFocused: Bool, dark: Bool, isFirstRow: Bool = false,
+        showReorderControls: Bool = false, canMoveUp: Bool = false, canMoveDown: Bool = false, preview: Bool = false
+    ) {
         self.item = item
         self.multiSelect = multiSelect
         self.showLeadingGutter = showLeadingGutter
         self.keyboardFocused = keyboardFocused
         self.dark = dark
         self.isFirstRow = isFirstRow
+        self.showReorderControls = showReorderControls
+        self.canMoveUp = canMoveUp
+        self.canMoveDown = canMoveDown
         super.init(frame: .zero)
-        self.toolTip = item.isSectionHeader ? nil : (item.subtitle.map { $0.isEmpty ? item.title : "\(item.title) · \($0)" } ?? item.title)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        guard !preview else { return }
+        toolTip = item.isSectionHeader ? nil : rowTip
+        var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+        if showReorderControls { opts.insert(.mouseMoved) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: opts, owner: self, userInfo: nil))
     }
 
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func resetCursorRects() { if item.isEnabled { addCursorRect(bounds, cursor: .pointingHand) } }
+    private var rowTip: String {
+        guard let sub = item.subtitle, !sub.isEmpty else { return item.title }
+        return "\(item.title) · \(sub)"
+    }
+
+    private var subtitleColor: NSColor {
+        if multiSelect && item.isEnabled { return dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary }
+        return dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
+    }
+
+    private var arrows: CGRect {
+        CGRect(x: bounds.width - Self.reorderWidth, y: round(bounds.midY - 11), width: 48, height: 22)
+    }
+    var gripRect: CGRect { CGRect(x: arrows.maxX, y: 0, width: 24, height: bounds.height) }
+
+    override func resetCursorRects() {
+        guard item.isEnabled else { return }
+        guard showReorderControls else { addCursorRect(bounds, cursor: .pointingHand); return }
+        addCursorRect(CGRect(x: 0, y: 0, width: arrows.minX, height: bounds.height), cursor: .pointingHand)
+        if canMoveUp { addCursorRect(arrows.divided(atDistance: 24, from: .minXEdge).slice, cursor: .pointingHand) }
+        if canMoveDown { addCursorRect(arrows.divided(atDistance: 24, from: .maxXEdge).slice, cursor: .pointingHand) }
+        addCursorRect(gripRect, cursor: .openHand)
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { if item.isEnabled { hovered = true } }
-    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseEntered(with event: NSEvent) {
+        if item.isEnabled { hovered = true; mouseMoved(with: event) }
+    }
+    override func mouseMoved(with event: NSEvent) {
+        guard showReorderControls else { return }
+        let next = part(at: convert(event.locationInWindow, from: nil))
+        guard next != hoveredPart else { return }
+        hoveredPart = next
+        switch next {
+        case .up: toolTip = L("上移") + "  ⌥↑"
+        case .down: toolTip = L("下移") + "  ⌥↓"
+        case .grip: toolTip = L("拖动排序")
+        case .disabled: toolTip = nil
+        case .body: toolTip = rowTip
+        }
+    }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        if hoveredPart != .body { hoveredPart = .body; toolTip = rowTip }
+    }
+
+    // 箭头间的分界、首尾禁用的方向和按钮边缘都不能落入复选框的点击逻辑。
+    func part(at pt: NSPoint) -> Part {
+        guard showReorderControls, pt.x >= arrows.minX else { return .body }
+        if pt.x >= arrows.maxX { return .grip }
+        guard arrows.insetBy(dx: 0, dy: -3).contains(pt) else { return .disabled }
+        if pt.x < arrows.midX { return canMoveUp ? .up : .disabled }
+        return canMoveDown ? .down : .disabled
+    }
+
+    private func drawReorderControls(_ ctx: CGContext, accent: NSColor) {
+        let ink = dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary
+        let grip = gripRect
+        let lifted = floatingPosition > 0
+        if hoveredPart == .grip {
+            ctx.fillRoundedRect(grip.insetBy(dx: 3, dy: 4), radius: 5, color: accent.withAlphaComponent(0.16).cgColor)
+        }
+        ctx.setFillColor((lifted ? NSColor.white : (hoveredPart == .grip ? accent : ink)).cgColor)
+        for dx: CGFloat in [-2.25, 2.25] {
+            for dy: CGFloat in [-4.5, 0, 4.5] {
+                ctx.fillEllipse(in: CGRect(x: grip.midX + dx - 1.25, y: grip.midY + dy - 1.25, width: 2.5, height: 2.5))
+            }
+        }
+        if lifted {
+            let badge = arrows.insetBy(dx: 8, dy: 1)
+            ctx.fillRoundedRect(badge, radius: 6, color: NSColor.black.withAlphaComponent(0.16).cgColor)
+            GeekTheme.drawText("#\(floatingPosition)", in: badge, font: .monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+                               color: .white, align: .center)
+            return
+        }
+        let edge = dark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong
+        let bg = dark ? GeekTheme.controlBg : MSnipUITheme.cardSolid
+        ctx.drawRoundedRect(arrows, radius: 6, fill: bg.cgColor, stroke: edge.cgColor, lineWidth: 0.8)
+        ctx.setFillColor(edge.cgColor)
+        ctx.fill(CGRect(x: arrows.midX, y: arrows.minY + 4, width: 1, height: 14))
+        for direction in [Part.up, .down] {
+            let enabled = direction == .up ? canMoveUp : canMoveDown
+            let rect = arrows.divided(atDistance: 24, from: direction == .up ? .minXEdge : .maxXEdge).slice
+            let active = hoveredPart == direction
+            if active { ctx.fillRoundedRect(rect, radius: 5.5, color: Self.dragFill.cgColor) }
+            GeekTheme.drawSymbol(direction == .up ? "arrow.up" : "arrow.down", pointSize: 11.5, weight: .bold,
+                                 in: rect, alpha: enabled ? 1 : 0.3, tint: active ? .white : (enabled ? accent : ink))
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -169,7 +486,10 @@ final class OptionRowView: NSView {
         let accent = dark ? GeekTheme.accent : MSnipUITheme.accent
         let showHover = hovered || keyboardFocused
 
-        if item.isEnabled && (item.isSelected || showHover) {
+        let lifted = floatingPosition > 0
+        if lifted {
+            ctx.fillRoundedRect(r, radius: 7, color: Self.dragFill.cgColor)
+        } else if item.isEnabled && (item.isSelected || showHover) {
             let fill: NSColor
             if item.isSelected && !multiSelect {
                 fill = dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill
@@ -179,6 +499,9 @@ final class OptionRowView: NSView {
                 fill = (dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill).withAlphaComponent(dark ? 0.11 : 0.08)
             }
             ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
+            if keyboardFocused && showReorderControls {
+                ctx.strokeRoundedRect(r, radius: 7, color: accent.withAlphaComponent(0.65).cgColor)
+            }
         }
 
         var leftX: CGFloat = showLeadingGutter ? 32 : 14
@@ -186,8 +509,8 @@ final class OptionRowView: NSView {
             let boxSize: CGFloat = 14
             let boxRect = CGRect(x: 13, y: round((bounds.height - boxSize) * 0.5), width: boxSize, height: boxSize)
             if item.isSelected {
-                ctx.fillRoundedRect(boxRect, radius: 4.0, color: accent.cgColor)
-                GeekTheme.drawSymbol("checkmark", pointSize: 8.5, weight: .bold, in: boxRect, alpha: 1.0, tint: .white)
+                ctx.fillRoundedRect(boxRect, radius: 4.0, color: (lifted ? NSColor.white : accent).cgColor)
+                GeekTheme.drawSymbol("checkmark", pointSize: 8.5, weight: .bold, in: boxRect, alpha: 1.0, tint: lifted ? Self.dragFill : .white)
             } else {
                 let stroke: NSColor = !item.isEnabled
                     ? (dark ? GeekTheme.divider : MSnipUITheme.borderHairline)
@@ -203,7 +526,9 @@ final class OptionRowView: NSView {
         }
 
         let titleColor: NSColor
-        if !item.isEnabled {
+        if lifted {
+            titleColor = .white
+        } else if !item.isEnabled {
             titleColor = dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
         } else if item.isSelected {
             titleColor = accent
@@ -212,20 +537,25 @@ final class OptionRowView: NSView {
         }
 
         let titleFont = NSFont.systemFont(ofSize: 12.5, weight: item.isSelected ? .semibold : .medium)
-        var maxTitleRight = bounds.width - 14
+        var rightEdge = bounds.width - 14
+        if showReorderControls {
+            drawReorderControls(ctx, accent: accent)
+            rightEdge = arrows.minX - 8
+        }
+        var maxTitleRight = rightEdge
         if let sub = item.subtitle, !sub.isEmpty {
             let subFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
             let subW = GeekTheme.measureTextWidth(sub, font: subFont)
             let titleW = GeekTheme.measureTextWidth(item.title, font: titleFont)
-            if leftX + min(titleW, 176) + 10 + subW <= bounds.width - 12 {
+            if leftX + min(titleW, 176) + 10 + subW <= rightEdge + 2 {
                 GeekTheme.drawText(
                     sub,
-                    in: CGRect(x: bounds.width - subW - 14, y: 0, width: subW + 2, height: bounds.height),
+                    in: CGRect(x: rightEdge - subW, y: 0, width: subW + 2, height: bounds.height),
                     font: subFont,
-                    color: dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted,
+                    color: lifted ? .white : subtitleColor,
                     align: .right
                 )
-                maxTitleRight = bounds.width - subW - 22
+                maxTitleRight = rightEdge - subW - 8
             }
         }
         GeekTheme.drawText(

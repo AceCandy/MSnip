@@ -153,7 +153,7 @@
 /* Translation/LanguagePickerPopover.swift */
 "搜索全语种，或输入自定义语言回车…" = "Search languages or type your own, then ↩";
 "支持中英文与代码搜索 · 可直接输入粤语口语、文言文等" = "Search names or codes, or type a custom target";
-"自动互译（外→中 / 中→英）" = "Auto (other → Chinese / Chinese → English)";
+"自动互译（外→中 / 中→英）" = "Auto (Chinese → EN, others → ZH)";
 "智能识别原文语种" = "Detects the source language";
 "自定义：%@" = "Custom: %@";
 "当前自定义目标" = "Current custom target";
@@ -1651,7 +1651,10 @@
 "切换当前翻译引擎（点击右侧图标可勾选多引擎并行对照）" = "Switch translation service (click the icon on the right for side-by-side multi-engine comparison)";
 "多引擎并行对照：勾选 2–%@ 个已启用服务同屏对比结果" = "Compare 2–%@ enabled services side by side";
 "多引擎并行对照" = "Parallel Comparison";
-"勾选 2–%@ 个服务同时对比" = "Pick 2–%@ services to compare";
+"勾选 2–%@ 个服务，拖动或点箭头排序" = "Pick 2–%@ services · drag or use arrows to reorder";
+"上移" = "Move Up";
+"下移" = "Move Down";
+"拖动排序" = "Drag to Reorder";
 "再勾选 1 个服务开启并行对比" = "Pick 1 more to compare";
 "切回单引擎模式" = "Switch Back to Single Service";
 "暂无可用选项" = "No options available";

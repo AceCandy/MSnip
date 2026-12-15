@@ -85,4 +85,22 @@ func testReviewHardening() {
     check(LLMProtocolHelpers.utf8Snippet(zh, maxBytes: 7) == "参数", "截断残缺尾字节后应保留完整的前序中文")
     check(LLMProtocolHelpers.utf8Snippet(zh, maxBytes: 100) == "参数错误", "未截断时应原样返回")
     check(LLMProtocolHelpers.utf8Snippet(Data(), maxBytes: 10).isEmpty, "空响应体应返回空串")
+
+    // 5) 多引擎并行对照排序：已选置顶按序排列、上下移动与拖拽排序边界保护
+    let p1 = TranslationProviderProfile.makePreset(.appleNative)
+    let p2 = TranslationProviderProfile.makePreset(.youdao)
+    let p3 = TranslationProviderProfile.makePreset(.googleFree)
+    let p4 = TranslationProviderProfile.makePreset(.openAICompatible, llmPreset: .deepseek)
+    let allP = [p1, p2, p3, p4]
+    let allIDs = allP.map(\.id)
+    let ordered = CompareEngineSelection.orderedProfiles(allP, selectedIDs: [p4.id, p2.id])
+    check(ordered.map(\.id) == [p4.id, p2.id, p1.id, p3.id], "已选并行服务应按当前顺序置顶，未选服务保持原序跟在下方")
+    let movedUp = CompareEngineSelection.reorder(from: 2, to: 0, compareIDs: [p4.id, p2.id, p3.id], availableIDs: allIDs)
+    check(movedUp == [p3.id, p4.id, p2.id], "拖拽或上移末尾项到首位应精确重排")
+    let movedDown = CompareEngineSelection.reorder(from: 0, to: 1, compareIDs: movedUp, availableIDs: allIDs)
+    check(movedDown == [p4.id, p3.id, p2.id], "下移首项一格应与次项互换")
+    let unchanged = CompareEngineSelection.reorder(from: 0, to: 5, compareIDs: movedDown, availableIDs: allIDs)
+    check(unchanged == movedDown, "越界目标索引应保持原序不变")
+    let singleKeep = CompareEngineSelection.reorder(from: 0, to: 1, compareIDs: [p4.id], availableIDs: allIDs)
+    check(singleKeep == [p4.id], "少于两项时不应改写顺序")
 }

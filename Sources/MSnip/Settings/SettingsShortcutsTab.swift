@@ -128,7 +128,7 @@ extension TranslationSettingsWindow {
                     div.autoresizingMask = [.width]
                     row.addSubview(div)
                 }
-                row.addSubview(GeekShortcutIconBadge(symbol: slot.symbol, pointSize: 12.5, frame: NSRect(x: 16, y: 5, width: 28, height: 28)))
+                row.addSubview(GeekCustomDrawView.shortcutBadge(symbol: slot.symbol, pointSize: 12.5, frame: NSRect(x: 16, y: 5, width: 28, height: 28)))
 
                 let titleLbl = NSTextField.msnipLabel(slot.title, size: 13.5, color: GeekTheme.inkPrimary, truncate: .byTruncatingTail)
                 titleLbl.toolTip = "\(slot.title)\n\(slot.subtitle)"
@@ -358,7 +358,7 @@ extension TranslationSettingsWindow {
                     div.autoresizingMask = [.width]
                     row.addSubview(div)
                 }
-                row.addSubview(GeekShortcutIconBadge(symbol: act.symbol, pointSize: 12.5, frame: NSRect(x: 16, y: 8, width: 28, height: 28)))
+                row.addSubview(GeekCustomDrawView.shortcutBadge(symbol: act.symbol, pointSize: 12.5, frame: NSRect(x: 16, y: 8, width: 28, height: 28)))
 
                 let titleLbl = NSTextField.msnipLabel(act.title, size: 13.5, color: GeekTheme.inkPrimary, truncate: .byTruncatingTail)
                 titleLbl.toolTip = act.title

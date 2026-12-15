@@ -3,39 +3,6 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
-/// 快捷键行前置极客小图标底座
-final class GeekShortcutIconBadge: NSView {
-    private let symbol: String
-    private let ptSize: CGFloat
-    override var isFlipped: Bool { true }
-    init(symbol: String, pointSize: CGFloat = 13.0, frame: NSRect) {
-        self.symbol = symbol
-        self.ptSize = pointSize
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 7.5
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1.0
-        syncLayer()
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        syncLayer()
-        needsDisplay = true
-    }
-
-    private func syncLayer() {
-        layer?.backgroundColor = GeekTheme.resolvedCGColor(GeekTheme.controlBg, for: self)
-        layer?.borderColor = GeekTheme.resolvedCGColor(GeekTheme.border, for: self)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        GeekTheme.drawSymbol(symbol, pointSize: ptSize, weight: .medium, in: bounds, alpha: 0.94, tint: GeekTheme.inkPrimary)
-    }
-}
-
 /// 快捷键页底部「高级」栏：全局热键总开关与冲突时强制优先接管（说明放在悬停提示里）
 extension TranslationSettingsWindow {
     /// 构建位于全局热键列表上方的标准双行开关卡片（总开关与冲突优先接管，随整页自然滚动）
@@ -252,32 +219,5 @@ final class HotKeyConflictBadgeView: NSView {
         GeekTheme.drawSymbol(symName, pointSize: 10.0, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.96, tint: fg)
         GeekTheme.drawText(text, in: CGRect(x: sx + symW + 4, y: r.minY, width: max(12, r.maxX - (sx + symW + 10)), height: r.height), font: font, color: fg)
         ctx.restoreGState()
-    }
-}
-
-final class PopoverStatusDot: NSView {
-    let color: NSColor
-    override var isFlipped: Bool { true }
-    init(color: NSColor, frame: NSRect) { self.color = color; super.init(frame: frame) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: bounds.midX, y: bounds.midY), color: color, halo: color != GeekTheme.inkMuted)
-    }
-}
-
-final class PopoverKeyCapView: NSView {
-    let text: String; let highlight: NSColor?
-    override var isFlipped: Bool { true }
-    init(text: String, highlight: NSColor?, frame: NSRect) { self.text = text; self.highlight = highlight; super.init(frame: frame) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.drawRoundedRect(
-            bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5,
-            fill: (highlight?.withAlphaComponent(0.14) ?? GeekTheme.inputBg).cgColor,
-            stroke: (highlight?.withAlphaComponent(0.55) ?? GeekTheme.borderStrong).cgColor
-        )
-        GeekTheme.drawText(text, in: bounds.insetBy(dx: 4, dy: 0), font: .monospacedSystemFont(ofSize: 12.0, weight: .semibold), color: highlight ?? GeekTheme.inkPrimary, align: .center)
     }
 }

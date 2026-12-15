@@ -36,7 +36,7 @@ final class SelectionBubbleController: NSObject {
     private var downProbe: Task<DownProbeResult, Never>?
     private var inspectTask: Task<Void, Never>?
 
-    private var panel: SelectionBubblePanel?
+    private var panel: RecordingDrawPanel?
     private var autoHideWorkItem: DispatchWorkItem?
     private var pendingText: String?
     private var pendingApp: NSRunningApplication?
@@ -211,7 +211,7 @@ final class SelectionBubbleController: NSObject {
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let bubbleFrame = SelectionBubblePlacement.frame(near: cursor, screenVisibleFrame: vf, bubbleSize: SelectionBubbleView.preferredSize)
 
-        let p = SelectionBubblePanel(
+        let p = RecordingDrawPanel(
             contentRect: bubbleFrame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -354,11 +354,6 @@ final class SelectionBubbleController: NSObject {
         pendingText = nil
         pendingApp = nil
     }
-}
-
-private final class SelectionBubblePanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 }
 
 /// 轻巧的 24×24 圆形悬浮译标徽章（深浅外观自适应，左键直翻、右键快捷设置/关闭）

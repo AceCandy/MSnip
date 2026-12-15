@@ -143,7 +143,7 @@ extension TextTranslateWindowController {
             if #available(macOS 15.0, *) { return "translate" }
             return "character.bubble"
         }()
-        translateNowBtn = ResultWindowChrome.addPill(symbol: translateSymbol, height: 18, tip: L("立即翻译 (↩)"), a11y: L("立即翻译"), in: sourceCard) { [weak self] in self?.triggerTranslation() }
+        translateNowBtn = ResultWindowChrome.addPill(symbol: translateSymbol, height: 18, tip: L("立即翻译 (↩)"), a11y: L("立即翻译"), in: sourceCard) { [weak self] in self?.triggerTranslation(forceRefresh: true) }
         translateNowBtn.isToggledOn = true
 
         let (srcScroll, srcTV) = makeSourceEditor()
@@ -208,7 +208,7 @@ extension TextTranslateWindowController {
         for old in resultCards { old.removeFromSuperview() }
         resultCards.removeAll()
 
-        let parallel = activeCompareProfiles
+        let parallel = modeCompareProfiles
         let isPar = parallel.count >= 2
         if isPar {
             for profile in parallel {
@@ -222,10 +222,11 @@ extension TextTranslateWindowController {
                 resultsDocView.addSubview(card)
             }
         } else {
+            let solo = soloParallelProfile
             let card = makeResultCard(
-                cardKey: "primary",
-                profileID: nil,
-                title: selectedMode.title,
+                cardKey: solo?.id.uuidString ?? "primary",
+                profileID: solo?.id,
+                title: solo?.displayName ?? selectedMode.title,
                 isParallel: false
             )
             resultCards.append(card)
@@ -317,14 +318,9 @@ extension TextTranslateWindowController {
 
         let screen = win.screen ?? NSScreen.main ?? NSScreen.screens.first
         let visibleH = screen?.visibleFrame.height ?? 860
-        let maxWinH: CGFloat
-        if isDenseParallel {
-            maxWinH = min(820, visibleH * 0.88)
-        } else if isParallelMode {
-            maxWinH = min(680, visibleH * 0.80)
-        } else {
-            maxWinH = min(580, visibleH * 0.72)
-        }
+        let maxWinH: CGFloat = isDenseParallel
+            ? min(820, visibleH * 0.88)
+            : min(680, visibleH * 0.80)
         let plan = TextTranslateAutoHeightPlan.compute(
             chromeHeight: chromeH,
             sourceContentHeight: srcTextH,

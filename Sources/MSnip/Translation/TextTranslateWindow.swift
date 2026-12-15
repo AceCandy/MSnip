@@ -2,36 +2,6 @@ import AppKit
 import Foundation
 import MSnipCore
 
-/// 轻量划词 / 输入二合一纯文本翻译浮窗面板（支持 `Esc` 关闭、`⌘↩` 复制、`⌥↩` 回填、`⌘±/0` 缩放字号）
-final class TextTranslatePanel: NSPanel {
-    var onEscape: (() -> Void)?
-    var onQuickCopy: (() -> Void)?
-    var onPasteBack: (() -> Void)?
-    var onFontZoom: ((Int) -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-
-    override func cancelOperation(_ sender: Any?) {
-        onEscape?()
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == 36 || event.keyCode == 76 {
-            if flags == .command { onQuickCopy?(); return true }
-            if flags == .option { onPasteBack?(); return true }
-        }
-        if flags == .command || flags == [.command, .shift] {
-            let ch = event.charactersIgnoringModifiers ?? ""
-            if ch == "=" || ch == "+" { onFontZoom?(1); return true }
-            if ch == "-" || ch == "_" { onFontZoom?(-1); return true }
-            if ch == "0" { onFontZoom?(0); return true }
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
 /// 独立纯文本翻译浮窗控制器（划词 + 输入 + 多引擎并行对照 + 原生词典/TTS + 快捷模式 + 弹性高度；关闭即释放）
 @MainActor
 final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextViewDelegate, ReleasableWindowOwner {
@@ -47,7 +17,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var onRecordHistory: ((TextTranslationHistoryItem) -> Void)?
     var onClearHistory: (() -> Void)?
 
-    var window: TextTranslatePanel?
+    var window: OCRFloatingWindow?
     var editorFontSize: CGFloat = 13.5
 
     // 顶栏与语种控制行
@@ -124,12 +94,17 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var pendingAutoCloseWork: DispatchWorkItem?
     var copyFeedbackWork: DispatchWorkItem?
     var streamingRelayoutWork: DispatchWorkItem?
+    /// 当前会话按 `mode|src|dst|profileID|source` 缓存已完成的成功结果（复用 `[String: String]` 零泛型膨胀），关窗或清空即释
+    var sessionResultCache: [String: String] = [:]
+    var cachedDictSource: String?
+    var cachedDictEntry: SystemDictionaryEntry?
     nonisolated(unsafe) var appearanceObserver: NSObjectProtocol?
 
     deinit {
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
+    @inline(never)
     var activeCompareProfiles: [TranslationProviderProfile] {
         let enabled = TranslationService.shared.selectableProfiles
         var seen: [UUID] = []
@@ -144,8 +119,30 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         return out
     }
 
-    var isParallelMode: Bool { activeCompareProfiles.count >= 2 }
+    /// 当前任务模式下实际参与并行对照的服务（润色 / 纠错 / 解释自动跳过非大模型服务）
+    @inline(never)
+    var modeCompareProfiles: [TranslationProviderProfile] {
+        let list = activeCompareProfiles
+        guard list.count >= 2 else { return [] }
+        return CompareEngineSelection.profilesForMode(list, mode: selectedMode)
+    }
 
+    var isParallelMode: Bool { modeCompareProfiles.count >= 2 }
+
+    /// 并行模式下因过滤非大模型而仅剩 1 个大模型服务时，保留其引擎卡片身份以保持视觉一致
+    @inline(never)
+    var soloParallelProfile: TranslationProviderProfile? {
+        guard selectedMode.requiresLLM else { return nil }
+        let list = modeCompareProfiles
+        return list.count == 1 ? list[0] : nil
+    }
+
+    @inline(never)
+    var effectiveSingleEngineID: UUID? {
+        soloParallelProfile?.id ?? currentSingleEngineID
+    }
+
+    @inline(never)
     var currentSingleEngineID: UUID? {
         let enabled = TranslationService.shared.selectableProfiles
         if let id = selectedEngineID, enabled.contains(where: { $0.id == id }) { return id }
@@ -154,6 +151,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         return enabled.first?.id
     }
 
+    @inline(never)
     var effectiveCompareSelectionIDs: [UUID] {
         CompareEngineSelection.effectiveSelected(
             compareIDs: compareProfileIDs,
@@ -247,7 +245,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
 
     func ensureWindowCreated() {
         if window != nil { return }
-        let panel = TextTranslatePanel(
+        let panel = OCRFloatingWindow(
             contentRect: NSRect(x: 0, y: 0, width: 450, height: 260),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -358,6 +356,9 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         }
         sourceApp = nil
         currentDictEntry = nil
+        sessionResultCache.removeAll()
+        cachedDictSource = nil
+        cachedDictEntry = nil
         pendingAutoHeightAfterPopover = false
         resultCards.removeAll()
         if let obs = appearanceObserver {
@@ -396,7 +397,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
                 return true
             }
             if mods.isEmpty {
-                triggerTranslation()
+                triggerTranslation(forceRefresh: true)
                 return true
             }
         }

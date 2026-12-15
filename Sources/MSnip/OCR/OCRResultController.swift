@@ -3,11 +3,15 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
-/// 支持 Esc 键快速关闭与 ⌘↩ 一键复制的 OCR / 翻译双栏对照浮窗面板
+/// 支持 Esc 关闭、⌘↩ 一键复制、⌥↩ 回填、⌘±/0 缩放字号及可选 `Space / ← / → / ⌘C / ⌘W` 的通用浮窗面板
 final class OCRFloatingWindow: NSPanel {
     var onEscape: (() -> Void)?
     var onQuickCopy: (() -> Void)?
+    var onPasteBack: (() -> Void)?
     var onFontZoom: ((Int) -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onCommandC: (() -> Void)?
+    var closeOnSpace = false
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -16,14 +20,27 @@ final class OCRFloatingWindow: NSPanel {
         onEscape?()
     }
 
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+            if closeOnSpace && (event.keyCode == 53 || event.keyCode == 49) { onEscape?(); return }
+            if event.keyCode == 123, let onStep { onStep(-1); return }
+            if event.keyCode == 124, let onStep { onStep(1); return }
+        }
+        super.keyDown(with: event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command && (event.keyCode == 36 || event.keyCode == 76) {
-            onQuickCopy?()
-            return true
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if flags == .command { onQuickCopy?(); return true }
+            if flags == .option, let onPasteBack { onPasteBack(); return true }
+        }
+        let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if flags == .command {
+            if ch == "c", let onCommandC { onCommandC(); return true }
+            if ch == "w", closeOnSpace { onEscape?(); return true }
         }
         if flags == .command || flags == [.command, .shift] {
-            let ch = event.charactersIgnoringModifiers ?? ""
             if ch == "=" || ch == "+" { onFontZoom?(1); return true }
             if ch == "-" || ch == "_" { onFontZoom?(-1); return true }
             if ch == "0" { onFontZoom?(0); return true }

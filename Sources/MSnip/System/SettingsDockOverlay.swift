@@ -25,7 +25,12 @@ private final class SettingsAccessoryCardView: NSView {
     var onAppDropped: ((NSPoint) -> Void)? { didSet { appRow.onDropped = onAppDropped } }
 
     private let backdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingReadable, cornerRadius: 13, keepClassicVibrancy: true, isInteractiveGlass: false)
-    private let borderOverlay = CardHairlineView()
+    private let borderOverlay = GeekCustomDrawView(flipped: false, passThrough: true) { view, ctx, b in
+        guard !GeekTheme.usesGlassSurface else { return }
+        let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let stroke = isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0xD6D6DEF2)
+        ctx.strokeRoundedRect(b.insetBy(dx: 0.5, dy: 0.5), radius: 13, color: stroke.cgColor)
+    }
     private let backButton = CircleIconButton(symbolName: "chevron.left", showRestingFill: true, toolTip: L("返回权限列表"))
     private let closeButton = CircleIconButton(symbolName: "xmark", showRestingFill: false, toolTip: L("关闭提示"))
     private let promptLabel = NSTextField(labelWithAttributedString: NSAttributedString())
@@ -76,16 +81,6 @@ private final class SettingsAccessoryCardView: NSView {
         str.append(NSAttributedString(string: L("（若已有 MSnip 请先点「-」移除再重加）"), attributes: reg))
         promptLabel.attributedStringValue = str
         promptLabel.toolTip = str.string
-    }
-}
-
-private final class CardHairlineView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        guard !GeekTheme.usesGlassSurface, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let stroke = isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0xD6D6DEF2)
-        ctx.strokeRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13, color: stroke.cgColor)
     }
 }
 

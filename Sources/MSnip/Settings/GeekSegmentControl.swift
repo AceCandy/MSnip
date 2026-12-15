@@ -22,7 +22,8 @@ final class GeekSegmentControl: NSView {
     var selectedIndex: Int = 0 {
         didSet {
             guard oldValue != selectedIndex else { return }
-            let animate = window?.isVisible == true
+            let animate = hasDrawnOnce && !isHiddenOrHasHiddenAncestor
+                && window?.isVisible == true
                 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 && bounds.width > 1 && bounds.height > 1
             syncPillFrame(animated: animate)
@@ -45,9 +46,25 @@ final class GeekSegmentControl: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    private let pillView = GeekSegmentPillView()
-    private let labelsView = GeekSegmentLabelsView()
+    private static let pillShadowPad: CGFloat = 3.0
+    private let pillView = GeekCustomDrawView(passThrough: true) { view, ctx, b in
+        let sr = b.insetBy(dx: GeekSegmentControl.pillShadowPad, dy: GeekSegmentControl.pillShadowPad)
+        guard sr.width > 2, sr.height > 2 else { return }
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 0.8), blur: 2.2, color: GeekTheme.softShadow.cgColor)
+        ctx.fillRoundedRect(sr, radius: 6.0, color: GeekTheme.segActiveBg.cgColor)
+        ctx.restoreGState()
+
+        let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: sr.minX, y: sr.minY, width: sr.width, height: 3.5))
+        ctx.strokeRoundedRect(sr.insetBy(dx: 0.65, dy: 0.65), radius: 5.35,
+                              color: MSnipUITheme.rgba(isDark ? 0xFFFFFF29 : 0xFFFFFFA6).cgColor, lineWidth: 0.9)
+        ctx.restoreGState()
+    }
+    private let labelsView = GeekCustomDrawView(passThrough: true)
     private var lastLaidOutSize: NSSize = .zero
+    private var hasDrawnOnce = false
 
     init(items: [String], symbols: [String]? = nil, selectedIndex: Int = 0, mono: Bool = false) {
         self.items = items
@@ -58,7 +75,7 @@ final class GeekSegmentControl: NSView {
         wantsLayer = true
         pillView.wantsLayer = true
         pillView.layer?.contentsCenter = CGRect(x: 0.35, y: 0.35, width: 0.30, height: 0.30)
-        labelsView.owner = self
+        labelsView.onDraw = { [weak self] _, ctx, b in self?.drawLabels(in: ctx, bounds: b) }
         addSubview(pillView)
         addSubview(labelsView)
     }
@@ -167,7 +184,7 @@ final class GeekSegmentControl: NSView {
             pillView.isHidden = true
             return
         }
-        let targetFrame = rects[selectedIndex].insetBy(dx: -GeekSegmentPillView.shadowPad, dy: -GeekSegmentPillView.shadowPad)
+        let targetFrame = rects[selectedIndex].insetBy(dx: -Self.pillShadowPad, dy: -Self.pillShadowPad)
         let wasHidden = pillView.isHidden
         pillView.isHidden = false
 
@@ -218,6 +235,7 @@ final class GeekSegmentControl: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        hasDrawnOnce = true
         guard let ctx = NSGraphicsContext.current?.cgContext, !items.isEmpty else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let glass = GeekTheme.usesGlassSurface
@@ -226,60 +244,25 @@ final class GeekSegmentControl: NSView {
                             stroke: (glass ? GeekTheme.divider : GeekTheme.border).cgColor, lineWidth: glass ? 0.6 : 1.0)
         ctx.restoreGState()
     }
-}
-
-/// 选中态烤瓷胶囊滑块视图（外扩阴影留白避免图层裁边）
-private final class GeekSegmentPillView: NSView {
-    static let shadowPad: CGFloat = 3.0
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let sr = bounds.insetBy(dx: Self.shadowPad, dy: Self.shadowPad)
-        guard sr.width > 2, sr.height > 2 else { return }
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 0.8), blur: 2.2, color: GeekTheme.softShadow.cgColor)
-        ctx.fillRoundedRect(sr, radius: 6.0, color: GeekTheme.segActiveBg.cgColor)
-        ctx.restoreGState()
-
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ctx.saveGState()
-        ctx.clip(to: CGRect(x: sr.minX, y: sr.minY, width: sr.width, height: 3.5))
-        ctx.strokeRoundedRect(sr.insetBy(dx: 0.65, dy: 0.65), radius: 5.35,
-                              color: MSnipUITheme.rgba(isDark ? 0xFFFFFF29 : 0xFFFFFFA6).cgColor, lineWidth: 0.9)
-        ctx.restoreGState()
-    }
-}
-
-/// 位于滑动胶囊之上的悬停底色、图标与文案绘制层
-private final class GeekSegmentLabelsView: NSView {
-    weak var owner: GeekSegmentControl?
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let owner, !owner.items.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let rects = owner.segmentRects()
+    private func drawLabels(in ctx: CGContext, bounds b: CGRect) {
+        guard !items.isEmpty else { return }
+        let rects = segmentRects()
         #if DEBUG
-        // 各段按文字宽度分配后仍超出控件：记录到截断审计，避免窄宽度下静默挤压
-        if owner.proportionalFittingWidth > bounds.width + 0.5 {
-            TruncationAudit.record(owner.items.joined(separator: " | "), needed: owner.proportionalFittingWidth, available: bounds.width)
+        if proportionalFittingWidth > b.width + 0.5 {
+            TruncationAudit.record(items.joined(separator: " | "), needed: proportionalFittingWidth, available: b.width)
         }
         #endif
         ctx.saveGState()
-        for (i, label) in owner.items.enumerated() {
+        for (i, label) in items.enumerated() {
             let sr = rects[i]
-            let active = (i == owner.selectedIndex)
-            if !active && owner.hoveredIdx == i {
-                let p = CGPath(roundedRect: sr, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-                ctx.setFillColor(GeekTheme.hoverSoft.cgColor)
-                ctx.addPath(p); ctx.fillPath()
+            let active = (i == selectedIndex)
+            if !active && hoveredIdx == i {
+                ctx.fillRoundedRect(sr, radius: 6.0, color: GeekTheme.hoverSoft.cgColor)
             }
-            let font = owner.segmentFont(active: active)
+            let font = segmentFont(active: active)
             let fg = active ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
             let scale = GeekTheme.contextScale(ctx)
-            if let syms = owner.symbols, syms.indices.contains(i),
+            if let syms = symbols, syms.indices.contains(i),
                let entry = GeekTheme.symbolEntry(syms[i], pointSize: 11.5, weight: .semibold, scale: scale) {
                 let textW = GeekTheme.measureTextWidth(label, font: font)
                 let gap: CGFloat = 5.0

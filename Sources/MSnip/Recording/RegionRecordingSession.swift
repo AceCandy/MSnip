@@ -258,7 +258,7 @@ final class RegionRecordingSession {
         }
     }
 
-    enum RecordingSaveMode { case copy, quickSave, saveAs, trim }
+    enum RecordingSaveMode: String { case copy, quickSave, saveAs, trim }
 
     private func onTick() {
         let dur = currentActiveDuration()
@@ -302,7 +302,7 @@ final class RegionRecordingSession {
                 let url = await enc.finish(finalTimestamp: finalDur)
                 let stats = enc.mp4FrameStatistics
                 let counts = fmt == .mp4 ? "received=\(stats.received) written=\(stats.written) backpressure=\(stats.backpressureDrops) failed=\(stats.failures)" : "frames=\(enc.capturedFrameCount)"
-                MSnipLog.info(.recording, "Recording finish \(fmt.rawValue) duration=\(String(format: "%.1f", finalDur))s \(counts) mode=\(saveMode)")
+                MSnipLog.info(.recording, "Recording finish \(fmt.rawValue) duration=\(String(format: "%.1f", finalDur))s \(counts) mode=\(saveMode.rawValue)")
                 guard let self, !self.closed else { return }
                 guard let url else {
                     MSnipLog.error(.recording, "Recording produced no output file (\(fmt.rawValue), frames=\(enc.capturedFrameCount))")

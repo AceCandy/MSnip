@@ -31,7 +31,7 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
     }
 
     private let statusBackdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingPanel, cornerRadius: 6.5, isInteractiveGlass: false)
-    private let statusOverlay = LongShotStatusPillOverlayView()
+    private let statusOverlay = GeekCustomDrawView(passThrough: true)
 
     var statusText: String = L("纵向长截图 · 在框内上下滚动拼接") { didSet { syncStatusPill(); needsDisplay = true } }
     var statusStyle: StatusStyle = .ready { didSet { syncStatusPill(); needsDisplay = true } }
@@ -44,6 +44,24 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        statusOverlay.onDraw = { [weak self] _, ctx, b in
+            guard let self, b.width > 8, b.height > 8 else { return }
+            let accent = Self.accent(for: self.statusStyle)
+            let glass = GeekTheme.usesGlassSurface
+            ctx.drawRoundedRect(
+                b.insetBy(dx: 0.5, dy: 0.5), radius: 6.5,
+                fill: glass ? nil : MSnipUITheme.cardBg.cgColor,
+                stroke: MSnipGlassBackdropView.usesNativeLiquidGlass() ? nil : accent.withAlphaComponent(glass ? 0.35 : 0.45).cgColor
+            )
+            MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 11.5, y: b.midY), color: accent, halo: true)
+            guard b.width > 24 else { return }
+            GeekTheme.drawText(
+                self.statusText,
+                in: CGRect(x: 21, y: 0, width: max(20, b.width - 29), height: b.height),
+                font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+                color: MSnipUITheme.inkPrimary
+            )
+        }
         addSubview(statusBackdrop)
         addSubview(statusOverlay)
         syncStatusPill()
@@ -100,8 +118,6 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
         if statusBackdrop.frame != r { statusBackdrop.frame = r }
         if statusOverlay.frame != r { statusOverlay.frame = r }
         statusBackdrop.syncStyle()
-        statusOverlay.statusText = statusText
-        statusOverlay.accent = Self.accent(for: statusStyle)
         statusOverlay.needsDisplay = true
     }
 
@@ -217,33 +233,6 @@ final class LongShotBorderView: NSView, SurfaceRefreshable {
         }
     }
 
-}
-
-/// 长截图 / 录屏取景框顶部状态胶囊前景层（玻璃模式下跳过不透明白底，由下方 `MSnipGlassBackdropView` 承接磨砂/液态玻璃）
-private final class LongShotStatusPillOverlayView: NSView {
-    var statusText: String = ""
-    var accent: NSColor = MSnipUITheme.accent
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, bounds.width > 8, bounds.height > 8 else { return }
-        let pillRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let glass = GeekTheme.usesGlassSurface
-        ctx.drawRoundedRect(
-            pillRect, radius: 6.5,
-            fill: glass ? nil : MSnipUITheme.cardBg.cgColor,
-            stroke: MSnipGlassBackdropView.usesNativeLiquidGlass() ? nil : accent.withAlphaComponent(glass ? 0.35 : 0.45).cgColor
-        )
-        MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 11.5, y: bounds.midY), color: accent, halo: true)
-        guard bounds.width > 24 else { return }
-        GeekTheme.drawText(
-            statusText,
-            in: CGRect(x: 21, y: 0, width: max(20, bounds.width - 29), height: bounds.height),
-            font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
-            color: MSnipUITheme.inkPrimary
-        )
-    }
 }
 
 /// 实时拼接预览卡片：长图按固定宽度显示（不随长图变长而缩窄），自动跟随当前画面，

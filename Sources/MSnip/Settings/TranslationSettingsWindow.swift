@@ -388,7 +388,6 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         activeTab = tab
         tabSegment.selectedIndex = tab.rawValue
         let nextPage = loadPage(tab, in: root)
-        nextPage.isHidden = false
         switch tab {
         case .general: refreshGeneralPageUI()
         case .shortcuts: _ = rescanHotKeyConflicts()
@@ -399,6 +398,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
             tableView.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
             loadSelectedProfileIntoForm()
         }
+        nextPage.isHidden = false
         refreshPermissionsRows()
         if isChangingTab, window?.isVisible == true {
             let dir: CGFloat = tab.rawValue > prevTab.rawValue ? 1.0 : -1.0

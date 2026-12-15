@@ -25,6 +25,7 @@ enum SystemDictionaryLookup {
 @MainActor
 final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
+    private var cachedRankedVoices: [String: AVSpeechSynthesisVoice] = [:]
     private(set) var activeOwnerID: String?
     var onStateChanged: ((String?) -> Void)?
 
@@ -46,7 +47,7 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
 
         let utterance = AVSpeechUtterance(string: cleaned)
         let langID = resolveVoiceLanguage(text: cleaned, hintCode: preferredLanguageCode)
-        utterance.voice = AVSpeechSynthesisVoice(language: langID)
+        utterance.voice = resolveBestVoice(for: langID)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         activeOwnerID = ownerID
         onStateChanged?(ownerID)
@@ -66,8 +67,39 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer?.stopSpeaking(at: .immediate)
         synthesizer?.delegate = nil
         synthesizer = nil
+        cachedRankedVoices.removeAll()
         activeOwnerID = nil
         onStateChanged = nil
+    }
+
+    /// 优先跟随 macOS「辅助功能 › 朗读内容」系统偏好，其次自动挑选本机已安装的最高质量 Siri / 神经网络 / 增强音色
+    private func resolveBestVoice(for langID: String) -> AVSpeechSynthesisVoice? {
+        if let axPrefs = UserDefaults(suiteName: "com.apple.Accessibility") {
+            for key in ["SpokenContentDefaultVoiceSelectionsByLanguage", "QuickSpeakDefaultVoiceByLanguage"] {
+                if let prefID = SpeechVoiceSelector.preferredVoiceIdentifier(for: langID, from: axPrefs.object(forKey: key)),
+                   let voice = AVSpeechSynthesisVoice(identifier: prefID),
+                   SpeechVoiceSelector.isLanguageCompatible(voice.language, for: langID) {
+                    return voice
+                }
+            }
+        }
+        if let cached = cachedRankedVoices[langID] {
+            return cached
+        }
+        let candidates = AVSpeechSynthesisVoice.speechVoices().map { v in
+            SpeechVoiceCandidate(
+                identifier: v.identifier,
+                language: v.language,
+                quality: v.quality.rawValue,
+                isNovelty: v.voiceTraits.contains(.isNoveltyVoice),
+                isPersonal: v.voiceTraits.contains(.isPersonalVoice)
+            )
+        }
+        let picked = SpeechVoiceSelector.bestVoiceIdentifier(for: langID, candidates: candidates)
+            .flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+            ?? AVSpeechSynthesisVoice(language: langID)
+        if let picked { cachedRankedVoices[langID] = picked }
+        return picked
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

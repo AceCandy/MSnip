@@ -3,44 +3,13 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
-/// 历史截图居中轻量预览面板：支持 `Esc / Space` 关闭、`← / →` 翻看全部最近截图、`⌘C` 复制划选文字或原图
-private final class HistoryPreviewPanel: NSPanel {
-    var onClose: (() -> Void)?
-    var onStep: ((Int) -> Void)?
-    var onCopy: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-
-    override func cancelOperation(_ sender: Any?) { onClose?() }
-
-    override func keyDown(with event: NSEvent) {
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard mods.isEmpty else { super.keyDown(with: event); return }
-        switch event.keyCode {
-        case 53, 49: onClose?()
-        case 123:    onStep?(-1)
-        case 124:    onStep?(1)
-        default:     super.keyDown(with: event)
-        }
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if flags == .command && ch == "c" { onCopy?(); return true }
-        if flags == .command && ch == "w" { onClose?(); return true }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
 /// 菜单栏「最近截图」按 `⌥ + 点击` 的居中预览窗口（关窗即由 `OnDemandWindowSlot` 彻底释放，不启动系统预览、零弹窗、零左上角偏移）
 @MainActor
 final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWindowOwner {
     var onWindowClosed: (() -> Void)?
     var isWindowVisible: Bool { window?.isVisible ?? false }
 
-    private var window: HistoryPreviewPanel?
+    private var window: OCRFloatingWindow?
     private var liveImageView: LiveTextImageView?
     private weak var historyRing: CaptureHistoryRing?
     private var entries: [CaptureHistoryEntry] = []
@@ -71,7 +40,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
 
     func ensureWindowCreated() {
         if window != nil { return }
-        let win = HistoryPreviewPanel(
+        let win = OCRFloatingWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
@@ -85,9 +54,10 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         win.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
         win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
-        win.onClose = { [weak win] in win?.close() }
+        win.closeOnSpace = true
+        win.onEscape = { [weak win] in win?.close() }
         win.onStep = { [weak self] delta in self?.step(by: delta) }
-        win.onCopy = { [weak self] in self?.copyCurrent() }
+        win.onCommandC = { [weak self] in self?.copyCurrent() }
 
         let view = LiveTextImageView(scaling: .scaleProportionallyUpOrDown)
         view.frame = NSRect(x: 0, y: 0, width: 640, height: 420)

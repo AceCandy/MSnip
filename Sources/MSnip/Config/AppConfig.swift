@@ -81,75 +81,80 @@ struct AppConfig: Codable {
         (try? c.decodeIfPresent(String.self, forKey: key)) ?? fallback
     }
 
+    @inline(never) private static func decodeVal<T: Decodable>(_ c: KeyedDecodingContainer<CodingKeys>, _ type: T.Type, _ key: CodingKeys) -> T? {
+        try? c.decodeIfPresent(type, forKey: key)
+    }
+
+    @inline(never) private static func encodeVal<T: Encodable>(_ c: inout KeyedEncodingContainer<CodingKeys>, _ value: T, _ key: CodingKeys) throws {
+        try c.encode(value, forKey: key)
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // 逐字段宽松解码：单个字段类型异常或出现本版本未知的枚举值（如降级运行）时仅该项回退默认，不再整份偏好重置
-        func value<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
-            try? c.decodeIfPresent(type, forKey: key)
-        }
-        hotKeyPreset = value(HotKeyPreset.self, .hotKeyPreset) ?? .optASD
+        hotKeyPreset = Self.decodeVal(c, HotKeyPreset.self, .hotKeyPreset) ?? .optASD
         hotKeysEnabled = Self.decodeBool(c, .hotKeysEnabled, true)
         forcePriorityHotKeys = Self.decodeBool(c, .forcePriorityHotKeys, false)
-        var overrides = value([String: HotKeyBindingOverride].self, .globalHotKeyOverrides) ?? [:]
-        if overrides[GlobalHotKeyAction.capture.rawValue] == nil, let cap = value(KeyCombo.self, .customCaptureCombo) {
+        var overrides = Self.decodeVal(c, [String: HotKeyBindingOverride].self, .globalHotKeyOverrides) ?? [:]
+        if overrides[GlobalHotKeyAction.capture.rawValue] == nil, let cap = Self.decodeVal(c, KeyCombo.self, .customCaptureCombo) {
             overrides[GlobalHotKeyAction.capture.rawValue] = .custom(cap)
         }
-        if overrides[GlobalHotKeyAction.pin.rawValue] == nil, let pin = value(KeyCombo.self, .customPinCombo) {
+        if overrides[GlobalHotKeyAction.pin.rawValue] == nil, let pin = Self.decodeVal(c, KeyCombo.self, .customPinCombo) {
             overrides[GlobalHotKeyAction.pin.rawValue] = .custom(pin)
         }
-        if overrides[GlobalHotKeyAction.ocr.rawValue] == nil, let ocr = value(KeyCombo.self, .customOCRCombo) {
+        if overrides[GlobalHotKeyAction.ocr.rawValue] == nil, let ocr = Self.decodeVal(c, KeyCombo.self, .customOCRCombo) {
             overrides[GlobalHotKeyAction.ocr.rawValue] = .custom(ocr)
         }
         globalHotKeyOverrides = HotKeyBindingOverride.disablingClashingNewDefaults(overrides, preset: hotKeyPreset, newActions: [.textTranslate, .translateReplace])
-        customCanvasKeys = value([String: String].self, .customCanvasKeys) ?? [:]
+        customCanvasKeys = Self.decodeVal(c, [String: String].self, .customCanvasKeys) ?? [:]
         defaultColorIndex = Self.decodeInt(c, .defaultColorIndex, 0)
         defaultLineWidth = Self.decodeCGFloat(c, .defaultLineWidth, 3.0)
-        lastSaveDirectory = value(String.self, .lastSaveDirectory)
-        recentSaveDirectories = value([String].self, .recentSaveDirectories) ?? []
-        colorCopyFormat = value(ColorCopyFormat.self, .colorCopyFormat) ?? .hex
+        lastSaveDirectory = Self.decodeVal(c, String.self, .lastSaveDirectory)
+        recentSaveDirectories = Self.decodeVal(c, [String].self, .recentSaveDirectories) ?? []
+        colorCopyFormat = Self.decodeVal(c, ColorCopyFormat.self, .colorCopyFormat) ?? .hex
         showShortcutTips = Self.decodeBool(c, .showShortcutTips, true)
         autoSnapEnabled = Self.decodeBool(c, .autoSnapEnabled, true)
         showMenuBarIcon = Self.decodeBool(c, .showMenuBarIcon, true)
-        preferredRecordingFormat = value(RecordingFormat.self, .preferredRecordingFormat) ?? .gif
+        preferredRecordingFormat = Self.decodeVal(c, RecordingFormat.self, .preferredRecordingFormat) ?? .gif
         recordInteractionHUD = Self.decodeBool(c, .recordInteractionHUD, true)
-        recordingOptions = value(RecordingOptions.self, .recordingOptions) ?? RecordingOptions()
+        recordingOptions = Self.decodeVal(c, RecordingOptions.self, .recordingOptions) ?? RecordingOptions()
         defaultTextCapsule = Self.decodeBool(c, .defaultTextCapsule, false)
         let legacyDualOCR = Self.decodeBool(c, .ocrAutoOpenDualPane, false)
         // 已移除的「原位划词」(inPlace) 解码失败，与缺省一样回落到默认的静默直拷
-        ocrPresentation = value(OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .auto)
+        ocrPresentation = Self.decodeVal(c, OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .auto)
         // 「静默直拷」只在 v1.0.10–v1.0.12 当过默认值，存着它的多半没手动选过：升级到「自动」。选了双栏的保持不变
         if Self.decodeInt(c, .ocrPresentationRevision, 0) < 2, ocrPresentation == .silentCopy { ocrPresentation = .auto }
         ocrAutoOpenDualPane = (ocrPresentation == .dualPane)
-        ocrAutoPolicy = value(OCRAutoOpenPolicy.self, .ocrAutoPolicy) ?? .defaultPolicy
+        ocrAutoPolicy = Self.decodeVal(c, OCRAutoOpenPolicy.self, .ocrAutoPolicy) ?? .defaultPolicy
         translateAutoOpenDualPane = Self.decodeBool(c, .translateAutoOpenDualPane, false)
         selectionBubbleEnabled = Self.decodeBool(c, .selectionBubbleEnabled, true)
         textTranslateShowDictionary = Self.decodeBool(c, .textTranslateShowDictionary, true)
-        textTranslatePlacement = value(TextTranslateWindowPlacement.self, .textTranslatePlacement) ?? .followCursor
-        exportImageFormat = value(CaptureExportFormat.self, .exportImageFormat) ?? .png
+        textTranslatePlacement = Self.decodeVal(c, TextTranslateWindowPlacement.self, .textTranslatePlacement) ?? .followCursor
+        exportImageFormat = Self.decodeVal(c, CaptureExportFormat.self, .exportImageFormat) ?? .png
         exportAt1xScale = Self.decodeBool(c, .exportAt1xScale, false)
-        appearanceMode = value(AppAppearanceMode.self, .appearanceMode) ?? .dark
-        surfaceStyle = value(AppSurfaceStyle.self, .surfaceStyle) ?? .classic
+        appearanceMode = Self.decodeVal(c, AppAppearanceMode.self, .appearanceMode) ?? .dark
+        surfaceStyle = Self.decodeVal(c, AppSurfaceStyle.self, .surfaceStyle) ?? .classic
         terminalPasteAdaptEnabled = Self.decodeBool(c, .terminalPasteAdaptEnabled, true)
         filenameTemplate = Self.decodeString(c, .filenameTemplate, SaveFilenameTemplate.defaultTemplate)
-        backdropAspectRatio = value(BackdropAspectRatio.self, .backdropAspectRatio) ?? .auto
+        backdropAspectRatio = Self.decodeVal(c, BackdropAspectRatio.self, .backdropAspectRatio) ?? .auto
         backdropWatermark = Self.decodeString(c, .backdropWatermark, "")
         let rawGlow = Self.decodeCGFloat(c, .pinGlowStrength, 0.45)
         pinGlowStrength = min(1.0, max(0.0, rawGlow))
         let rawCorner = Self.decodeCGFloat(c, .captureCornerRadiusRatio, 0)
         captureCornerRadiusRatio = (rawCorner.isFinite && rawCorner >= 0.005) ? min(1.0, rawCorner) : 0
         let legacyShelfHover = Self.decodeBool(c, .topShelfHoverEnabled, true)
-        topShelfTriggerMode = value(TopShelfTriggerMode.self, .topShelfTriggerMode)
+        topShelfTriggerMode = Self.decodeVal(c, TopShelfTriggerMode.self, .topShelfTriggerMode)
             ?? (legacyShelfHover ? .topEdgeHover : .manualOnly)
         topShelfHoverEnabled = (topShelfTriggerMode != .manualOnly)
-        topShelfTriggerZone = value(TopShelfTriggerZone.self, .topShelfTriggerZone) ?? .auto
+        topShelfTriggerZone = Self.decodeVal(c, TopShelfTriggerZone.self, .topShelfTriggerZone) ?? .auto
         let legacyQuickAccess = Self.decodeBool(c, .showQuickAccessOverlay, true)
-        quickAccessMode = value(QuickAccessDisplayMode.self, .quickAccessMode)
+        quickAccessMode = Self.decodeVal(c, QuickAccessDisplayMode.self, .quickAccessMode)
             ?? (legacyQuickAccess ? .saveAndCapture : .off)
         showQuickAccessOverlay = (quickAccessMode != .off)
-        toastDurationSeconds = ToastDurationPolicy.clamped(value(Double.self, .toastDurationSeconds) ?? ToastDurationPolicy.defaultSeconds)
+        toastDurationSeconds = ToastDurationPolicy.clamped(Self.decodeVal(c, Double.self, .toastDurationSeconds) ?? ToastDurationPolicy.defaultSeconds)
         captureHistoryLimit = CaptureHistoryLimitPolicy.clamped(Self.decodeInt(c, .captureHistoryLimit, CaptureHistoryLimitPolicy.defaultLimit))
-        collageOptions = value(CollageOptions.self, .collageOptions) ?? CollageOptions()
-        if let savedWM = value(CaptureWatermarkConfig.self, .captureWatermark) {
+        collageOptions = Self.decodeVal(c, CollageOptions.self, .collageOptions) ?? CollageOptions()
+        if let savedWM = Self.decodeVal(c, CaptureWatermarkConfig.self, .captureWatermark) {
             captureWatermark = savedWM
         } else {
             let seed = backdropWatermark.isEmpty ? collageOptions.watermarkText : backdropWatermark
@@ -159,50 +164,50 @@ struct AppConfig: Codable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(hotKeyPreset, forKey: .hotKeyPreset)
-        try c.encode(hotKeysEnabled, forKey: .hotKeysEnabled)
-        try c.encode(forcePriorityHotKeys, forKey: .forcePriorityHotKeys)
-        try c.encode(globalHotKeyOverrides, forKey: .globalHotKeyOverrides)
-        try c.encode(customCanvasKeys, forKey: .customCanvasKeys)
-        try c.encode(defaultColorIndex, forKey: .defaultColorIndex)
-        try c.encode(defaultLineWidth, forKey: .defaultLineWidth)
+        try Self.encodeVal(&c, hotKeyPreset, .hotKeyPreset)
+        try Self.encodeVal(&c, hotKeysEnabled, .hotKeysEnabled)
+        try Self.encodeVal(&c, forcePriorityHotKeys, .forcePriorityHotKeys)
+        try Self.encodeVal(&c, globalHotKeyOverrides, .globalHotKeyOverrides)
+        try Self.encodeVal(&c, customCanvasKeys, .customCanvasKeys)
+        try Self.encodeVal(&c, defaultColorIndex, .defaultColorIndex)
+        try Self.encodeVal(&c, defaultLineWidth, .defaultLineWidth)
         try c.encodeIfPresent(lastSaveDirectory, forKey: .lastSaveDirectory)
-        try c.encode(recentSaveDirectories, forKey: .recentSaveDirectories)
-        try c.encode(colorCopyFormat, forKey: .colorCopyFormat)
-        try c.encode(showShortcutTips, forKey: .showShortcutTips)
-        try c.encode(autoSnapEnabled, forKey: .autoSnapEnabled)
-        try c.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
-        try c.encode(preferredRecordingFormat, forKey: .preferredRecordingFormat)
-        try c.encode(recordInteractionHUD, forKey: .recordInteractionHUD)
-        try c.encode(recordingOptions, forKey: .recordingOptions)
-        try c.encode(defaultTextCapsule, forKey: .defaultTextCapsule)
-        try c.encode(ocrPresentation == .dualPane, forKey: .ocrAutoOpenDualPane)
-        try c.encode(ocrPresentation, forKey: .ocrPresentation)
-        try c.encode(2, forKey: .ocrPresentationRevision)
-        try c.encode(ocrAutoPolicy, forKey: .ocrAutoPolicy)
-        try c.encode(translateAutoOpenDualPane, forKey: .translateAutoOpenDualPane)
-        try c.encode(selectionBubbleEnabled, forKey: .selectionBubbleEnabled)
-        try c.encode(textTranslateShowDictionary, forKey: .textTranslateShowDictionary)
-        try c.encode(textTranslatePlacement, forKey: .textTranslatePlacement)
-        try c.encode(exportImageFormat, forKey: .exportImageFormat)
-        try c.encode(exportAt1xScale, forKey: .exportAt1xScale)
-        try c.encode(appearanceMode, forKey: .appearanceMode)
-        try c.encode(surfaceStyle, forKey: .surfaceStyle)
-        try c.encode(terminalPasteAdaptEnabled, forKey: .terminalPasteAdaptEnabled)
-        try c.encode(filenameTemplate, forKey: .filenameTemplate)
-        try c.encode(backdropAspectRatio, forKey: .backdropAspectRatio)
-        try c.encode(backdropWatermark, forKey: .backdropWatermark)
-        try c.encode(captureWatermark, forKey: .captureWatermark)
-        try c.encode((captureCornerRadiusRatio.isFinite && captureCornerRadiusRatio >= 0.005) ? min(1.0, captureCornerRadiusRatio) : 0, forKey: .captureCornerRadiusRatio)
-        try c.encode(min(1.0, max(0.0, pinGlowStrength)), forKey: .pinGlowStrength)
-        try c.encode(topShelfTriggerMode != .manualOnly, forKey: .topShelfHoverEnabled)
-        try c.encode(topShelfTriggerMode, forKey: .topShelfTriggerMode)
-        try c.encode(topShelfTriggerZone, forKey: .topShelfTriggerZone)
-        try c.encode(quickAccessMode != .off, forKey: .showQuickAccessOverlay)
-        try c.encode(quickAccessMode, forKey: .quickAccessMode)
-        try c.encode(ToastDurationPolicy.clamped(toastDurationSeconds), forKey: .toastDurationSeconds)
-        try c.encode(CaptureHistoryLimitPolicy.clamped(captureHistoryLimit), forKey: .captureHistoryLimit)
-        try c.encode(collageOptions, forKey: .collageOptions)
+        try Self.encodeVal(&c, recentSaveDirectories, .recentSaveDirectories)
+        try Self.encodeVal(&c, colorCopyFormat, .colorCopyFormat)
+        try Self.encodeVal(&c, showShortcutTips, .showShortcutTips)
+        try Self.encodeVal(&c, autoSnapEnabled, .autoSnapEnabled)
+        try Self.encodeVal(&c, showMenuBarIcon, .showMenuBarIcon)
+        try Self.encodeVal(&c, preferredRecordingFormat, .preferredRecordingFormat)
+        try Self.encodeVal(&c, recordInteractionHUD, .recordInteractionHUD)
+        try Self.encodeVal(&c, recordingOptions, .recordingOptions)
+        try Self.encodeVal(&c, defaultTextCapsule, .defaultTextCapsule)
+        try Self.encodeVal(&c, ocrPresentation == .dualPane, .ocrAutoOpenDualPane)
+        try Self.encodeVal(&c, ocrPresentation, .ocrPresentation)
+        try Self.encodeVal(&c, 2, .ocrPresentationRevision)
+        try Self.encodeVal(&c, ocrAutoPolicy, .ocrAutoPolicy)
+        try Self.encodeVal(&c, translateAutoOpenDualPane, .translateAutoOpenDualPane)
+        try Self.encodeVal(&c, selectionBubbleEnabled, .selectionBubbleEnabled)
+        try Self.encodeVal(&c, textTranslateShowDictionary, .textTranslateShowDictionary)
+        try Self.encodeVal(&c, textTranslatePlacement, .textTranslatePlacement)
+        try Self.encodeVal(&c, exportImageFormat, .exportImageFormat)
+        try Self.encodeVal(&c, exportAt1xScale, .exportAt1xScale)
+        try Self.encodeVal(&c, appearanceMode, .appearanceMode)
+        try Self.encodeVal(&c, surfaceStyle, .surfaceStyle)
+        try Self.encodeVal(&c, terminalPasteAdaptEnabled, .terminalPasteAdaptEnabled)
+        try Self.encodeVal(&c, filenameTemplate, .filenameTemplate)
+        try Self.encodeVal(&c, backdropAspectRatio, .backdropAspectRatio)
+        try Self.encodeVal(&c, backdropWatermark, .backdropWatermark)
+        try Self.encodeVal(&c, captureWatermark, .captureWatermark)
+        try Self.encodeVal(&c, (captureCornerRadiusRatio.isFinite && captureCornerRadiusRatio >= 0.005) ? min(1.0, captureCornerRadiusRatio) : 0, .captureCornerRadiusRatio)
+        try Self.encodeVal(&c, min(1.0, max(0.0, pinGlowStrength)), .pinGlowStrength)
+        try Self.encodeVal(&c, topShelfTriggerMode != .manualOnly, .topShelfHoverEnabled)
+        try Self.encodeVal(&c, topShelfTriggerMode, .topShelfTriggerMode)
+        try Self.encodeVal(&c, topShelfTriggerZone, .topShelfTriggerZone)
+        try Self.encodeVal(&c, quickAccessMode != .off, .showQuickAccessOverlay)
+        try Self.encodeVal(&c, quickAccessMode, .quickAccessMode)
+        try Self.encodeVal(&c, ToastDurationPolicy.clamped(toastDurationSeconds), .toastDurationSeconds)
+        try Self.encodeVal(&c, CaptureHistoryLimitPolicy.clamped(captureHistoryLimit), .captureHistoryLimit)
+        try Self.encodeVal(&c, collageOptions, .collageOptions)
     }
 
     func activeCombo(for action: GlobalHotKeyAction) -> KeyCombo? {
@@ -237,7 +242,9 @@ struct AppConfig: Codable {
     }
 
     var resolvedCanvasKeyMap: [CanvasAction: String] {
-        Dictionary(uniqueKeysWithValues: CanvasAction.allCases.map { ($0, canvasKey(for: $0)) })
+        var map: [CanvasAction: String] = [:]
+        for action in CanvasAction.allCases { map[action] = canvasKey(for: action) }
+        return map
     }
 
     @discardableResult

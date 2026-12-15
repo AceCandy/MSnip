@@ -13,7 +13,7 @@ public struct ScrollAutoPilot: Sendable {
         case finish(End)
     }
 
-    public enum End: Equatable, Sendable {
+    public enum End: String, Equatable, Sendable {
         /// 沿选定方向移动过，之后连续两步没有进展。
         case edge
         /// 从开始就没有滚动

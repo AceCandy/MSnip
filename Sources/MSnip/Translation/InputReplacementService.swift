@@ -178,7 +178,7 @@ enum InputReplacementService {
                 subtitle: res.skippedDefault?.localizedMessage(using: res.providerName),
                 essential: res.skippedDefault != nil
             )
-            MSnipLog.info(.translation, "Translate & Replace succeeded kind=\(target.snapshot.captureKind) whole=\(target.snapshot.replacesWholeInput)")
+            MSnipLog.info(.translation, "Translate & Replace succeeded kind=\(target.snapshot.captureKind.rawValue) whole=\(target.snapshot.replacesWholeInput)")
         } else {
             pending.dismiss()
             showFailure(.unreadable)

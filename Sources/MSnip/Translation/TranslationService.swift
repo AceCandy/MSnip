@@ -50,6 +50,7 @@ final class TranslationService {
         onSettingsChanged?()
     }
 
+    @inline(never)
     @discardableResult
     func updateSettings(_ mutate: (inout TranslationSettingsConfig) -> Void) -> Bool {
         var next = settings
@@ -75,10 +76,12 @@ final class TranslationService {
         }
     }
 
+    @inline(never)
     var selectableProfiles: [TranslationProviderProfile] {
         settings.profiles.filter { $0.isEnabled }
     }
 
+    @inline(never)
     var firstReadyLLMProfile: TranslationProviderProfile? {
         // 当前服务是大模型但没启用或没填好 Key 时，不能用它，改找下一个配好的大模型
         if let active = settings.resolvedActiveProfile, active.kind.isLLMProtocol, active.isEnabled, active.isConfiguredReady { return active }

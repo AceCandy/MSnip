@@ -431,25 +431,7 @@ enum DebugSettingsSnapshot {
         LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: .auto, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "source-language")
 
-        MSnipOptionPopover.shared.showMultiSelect(
-            anchoredTo: anchor,
-            dark: true,
-            headerTitle: L("多引擎并行对照"),
-            headerSubtitle: L("勾选 2–%@ 个服务同时对比", CompareEngineSelection.maxParallelCount),
-            maxSelection: CompareEngineSelection.maxParallelCount,
-            itemsProvider: {
-                [
-                    MSnipOptionItem(id: "apple", title: L("Apple 离线翻译"), subtitle: L("免费离线"), isSelected: true),
-                    MSnipOptionItem(id: "llm", title: "DeepSeek Chat", subtitle: "LLM", isSelected: true),
-                    MSnipOptionItem(id: "cloud", title: L("腾讯云翻译"), subtitle: L("云翻译"), isSelected: false)
-                ]
-            },
-            footerProvider: {
-                MSnipOptionFooterAction(title: L("切回单引擎模式"), symbol: "arrow.uturn.backward") {}
-            },
-            onToggle: { _, _ in }
-        )
-        render(MSnipOptionPopover.shared.debugContentView, "option-compare")
+        failures += auditComparePopover(anchor: anchor, dir: dir, suffix: suffix)
 
         var selectedIDs: [String] = []
         MSnipOptionPopover.shared.showSingleSelect(

@@ -127,6 +127,57 @@ func testLocalization() {
 
     // 5) 源码键与英文译文表、繁体转换结果审计
     auditLocalizationTables()
+    testLocalizationRewriting()
+    testIndexedStrings()
+}
+
+private func testLocalizationRewriting() {
+    let untouched = ##"""
+    // L("注释")
+    /* /* L("内层") */ L("外层") */
+    func L(_ key: String) {}
+    some.L("成员"); URL("URL"); let a = #"L("普通文字")"#
+    """##
+    let code = ##"""
+    let a = "👨‍👩‍👦 \(L("第 %@ 行", L("内层")))"
+    let b = #"原始字符串 \#(L("引号\"和\n换行"))"#
+    let c = L("\u{5185}层")
+    """##
+    let converted = ##"""
+    let a = "👨‍👩‍👦 \(L(5, L(0)))"
+    let b = #"原始字符串 \#(L(2))"#
+    let c = L(0)
+    """##
+    let scan = LocalizationScanner(untouched + "\n" + code)
+    check(scan.literals.map(\.value) == ["第 %@ 行", "内层", "引号\"和\n换行", "内层"], "只识别实际调用，支持插值与转义")
+    let ids = ["第 %@ 行": 5, "引号\"和\n换行": 2, "内层": 0]
+    check(scan.replacingKeys(using: ids) == untouched + "\n" + converted, "编号替换不能改动注释、参数和其他文字")
+    check(scan.replacingKeys(using: ["内层": 0]) == nil, "缺少编号时拒绝输出不完整源码")
+    for source in [#"L(variable)"#, #"L("插值 \(n)")"#, "L(\"\"\"\n多行\n\"\"\")", ##"L(#"原始"#)"##] {
+        let invalid = LocalizationScanner(source)
+        check(!invalid.problems.isEmpty && invalid.replacingKeys(using: ids) == nil, "拒绝不能静态替换的键：\(source)")
+    }
+}
+
+private func testIndexedStrings() {
+    func decode(_ raw: Data, count: Int, expectedDigest: String? = nil) -> IndexedStrings? {
+        guard let packed = try? (raw as NSData).compressed(using: .lzma) as Data else { return nil }
+        return IndexedStrings(compressed: packed, digest: expectedDigest ?? IndexedStrings.digest(packed), count: count)
+    }
+    let raw = Data("第一行\n%@\0⚙️\0".utf8)
+    guard let table = decode(raw, count: 2) else { check(false, "无法解压编号文案"); return }
+    check(table[0] == "第一行\n%@" && table[1] == "⚙️", "偏移量必须按 UTF-8 字节计算")
+    check(table[Int.min] == nil && table[2] == nil && table[Int.max] == nil, "无效编号不可越界")
+    check(decode(raw, count: 1) == nil && decode(raw, count: 3) == nil, "拒绝条数不一致的文案表")
+    if let packed = try? (raw as NSData).compressed(using: .lzma) as Data {
+        let swapped = Data("⚙️\0第一行\n%@\0".utf8)
+        check(decode(swapped, count: 2, expectedDigest: IndexedStrings.digest(packed)) == nil, "相同条数的错版文案表不能串位")
+    }
+    let invalid = Data([0x10, 0x11, 0x12])
+    check(IndexedStrings(compressed: invalid, digest: IndexedStrings.digest(invalid), count: 1) == nil, "损坏的压缩数据须安全失败")
+    for broken in [Data("无结尾".utf8), Data("\0开头".utf8), Data("a\0\0b\0".utf8), Data([0xff, 0])] {
+        check(decode(broken, count: broken.filter { $0 == 0 }.count) == nil, "拒绝缺失分隔符、空条目和非法 UTF-8")
+    }
 }
 
 private let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -185,9 +236,9 @@ private func sourceLocalizationKeys() -> (keys: Set<String>, problems: [String])
             .filter { $0.pathExtension == "swift" }
         for file in files {
             guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let (keys, issues) = extractLocalizationKeys(from: source)
-            usedKeys.formUnion(keys)
-            problems += issues.map { "\(file.lastPathComponent): \($0)" }
+            let scan = LocalizationScanner(source)
+            usedKeys.formUnion(scan.literals.map(\.value))
+            problems += scan.problems.map { "\(file.lastPathComponent): \($0)" }
         }
     }
     return (usedKeys, problems)
@@ -222,7 +273,7 @@ private func auditEnglishTable(usedKeys: Set<String>) {
     checkCompressedTableLoading(source: tableURL, expected: raw)
 }
 
-/// 打包后的译文表是 LZMA 压缩的 `Localizable.strings.lzma`：Foundation 压缩与 bundle.sh 所用 compression_tool 产出的文件都要能原样读回
+/// 验证键值表的通用读法。繁体打包后仍使用此格式，英文的编号表另测。
 private func checkCompressedTableLoading(source: URL, expected: [String: String]) {
     check(MSnipL10n.loadTable(contentsOf: source) == expected, "未压缩的 .strings 应原样解析")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("msnip-l10n-\(UUID().uuidString)")
@@ -246,130 +297,4 @@ private func checkCompressedTableLoading(source: URL, expected: [String: String]
     check(process.terminationStatus == 0 && MSnipL10n.loadTable(contentsOf: viaTool) == expected,
           "bundle.sh 用 compression_tool 压缩的译文表应能原样读回")
     check(MSnipL10n.loadTable(contentsOf: dir.appendingPathComponent("missing.strings.lzma")) == nil, "文件不存在时应返回 nil")
-}
-
-/// 从 Swift 源码中提取 `L("…")` 的键（按 Swift 转义规则还原），并报告无法静态审计的调用
-private func extractLocalizationKeys(from source: String) -> (keys: [String], problems: [String]) {
-    var scanner = SwiftLiteralScanner(chars: Array(source.unicodeScalars))
-    scanner.scanCode(untilCloseParen: false)
-    return (scanner.keys, scanner.problems)
-}
-
-/// 极简 Swift 词法扫描：跳过注释与普通/原始/多行字符串，但会进入插值表达式继续寻找嵌套的 `L(`
-private struct SwiftLiteralScanner {
-    let chars: [Unicode.Scalar]
-    var i = 0
-    var line = 1
-    var keys: [String] = []
-    var problems: [String] = []
-
-    init(chars: [Unicode.Scalar]) { self.chars = chars }
-
-    private func at(_ k: Int) -> Unicode.Scalar? { k < chars.count ? chars[k] : nil }
-    private func isIdent(_ c: Unicode.Scalar) -> Bool { CharacterSet.alphanumerics.contains(c) || c == "_" }
-
-    mutating func scanCode(untilCloseParen: Bool) {
-        var depth = 0
-        while let c = at(i) {
-            switch c {
-            case "\n":
-                line += 1; i += 1
-            case "/" where at(i + 1) == "/":
-                while let d = at(i), d != "\n" { i += 1 }
-            case "/" where at(i + 1) == "*":
-                i += 2
-                while let d = at(i), !(d == "*" && at(i + 1) == "/") { if d == "\n" { line += 1 }; i += 1 }
-                i += 2
-            case "(":
-                depth += 1; i += 1
-            case ")":
-                i += 1
-                if untilCloseParen && depth == 0 { return }
-                depth -= 1
-            case "#" where at(i + 1) == "\"" || at(i + 1) == "#":
-                skipRawString()
-            case "\"":
-                _ = readString()
-            case "L" where at(i + 1) == "(" && (i == 0 || !(isIdent(chars[i - 1]) || chars[i - 1] == ".")):
-                let before = String(String.UnicodeScalarView(chars[max(0, i - 5)..<i]))
-                i += 2
-                depth += 1
-                if before.hasSuffix("func ") { continue }
-                guard at(i) == "\"" else { problems.append("第 \(line) 行 L( 后不是字符串字面量"); continue }
-                let startLine = line
-                let (value, interpolated, multiline) = readString()
-                if multiline {
-                    problems.append("第 \(startLine) 行 L() 不支持多行字符串")
-                } else if interpolated {
-                    problems.append("第 \(startLine) 行 L() 的键含插值，请改为 %@ 占位符")
-                } else {
-                    keys.append(value)
-                }
-            default:
-                i += 1
-            }
-        }
-    }
-
-    /// 读取以 `"` 或 `"""` 开头的字符串，遇到 `\(` 时递归扫描插值表达式
-    private mutating func readString() -> (String, Bool, Bool) {
-        let multiline = at(i + 1) == "\"" && at(i + 2) == "\""
-        i += multiline ? 3 : 1
-        var value = String.UnicodeScalarView()
-        var interpolated = false
-        while let c = at(i) {
-            if c == "\"" {
-                if !multiline { i += 1; break }
-                if at(i + 1) == "\"" && at(i + 2) == "\"" { i += 3; break }
-            }
-            if c == "\n" {
-                line += 1
-                if !multiline { i += 1; break }
-            }
-            if c == "\\", let e = at(i + 1) {
-                i += 2
-                switch e {
-                case "n": value.append("\n")
-                case "t": value.append("\t")
-                case "r": value.append("\r")
-                case "0": value.append("\0")
-                case "(":
-                    interpolated = true
-                    scanCode(untilCloseParen: true)
-                case "u":
-                    var hex = ""
-                    i += 1
-                    while let h = at(i), h != "}" { hex.unicodeScalars.append(h); i += 1 }
-                    i += 1
-                    if let v = UInt32(hex, radix: 16), let s = Unicode.Scalar(v) { value.append(s) }
-                default: value.append(e)
-                }
-                continue
-            }
-            value.append(c)
-            i += 1
-        }
-        return (String(value), interpolated, multiline)
-    }
-
-    private mutating func skipRawString() {
-        var hashes = 0
-        while at(i) == "#" { hashes += 1; i += 1 }
-        guard at(i) == "\"" else { return }
-        let multiline = at(i + 1) == "\"" && at(i + 2) == "\""
-        let quotes = multiline ? 3 : 1
-        i += quotes
-        while let c = at(i) {
-            if c == "\n" { line += 1 }
-            if c == "\"" {
-                var k = i
-                var q = 0
-                while at(k) == "\"", q < quotes { q += 1; k += 1 }
-                var h = 0
-                while at(k) == "#", h < hashes { h += 1; k += 1 }
-                if q == quotes && h == hashes { i = k; return }
-            }
-            i += 1
-        }
-    }
 }

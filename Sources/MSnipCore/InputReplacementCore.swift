@@ -62,7 +62,7 @@ public enum InputReplacementFailure: Error, Equatable, Sendable {
 public struct InputReplacementSnapshot: Equatable, Sendable {
     public static let maxCharacterCount = 12_000
 
-    public enum CaptureKind: Equatable, Sendable {
+    public enum CaptureKind: String, Equatable, Sendable {
         case axRange
         case axTextMarkers
         case clipboardFallback

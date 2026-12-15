@@ -91,7 +91,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         searchBox.layer?.borderColor = ResultTheme.cgColor(dark ? GeekTheme.borderStrong : MSnipUITheme.borderStrong, dark: dark)
         root.addSubview(searchBox)
 
-        let iconView = GeekSymbolIconView(symbol: "magnifyingglass", tint: dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
+        let iconView = GeekCustomDrawView.symbol("magnifyingglass", tint: dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
         iconView.frame = NSRect(x: 10, y: 0, width: 16, height: 34)
         searchBox.addSubview(iconView)
 
@@ -260,7 +260,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         guard rows.indices.contains(row) else { return nil }
         switch rows[row] {
         case .header(let title):
-            return GeekListHeaderView(title: title, color: isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, insetX: 16, topPad: 2)
+            return GeekCustomDrawView.listHeader(title, color: isDark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, insetX: 16, topPad: 2)
 
         case .option(let raw, let title, let sub, let isCustomAct):
             let currentRaw: String

@@ -397,7 +397,9 @@ final class MSnipGlassCompanion {
             bg = existingBg
         } else {
             shadowWrapper?.removeFromSuperview()
-            let createdWrap = CompanionShadowHostView(frame: targetFrame)
+            let createdWrap = GeekCustomDrawView(frame: targetFrame, flipped: false, passThrough: true)
+            createdWrap.wantsLayer = true
+            createdWrap.layer?.masksToBounds = false
             let createdBg = MSnipGlassBackdropView(frame: NSRect(origin: .zero, size: targetFrame.size), role: role, cornerRadius: cornerRadius)
             createdBg.autoresizingMask = [.width, .height]
             createdWrap.addSubview(createdBg)
@@ -454,18 +456,6 @@ final class MSnipGlassCompanion {
             layer.shadowPath = nil
         }
     }
-}
-
-private final class CompanionShadowHostView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = false
-    }
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-    override func accessibilityChildren() -> [Any]? { [] }
 }
 
 /// 带外围投影留白的独立悬浮卡容器（供 ToastHUD / 速览卡在保持面板坐标系不变的前提下承载真毛玻璃背板与柔和投影）

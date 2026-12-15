@@ -8,12 +8,6 @@ final class PassThroughLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// 穿透鼠标事件的图标视图（让并行卡片标题栏整体作为折叠点击热区）
-private final class PassThroughImageView: NSImageView {
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 /// 可选透传滚轮事件的滚动容器：多引擎并行卡片启用透传后不拦截滚轮/触控板手势，全部交由外层单一主滚动条顺滑滚动
 final class PassThroughScrollView: NSScrollView {
     var forwardsScrollWheelToParent = false
@@ -335,7 +329,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
     var onRetranslate: (() -> Void)?
 
     private let divider = NSView()
-    private let collapseChevron = PassThroughImageView()
+    private let collapseChevron = GeekCustomDrawView(passThrough: true, allowWindowDrag: false)
     private var headerClickRect: NSRect = .zero
     private var headerToolTipTag: NSView.ToolTipTag?
     let titleLabel: NSTextField
@@ -391,7 +385,10 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         divider.wantsLayer = true
         addSubview(divider)
 
-        collapseChevron.imageScaling = .scaleProportionallyDown
+        collapseChevron.onDraw = { [weak self] _, _, b in
+            guard let self else { return }
+            GeekTheme.drawSymbol(self.isCollapsed ? "chevron.right" : "chevron.down", pointSize: 9.0, weight: .semibold, in: b, alpha: 1.0, tint: ResultTheme.inkMuted)
+        }
         collapseChevron.isHidden = !isParallel
         addSubview(collapseChevron)
         addSubview(titleLabel)
@@ -416,7 +413,6 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         retranslateBtn.toolTip = L("重新请求此引擎")
         retranslateBtn.setAccessibilityLabel(L("重新请求此引擎"))
         retranslateBtn.onClick = { [weak self] in self?.onRetranslate?() }
-        retranslateBtn.isHidden = !isParallel
         addSubview(retranslateBtn)
 
         addSubview(scrollView)
@@ -435,10 +431,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
     }
 
     private func syncCollapseVisualState() {
-        let symbol = isCollapsed ? "chevron.right" : "chevron.down"
-        let cfg = NSImage.SymbolConfiguration(pointSize: 9.0, weight: .semibold)
-        collapseChevron.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
-        collapseChevron.contentTintColor = ResultTheme.inkMuted
+        collapseChevron.needsDisplay = true
         divider.isHidden = isParallelCard && isCollapsed
         scrollView.isHidden = isParallelCard && isCollapsed
     }
@@ -483,7 +476,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         let border = (isParallelCard && isSelectedCard) ? ResultTheme.accent.withAlphaComponent(0.55) : ResultTheme.borderHairline
         layer?.borderColor = ResultTheme.cgColor(border, dark: dark)
         divider.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.borderHairline, dark: dark)
-        collapseChevron.contentTintColor = ResultTheme.inkMuted
+        collapseChevron.needsDisplay = true
     }
 
     func measuredTextHeight(forCardWidth width: CGFloat) -> CGFloat {
@@ -506,8 +499,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
 
         var rightX = W - 5
         let btnY = round(hdrY + (hdrH - 18) * 0.5)
-        let btns: [OCRPillButton] = retranslateBtn.isHidden ? [copyBtn, speakBtn] : [retranslateBtn, copyBtn, speakBtn]
-        for b in btns {
+        for b in [retranslateBtn, copyBtn, speakBtn] {
             rightX -= 18
             b.frame = NSRect(x: rightX, y: btnY, width: 18, height: 18)
             rightX -= 3

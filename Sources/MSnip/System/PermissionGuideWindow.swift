@@ -25,8 +25,8 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
     private var lastScreenGranted = false
     private var lastAXGranted = false
 
-    private var screenRow: PermissionRowView!
-    private var axRow: PermissionRowView!
+    private var screenActionPill: PillControl!
+    private var axActionPill: PillControl!
     private var relaunchPill: PillControl!
     private var donePill: PillControl!
 
@@ -131,20 +131,68 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         let rowW = w - 36
         let header = buildHeaderView(width: rowW)
         header.frame = NSRect(x: 18, y: 28, width: rowW, height: 36)
-        screenRow = PermissionRowView(
-            frame: NSRect(x: 18, y: 78, width: rowW, height: 54), kind: .screenRecording,
+        let (screenRow, screenPill) = makePermissionRow(
+            frame: NSRect(x: 18, y: 78, width: rowW, height: 54), isScreenRecording: true,
             title: L("屏幕录制"), subtitle: L("捕获屏幕画面与像素级放大取色")
         ) { [weak self] in self?.openPane(.screenRecording) }
-        axRow = PermissionRowView(
-            frame: NSRect(x: 18, y: 140, width: rowW, height: 54), kind: .accessibility,
+        let (axRow, axPill) = makePermissionRow(
+            frame: NSRect(x: 18, y: 140, width: rowW, height: 54), isScreenRecording: false,
             title: L("辅助功能"), subtitle: L("智能识别窗口与多层控件矩阵边界")
         ) { [weak self] in self?.openPane(.accessibility) }
+        screenActionPill = screenPill
+        axActionPill = axPill
         relaunchPill = PillControl(frame: NSRect(x: 18, y: 206, width: 68, height: 24), title: L("重启生效"), style: .subtleButton) { [weak self] in self?.relaunchApp() }
         donePill = PillControl(frame: NSRect(x: w - 18 - 62, y: 206, width: 62, height: 24), title: L("完成"), style: .subtleButton) { [weak self] in self?.closeAll() }
         [header, screenRow, axRow, relaunchPill, donePill].forEach { root.addSubview($0) }
 
         self.panel = p
         return p
+    }
+
+    private func makePermissionRow(
+        frame: NSRect, isScreenRecording: Bool, title: String, subtitle: String, onAction: @escaping () -> Void
+    ) -> (GeekCustomDrawView, PillControl) {
+        let row = GeekCustomDrawView(frame: frame) { view, ctx, b in
+            let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ctx.drawRoundedRect(
+                b.insetBy(dx: 0.5, dy: 0.5), radius: 10,
+                fill: (isDark ? MSnipUITheme.rgba(0xFFFFFF0D) : MSnipUITheme.rgba(0x00000006)).cgColor,
+                stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x00000017)).cgColor
+            )
+        }
+        let actionPill = PillControl(
+            frame: NSRect(x: frame.width - 12 - 66, y: round((frame.height - 25) * 0.5), width: 66, height: 25),
+            title: L("允许"), style: .primaryButton, onClick: onAction
+        )
+        let badge = GeekCustomDrawView(frame: NSRect(x: 12, y: round((frame.height - 30) * 0.5), width: 30, height: 30), flipped: false) { _, ctx, b in
+            if isScreenRecording {
+                ctx.fillRoundedRect(b.insetBy(dx: 1, dy: 1), radius: 7.5, color: NSColor.labelColor.withAlphaComponent(0.08).cgColor)
+            } else {
+                let circleRect = b.insetBy(dx: 1.5, dy: 1.5)
+                ctx.saveGState()
+                ctx.addEllipse(in: circleRect); ctx.clip()
+                if let grad = CGGradient(colorsSpace: ColorSpaces.sRGB, colors: [MSnipUITheme.rgba(0x249EFFFF).cgColor, MSnipUITheme.rgba(0x0073F5FF).cgColor] as CFArray, locations: [0, 1]) {
+                    ctx.drawLinearGradient(grad, start: CGPoint(x: circleRect.midX, y: circleRect.maxY), end: CGPoint(x: circleRect.midX, y: circleRect.minY), options: [])
+                }
+                ctx.restoreGState()
+                ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFE0).cgColor)
+                ctx.setLineWidth(1.1)
+                ctx.strokeEllipse(in: circleRect.insetBy(dx: 2.0, dy: 2.0))
+            }
+        }
+        let symbolView = NSImageView(frame: badge.bounds)
+        symbolView.imageAlignment = .alignCenter
+        symbolView.image = isScreenRecording ? NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: nil) : MSnipUITheme.systemSymbol("figure.arms.open")
+        symbolView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: isScreenRecording ? 15.5 : 13, weight: isScreenRecording ? .medium : .bold)
+        symbolView.contentTintColor = isScreenRecording ? .labelColor : .white
+        badge.addSubview(symbolView)
+
+        let titleLabel = NSTextField.msnipLabel(title, size: 13, weight: .semibold, color: .labelColor)
+        let subLabel = NSTextField.msnipLabel(subtitle, size: 11, color: .secondaryLabelColor, truncate: .byTruncatingTail)
+        subLabel.toolTip = subtitle
+        GeekTheme.placeTwoLineStack(titleLabel, subLabel, x: 52, width: actionPill.frame.minX - 8 - 52, centerY: frame.height * 0.5, gap: 1.5)
+        row.addSubview(badge); row.addSubview(titleLabel); row.addSubview(subLabel); row.addSubview(actionPill)
+        return (row, actionPill)
     }
 
     private func buildHeaderView(width: CGFloat) -> NSView {
@@ -230,11 +278,11 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
     }
 
     private func updateUI(screenOK: Bool, axOK: Bool) {
-        screenRow.actionPill.title = screenOK ? L("✓ 已开启") : L("允许")
-        screenRow.actionPill.style = screenOK ? .grantedBadge : .primaryButton
+        screenActionPill.title = screenOK ? L("✓ 已开启") : L("允许")
+        screenActionPill.style = screenOK ? .grantedBadge : .primaryButton
 
-        axRow.actionPill.title = axOK ? L("✓ 已开启") : L("允许")
-        axRow.actionPill.style = axOK ? .grantedBadge : (screenOK ? .primaryButton : .subtleButton)
+        axActionPill.title = axOK ? L("✓ 已开启") : L("允许")
+        axActionPill.style = axOK ? .grantedBadge : (screenOK ? .primaryButton : .subtleButton)
 
         relaunchPill.isHidden = screenOK
         donePill.style = (screenOK && axOK) ? .primaryButton : .subtleButton
@@ -502,92 +550,6 @@ final class CircleIconButton: NSView {
             ctx.setFillColor(NSColor.labelColor.withAlphaComponent(alpha).cgColor)
             ctx.fillEllipse(in: bounds)
         }
-    }
-}
-
-/// 权限类型图标徽章（复刻 ChatGPT SkyPermissions 的屏幕录制取景框与辅助功能蓝圆徽章）
-private final class PermissionBadgeView: NSView {
-    enum Kind {
-        case screenRecording
-        case accessibility
-    }
-
-    private let kind: Kind
-    private let symbolView = NSImageView()
-
-    init(frame: NSRect, kind: Kind) {
-        self.kind = kind
-        super.init(frame: frame)
-        symbolView.frame = bounds
-        symbolView.imageAlignment = .alignCenter
-        switch kind {
-        case .screenRecording:
-            symbolView.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: nil)
-            symbolView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15.5, weight: .medium)
-            symbolView.contentTintColor = .labelColor
-        case .accessibility:
-            symbolView.image = MSnipUITheme.systemSymbol("figure.arms.open")
-            symbolView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
-            symbolView.contentTintColor = .white
-        }
-        addSubview(symbolView)
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        switch kind {
-        case .screenRecording:
-            ctx.fillRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 7.5, color: NSColor.labelColor.withAlphaComponent(0.08).cgColor)
-        case .accessibility:
-            let circleRect = bounds.insetBy(dx: 1.5, dy: 1.5)
-            ctx.saveGState()
-            ctx.addEllipse(in: circleRect); ctx.clip()
-            if let grad = CGGradient(colorsSpace: ColorSpaces.sRGB, colors: [MSnipUITheme.rgba(0x249EFFFF).cgColor, MSnipUITheme.rgba(0x0073F5FF).cgColor] as CFArray, locations: [0, 1]) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: circleRect.midX, y: circleRect.maxY), end: CGPoint(x: circleRect.midX, y: circleRect.minY), options: [])
-            }
-            ctx.restoreGState()
-            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFFE0).cgColor)
-            ctx.setLineWidth(1.1)
-            ctx.strokeEllipse(in: circleRect.insetBy(dx: 2.0, dy: 2.0))
-        }
-    }
-}
-
-/// ChatGPT 风格的独立圆角权限条目卡片（左图标 + 双行说明 + 右侧胶囊按钮）
-private final class PermissionRowView: NSView {
-    let actionPill: PillControl
-    override var isFlipped: Bool { true }
-
-    init(frame: NSRect, kind: PermissionBadgeView.Kind, title: String, subtitle: String, onAction: @escaping () -> Void) {
-        self.actionPill = PillControl(
-            frame: NSRect(x: frame.width - 12 - 66, y: round((frame.height - 25) * 0.5), width: 66, height: 25),
-            title: L("允许"), style: .primaryButton, onClick: onAction
-        )
-        super.init(frame: frame)
-
-        let badge = PermissionBadgeView(frame: NSRect(x: 12, y: round((frame.height - 30) * 0.5), width: 30, height: 30), kind: kind)
-        let titleLabel = NSTextField.msnipLabel(title, size: 13, weight: .semibold, color: .labelColor)
-        let subLabel = NSTextField.msnipLabel(subtitle, size: 11, color: .secondaryLabelColor, truncate: .byTruncatingTail)
-        subLabel.toolTip = subtitle
-        GeekTheme.placeTwoLineStack(titleLabel, subLabel, x: 52, width: actionPill.frame.minX - 8 - 52, centerY: frame.height * 0.5, gap: 1.5)
-
-        addSubview(badge); addSubview(titleLabel); addSubview(subLabel); addSubview(actionPill)
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ctx.drawRoundedRect(
-            bounds.insetBy(dx: 0.5, dy: 0.5), radius: 10,
-            fill: (isDark ? MSnipUITheme.rgba(0xFFFFFF0D) : MSnipUITheme.rgba(0x00000006)).cgColor,
-            stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x00000017)).cgColor
-        )
     }
 }
 

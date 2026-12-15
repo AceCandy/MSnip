@@ -5,13 +5,54 @@ import MSnipCore
 
 /// ChatGPT 风格的悬浮蓝白贴纸上指箭头（GPU CoreAnimation 轻柔上弹拉伸，待机 0% CPU）
 final class HintArrowView: NSView {
-    private let glyphView = ArrowGlyphView()
+    private let glyphView = GeekCustomDrawView(flipped: false) { _, ctx, b in
+        let cx = b.midX
+        let bottomY: CGFloat = 10, wingY: CGFloat = 24.5, tipY: CGFloat = 39.5
+        let halfShaft: CGFloat = 5.2, halfWing: CGFloat = 12.6
+        let pts: [(CGPoint, CGFloat)] = [
+            (CGPoint(x: cx, y: tipY), 2.6),
+            (CGPoint(x: cx - halfWing, y: wingY), 2.3),
+            (CGPoint(x: cx - halfShaft, y: wingY), 1.0),
+            (CGPoint(x: cx - halfShaft, y: bottomY), 2.4),
+            (CGPoint(x: cx + halfShaft, y: bottomY), 2.4),
+            (CGPoint(x: cx + halfShaft, y: wingY), 1.0),
+            (CGPoint(x: cx + halfWing, y: wingY), 2.3)
+        ]
+        let path = CGMutablePath()
+        let n = pts.count
+        path.move(to: CGPoint(x: (pts[n - 1].0.x + pts[0].0.x) * 0.5, y: (pts[n - 1].0.y + pts[0].0.y) * 0.5))
+        for i in 0..<n {
+            path.addArc(tangent1End: pts[i].0, tangent2End: pts[(i + 1) % n].0, radius: pts[i].1)
+        }
+        path.closeSubpath()
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 5.5, color: MSnipUITheme.rgba(0x0000004C).cgColor)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.addPath(path)
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.setLineWidth(5.6)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let colors = [MSnipUITheme.rgba(0x2494FFFF).cgColor, MSnipUITheme.rgba(0x0070F5FF).cgColor] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: cx, y: tipY), end: CGPoint(x: cx, y: bottomY), options: [])
+        }
+        ctx.restoreGState()
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         layer?.masksToBounds = false
+        glyphView.wantsLayer = true
+        glyphView.layer?.backgroundColor = NSColor.clear.cgColor
+        glyphView.layer?.masksToBounds = false
         glyphView.frame = bounds
         glyphView.autoresizingMask = [.width, .height]
         addSubview(glyphView)
@@ -40,75 +81,6 @@ final class HintArrowView: NSView {
         group.repeatCount = .infinity
         group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         gl.add(group, forKey: "chatgpt.arrow.bounce")
-    }
-}
-
-private final class ArrowGlyphView: NSView {
-    override var isOpaque: Bool { false }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.masksToBounds = false
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let cx = bounds.midX
-        let bottomY: CGFloat = 10
-        let wingY: CGFloat = 24.5
-        let tipY: CGFloat = 39.5
-        let halfShaft: CGFloat = 5.2
-        let halfWing: CGFloat = 12.6
-
-        let pts: [(CGPoint, CGFloat)] = [
-            (CGPoint(x: cx, y: tipY), 2.6),
-            (CGPoint(x: cx - halfWing, y: wingY), 2.3),
-            (CGPoint(x: cx - halfShaft, y: wingY), 1.0),
-            (CGPoint(x: cx - halfShaft, y: bottomY), 2.4),
-            (CGPoint(x: cx + halfShaft, y: bottomY), 2.4),
-            (CGPoint(x: cx + halfShaft, y: wingY), 1.0),
-            (CGPoint(x: cx + halfWing, y: wingY), 2.3)
-        ]
-
-        let path = CGMutablePath()
-        let n = pts.count
-        let midStart = CGPoint(x: (pts[n - 1].0.x + pts[0].0.x) * 0.5, y: (pts[n - 1].0.y + pts[0].0.y) * 0.5)
-        path.move(to: midStart)
-        for i in 0..<n {
-            let curr = pts[i].0
-            let next = pts[(i + 1) % n].0
-            path.addArc(tangent1End: curr, tangent2End: next, radius: pts[i].1)
-        }
-        path.closeSubpath()
-
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 5.5, color: MSnipUITheme.rgba(0x0000004C).cgColor)
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-
-        ctx.addPath(path)
-        ctx.setStrokeColor(NSColor.white.cgColor)
-        ctx.setLineWidth(5.6)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
-
-        ctx.saveGState()
-        ctx.addPath(path)
-        ctx.clip()
-        let colors = [
-            MSnipUITheme.rgba(0x2494FFFF).cgColor,
-            MSnipUITheme.rgba(0x0070F5FF).cgColor
-        ] as CFArray
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(grad, start: CGPoint(x: cx, y: tipY), end: CGPoint(x: cx, y: bottomY), options: [])
-        }
-        ctx.restoreGState()
-        ctx.endTransparencyLayer()
-        ctx.restoreGState()
     }
 }
 

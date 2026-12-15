@@ -179,9 +179,6 @@ extension TranslationSettingsWindow {
         autoSnapSwitch.isOn = cfg.autoSnapEnabled
         modeControls.languagePill?.selectedIndex = MSnipInterfaceLanguage.allCases.firstIndex(of: .current()) ?? 0
         keychainSwitch?.isOn = draft.preferKeychainStorage
-        if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: cfg.ocrPresentation) { modeControls.ocrModeSegment?.selectedIndex = oIdx }
-        modeControls.translateModeSegment?.selectedIndex = cfg.translateAutoOpenDualPane ? 1 : 0
-        modeControls.transTabDualSwitch?.isOn = cfg.translateAutoOpenDualPane
         let supportedFmts = CaptureExportFormat.supportedFormats
         let resolvedFmt = cfg.exportImageFormat.resolvedForCurrentOS
         if let eIdx = supportedFmts.firstIndex(of: resolvedFmt) { modeControls.exportFmtPill?.selectedIndex = eIdx }

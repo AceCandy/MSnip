@@ -310,7 +310,14 @@ extension RecordingTrimWindowController {
         if plan.speed != .normal { parts.append(plan.speed.label) }
         if plan.muteAudio && plan.outputFormat == .mp4 { parts.append(L("静音")) }
         if sourceFormat == .mp4 && plan.outputFormat == .gif { parts.append("→ GIF") }
-        metaPill?.text = parts.joined(separator: " · ")
+        metaPillText = parts.joined(separator: " · ")
+        if let pill = metaPill {
+            let w = ceil(GeekTheme.measureTextWidth(metaPillText, font: .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold))) + 16
+            if let parent = pill.superview {
+                pill.frame = NSRect(x: parent.bounds.width - w - 10, y: parent.bounds.height - 30, width: w, height: 22)
+            }
+            pill.needsDisplay = true
+        }
     }
 
     enum ExportTarget { case copy, quickSave, saveAs }

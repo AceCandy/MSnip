@@ -345,10 +345,8 @@ public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
         }
 
         // 3) 译文卡片组按内容定高：
-        //    - 单引擎：几个字占一行高，长文撑开至 260pt 后在卡内滚动（无外层滚动条）
-        //    - 多引擎并行：未折叠卡片按真实文本高度完整展开，统一由外层主滚动条顺滑滚动（杜绝双层嵌套抢滚轮）；
-        //      4–6 个引擎时适当收紧单行最小高度与原文占比，确保多卡一屏全览更从容；
-        //      已折叠卡片收拢为紧凑标题栏（cardHeaderHeight + 4）
+        //    - 单引擎与多引擎统一按真实文本高度自然撑开至窗口上限（不再硬截在 260pt），超出窗口上限再滚动；
+        //    - 多引擎 4–6 个服务时收紧单行最小高度与原文占比；已折叠卡片收拢为紧凑标题栏（cardHeaderHeight + 4）
         let count = max(1, resultContentHeights.count)
         let isParallel = count > 1
         let isDenseParallel = count >= 4
@@ -359,13 +357,12 @@ public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
             }
             let textH = idx < resultContentHeights.count ? resultContentHeights[idx] : 40
             let minH: CGFloat = isDenseParallel ? 60 : (isParallel ? 66 : 80)
-            let naturalH = max(minH, ceil(textH) + perCardChrome)
-            return isParallel ? naturalH : min(260, naturalH)
+            return max(minH, ceil(textH) + perCardChrome)
         }
         let stackedResultsH = perCards.reduce(0, +) + CGFloat(max(0, count - 1)) * cardGap
         let gapCount = 1 + (desiredDict > 0 ? 1 : 0)
-        let parallelResultsBudget = max(400, clampedMax - chromeHeight - desiredSrc - desiredDict - CGFloat(gapCount) * cardGap)
-        let desiredResultsArea = min(isParallel ? parallelResultsBudget : 260, stackedResultsH)
+        let resultsBudget = max(400, clampedMax - chromeHeight - desiredSrc - desiredDict - CGFloat(gapCount) * cardGap)
+        let desiredResultsArea = min(resultsBudget, stackedResultsH)
 
         let rawTotal = chromeHeight + desiredSrc + desiredDict + desiredResultsArea + CGFloat(gapCount) * cardGap
         let finalWinH = min(clampedMax, max(minWindowHeight, round(rawTotal)))
@@ -400,6 +397,52 @@ public struct TextTranslateAutoHeightPlan: Equatable, Sendable {
 /// 多引擎并行对照勾选状态机（保证至少保留 1 个有效引擎、最多 `maxParallelCount` 个，退回单引擎时自动归一化清空 `compareIDs`）
 public enum CompareEngineSelection {
     public static let maxParallelCount = 6
+
+    /// 按当前任务模式筛选可参与并行的服务：润色/纠错/解释仅保留大模型服务，跳过不支持的非大模型服务以免渲染报错卡
+    public static func profilesForMode(
+        _ profiles: [TranslationProviderProfile],
+        mode: TranslationTaskMode
+    ) -> [TranslationProviderProfile] {
+        mode.requiresLLM ? profiles.filter(\.kind.isLLMProtocol) : profiles
+    }
+
+    /// 将已勾选的并行服务按当前排序顺序置顶，其余未选服务跟在下方
+    public static func orderedProfiles(
+        _ profiles: [TranslationProviderProfile],
+        selectedIDs: [UUID]
+    ) -> [TranslationProviderProfile] {
+        var out: [TranslationProviderProfile] = []
+        var seen: [UUID] = []
+        for id in selectedIDs where !seen.contains(id) {
+            if let p = profiles.first(where: { $0.id == id }) {
+                seen.append(id)
+                out.append(p)
+            }
+        }
+        for p in profiles where !seen.contains(p.id) { out.append(p) }
+        return out
+    }
+
+    /// 调整并行列表内某项的上下顺序（支持拖拽与上下箭头）
+    public static func reorder(
+        from sourceIndex: Int,
+        to destinationIndex: Int,
+        compareIDs: [UUID],
+        availableIDs: [UUID]
+    ) -> [UUID] {
+        var valid: [UUID] = []
+        for id in compareIDs where availableIDs.contains(id) && !valid.contains(id) {
+            valid.append(id)
+            if valid.count >= maxParallelCount { break }
+        }
+        guard valid.count >= 2,
+              valid.indices.contains(sourceIndex),
+              valid.indices.contains(destinationIndex),
+              sourceIndex != destinationIndex else { return valid }
+        let moved = valid.remove(at: sourceIndex)
+        valid.insert(moved, at: destinationIndex)
+        return valid
+    }
 
     public static func effectiveSelected(
         compareIDs: [UUID],
@@ -597,5 +640,135 @@ public enum SelectionBubblePlacement {
         x = min(max(vf.minX + margin, x), max(vf.minX + margin, vf.maxX - margin - bubbleSize.width))
         y = min(max(vf.minY + margin, y), max(vf.minY + margin, vf.maxY - margin - bubbleSize.height))
         return CGRect(x: round(x), y: round(y), width: bubbleSize.width, height: bubbleSize.height)
+    }
+}
+
+/// 可用于语音择优的本机系统音色摘要（供 `SpeechVoiceSelector` 纯逻辑单测与筛选）
+public struct SpeechVoiceCandidate: Equatable, Sendable {
+    public let identifier: String
+    public let language: String
+    public let quality: Int
+    public let isNovelty: Bool
+    public let isPersonal: Bool
+
+    public init(identifier: String, language: String, quality: Int, isNovelty: Bool = false, isPersonal: Bool = false) {
+        self.identifier = identifier
+        self.language = language
+        self.quality = quality
+        self.isNovelty = isNovelty
+        self.isPersonal = isPersonal
+    }
+}
+
+/// 系统原生朗读音色择优：优先跟随 macOS「辅助功能 › 朗读内容」用户自选音色，其次自动选本机最高质量 Siri / 神经网络 / 增强音色
+public enum SpeechVoiceSelector {
+    static func normalizeLang(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-")
+            .lowercased()
+    }
+
+    static func primaryLang(_ raw: String) -> String {
+        let norm = normalizeLang(raw)
+        return norm.split(separator: "-").first.map(String.init) ?? norm
+    }
+
+    /// 针对目标 BCP-47 语种生成按精确度降序的偏好查询键（兼容 macOS `zh-Hans` / `zh-CN` / `en` 等多种写法）
+    static func preferenceLookupKeys(for language: String) -> [String] {
+        let norm = normalizeLang(language)
+        guard !norm.isEmpty else { return [] }
+        switch norm {
+        case "zh-cn", "zh-sg", "zh-hans":
+            return ["zh-cn", "zh-hans", "zh"]
+        case "zh-tw", "zh-hant":
+            return ["zh-tw", "zh-hant"]
+        case "zh-hk", "zh-mo", "yue", "yue-hk":
+            return ["zh-hk", "yue", "yue-hk", "zh-hant"]
+        default:
+            let primary = primaryLang(norm)
+            return primary == norm ? [norm] : [norm, primary]
+        }
+    }
+
+    /// 解析 `com.apple.Accessibility` 的 `SpokenContentDefaultVoiceSelectionsByLanguage`（交替数组或字典格式）
+    public static func preferredVoiceIdentifier(for language: String, from rawPreference: Any?) -> String? {
+        guard let rawPreference else { return nil }
+        var byLang: [String: String] = [:]
+        func extractID(_ value: Any) -> String? {
+            if let s = value as? String {
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? nil : t
+            }
+            if let dict = value as? [String: Any] {
+                for key in ["voiceId", "voiceIdentifier", "identifier"] {
+                    if let s = dict[key] as? String {
+                        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !t.isEmpty { return t }
+                    }
+                }
+            }
+            return nil
+        }
+
+        if let arr = rawPreference as? [Any] {
+            var i = 0
+            while i + 1 < arr.count {
+                if let langKey = arr[i] as? String, let vid = extractID(arr[i + 1]) {
+                    byLang[normalizeLang(langKey)] = vid
+                }
+                i += 2
+            }
+        } else if let dict = rawPreference as? [String: Any] {
+            for (langKey, val) in dict {
+                if let vid = extractID(val) {
+                    byLang[normalizeLang(langKey)] = vid
+                }
+            }
+        }
+
+        for key in preferenceLookupKeys(for: language) {
+            if let hit = byLang[key] { return hit }
+        }
+        return nil
+    }
+
+    /// 校验候选音色是否与目标语种的主语言兼容（允许 `en-GB` 用于 `en-US`，拒绝用中文音色读英文）
+    public static func isLanguageCompatible(_ voiceLang: String, for targetLang: String) -> Bool {
+        let vp = primaryLang(voiceLang), tp = primaryLang(targetLang)
+        if vp == tp { return true }
+        return (vp == "yue" && tp == "zh") || (vp == "zh" && tp == "yue")
+    }
+
+    /// 从本机已安装音色中为目标语种挑选最自然、最高质量的音色标识（排除新奇/个人/老式 Eloquence 与 MacinTalk 音色）
+    public static func bestVoiceIdentifier(
+        for language: String,
+        candidates: [SpeechVoiceCandidate],
+        preferredID: String? = nil
+    ) -> String? {
+        let target = normalizeLang(language)
+        if let pref = preferredID?.trimmingCharacters(in: .whitespacesAndNewlines), !pref.isEmpty,
+           let matched = candidates.first(where: { $0.identifier == pref && isLanguageCompatible($0.language, for: target) }) {
+            return matched.identifier
+        }
+
+        var best: SpeechVoiceCandidate?
+        var bestScore = Int.min
+        for pass in 0...1 {
+            for c in candidates where !c.isNovelty && !c.isPersonal {
+                let id = c.identifier.lowercased()
+                if id.hasPrefix("com.apple.eloquence.") || id.hasPrefix("com.apple.speech.synthesis.voice.") { continue }
+                let match = (pass == 0) ? (normalizeLang(c.language) == target) : isLanguageCompatible(c.language, for: target)
+                guard match else { continue }
+                var sc = c.quality * 100
+                if id.contains("siri.natural") || id.contains("siri.neural")
+                    || id.contains("gryphon-neural") || id.contains(".siri.") { sc += 60 }
+                if id.contains(".premium") || id.hasSuffix("_premium") { sc += 40 }
+                else if id.contains(".enhanced") || id.hasSuffix("_enhanced") { sc += 20 }
+                if id.contains(".super-compact") { sc -= 10 }
+                if sc > bestScore { best = c; bestScore = sc }
+            }
+            if let hit = best { return hit.identifier }
+        }
+        return nil
     }
 }

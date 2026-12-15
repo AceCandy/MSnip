@@ -91,7 +91,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         let searchBox = GeekSurfaceView(frame: NSRect(x: 12, y: 12, width: W - 24, height: 34), fill: GeekTheme.inputBg, border: GeekTheme.borderStrong, cornerRadius: 8.0, borderWidth: 1.0)
         root.addSubview(searchBox)
 
-        let icon = GeekSymbolIconView(symbol: "magnifyingglass", tint: GeekTheme.inkSecondary, frame: NSRect(x: 10, y: 0, width: 16, height: 34))
+        let icon = GeekCustomDrawView.symbol("magnifyingglass", tint: GeekTheme.inkSecondary, frame: NSRect(x: 10, y: 0, width: 16, height: 34))
         searchBox.addSubview(icon)
 
         let sf = NSTextField()
@@ -281,7 +281,7 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         guard rows.indices.contains(row) else { return nil }
         switch rows[row] {
         case .header(let title):
-            return GeekListHeaderView(title: title)
+            return GeekCustomDrawView.listHeader(title)
         case .option(let opt):
             return ProviderPickerRowView(
                 title: opt.title, subtitle: opt.subtitle, symbol: opt.symbol,

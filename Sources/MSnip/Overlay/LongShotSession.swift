@@ -425,7 +425,7 @@ final class LongShotSession {
 
     private func autoScrollFinished(_ end: ScrollAutoPilot.End) {
         guard phase == .capturing else { return }
-        MSnipLog.info(.capture, "Auto-scroll finished: \(end)")
+        MSnipLog.info(.capture, "Auto-scroll finished: \(end.rawValue)")
         if end == .notScrolling {
             setStatus(.warning, L("当前方向未检测到滚动 · 可先手动轻滚确定方向"))
             return
