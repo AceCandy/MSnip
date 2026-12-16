@@ -304,11 +304,17 @@ enum DebugSettingsSnapshot {
 
             let cornerBar = OverlayCornerSliderView()
             cornerBar.appearance = app
+            cornerBar.ratio = 0.36
+            writePNG(cornerBar, named: "\(suffix)-bar-corner-slider\(modeSuffix)", to: dir, background: bg)
             cornerBar.ratio = 1.0
             writePNG(cornerBar, named: "\(suffix)-bar-corner-slider-max\(modeSuffix)", to: dir, background: bg)
 
             let wmPanel = OverlayWatermarkPanelView()
             wmPanel.appearance = app
+            // 空文案、未勾选日期及各个分段被选中时的文字宽度也要纳入检查。
+            writePNG(wmPanel, named: "\(suffix)-bar-watermark-panel-off\(modeSuffix)", to: dir, background: bg)
+            wmPanel.activeStyle = .corner
+            writePNG(wmPanel, named: "\(suffix)-bar-watermark-panel-default\(modeSuffix)", to: dir, background: bg)
             wmPanel.activeStyle = .tiled; wmPanel.includeDate = true; wmPanel.textValue = "@msnip"
             wmPanel.sizeScaleValue = CaptureWatermarkConfig.sizeScale(forLevel: 100); wmPanel.opacityValue = 1.0
             writePNG(wmPanel, named: "\(suffix)-bar-watermark-panel\(modeSuffix)", to: dir, background: bg)

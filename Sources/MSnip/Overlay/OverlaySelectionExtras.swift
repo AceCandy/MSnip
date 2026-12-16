@@ -475,7 +475,59 @@ private final class BarcodeMenuActionProxy: NSObject {
     }
 }
 
-// MARK: - 选区右侧圆角比例悬浮滑块（可拖拽 / 滚轮 / 数字直输）
+// MARK: - 圆角与水印浮窗
+
+/// 两个浮窗共用输入框和滑杆。轨道两端是滑块中心的取值范围，悬停放大不改变落点。
+struct OverlayAdjustmentStyle {
+    let dark: Bool
+
+    @MainActor init(_ view: NSView) {
+        dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    var secondary: NSColor { dark ? MSnipUITheme.rgba(0xC7CEDCFF) : MSnipUITheme.inkSecondary }
+    var selection: NSColor { dark ? MSnipUITheme.rgba(0xABCFFFFF) : MSnipUITheme.accentHover }
+
+    func drawInput(_ ctx: CGContext, rect: CGRect, focused: Bool, hovered: Bool) {
+        let fill = dark ? MSnipUITheme.inputWellBg : MSnipUITheme.sidebarBg
+        ctx.fillRoundedRect(rect, radius: 6, color: fill.cgColor)
+        guard focused || hovered else { return }
+        let border = rect.insetBy(dx: 0.5, dy: 0.5)
+        let accent = MSnipUITheme.accent
+        if focused {
+            ctx.strokeRoundedRect(border, radius: 5.5, color: accent.withAlphaComponent(0.2).cgColor, lineWidth: 3)
+        }
+        ctx.strokeRoundedRect(border, radius: 5.5, color: accent.withAlphaComponent(focused ? 0.9 : 0.42).cgColor)
+    }
+
+    func drawSlider(_ ctx: CGContext, track: ClosedRange<CGFloat>, y: CGFloat, ratio: CGFloat, hovered: Bool, dragging: Bool) {
+        let width = track.upperBound - track.lowerBound
+        let rect = CGRect(x: track.lowerBound, y: y - 1.75, width: width, height: 3.5)
+        let position = width * min(1, max(0, ratio))
+        let accent = MSnipUITheme.accent
+        ctx.fillRoundedRect(rect, radius: 1.75, color: MSnipUITheme.rgba(dark ? 0x454C59FF : 0xD7DFE9FF).cgColor)
+        if position > 1 {
+            ctx.fillRoundedRect(CGRect(x: rect.minX, y: rect.minY, width: position, height: rect.height),
+                                radius: 1.75, color: accent.cgColor)
+        }
+
+        let r: CGFloat = dragging ? 6.5 : (hovered ? 6.25 : 5.75)
+        let thumb = CGRect(x: rect.minX + position - r, y: y - r, width: 2 * r, height: 2 * r)
+        if dragging {
+            ctx.setFillColor(accent.withAlphaComponent(0.2).cgColor)
+            ctx.fillEllipse(in: thumb.insetBy(dx: -2, dy: -2))
+        }
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 0.8), blur: 2,
+                      color: MSnipUITheme.rgba(dark ? 0x01030973 : 0x10234542).cgColor)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fillEllipse(in: thumb)
+        ctx.restoreGState()
+        ctx.setStrokeColor((dragging ? accent : MSnipUITheme.rgba(0x12193421)).cgColor)
+        ctx.setLineWidth(dragging ? 1 : 0.55)
+        ctx.strokeEllipse(in: thumb)
+    }
+}
 
 /// 选区右侧圆角比例悬浮胶囊（支持点击跳转、丝滑拖拽 0%~100%、滚轮微调与数字直接输入）
 final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
@@ -484,7 +536,6 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
             let clamped = min(1.0, max(0.0, ratio))
             if abs(ratio - clamped) > 0.0001 { ratio = clamped; return }
             if !isSyncingFromField && !isEditingInput { syncFieldText() }
-            syncFieldAppearance()
             needsDisplay = true
         }
     }
@@ -494,16 +545,22 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
 
     private let percentField = NSTextField()
     private var isSyncingFromField = false
-    private var isDraggingThumb = false { didSet { needsDisplay = true } }
+    private var isDraggingThumb = false {
+        didSet {
+            guard oldValue != isDraggingThumb else { return }
+            percentField.textColor = isDraggingThumb ? MSnipUITheme.accent : MSnipUITheme.inkPrimary
+            needsDisplay = true
+        }
+    }
     private var hoveredInput = false { didSet { if oldValue != hoveredInput { needsDisplay = true } } }
     private var hoveredTrack = false { didSet { if oldValue != hoveredTrack { needsDisplay = true } } }
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     static let barSize = NSSize(width: 168, height: 32)
-    private let trackMinX: CGFloat = 14
-    private let trackMaxX: CGFloat = 108
-    private var inputWellRect: CGRect { CGRect(x: 120, y: 5, width: 41, height: 22) }
+    private let track: ClosedRange<CGFloat> = 13...107
+    private let inputWellRect = CGRect(x: 119, y: 5, width: 42, height: 22)
+    private let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
 
     var isEditingInput: Bool { !isHidden && fieldHasFocus }
 
@@ -530,17 +587,22 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
     private func setupPercentField() {
         percentField.isBordered = false; percentField.isBezeled = false
         percentField.drawsBackground = false; percentField.backgroundColor = .clear
-        percentField.focusRingType = .none; percentField.alignment = .right
-        percentField.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        percentField.focusRingType = .none; percentField.alignment = .center
+        percentField.font = valueFont
+        percentField.textColor = MSnipUITheme.inkPrimary
+        percentField.setAccessibilityLabel(L("圆角"))
+        percentField.placeholderAttributedString = NSAttributedString(
+            string: "0", attributes: [.font: valueFont, .foregroundColor: MSnipUITheme.inkMuted]
+        )
         percentField.maximumNumberOfLines = 1; percentField.usesSingleLineMode = true
         percentField.cell?.isScrollable = true; percentField.cell?.wraps = false
         percentField.delegate = self; percentField.stringValue = "0"
         let well = inputWellRect
         let fh = ceil(percentField.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 60, height: 30)).height ?? 14)
         // 使用整数点 y，避免 1x 屏首次点击进入编辑态时 AppKit 焦点裁剪层错位导致数字上跳
-        percentField.frame = NSRect(x: well.minX + 2, y: well.minY + floor((well.height - fh) * 0.5), width: well.width - 16, height: fh)
+        let suffixWidth = round(GeekTheme.measureTextWidth("%", font: valueFont))
+        percentField.frame = NSRect(x: well.minX, y: well.minY + floor((well.height - fh) * 0.5), width: well.width - suffixWidth, height: fh)
         addSubview(percentField)
-        syncFieldAppearance()
     }
 
     private func syncFieldText() {
@@ -548,27 +610,16 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
         if percentField.stringValue != pct { percentField.stringValue = pct }
     }
 
-    private func syncFieldAppearance() {
-        let pct = Int((ratio * 100).rounded())
-        percentField.textColor = isEditingInput
-            ? MSnipUITheme.inkPrimary
-            : (pct > 0 ? MSnipUITheme.accent : MSnipUITheme.inkSecondary)
-        percentField.placeholderAttributedString = NSAttributedString(
-            string: "0",
-            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: MSnipUITheme.inkMuted]
-        )
-    }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        syncFieldAppearance(); needsDisplay = true
+        needsDisplay = true
     }
 
     func endTextEditingIfNeeded() {
         guard fieldHasFocus else { return }
         syncFieldText()
         if let parent = superview { window?.makeFirstResponder(parent) }
-        syncFieldAppearance(); needsDisplay = true
+        needsDisplay = true
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -582,7 +633,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
         refreshBoundsTrackingArea(mouseMoved: true)
     }
 
-    override var isHidden: Bool { didSet { if isHidden { clearHover(); endTextEditingIfNeeded() } } }
+    override var isHidden: Bool { didSet { if isHidden { isDraggingThumb = false; clearHover(); endTextEditingIfNeeded() } } }
     override func mouseMoved(with event: NSEvent) { updateHover(atLocalPoint: convert(event.locationInWindow, from: nil)) }
     override func mouseExited(with event: NSEvent) { clearHover() }
     override func viewWillMove(toWindow newWindow: NSWindow?) { super.viewWillMove(toWindow: newWindow); if newWindow == nil { clearHover() } }
@@ -610,7 +661,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
         if inputWellRect.contains(p) {
             window?.makeFirstResponder(percentField)
             percentField.selectText(nil)
-            syncFieldAppearance(); needsDisplay = true
+            needsDisplay = true
             return
         }
         endTextEditingIfNeeded()
@@ -634,8 +685,8 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
 
     // MARK: - NSTextFieldDelegate
 
-    func controlTextDidBeginEditing(_ obj: Notification) { FloatingTooltipHUD.hide(for: self); syncFieldAppearance(); needsDisplay = true }
-    func controlTextDidEndEditing(_ obj: Notification) { syncFieldText(); syncFieldAppearance(); needsDisplay = true }
+    func controlTextDidBeginEditing(_ obj: Notification) { FloatingTooltipHUD.hide(for: self); needsDisplay = true }
+    func controlTextDidEndEditing(_ obj: Notification) { syncFieldText(); needsDisplay = true }
 
     func controlTextDidChange(_ obj: Notification) {
         let raw = percentField.stringValue
@@ -649,6 +700,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
             percentField.stringValue = digits
             percentField.currentEditor()?.selectedRange = NSRange(location: digits.count, length: 0)
         }
+        needsDisplay = true
         guard let v = Int(digits) else { return }
         isSyncingFromField = true
         applyNewRatio(CGFloat(min(100, max(0, v))) / 100.0)
@@ -670,7 +722,7 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
     }
 
     private func updateRatio(atX x: CGFloat) {
-        var raw = (x - trackMinX) / max(1, trackMaxX - trackMinX)
+        var raw = (x - track.lowerBound) / (track.upperBound - track.lowerBound)
         if raw < 0.02 { raw = 0.0 } else if raw > 0.98 { raw = 1.0 }
         applyNewRatio(min(1.0, max(0.0, raw)))
     }
@@ -683,37 +735,15 @@ final class OverlayCornerSliderView: GlassOverlayBarView, NSTextFieldDelegate {
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.0)
         }
 
-        let cy = bounds.height * 0.5, trackH: CGFloat = 5.0, trackW = trackMaxX - trackMinX
-        let trackRect = CGRect(x: trackMinX, y: round(cy - trackH * 0.5), width: trackW, height: trackH)
+        let style = OverlayAdjustmentStyle(self)
+        style.drawSlider(ctx, track: track, y: bounds.midY, ratio: ratio, hovered: hoveredTrack, dragging: isDraggingThumb)
+        style.drawInput(ctx, rect: inputWellRect, focused: isEditingInput, hovered: hoveredInput)
 
-        ctx.saveGState()
-        ctx.drawRoundedRect(trackRect, radius: 2.5, fill: MSnipUITheme.sidebarBg.cgColor, stroke: MSnipUITheme.borderHairline.cgColor)
-
-        let fillW = max(0, min(trackW, trackW * ratio))
-        if fillW > 1.0 {
-            ctx.fillRoundedRect(CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH), radius: 2.5, color: MSnipUITheme.accent.cgColor)
-        }
-
-        let thumbR: CGFloat = (isDraggingThumb || hoveredTrack) ? 6.8 : 5.8
-        let thumbRect = CGRect(x: trackMinX + fillW - thumbR, y: cy - thumbR, width: thumbR * 2, height: thumbR * 2)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3.0, color: MSnipUITheme.rgba(0x00000033).cgColor)
-        ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: thumbRect)
-        ctx.restoreGState()
-        ctx.setStrokeColor(MSnipUITheme.accent.cgColor); ctx.setLineWidth(1.8); ctx.strokeEllipse(in: thumbRect.insetBy(dx: 0.5, dy: 0.5))
-
-        let well = inputWellRect, focused = isEditingInput
-        let wellPath = CGPath(roundedRect: well.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        if focused {
-            ctx.setStrokeColor(MSnipUITheme.accent.withAlphaComponent(0.20).cgColor); ctx.setLineWidth(3.0)
-            ctx.addPath(wellPath); ctx.strokePath()
-        }
-        ctx.setFillColor(MSnipUITheme.inputWellBg.cgColor); ctx.addPath(wellPath); ctx.fillPath()
-        let borderCol = focused ? MSnipUITheme.accent.withAlphaComponent(0.85)
-            : (hoveredInput ? MSnipUITheme.accent.withAlphaComponent(0.45) : MSnipUITheme.borderStrong)
-        ctx.setStrokeColor(borderCol.cgColor); ctx.setLineWidth(focused ? 1.2 : 0.9); ctx.addPath(wellPath); ctx.strokePath()
-        GeekTheme.drawText("%", in: CGRect(x: well.maxX - 13, y: well.minY, width: 10, height: well.height),
-                           font: .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium), color: MSnipUITheme.inkSecondary, align: .left)
-        ctx.restoreGState()
+        // 数字和单位作为整体居中。只让数字参与编辑，空值时按占位符的宽度排版。
+        let digits = percentField.stringValue
+        let width = GeekTheme.measureTextWidth(digits.isEmpty ? "0" : digits, font: valueFont)
+        let x = percentField.frame.midX + width * 0.5
+        GeekTheme.drawText("%", in: CGRect(x: x, y: inputWellRect.minY, width: 13, height: inputWellRect.height),
+                           font: valueFont, color: isDraggingThumb ? MSnipUITheme.accent : MSnipUITheme.inkPrimary)
     }
 }

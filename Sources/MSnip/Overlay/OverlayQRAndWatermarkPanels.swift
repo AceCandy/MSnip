@@ -285,7 +285,7 @@ final class OverlayQRBannerView: GlassOverlayBarView {
 
 // MARK: - 截图右侧快捷水印悬浮控制面板
 
-/// 紧贴选区右侧水印圆钮的紧凑浮层（关 / 角标 / 平铺 + 日期 + 实时文案输入框 + 大小/透明度双滑块）
+/// 紧贴选区右侧水印圆钮的紧凑浮层（关 / 角标 / 平铺 + 日期 + 实时文案输入框 + 大小/不透明度双滑块）
 final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate {
     var activeStyle: CollageWatermarkStyle = .none { didSet { if oldValue != activeStyle { needsDisplay = true } } }
     var textValue: String = "" {
@@ -323,18 +323,19 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
     private enum SliderKind { case size, opacity }
 
     private let textField = NSTextField()
+    private let modeBar = CGRect(x: 7, y: 5, width: 141, height: 22)
     private var modeRects: [(CollageWatermarkStyle, CGRect, String)] = []
-    private var dateRect: CGRect = .zero
-    private var inputWellRect: CGRect = .zero
-    private var sizeSliderHitRect: CGRect = .zero
-    private var opacitySliderHitRect: CGRect = .zero
-    private let trackMinX: CGFloat = 31
-    private let trackMaxX: CGFloat = 158
+    private let dateRect = CGRect(x: 155, y: 5, width: 56, height: 22)
+    private let inputWellRect = CGRect(x: 7, y: 31, width: OverlayWatermarkPanelView.panelSize.width - 14, height: 22)
+    private let track: ClosedRange<CGFloat> = 61...166
+    private var sizeSliderHitRect: CGRect { sliderHitRect(centerY: 65) }
+    private var opacitySliderHitRect: CGRect { sliderHitRect(centerY: 85) }
 
     private var hoveredMode: CollageWatermarkStyle?
     private var hoveredDate = false
+    private var hoveredInput = false { didSet { if oldValue != hoveredInput { needsDisplay = true } } }
     private var hoveredSlider: SliderKind?
-    private var draggingSlider: SliderKind?
+    private var draggingSlider: SliderKind? { didSet { if oldValue != draggingSlider { needsDisplay = true } } }
     private var sizeScrollRemainder: CGFloat = 0
 
     var isEditingInput: Bool { !isHidden && fieldHasFocus }
@@ -354,25 +355,21 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         layer?.shadowRadius = 8
         layer?.shadowOffset = CGSize(width: 0, height: 3)
 
-        setupLayoutGeometry()
+        // 分段的点击范围连续，视觉上的内边距只在绘制时扣除。
+        modeRects = [
+            (.none,   CGRect(x: modeBar.minX,      y: modeBar.minY, width: 39, height: modeBar.height), L("关")),
+            (.corner, CGRect(x: modeBar.minX + 39, y: modeBar.minY, width: 50, height: modeBar.height), L("角标")),
+            (.tiled,  CGRect(x: modeBar.minX + 89, y: modeBar.minY, width: 52, height: modeBar.height), L("平铺"))
+        ]
         setupTextField()
     }
 
     @available(*, unavailable)
     required convenience init?(coder: NSCoder) { fatalError() }
 
-    private func setupLayoutGeometry() {
-        let segY: CGFloat = 6
-        let segH: CGFloat = 20
-        modeRects = [
-            (.none,   CGRect(x: 7,   y: segY, width: 35, height: segH), L("关")),
-            (.corner, CGRect(x: 44,  y: segY, width: 51, height: segH), L("角标")),
-            (.tiled,  CGRect(x: 97,  y: segY, width: 51, height: segH), L("平铺"))
-        ]
-        dateRect = CGRect(x: 155, y: segY, width: 56, height: segH)
-        inputWellRect = CGRect(x: 7, y: 31, width: Self.panelSize.width - 14, height: 22)
-        sizeSliderHitRect = CGRect(x: 6, y: 56, width: 162, height: 18)
-        opacitySliderHitRect = CGRect(x: 6, y: 76, width: 162, height: 18)
+    // 给滑块两端各留 8 pt，点击文字标签不会把数值直接改到最小。
+    private func sliderHitRect(centerY: CGFloat) -> CGRect {
+        CGRect(x: track.lowerBound - 8, y: centerY - 9, width: track.upperBound - track.lowerBound + 16, height: 18)
     }
 
     private func setupTextField() {
@@ -383,8 +380,8 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         textField.drawsBackground = false
         textField.backgroundColor = .clear
         textField.focusRingType = .none
-        textField.font = .systemFont(ofSize: 11.5)
-        textField.textColor = MSnipUITheme.inkPrimary
+        textField.font = .systemFont(ofSize: 11.5, weight: .medium)
+        textField.setAccessibilityLabel(L("水印"))
         textField.maximumNumberOfLines = 1
         textField.usesSingleLineMode = true
         textField.cell?.isScrollable = true
@@ -428,6 +425,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
     override var isHidden: Bool {
         didSet {
             if isHidden {
+                draggingSlider = nil
                 clearHover()
                 endTextEditingIfNeeded()
             }
@@ -440,7 +438,8 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
 
     func updateHover(atLocalPoint p: CGPoint) {
         guard draggingSlider == nil else { return }
-        if inputWellRect.contains(p) {
+        hoveredInput = inputWellRect.contains(p)
+        if hoveredInput {
             NSCursor.iBeam.set()
             clearNonTextHover()
             return
@@ -464,7 +463,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         } else if nextSlider == .size {
             FloatingTooltipHUD.show(L("拖拽或滚轮调节水印大小（1–100）"), anchorRectInView: sizeSliderHitRect, of: self)
         } else if nextSlider == .opacity {
-            FloatingTooltipHUD.show(L("拖拽或滚轮调节水印透明度"), anchorRectInView: opacitySliderHitRect, of: self)
+            FloatingTooltipHUD.show(L("拖拽或滚轮调节水印不透明度"), anchorRectInView: opacitySliderHitRect, of: self)
         } else {
             FloatingTooltipHUD.hide(for: self)
         }
@@ -478,7 +477,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         }
     }
 
-    func clearHover() { clearNonTextHover() }
+    func clearHover() { hoveredInput = false; clearNonTextHover() }
     override func mouseExited(with event: NSEvent) { clearHover() }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
@@ -547,8 +546,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
     }
 
     private func updateSlider(_ kind: SliderKind, atX x: CGFloat) {
-        let span = max(1, trackMaxX - trackMinX)
-        let ratio = min(1.0, max(0.0, (x - trackMinX) / span))
+        let ratio = min(1.0, max(0.0, (x - track.lowerBound) / (track.upperBound - track.lowerBound)))
         switch kind {
         case .size:
             let levelSpan = CaptureWatermarkConfig.maxSizeLevel - CaptureWatermarkConfig.minSizeLevel
@@ -591,115 +589,75 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 9.0)
         }
 
-        let segFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        // 1) 模式三段胶囊（关 / 角标 / 平铺；「关」选中时用中性深灰而非高亮蓝，与开启态一目了然区分）
-        let offSelectedFill = MSnipUITheme.rgba(0x5C697DFF)
-        for (style, rect, label) in modeRects {
-            let active = (activeStyle == style)
-            let hov = (hoveredMode == style)
-            let fill: NSColor = active
-                ? (style == .none ? offSelectedFill : MSnipUITheme.accent)
-                : (hov ? MSnipUITheme.subtleFill : MSnipUITheme.sidebarBg)
-            ctx.saveGState()
-            ctx.fillRoundedRect(rect, radius: 5.5, color: fill.cgColor)
-            ctx.restoreGState()
-            GeekTheme.drawText(label, in: rect, font: segFont, color: active ? .white : MSnipUITheme.inkPrimary, align: .center)
-        }
+        let style = OverlayAdjustmentStyle(self)
+        drawModes(ctx, style: style)
+        drawDate(ctx, style: style)
+        style.drawInput(ctx, rect: inputWellRect, focused: isEditingInput, hovered: hoveredInput)
 
-        // 2) 「加日期」切换胶囊
-        ctx.saveGState()
-        let dateFill: NSColor = includeDate
-            ? MSnipUITheme.accent.withAlphaComponent(0.16)
-            : (hoveredDate ? MSnipUITheme.subtleFill : MSnipUITheme.sidebarBg)
-        ctx.fillRoundedRect(dateRect, radius: 5.5, color: dateFill.cgColor)
-        if includeDate {
-            ctx.strokeRoundedRect(dateRect.insetBy(dx: 0.5, dy: 0.5), radius: 5.5, color: MSnipUITheme.accent.withAlphaComponent(0.65).cgColor, lineWidth: 1.0)
-        }
-        ctx.restoreGState()
-        GeekTheme.drawText(
-            L("加日期"),
-            in: dateRect,
-            font: .systemFont(ofSize: 10.5, weight: includeDate ? .semibold : .medium),
-            color: includeDate ? MSnipUITheme.accent : MSnipUITheme.inkSecondary,
-            align: .center
-        )
-
-        // 2.5) 深浅统一的圆角输入凹槽（聚焦时带柔和蓝色焦点环）
-        let focused = isEditingInput
-        let wellRect = inputWellRect.insetBy(dx: 0.5, dy: 0.5)
-        ctx.saveGState()
-        if focused {
-            ctx.strokeRoundedRect(wellRect, radius: 6.0, color: MSnipUITheme.accent.withAlphaComponent(0.20).cgColor, lineWidth: 3.0)
-        }
-        ctx.drawRoundedRect(
-            wellRect, radius: 6.0,
-            fill: MSnipUITheme.inputWellBg.cgColor,
-            stroke: (focused ? MSnipUITheme.accent.withAlphaComponent(0.85) : MSnipUITheme.borderStrong).cgColor,
-            lineWidth: focused ? 1.2 : 0.9
-        )
-        ctx.restoreGState()
-
-        // 3) 大小（1–100）与透明度（15%–100%）双微滑块
-        let sizeLevel = CaptureWatermarkConfig.sizeLevel(forScale: sizeScaleValue)
-        let sizeNorm = CGFloat(sizeLevel - CaptureWatermarkConfig.minSizeLevel)
-            / CGFloat(max(1, CaptureWatermarkConfig.maxSizeLevel - CaptureWatermarkConfig.minSizeLevel))
-        drawCompactSliderRow(
-            ctx: ctx, cy: 65, symbol: "textformat.size",
-            norm: sizeNorm,
-            label: "\(sizeLevel)",
-            highlighted: draggingSlider == .size || hoveredSlider == .size
-        )
-        let opNorm = (opacityValue - CaptureWatermarkConfig.minOpacity)
-            / max(0.001, CaptureWatermarkConfig.maxOpacity - CaptureWatermarkConfig.minOpacity)
-        drawCompactSliderRow(
-            ctx: ctx, cy: 85, symbol: "circle.lefthalf.filled",
-            norm: opNorm,
-            label: "\(Int((opacityValue * 100).rounded()))%",
-            highlighted: draggingSlider == .opacity || hoveredSlider == .opacity
-        )
+        let level = CaptureWatermarkConfig.sizeLevel(forScale: sizeScaleValue)
+        let sizeRatio = CGFloat(level - CaptureWatermarkConfig.minSizeLevel)
+            / CGFloat(CaptureWatermarkConfig.maxSizeLevel - CaptureWatermarkConfig.minSizeLevel)
+        let opacityRatio = (opacityValue - CaptureWatermarkConfig.minOpacity)
+            / (CaptureWatermarkConfig.maxOpacity - CaptureWatermarkConfig.minOpacity)
+        drawRow(ctx, style: style, kind: .size, title: L("文字大小"), value: String(level), ratio: sizeRatio)
+        drawRow(ctx, style: style, kind: .opacity, title: L("不透明度"),
+                value: "\(Int((opacityValue * 100).rounded()))%", ratio: opacityRatio)
     }
 
-    private func drawCompactSliderRow(
-        ctx: CGContext,
-        cy: CGFloat,
-        symbol: String,
-        norm: CGFloat,
-        label: String,
-        highlighted: Bool
-    ) {
-        ToolbarView.drawToolbarIcon(symbol, in: CGRect(x: 8, y: cy - 7, width: 14, height: 14), baseSize: 10.5, alpha: 0.78, tint: MSnipUITheme.inkSecondary)
-
-        let trackH: CGFloat = 4.0
-        let trackW = trackMaxX - trackMinX
-        let trackRect = CGRect(x: trackMinX, y: round(cy - trackH * 0.5), width: trackW, height: trackH)
-        let fillW = max(0, min(trackW, trackW * norm))
-
-        ctx.saveGState()
-        ctx.drawRoundedRect(trackRect, radius: 2.0, fill: MSnipUITheme.sidebarBg.cgColor, stroke: MSnipUITheme.borderHairline.cgColor, lineWidth: 0.8)
-        if fillW > 1.0 {
-            ctx.fillRoundedRect(CGRect(x: trackMinX, y: trackRect.minY, width: fillW, height: trackH), radius: 2.0, color: MSnipUITheme.accent.cgColor)
+    private func drawModes(_ ctx: CGContext, style: OverlayAdjustmentStyle) {
+        let background = style.dark ? MSnipUITheme.rgba(0x333844FF) : MSnipUITheme.sidebarBg
+        ctx.fillRoundedRect(modeBar, radius: 6, color: background.cgColor)
+        let inner = modeBar.insetBy(dx: 2, dy: 2)
+        for (mode, hit, title) in modeRects {
+            let rect = hit.intersection(inner)
+            let selected = mode == activeStyle
+            if selected {
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 1.5,
+                              color: NSColor.black.withAlphaComponent(style.dark ? 0.25 : 0.13).cgColor)
+                let fill = style.dark ? MSnipUITheme.rgba(0x464E5EFF) : NSColor.white
+                ctx.fillRoundedRect(rect, radius: 4.5, color: fill.cgColor)
+                ctx.restoreGState()
+            } else if mode == hoveredMode {
+                ctx.fillRoundedRect(rect, radius: 4.5, color: MSnipUITheme.hoverFill.cgColor)
+            }
+            let color = selected ? (mode == .none ? MSnipUITheme.inkPrimary : style.selection) : style.secondary
+            GeekTheme.drawText(title, in: rect, font: .systemFont(ofSize: 10.8, weight: selected ? .semibold : .medium),
+                               color: color, align: .center)
         }
-        let thumbR: CGFloat = highlighted ? 5.6 : 4.8
-        let thumbX = trackMinX + fillW
-        let thumbRect = CGRect(x: thumbX - thumbR, y: cy - thumbR, width: thumbR * 2, height: thumbR * 2)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 1.0), blur: 2.5, color: MSnipUITheme.rgba(0x00000033).cgColor)
-        ctx.setFillColor(NSColor.white.cgColor)
-        ctx.fillEllipse(in: thumbRect)
-        ctx.restoreGState()
-        ctx.setStrokeColor(MSnipUITheme.accent.cgColor)
-        ctx.setLineWidth(1.6)
-        ctx.strokeEllipse(in: thumbRect.insetBy(dx: 0.5, dy: 0.5))
+        // 仅在相邻的两个未选中项之间画分隔线。
+        if activeStyle != .corner {
+            let middle = modeRects[1].1
+            let x = activeStyle == .tiled ? middle.minX : middle.maxX
+            ctx.setFillColor(MSnipUITheme.borderStrong.cgColor)
+            ctx.fill(CGRect(x: x - 0.25, y: modeBar.midY - 5, width: 0.5, height: 10))
+        }
+    }
 
-        // 右对齐读数并预留足量净空（滑块在 100 / 100% 最右端时仍与文字保持 ≥ 8pt 间距，绝不遮挡）
-        let labelX = trackMaxX + 15
-        GeekTheme.drawText(
-            label,
-            in: CGRect(x: labelX, y: cy - 8, width: Self.panelSize.width - labelX - 7, height: 16),
-            font: .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
-            color: activeStyle != .none ? MSnipUITheme.accent : MSnipUITheme.inkSecondary,
-            align: .right
-        )
-        ctx.restoreGState()
+    private func drawDate(_ ctx: CGContext, style: OverlayAdjustmentStyle) {
+        let box = CGRect(x: dateRect.minX + 3, y: dateRect.midY - 6, width: 12, height: 12)
+        if includeDate {
+            ctx.fillRoundedRect(box, radius: 3.3, color: MSnipUITheme.accent.cgColor)
+            GeekTheme.drawSymbol("checkmark", pointSize: 8.5, weight: .bold, in: box, tint: .white)
+        } else {
+            let edge = hoveredDate ? MSnipUITheme.accent : MSnipUITheme.inkMuted
+            ctx.strokeRoundedRect(box.insetBy(dx: 0.5, dy: 0.5), radius: 3, color: edge.cgColor)
+        }
+        let label = CGRect(x: box.maxX + 5, y: dateRect.minY, width: dateRect.maxX - box.maxX - 5, height: dateRect.height)
+        GeekTheme.drawText(L("加日期"), in: label, font: .systemFont(ofSize: 10.7, weight: .medium),
+                           color: hoveredDate ? style.selection : MSnipUITheme.inkPrimary)
+    }
+
+    private func drawRow(_ ctx: CGContext, style: OverlayAdjustmentStyle, kind: SliderKind,
+                         title: String, value: String, ratio: CGFloat) {
+        let hit = kind == .size ? sizeSliderHitRect : opacitySliderHitRect
+        let dragging = draggingSlider == kind
+        let label = CGRect(x: 9, y: hit.minY, width: hit.minX - 9, height: hit.height)
+        GeekTheme.drawText(title, in: label, font: .systemFont(ofSize: 10.6, weight: .medium), color: style.secondary)
+        style.drawSlider(ctx, track: track, y: hit.midY, ratio: ratio, hovered: hoveredSlider == kind, dragging: dragging)
+        let readout = CGRect(x: hit.maxX, y: hit.minY, width: bounds.width - 9 - hit.maxX, height: hit.height)
+        let color = dragging ? MSnipUITheme.accent : (activeStyle == .none ? style.secondary : MSnipUITheme.inkPrimary)
+        GeekTheme.drawText(value, in: readout, font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                           color: color, align: .right)
     }
 }

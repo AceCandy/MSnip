@@ -1827,8 +1827,10 @@
 "快捷水印面板（配 ⌥ 关闭）" = "Quick watermark panel (⌥ to turn off)";
 "加日期" = "Date";
 "在水印文案末尾自动附加今天日期" = "Append today's date to the watermark text";
+"文字大小" = "Text size";
+"不透明度" = "Opacity";
 "拖拽或滚轮调节水印大小（1–100）" = "Drag or scroll to adjust watermark size (1–100)";
-"拖拽或滚轮调节水印透明度" = "Drag or scroll to adjust watermark opacity";
+"拖拽或滚轮调节水印不透明度" = "Drag or scroll to adjust watermark opacity";
 "输入水印文字（默认 MSnip）" = "Watermark text (default: MSnip)";
 /* 通知停留时间与历史截图保留数量 */
 "保留历史截图数量" = "Capture history limit";
