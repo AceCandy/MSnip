@@ -134,13 +134,14 @@ final class UpdateChecker {
     }
 
     /// 统一更新入口：点击更新前若缓存超过新鲜期先核对一次 `releases/latest` 防止安装过时包；直接下载版可写时原地原子替换，Homebrew 或受限路径回退发布页
-    func performUpdate(for target: ReleaseInfo? = nil) {
+    func performUpdate() {
         if Self.installedViaHomebrew {
             openReleasePage()
             return
         }
         if isInstalling {
-            if let release = target ?? available {
+            // 重复点击只在进度提示被替换后恢复它，避免把实时百分比改回“请稍候”。
+            if !ToastHUD.isShowingProgress, let release = available {
                 if isDownloadingPhase {
                     ToastHUD.showProgress(
                         message: L("正在下载 MSnip %@…", release.version.description),
@@ -157,17 +158,14 @@ final class UpdateChecker {
             }
             return
         }
-        let fallback = target ?? available
+        guard !isResolvingBeforeInstall else { return }
+        // “立即更新”通知可因悬停长时间保留，点击时与菜单、设置一样复核缓存。
+        let fallback = available
         let isFresh = !UpdateCheck.isDue(lastCheck: lastCheckedDate, now: Date(), interval: UpdateCheck.preInstallFreshnessWindow)
-        if let explicit = target {
-            executeUpdate(for: explicit)
-            return
-        }
         if isFresh, let fallback {
             executeUpdate(for: fallback)
             return
         }
-        guard !isResolvingBeforeInstall else { return }
         isResolvingBeforeInstall = true
         ToastHUD.show(message: L("正在检查更新…"), essential: true)
         check(userInitiated: true) { [weak self] outcome in

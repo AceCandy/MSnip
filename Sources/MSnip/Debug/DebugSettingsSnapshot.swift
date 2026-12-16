@@ -144,6 +144,7 @@ enum DebugSettingsSnapshot {
         accessibilityFailures += ShelfPanelController.auditScrollBounds(to: outDir, suffix: suffix)
         accessibilityFailures += LongShotControlBarView.auditControls()
         formFailures += auditQuickSaveDelivery()
+        formFailures += ToastHUD.auditProgressPresentation()
         renderCustomBars(to: outDir, suffix: suffix)
         autoreleasepool {
             let studio = CollageStudioController(); collageProbe = studio
