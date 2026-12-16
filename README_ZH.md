@@ -343,3 +343,25 @@ bash scripts/bundle.sh --arch x86_64 # 交叉编译 Intel 版（解压约 4–5 
 - 遇到问题或有建议欢迎 [提 Issue](https://github.com/xy-tuoren/MSnip/issues)（附上「设置 › 通用 › 复制诊断信息」便于定位）。
 - 感谢 [LINUX DO](https://linux.do/) 社区各位佬友的反馈与建议，也感谢 macOS 效率工具生态中众多优秀作品的启发。
 - **许可协议**：采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（SPDX：`PolyForm-Noncommercial-1.0.0`，源码公开）——允许个人、研究与非商业免费使用与保留声明的非商业分享；未经书面授权禁止商用、售卖、换皮分发或集成到付费产品。
+
+## 支持 MSnip
+
+如果 MSnip 对你有帮助，欢迎请我喝杯咖啡。
+
+收到的赞助将用于支付 Apple 开发者年费（99 美元/年）。有了 Developer ID 签名和 Apple 公证，安装和更新 MSnip 都会更加方便，也能省去每次更新后重新授权的麻烦。
+
+赞助完全自愿，不影响任何功能的使用。感谢大家的支持！
+
+<p align="center">
+  <img src="docs/wechat-pay.jpg" width="280" alt="通过微信支付赞助 MSnip 的收款码">
+  <img src="docs/alipay.jpg" width="254" alt="通过支付宝赞助 MSnip 的收款码">
+</p>
+
+## Star 增长曲线
+
+<a href="https://www.star-history.com/#xy-tuoren/MSnip&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&amp;type=Date" alt="MSnip 在 GitHub 上的 Star 数量随时间的变化">
+  </picture>
+</a>

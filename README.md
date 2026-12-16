@@ -342,3 +342,25 @@ bash scripts/bundle.sh --arch x86_64 # cross-compile Intel build (~4–5 MB unpa
 - Found a bug or have an idea? [Open an issue](https://github.com/xy-tuoren/MSnip/issues) (attaching **Settings › General › Copy Diagnostics** helps a lot).
 - Thanks to the [LINUX DO](https://linux.do/) community for feedback and suggestions, and to the native macOS tools that inspired MSnip.
 - **License**: [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`, source-available) — free for personal, research, and noncommercial use; commercial use or redistribution requires written permission.
+
+## Support MSnip
+
+If MSnip has been useful to you, you’re welcome to buy me a coffee.
+
+Contributions will go toward the $99 annual Apple Developer Program fee. Developer ID signing and Apple notarization will make MSnip easier to install and update, so you won’t have to grant permissions again after every update.
+
+Contributions are entirely optional. All features are available whether you contribute or not. Thanks for your support!
+
+<p align="center">
+  <img src="docs/wechat-pay.jpg" width="280" alt="WeChat Pay QR code to support MSnip">
+  <img src="docs/alipay.jpg" width="254" alt="Alipay QR code to support MSnip">
+</p>
+
+## Star History
+
+<a href="https://www.star-history.com/#xy-tuoren/MSnip&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=xy-tuoren/MSnip&amp;type=Date" alt="MSnip’s GitHub star count over time">
+  </picture>
+</a>
