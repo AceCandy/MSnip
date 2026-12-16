@@ -28,6 +28,8 @@ func testReviewHardening() {
         !MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(origin: .manual, menuBarIconVisible: false, launchCommand: MSnipLaunchCommand.parse(arguments: ["MSnip", "--tray"])),
         "LaunchAgent 带 --tray 拉起时不应弹出设置"
     )
+    check(MSnipLaunchOrigin.shouldShowQuickTipsOnSettingsOpen(hasSeenQuickTips: false), "首次打开设置时应自动弹出使用说明")
+    check(!MSnipLaunchOrigin.shouldShowQuickTipsOnSettingsOpen(hasSeenQuickTips: true), "看过一次后打开设置不再自动弹出使用说明")
 
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appendingPathComponent("msnip_review_\(UUID().uuidString)", isDirectory: true)

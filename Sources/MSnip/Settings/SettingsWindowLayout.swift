@@ -203,15 +203,6 @@ extension TranslationSettingsWindow {
         syncShortcutsResizeMetrics()
     }
 
-    func syncTopBarThemeButtonTitle(for width: CGFloat) {
-        guard let themeBtn = modeControls.themeToggleBtn else { return }
-        let dark = GeekTheme.isDark
-        let label = dark ? L("明亮") : L("暗黑")
-        let compactTheme = width < 780
-        themeBtn.title = compactTheme ? "" : label
-        themeBtn.setAccessibilityLabel(label)
-    }
-
     func layoutTopBar(width W: CGFloat) {
         guard let pinBtn = topPinBtn,
               let githubBtn = topGithubBtn,
@@ -220,17 +211,14 @@ extension TranslationSettingsWindow {
               let brand = brandTitleView else { return }
 
         let sidePad = Self.adaptiveSidePad(for: W)
-        let compactTheme = W < 780
         let tightRight = W < 700
         let btnSize: CGFloat = tightRight ? 28 : 30
         let btnY: CGFloat = round((58 - btnSize) * 0.5)
-        let btnGap: CGFloat = tightRight ? 6 : 8
-        syncTopBarThemeButtonTitle(for: W)
+        let step = btnSize + (tightRight ? 2 : 4)
 
         pinBtn.frame = NSRect(x: W - sidePad - btnSize, y: btnY, width: btnSize, height: btnSize)
-        githubBtn.frame = NSRect(x: pinBtn.frame.minX - btnGap - btnSize, y: btnY, width: btnSize, height: btnSize)
-        let themeW: CGFloat = compactTheme ? btnSize : 76
-        themeBtn.frame = NSRect(x: githubBtn.frame.minX - btnGap - themeW, y: btnY, width: themeW, height: btnSize)
+        githubBtn.frame = pinBtn.frame.offsetBy(dx: -step, dy: 0)
+        themeBtn.frame = githubBtn.frame.offsetBy(dx: -step, dy: 0)
 
         brand.isCompactMode = W < 720
         let brandW = ceil(brand.brandContentMaxX) + 8
@@ -261,9 +249,15 @@ extension TranslationSettingsWindow {
         if let dirBtn = footerDirBtn {
             dirBtn.frame.origin.x = max(12, sidePad - 8)
         }
+        var tipRightX = W - sidePad
+        if let tipsBtn = footerTipsBtn {
+            let btnSize: CGFloat = 28
+            tipsBtn.frame = NSRect(x: W - sidePad - btnSize, y: 7, width: btnSize, height: btnSize)
+            tipRightX = tipsBtn.frame.minX - 8
+        }
         if let tip = footerTipLabel {
-            let tipW = max(176, ceil(tip.intrinsicContentSize.width) + 2)
-            GeekTheme.placeCentered(tip, x: W - sidePad - tipW, width: tipW, centerY: 21.0)
+            let tipW = max(56, ceil(tip.intrinsicContentSize.width) + 2)
+            GeekTheme.placeCentered(tip, x: tipRightX - tipW, width: tipW, centerY: 21.0)
         }
     }
 
@@ -551,7 +545,7 @@ extension TranslationSettingsWindow {
     func syncPinButtonAndWindowLevel() {
         if let btn = topPinBtn {
             btn.symbolName = isPinned ? "pin.fill" : "pin"
-            btn.style = isPinned ? .accent : .subtle
+            btn.style = isPinned ? .accent : .ghost
             btn.toolTip = isPinned
                 ? L("当前已固定置顶（点击取消固定，失焦后自动收起）")
                 : L("固定在屏幕上（当前失焦自动收起，点击钉住保持显示）")
@@ -628,8 +622,10 @@ extension TranslationSettingsWindow {
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isPinned, let win = self.window, win.isVisible, !win.isMiniaturized,
-                          !self.isSuppressingAutoClose, win.attachedSheet == nil, NSApp.modalWindow == nil,
-                          !win.frame.contains(NSEvent.mouseLocation) else { return }
+                          !self.isSuppressingAutoClose, win.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+                    let mouse = NSEvent.mouseLocation
+                    let insideChild = (win.childWindows ?? []).contains { $0.isVisible && $0.frame.contains(mouse) }
+                    guard !win.frame.contains(mouse), !insideChild else { return }
                     if self.hasOpenPopover {
                         self.scheduleAutoCloseIfInactive(delay: 0.06)
                     } else {

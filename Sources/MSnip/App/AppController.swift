@@ -51,6 +51,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var translationSettings: TranslationSettingsWindow { settingsSlot.value }
     lazy var permissionGuideSlot = OnDemandWindowSlot { [unowned self] in self.makePermissionGuide() }
     var permissionGuide: PermissionGuideController { permissionGuideSlot.value }
+    lazy var quickTipsSlot = OnDemandWindowSlot { [unowned self] in self.makeQuickTipsWindow() }
+    var quickTipsWindow: QuickTipsWindowController { quickTipsSlot.value }
     lazy var delayedCapture: DelayedCaptureController = { hasDelayedCapture = true; return DelayedCaptureController() }()
     lazy var collageSlot = OnDemandWindowSlot { [unowned self] in self.makeCollageStudio() }
     var collageStudio: CollageStudioController { collageSlot.value }
@@ -115,9 +117,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         setupShelfAndRemoteIPC()
         setupUpdateChecker()
         setupVisionModelPreparation()
+        let launchCommand = MSnipLaunchCommand.parse(arguments: CommandLine.arguments)
         if MSnipLaunchOrigin.shouldOpenSettingsOnLaunch(
             origin: launchOrigin, menuBarIconVisible: config.showMenuBarIcon,
-            launchCommand: MSnipLaunchCommand.parse(arguments: CommandLine.arguments)
+            launchCommand: launchCommand
         ) {
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {

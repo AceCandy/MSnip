@@ -111,6 +111,25 @@ extension AppController {
         return g
     }
 
+    func makeQuickTipsWindow() -> QuickTipsWindowController {
+        let c = QuickTipsWindowController()
+        c.onRestoreAnchorFocus = { [weak self] in
+            guard let self, let settings = self.settingsSlot.loaded,
+                  let win = settings.window, win.isVisible, !win.isMiniaturized else { return }
+            settings.beginShowingAutoCloseGrace(duration: 0.28)
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+        }
+        return c
+    }
+
+    func showQuickTips() {
+        let settings = settingsSlot.loaded
+        let anchor = (settings?.isWindowVisible == true) ? settings?.window : nil
+        settings?.beginShowingAutoCloseGrace(duration: 0.28)
+        quickTipsWindow.show(markSeen: true, anchorWindow: anchor)
+    }
+
     func makeTranslationSettings() -> TranslationSettingsWindow {
         let w = TranslationSettingsWindow()
         w.appConfigProvider = { [weak self] in self?.config ?? AppConfig() }
@@ -151,10 +170,23 @@ extension AppController {
         w.onBeginHotKeyRecording = { [weak self] in self?.hotKeyManager.unregisterAll() }
         w.onEndHotKeyRecording = { [weak self] in guard let self else { return }; self.hotKeyManager.apply(config: self.config) }
         w.onOpenPermissionGuide = { [weak self] pane in self?.showPermissionGuide(pane: pane) }
+        w.onOpenQuickTips = { [weak self] in self?.showQuickTips() }
         w.availableUpdateVersionProvider = { [weak self] in self?.updateChecker.available?.version.description }
         w.availableUpdateNotesProvider = { [weak self] in self?.updateChecker.available?.releaseNotes }
         w.onOpenUpdatePage = { [weak self] in self?.updateChecker.performUpdate() }
-        w.onSettingsOpened = { [weak self] in self?.updateChecker.checkSilently() }
+        w.onSettingsOpened = { [weak self] in
+            guard let self else { return }
+            self.updateChecker.checkSilently()
+            if MSnipLaunchOrigin.shouldShowQuickTipsOnSettingsOpen(hasSeenQuickTips: QuickTipsWindowController.hasSeenTips) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+                    guard let self, let settings = self.settingsSlot.loaded, settings.isWindowVisible else { return }
+                    self.showQuickTips()
+                }
+            }
+        }
+        w.onSettingsWillClose = { [weak self] in
+            self?.quickTipsSlot.loaded?.close(restoreFocus: false)
+        }
         w.onCheckForUpdatesNow = { [weak self] in self?.checkForUpdatesNow() }
         return w
     }

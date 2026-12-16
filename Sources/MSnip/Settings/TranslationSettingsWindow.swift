@@ -25,10 +25,12 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var onBeginHotKeyRecording: (() -> Void)?
     var onEndHotKeyRecording: (() -> Void)?
     var onOpenPermissionGuide: ((PermissionPane?) -> Void)?
+    var onOpenQuickTips: (() -> Void)?
     var availableUpdateVersionProvider: (() -> String?)?
     var availableUpdateNotesProvider: (() -> String?)?
     var onOpenUpdatePage: (() -> Void)?
     var onSettingsOpened: (() -> Void)?
+    var onSettingsWillClose: (() -> Void)?
     var onCheckForUpdatesNow: (() -> Void)?
 
     var window: GeekSettingsWindowPanel?
@@ -51,6 +53,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var topBarView: GeekSurfaceView!
     var footerBarView: GeekSurfaceView!
     var footerDirBtn: GeekButton!
+    var footerTipsBtn: GeekButton!
     var footerTipLabel: NSTextField!
     var topPinBtn: GeekButton!
     var topGithubBtn: GeekButton!
@@ -295,14 +298,12 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         }
         bar.addSubview(tabSegment)
 
-        let pinBtn = GeekButton(title: "", symbol: isPinned ? "pin.fill" : "pin", style: isPinned ? .accent : .subtle)
-        pinBtn.frame = NSRect(x: W - 28 - 30, y: 14, width: 30, height: 30)
+        let pinBtn = GeekButton(title: "", style: .ghost)
         pinBtn.onClick = { [weak self] in self?.togglePin() }
         topPinBtn = pinBtn
         bar.addSubview(pinBtn)
 
-        let githubBtn = GeekButton(title: "", style: .subtle)
-        githubBtn.frame = NSRect(x: pinBtn.frame.minX - 8 - 30, y: 14, width: 30, height: 30)
+        let githubBtn = GeekButton(title: "", style: .ghost)
         githubBtn.toolTip = L("在浏览器打开 GitHub 项目主页")
         githubBtn.setAccessibilityLabel(L("GitHub 项目主页"))
         githubBtn.customIconDrawer = { ctx, rect, tint in
@@ -312,8 +313,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         topGithubBtn = githubBtn
         bar.addSubview(githubBtn)
 
-        let themeBtn = GeekButton(title: L("明亮"), symbol: "sun.max", style: .subtle)
-        themeBtn.frame = NSRect(x: githubBtn.frame.minX - 8 - 76, y: 14, width: 76, height: 30)
+        let themeBtn = GeekButton(title: "", style: .ghost)
         themeBtn.onClick = { [weak self] in self?.toggleDarkLightQuick() }
         modeControls.themeToggleBtn = themeBtn
         bar.addSubview(themeBtn)
@@ -321,6 +321,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         let topBorder = GeekSurfaceView(frame: NSRect(x: 0, y: 57, width: W, height: 1), fill: GeekTheme.border)
         topBorder.autoresizingMask = [.width]
         bar.addSubview(topBorder)
+        syncTopBarThemeButton()
         syncPinButtonAndWindowLevel()
         layoutTopBar(width: W)
     }
@@ -342,15 +343,20 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         footerDirBtn = dirBtn
         foot.addSubview(dirBtn)
 
-        let tip = NSTextField(labelWithString: L("自动保存 · ⌘W 关闭"))
+        let tipsBtn = GeekButton(title: "", symbol: "questionmark.circle", style: .ghost)
+        tipsBtn.toolTip = L("使用提示")
+        tipsBtn.setAccessibilityLabel(L("使用提示"))
+        tipsBtn.onClick = { [weak self] in self?.onOpenQuickTips?() }
+        footerTipsBtn = tipsBtn
+        foot.addSubview(tipsBtn)
+
+        let tip = NSTextField(labelWithString: L("自动保存"))
         tip.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
         tip.textColor = GeekTheme.inkMuted
         tip.alignment = .right
-        let tipW = max(176, ceil(tip.intrinsicContentSize.width) + 2)
-        GeekTheme.placeCentered(tip, x: W - 28 - tipW, width: tipW, centerY: 21.0)
-        tip.autoresizingMask = [.minXMargin]
         footerTipLabel = tip
         foot.addSubview(tip)
+        layoutFooterBar(width: W)
     }
 
     func switchTab(_ tab: SettingsTab) {
@@ -466,6 +472,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         stopLiveHotKeyProbe(restoreHotKeys: true)
         cancelInlineHotKeyRecording(restoreHotKeys: true)
         flushActiveSettingsPage()
+        onSettingsWillClose?()
         onWindowClosed?()
     }
 

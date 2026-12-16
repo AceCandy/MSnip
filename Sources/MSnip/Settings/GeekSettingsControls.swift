@@ -482,10 +482,16 @@ extension TranslationSettingsWindow {
         if let sIdx = AppSurfaceStyle.allCases.firstIndex(of: surface) {
             modeControls.surfaceStyleSegment?.selectedIndex = sIdx
         }
+        syncTopBarThemeButton()
+    }
+
+    func syncTopBarThemeButton() {
+        guard let button = modeControls.themeToggleBtn else { return }
         let dark = GeekTheme.isDark
-        modeControls.themeToggleBtn?.symbolName = dark ? "sun.max" : "moon"
-        modeControls.themeToggleBtn?.toolTip = dark ? L("当前暗黑模式 · 点击一键切换明亮模式") : L("当前明亮模式 · 点击一键切换暗黑模式")
-        syncTopBarThemeButtonTitle(for: window?.contentView?.bounds.width ?? Self.defaultWindowSize.width)
+        let action = dark ? L("切换到明亮模式") : L("切换到暗黑模式")
+        button.symbolName = dark ? "sun.max" : "moon"
+        button.toolTip = action
+        button.setAccessibilityLabel(action)
     }
 }
 

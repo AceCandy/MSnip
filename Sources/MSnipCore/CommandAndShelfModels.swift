@@ -234,6 +234,11 @@ public enum MSnipLaunchOrigin: String, Equatable, Sendable {
     public static func shouldOpenSettingsOnLaunch(origin: MSnipLaunchOrigin, menuBarIconVisible: Bool, launchCommand: MSnipLaunchCommand?) -> Bool {
         !menuBarIconVisible && origin == .manual && launchCommand == nil
     }
+
+    /// 首次打开设置时自动弹出一次使用说明（之后仅通过设置底栏 ? 图标手动打开）
+    public static func shouldShowQuickTipsOnSettingsOpen(hasSeenQuickTips: Bool) -> Bool {
+        !hasSeenQuickTips
+    }
 }
 
 /// 顶部暂存架（MSnip Shelf）自定义挂架条目类型（图片截图直接共享 `CaptureHistoryRing`，零重复落盘）

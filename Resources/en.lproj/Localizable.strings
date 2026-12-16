@@ -89,8 +89,8 @@
 "填 Key" = "No Key";
 "明亮" = "Light";
 "暗黑" = "Dark";
-"当前暗黑模式 · 点击一键切换明亮模式" = "Dark mode · Click to switch to light mode";
-"当前明亮模式 · 点击一键切换暗黑模式" = "Light mode · Click to switch to dark mode";
+"切换到明亮模式" = "Switch to Light Mode";
+"切换到暗黑模式" = "Switch to Dark Mode";
 "关闭" = "Off";
 
 /* Translation/GeekSettingsTheme.swift */
@@ -465,7 +465,7 @@
 "在浏览器打开 GitHub 项目主页" = "Open GitHub repository in browser";
 "GitHub 项目主页" = "GitHub Repository";
 "在 Finder 中打开 MSnip 配置文件夹（含 config.json 与 translation_providers.json）" = "Open MSnip's config folder in Finder (config.json and translation_providers.json)";
-"自动保存 · ⌘W 关闭" = "Saved automatically · ⌘W to close";
+"自动保存" = "Saved automatically";
 "当前使用中" = "in use";
 "待填写密钥" = "needs a key";
 "%@（%@）" = "%@ (%@)";
@@ -1917,3 +1917,17 @@
 "隐藏后快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置" = "Shortcuts keep working when hidden; open MSnip again from Launchpad or Finder to get back to Settings";
 "菜单栏图标已隐藏" = "Menu bar icon hidden";
 "快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置" = "Shortcuts keep working; open MSnip again from Launchpad or Finder to get back to Settings";
+
+/* Settings/QuickTipsWindow.swift */
+"使用提示" = "Good to Know";
+"随时可在设置右下角点 {help} 重新查看" = "Reopen anytime via {help} at the bottom right of Settings";
+"窗口固定" = "Pin Windows";
+"设置、识字和翻译窗失去焦点会自动关闭释放内存，常驻点右上角 {pin} 图钉。" = "Settings, OCR, and Translate auto-close on blur to free memory. Click the top-right {pin} pin to keep them open.";
+"贴图选字" = "Live Text on Pins";
+"桌面贴图里可以直接划选并复制文字；全是字拖不动时，按住 ⌥ 拖动，或拖悬停工具栏的 {move} 移动图标。" = "Select and copy text right on floating pins. Hold ⌥ to drag text-filled pins, or use the {move} move handle on hover.";
+"终端贴路径" = "Paste Paths in Terminal";
+"截完图切回终端按 ⌘V 会贴出临时 PNG 路径，不用先存再拖。" = "Press ⌘V in a terminal after capturing to paste a temporary PNG path—no saving or dragging needed.";
+"退出截图" = "Step Back & Exit";
+"截图时 Esc 和右键会逐级退回，避免误触清掉标注；直接退出按 Q。" = "Esc and right-click step back one level so you don't lose annotations. Press Q to exit capture immediately.";
+"识字直拷" = "Instant Silent OCR";
+"小段识字默认直接复制不弹窗，长文或表格才开双栏；按住 ⌥ 点击切换。" = "Short text OCR copies straight to your clipboard without opening a window. Hold ⌥ when clicking to switch modes.";

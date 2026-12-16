@@ -47,6 +47,7 @@ enum DebugSettingsSnapshot {
         weak var trimMP4Probe: RecordingTrimWindowController?
         weak var trimCropProbe: RecordingTrimWindowController?
         weak var trimGIFProbe: RecordingTrimWindowController?
+        weak var tipsProbe: QuickTipsWindowController?
         var formFailures: [String] = []
         var accessibilityFailures: [String] = []
         autoreleasepool {
@@ -153,13 +154,20 @@ enum DebugSettingsSnapshot {
             }
             if let root = studio.window?.contentView { accessibilityFailures += GeekAccessibility.audit(in: root).map { "Collage: " + $0 } }
         }
-        accessibilityFailures += renderPopovers(to: outDir, suffix: suffix)
+        let tipsSlot = OnDemandWindowSlot { QuickTipsWindowController() }
+        autoreleasepool {
+            let tips = tipsSlot.value
+            tipsProbe = tips
+            accessibilityFailures += renderPopovers(to: outDir, suffix: suffix, tips: tips)
+            if tips.window != nil { formFailures.append("QuickTips: close did not release its window") }
+        }
         let liveTextAligned = LiveTextAlignmentAudit.run(to: outDir)
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let leaked = [("TranslationSettingsWindow", settingsProbe != nil), ("PermissionGuideController", guideProbe != nil),
                       ("CollageStudioController", collageProbe != nil), ("OCRResultController", ocrProbe != nil),
                       ("LatexResultController", latexProbe != nil), ("HistoryPreviewController", previewProbe != nil),
                       ("TextTranslateWindowController", textTranslateProbe != nil),
+                      ("QuickTipsWindowController", tipsProbe != nil),
                       ("RecordingTrimWindowController(MP4)", trimMP4Probe != nil),
                       ("RecordingTrimWindowController(Crop)", trimCropProbe != nil),
                       ("RecordingTrimWindowController(GIF)", trimGIFProbe != nil)].filter(\.1).map(\.0)
@@ -409,7 +417,7 @@ enum DebugSettingsSnapshot {
 
     /// 设置里的三个弹窗只读检查，不探测注册热键。
     @MainActor
-    private static func renderPopovers(to dir: URL, suffix: String) -> [String] {
+    private static func renderPopovers(to dir: URL, suffix: String, tips: QuickTipsWindowController) -> [String] {
         var failures: [String] = []
         suppressPopoverPresentation = true
         defer { suppressPopoverPresentation = false }
@@ -474,6 +482,17 @@ enum DebugSettingsSnapshot {
             conflicts.debugSelectTab(tab)
             render(conflicts.debugContentView, "hotkeys\(tab)")
         }
+        conflicts.closeIfShown()
+
+        let savedMode = GeekTheme.currentMode
+        GeekTheme.currentMode = .dark
+        tips.prepareForDebugSnapshot(dark: true)
+        render(tips.debugContentView, "quick-tips-dark")
+        GeekTheme.currentMode = .light
+        tips.prepareForDebugSnapshot(dark: false)
+        render(tips.debugContentView, "quick-tips-light")
+        GeekTheme.currentMode = savedMode
+        tips.close()
         return failures
     }
 
