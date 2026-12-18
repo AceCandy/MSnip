@@ -19,7 +19,23 @@ final class SelectionActionBarView: NSView {
     var isHostedOverGlassBackdrop = false
 
     private(set) var slotRects: [NSRect] = []
-    private lazy var buttons = actions.indices.map { SelectionActionAXButton(bar: self, index: $0) }
+    private lazy var buttons: [GeekActionAXItem] = actions.indices.map { i in
+        let action = actions[i]
+        return GeekActionAXItem(
+            parent: self, role: .button,
+            label: { action.title },
+            enabled: { [weak self] in self?.window != nil && self?.onTrigger != nil },
+            focused: { [weak self] in self?.keyboardIndex == i },
+            frame: { [weak self] in
+                guard let s = self, let win = s.window, s.slotRects.indices.contains(i) else { return .zero }
+                return win.convertToScreen(s.convert(s.slotRects[i], to: nil))
+            },
+            onPress: { [weak self] in
+                guard let trigger = self?.onTrigger else { return false }
+                trigger(action); return true
+            }
+        )
+    }
     private(set) var keyboardIndex: Int? {
         didSet {
             needsDisplay = true

@@ -54,7 +54,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     var scrollView: NSScrollView?
     var stageView: PreviewStageView?
     var liveImageView: LiveTextImageView?
-    var zoomHUD: PreviewZoomHUDView?
+    var zoomHUD: PreviewZoomHUD?
     var filmstripView: PreviewFilmstripView?
     var inlineEditor: ImageInlineEditorView?
     var previewReverted = false
@@ -159,7 +159,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         configurePreviewHeader()
         root.addSubview(header)
 
-        let hud = PreviewZoomHUDView(frame: .zero); root.addSubview(hud)
+        let hud = PreviewZoomHUD(); root.addSubview(hud.view)
         let strip = PreviewFilmstripView(frame: .zero)
         strip.onSelectIndex = { [weak self] idx in
             guard let self, idx != self.currentIndex else { return }

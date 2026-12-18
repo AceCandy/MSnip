@@ -27,7 +27,7 @@ final class CollageQuickFillRow: NSView {
     var onPick: ((CollageColorPickerPopover.Selection) -> Void)?
     private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
     /// 旁白读到的各个色块，数量变化时重建
-    private var axItems: [CollageQuickFillAXItem] = []
+    private var axItems: [GeekActionAXItem] = []
 
     var visibleFills: [Fill] { Self.fills }
     override var isFlipped: Bool { true }
@@ -124,35 +124,18 @@ final class CollageQuickFillRow: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
     override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? L("底色") }
     override func accessibilityChildren() -> [Any]? {
-        if axItems.count != visibleFills.count { axItems = visibleFills.indices.map { CollageQuickFillAXItem(owner: self, index: $0) } }
+        if axItems.count != visibleFills.count {
+            axItems = visibleFills.indices.map { i in
+                GeekActionAXItem(
+                    parent: self, role: .radioButton,
+                    label: { [weak self] in guard let s = self, s.visibleFills.indices.contains(i) else { return nil }; return s.visibleFills[i].title },
+                    value: { [weak self] in NSNumber(value: self?.selectedIndex == i ? 1 : 0) },
+                    frame: { [weak self] in self?.screenFrame(ofFill: i) ?? .zero },
+                    onPress: { [weak self] in self?.select(i); return self != nil }
+                )
+            }
+        }
         return axItems
-    }
-}
-
-/// 快捷色板里的一格，旁白当作单选按钮读
-final class CollageQuickFillAXItem: NSAccessibilityElement {
-    weak var owner: CollageQuickFillRow?
-    let index: Int
-
-    init(owner: CollageQuickFillRow, index: Int) {
-        self.owner = owner
-        self.index = index
-        super.init()
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
-    override func accessibilityLabel() -> String? {
-        guard let fills = owner?.visibleFills, fills.indices.contains(index) else { return nil }
-        return fills[index].title
-    }
-    override func accessibilityValue() -> Any? { NSNumber(value: owner?.selectedIndex == index ? 1 : 0) }
-    override func accessibilityParent() -> Any? { owner }
-    override func accessibilityFrame() -> NSRect { owner?.screenFrame(ofFill: index) ?? .zero }
-    override func accessibilityPerformPress() -> Bool {
-        guard let owner else { return false }
-        owner.select(index)
-        return true
     }
 }
 

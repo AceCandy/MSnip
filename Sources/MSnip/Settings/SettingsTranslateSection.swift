@@ -271,10 +271,18 @@ extension TranslationSettingsWindow {
             pill.customDisplayTitle = actions.count <= 3
                 ? actions.map(\.title).joined(separator: " · ")
                 : L("%@ 等 %@ 项", preview.prefix(2).map(\.title).joined(separator: " · "), actions.count)
+            if !MSnipOptionPopover.shared.isShown { layoutSelectionActionsPill() }
         }
         if let idx = SelectionSearchEngine.allCases.firstIndex(of: cfg.selectionSearchEngine) {
             ocrLatex.selectionSearchSegment?.selectedIndex = idx
         }
+    }
+
+    private func layoutSelectionActionsPill() {
+        guard let pill = ocrLatex.selectionActionsPill,
+              let rowW = ocrLatex.selectionActionsRow?.bounds.width, rowW > 40 else { return }
+        let w = min(276, max(96, pill.fittingWidth))
+        pill.frame = NSRect(x: rowW - 16 - w, y: pill.frame.origin.y, width: w, height: pill.frame.height)
     }
 
     func presentSelectionActionsPopover(anchoredTo anchor: NSView) {
@@ -320,6 +328,7 @@ extension TranslationSettingsWindow {
             itemsProvider: makeItems,
             minWidth: max(316, anchor.bounds.width),
             maxWidth: 380,
+            onDidClose: { [weak self] in self?.layoutSelectionActionsPill() },
             onReorder: { fromIdx, toIdx in
                 var (order, enabled) = currentState()
                 guard order.indices.contains(fromIdx), order.indices.contains(toIdx), fromIdx != toIdx else { return }

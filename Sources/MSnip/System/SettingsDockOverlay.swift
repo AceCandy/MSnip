@@ -97,7 +97,7 @@ final class SettingsDockOverlay {
     private var panel: NSPanel?
     private var arrowPanel: NSPanel?
     private var cardView: SettingsAccessoryCardView?
-    private var arrowView: HintArrowView?
+    private var arrowGlyph: GeekCustomDrawView?
     private var trackTimer: Timer?
     private var manuallyDismissed = false
     private(set) var activePane: PermissionPane = .screenRecording
@@ -178,13 +178,13 @@ final class SettingsDockOverlay {
         ap.hasShadow = false
         ap.ignoresMouseEvents = true
 
-        let av = HintArrowView(frame: NSRect(origin: .zero, size: arrowSize))
-        ap.contentView = av
+        let arrow = HintArrow.makeView(frame: NSRect(origin: .zero, size: arrowSize))
+        ap.contentView = arrow.container
 
         self.panel = p
         self.arrowPanel = ap
         self.cardView = card
-        self.arrowView = av
+        self.arrowGlyph = arrow.glyph
     }
 
     private func hidePanels() {
@@ -214,7 +214,7 @@ final class SettingsDockOverlay {
             if panel.childWindows?.contains(arrowPanel) != true {
                 panel.addChildWindow(arrowPanel, ordered: .above)
             }
-            arrowView?.startBounceAnimation()
+            if let arrowGlyph { HintArrow.startBounce(on: arrowGlyph) }
             onVisibilityChanged?(true)
         }
     }

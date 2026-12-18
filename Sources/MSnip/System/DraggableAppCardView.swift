@@ -4,81 +4,71 @@ import Foundation
 import MSnipCore
 
 /// ChatGPT 风格的悬浮蓝白贴纸上指箭头（GPU CoreAnimation 轻柔上弹拉伸，待机 0% CPU）
-final class HintArrowView: NSView {
-    private let glyphView = GeekCustomDrawView(flipped: false) { _, ctx, b in
-        let cx = b.midX
-        let bottomY: CGFloat = 10, wingY: CGFloat = 24.5, tipY: CGFloat = 39.5
-        let halfShaft: CGFloat = 5.2, halfWing: CGFloat = 12.6
-        let pts: [(CGPoint, CGFloat)] = [
-            (CGPoint(x: cx, y: tipY), 2.6),
-            (CGPoint(x: cx - halfWing, y: wingY), 2.3),
-            (CGPoint(x: cx - halfShaft, y: wingY), 1.0),
-            (CGPoint(x: cx - halfShaft, y: bottomY), 2.4),
-            (CGPoint(x: cx + halfShaft, y: bottomY), 2.4),
-            (CGPoint(x: cx + halfShaft, y: wingY), 1.0),
-            (CGPoint(x: cx + halfWing, y: wingY), 2.3)
-        ]
-        let path = CGMutablePath()
-        let n = pts.count
-        path.move(to: CGPoint(x: (pts[n - 1].0.x + pts[0].0.x) * 0.5, y: (pts[n - 1].0.y + pts[0].0.y) * 0.5))
-        for i in 0..<n {
-            path.addArc(tangent1End: pts[i].0, tangent2End: pts[(i + 1) % n].0, radius: pts[i].1)
+@MainActor
+enum HintArrow {
+    static func makeView(frame: NSRect) -> (container: NSView, glyph: GeekCustomDrawView) {
+        let container = NSView(frame: frame)
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+        container.layer?.masksToBounds = false
+        let glyph = GeekCustomDrawView(frame: container.bounds, flipped: false) { _, ctx, b in
+            let cx = b.midX
+            let bottomY: CGFloat = 10, wingY: CGFloat = 24.5, tipY: CGFloat = 39.5
+            let halfShaft: CGFloat = 5.2, halfWing: CGFloat = 12.6
+            let pts: [(CGPoint, CGFloat)] = [
+                (CGPoint(x: cx, y: tipY), 2.6),
+                (CGPoint(x: cx - halfWing, y: wingY), 2.3),
+                (CGPoint(x: cx - halfShaft, y: wingY), 1.0),
+                (CGPoint(x: cx - halfShaft, y: bottomY), 2.4),
+                (CGPoint(x: cx + halfShaft, y: bottomY), 2.4),
+                (CGPoint(x: cx + halfShaft, y: wingY), 1.0),
+                (CGPoint(x: cx + halfWing, y: wingY), 2.3)
+            ]
+            let path = CGMutablePath()
+            let n = pts.count
+            path.move(to: CGPoint(x: (pts[n - 1].0.x + pts[0].0.x) * 0.5, y: (pts[n - 1].0.y + pts[0].0.y) * 0.5))
+            for i in 0..<n {
+                path.addArc(tangent1End: pts[i].0, tangent2End: pts[(i + 1) % n].0, radius: pts[i].1)
+            }
+            path.closeSubpath()
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 5.5, color: MSnipUITheme.rgba(0x0000004C).cgColor)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.addPath(path)
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.setLineWidth(5.6)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            let colors = [MSnipUITheme.rgba(0x2494FFFF).cgColor, MSnipUITheme.rgba(0x0070F5FF).cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: cx, y: tipY), end: CGPoint(x: cx, y: bottomY), options: [])
+            }
+            ctx.restoreGState()
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
         }
-        path.closeSubpath()
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -2.0), blur: 5.5, color: MSnipUITheme.rgba(0x0000004C).cgColor)
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        ctx.addPath(path)
-        ctx.setStrokeColor(NSColor.white.cgColor)
-        ctx.setLineWidth(5.6)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
-        ctx.saveGState()
-        ctx.addPath(path)
-        ctx.clip()
-        let colors = [MSnipUITheme.rgba(0x2494FFFF).cgColor, MSnipUITheme.rgba(0x0070F5FF).cgColor] as CFArray
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(grad, start: CGPoint(x: cx, y: tipY), end: CGPoint(x: cx, y: bottomY), options: [])
-        }
-        ctx.restoreGState()
-        ctx.endTransparencyLayer()
-        ctx.restoreGState()
+        glyph.wantsLayer = true
+        glyph.layer?.backgroundColor = NSColor.clear.cgColor
+        glyph.layer?.masksToBounds = false
+        glyph.autoresizingMask = [.width, .height]
+        container.addSubview(glyph)
+        startBounce(on: glyph)
+        return (container, glyph)
     }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.masksToBounds = false
-        glyphView.wantsLayer = true
-        glyphView.layer?.backgroundColor = NSColor.clear.cgColor
-        glyphView.layer?.masksToBounds = false
-        glyphView.frame = bounds
-        glyphView.autoresizingMask = [.width, .height]
-        addSubview(glyphView)
-        startBounceAnimation()
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    func startBounceAnimation() {
-        guard let gl = glyphView.layer else { return }
+    static func startBounce(on glyph: NSView) {
+        guard let gl = glyph.layer else { return }
         gl.removeAnimation(forKey: "chatgpt.arrow.bounce")
-
         let move = CABasicAnimation(keyPath: "transform.translation.y")
-        move.fromValue = 0.0
-        move.toValue = 6.5
-
+        move.fromValue = 0.0; move.toValue = 6.5
         let stretchY = CABasicAnimation(keyPath: "transform.scale.y")
-        stretchY.fromValue = 1.0
-        stretchY.toValue = 1.07
-
+        stretchY.fromValue = 1.0; stretchY.toValue = 1.07
         let group = CAAnimationGroup()
         group.animations = [move, stretchY]
-        group.duration = 0.82
-        group.autoreverses = true
-        group.repeatCount = .infinity
+        group.duration = 0.82; group.autoreverses = true; group.repeatCount = .infinity
         group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         gl.add(group, forKey: "chatgpt.arrow.bounce")
     }

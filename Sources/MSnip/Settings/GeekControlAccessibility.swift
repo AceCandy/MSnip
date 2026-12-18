@@ -157,7 +157,7 @@ enum GeekAccessibility {
                 if seg.segmentTitles.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) || (seg.accessibilityChildren()?.count ?? 0) != seg.segmentTitles.count {
                     failures.append("\(place(seg)): every segment needs a readable title")
                 }
-                let children = seg.accessibilityChildren() as? [GeekSegmentAXItem] ?? []
+                let children = seg.accessibilityChildren() as? [GeekActionAXItem] ?? []
                 if !children.allSatisfy({ $0.isAccessibilityEnabled() }) { failures.append("\(place(seg)): selectable segment reported disabled") }
             case let button as OCRPillButton where !button.isHiddenOrHasHiddenAncestor:
                 if !button.isAccessibilityElement() || button.accessibilityRole() != .button || name(of: button) == nil {
@@ -167,7 +167,7 @@ enum GeekAccessibility {
                 if name(of: box.field) == nil { failures.append("\(place(box)): text field has no label") }
             case let stepper as GeekNumericStepper:
                 if name(of: stepper.field) == nil { failures.append("\(place(stepper)): stepper text field has no label") }
-                let btns = (stepper.accessibilityChildren() ?? []).compactMap { $0 as? GeekStepperButtonAXItem }
+                let btns = (stepper.accessibilityChildren() ?? []).compactMap { $0 as? GeekActionAXItem }
                 if btns.count != 2 || btns.contains(where: { ($0.accessibilityLabel() ?? "").isEmpty }) {
                     failures.append("\(place(stepper)): stepper decrement/increment buttons need readable labels")
                 }
@@ -212,7 +212,7 @@ enum GeekAccessibility {
         var picked: [Int] = []
         let seg = GeekSegmentControl(items: ["A", "B", "C"]); seg.onSelect = { picked.append($0) }
         seg.keyDown(with: right); seg.keyDown(with: right); seg.keyDown(with: right); seg.keyDown(with: left)
-        _ = (seg.accessibilityChildren()?.first as? GeekSegmentAXItem)?.accessibilityPerformPress()
+        _ = (seg.accessibilityChildren()?.first as? GeekActionAXItem)?.accessibilityPerformPress()
         if picked != [1, 2, 1, 0] { failures.append("Segments: arrows should move one step without wrapping, VoiceOver press should select (got \(picked))") }
 
         var commits: [CGFloat] = []
@@ -223,7 +223,7 @@ enum GeekAccessibility {
         var stepperSteps: [Int] = []
         let stepper = GeekNumericStepper(frame: NSRect(x: 0, y: 0, width: 138, height: 28), unit: "s", minusLabel: "Dec", plusLabel: "Inc")
         stepper.onStep = { stepperSteps.append($0) }
-        let axBtns = (stepper.accessibilityChildren() ?? []).compactMap { $0 as? GeekStepperButtonAXItem }
+        let axBtns = (stepper.accessibilityChildren() ?? []).compactMap { $0 as? GeekActionAXItem }
         _ = axBtns.first?.accessibilityPerformPress()
         _ = axBtns.last?.accessibilityPerformPress()
         stepper.canDecrement = false
@@ -293,73 +293,57 @@ extension OCRPillButton {
     override func accessibilityPerformPress() -> Bool { activate() }
 }
 
-/// 划词工具条的图标由同一视图绘制。每个图标单独提供位置和按下操作，面板收起后失效。
-final class SelectionActionAXButton: NSAccessibilityElement {
-    private weak var bar: SelectionActionBarView?
-    private let index: Int
+/// 轻量可点击辅助功能代理子项（划词动作按钮、分段单选段、数值步进按钮与拼图色板格共用）
+final class GeekActionAXItem: NSAccessibilityElement {
+    private weak var ownerView: NSView?
+    private let role: NSAccessibility.Role
+    private let labelProvider: () -> String?
+    private let enabledProvider: () -> Bool
+    private let focusedProvider: (() -> Bool)?
+    private let valueProvider: (() -> Any?)?
+    private let frameProvider: () -> NSRect
+    private let pressHandler: () -> Bool
 
-    init(bar: SelectionActionBarView, index: Int) {
-        self.bar = bar
-        self.index = index
+    init(
+        parent: NSView,
+        role: NSAccessibility.Role,
+        label: @escaping () -> String?,
+        enabled: @escaping () -> Bool = { true },
+        focused: (() -> Bool)? = nil,
+        value: (() -> Any?)? = nil,
+        frame: @escaping () -> NSRect,
+        onPress: @escaping () -> Bool
+    ) {
+        self.ownerView = parent
+        self.role = role
+        self.labelProvider = label
+        self.enabledProvider = enabled
+        self.focusedProvider = focused
+        self.valueProvider = value
+        self.frameProvider = frame
+        self.pressHandler = onPress
         super.init()
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(bar.actions[index].title)
     }
 
     override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityParent() -> Any? { bar }
-    override func isAccessibilityEnabled() -> Bool { bar?.window != nil && bar?.onTrigger != nil }
-    override func isAccessibilityFocused() -> Bool { bar?.keyboardIndex == index }
-    override func accessibilityFrame() -> NSRect {
-        guard let bar, let window = bar.window else { return .zero }
-        return window.convertToScreen(bar.convert(bar.slotRects[index], to: nil))
-    }
-    override func accessibilityPerformPress() -> Bool {
-        guard let bar, isAccessibilityEnabled(), let trigger = bar.onTrigger else { return false }
-        trigger(bar.actions[index])
-        return true
-    }
+    override func accessibilityParent() -> Any? { ownerView }
+    override func accessibilityRole() -> NSAccessibility.Role? { role }
+    override func accessibilityLabel() -> String? { labelProvider() }
+    override func isAccessibilityEnabled() -> Bool { ownerView != nil && enabledProvider() }
+    override func isAccessibilityFocused() -> Bool { focusedProvider?() ?? super.isAccessibilityFocused() }
+    override func accessibilityValue() -> Any? { valueProvider?() }
+    override func accessibilityFrame() -> NSRect { frameProvider() }
+    override func accessibilityPerformPress() -> Bool { isAccessibilityEnabled() && pressHandler() }
 }
 
 // MARK: - 分段（单选组）
-
-/// 分段控件里的一段，旁白当作单选按钮读
-final class GeekSegmentAXItem: NSAccessibilityElement {
-    weak var owner: GeekSegmentedView?
-    let index: Int
-
-    init(owner: GeekSegmentedView, index: Int) {
-        self.owner = owner
-        self.index = index
-        super.init()
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
-    override func accessibilityLabel() -> String? {
-        guard let titles = owner?.segmentTitles, titles.indices.contains(index) else { return nil }
-        return titles[index]
-    }
-    override func isAccessibilityEnabled() -> Bool {
-        guard let owner else { return false }
-        return owner.isAccessibilityEnabled() && owner.segmentTitles.indices.contains(index)
-    }
-    override func accessibilityValue() -> Any? { NSNumber(value: owner?.selectedIndex == index ? 1 : 0) }
-    override func accessibilityParent() -> Any? { owner }
-    override func accessibilityFrame() -> NSRect { owner?.screenFrame(ofSegment: index) ?? .zero }
-    override func accessibilityPerformPress() -> Bool {
-        guard isAccessibilityEnabled(), let owner else { return false }
-        owner.selectSegment(index)
-        return true
-    }
-}
 
 /// 设置分段和翻译工具条共用选择、键盘及旁白。子类提供与实际绘制一致的各段位置。
 class GeekSegmentedView: NSView {
     var segmentTitles: [String] { [] }
     var selectedIndex: Int
     var onSelect: ((Int) -> Void)?
-    private var accessibilityItems: [GeekSegmentAXItem] = []
+    private var accessibilityItems: [GeekActionAXItem] = []
 
     init(selectedIndex: Int) {
         self.selectedIndex = selectedIndex
@@ -399,12 +383,21 @@ class GeekSegmentedView: NSView {
     override func isAccessibilityEnabled() -> Bool { !segmentTitles.isEmpty && !isHiddenOrHasHiddenAncestor }
     override func accessibilityChildren() -> [Any]? {
         if accessibilityItems.count != segmentTitles.count {
-            accessibilityItems = segmentTitles.indices.map { GeekSegmentAXItem(owner: self, index: $0) }
+            accessibilityItems = segmentTitles.indices.map { i in
+                GeekActionAXItem(
+                    parent: self, role: .radioButton,
+                    label: { [weak self] in guard let s = self, s.segmentTitles.indices.contains(i) else { return nil }; return s.segmentTitles[i] },
+                    enabled: { [weak self] in guard let s = self else { return false }; return s.isAccessibilityEnabled() && s.segmentTitles.indices.contains(i) },
+                    value: { [weak self] in NSNumber(value: self?.selectedIndex == i ? 1 : 0) },
+                    frame: { [weak self] in self?.screenFrame(ofSegment: i) ?? .zero },
+                    onPress: { [weak self] in self?.selectSegment(i); return self != nil }
+                )
+            }
         }
         return accessibilityItems
     }
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        guard let win = window, let children = accessibilityChildren() as? [GeekSegmentAXItem] else { return self }
+        guard let win = window, let children = accessibilityChildren() as? [GeekActionAXItem] else { return self }
         let local = convert(win.convertPoint(fromScreen: point), from: nil)
         return segmentRects().firstIndex { $0.contains(local) }.map { children[$0] } ?? self
     }
@@ -603,47 +596,26 @@ extension GeekDotLabel {
 
 // MARK: - 一体化数值步进输入框
 
-final class GeekStepperButtonAXItem: NSAccessibilityElement {
-    weak var owner: GeekNumericStepper?
-    let delta: Int
-
-    init(owner: GeekNumericStepper, delta: Int) {
-        self.owner = owner
-        self.delta = delta
-        super.init()
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { delta < 0 ? owner?.minusLabel : owner?.plusLabel }
-    override func isAccessibilityEnabled() -> Bool {
-        guard let owner else { return false }
-        return delta < 0 ? owner.canDecrement : owner.canIncrement
-    }
-    override func accessibilityParent() -> Any? { owner }
-    override func accessibilityFrame() -> NSRect {
-        guard let owner, let win = owner.window else { return .zero }
-        let w = GeekNumericStepper.wingWidth
-        let local = delta < 0
-            ? NSRect(x: 0, y: 0, width: w, height: owner.bounds.height)
-            : NSRect(x: owner.bounds.width - w, y: 0, width: w, height: owner.bounds.height)
-        return win.convertToScreen(owner.convert(local, to: nil))
-    }
-    override func accessibilityPerformPress() -> Bool {
-        guard isAccessibilityEnabled(), let owner else { return false }
-        owner.triggerStep(delta)
-        return true
-    }
-}
-
 extension GeekNumericStepper {
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? {
         if axButtonsCache == nil {
-            axButtonsCache = [
-                GeekStepperButtonAXItem(owner: self, delta: -1),
-                GeekStepperButtonAXItem(owner: self, delta: 1),
-            ]
+            axButtonsCache = [-1, 1].map { delta in
+                GeekActionAXItem(
+                    parent: self, role: .button,
+                    label: { [weak self] in delta < 0 ? self?.minusLabel : self?.plusLabel },
+                    enabled: { [weak self] in guard let s = self else { return false }; return delta < 0 ? s.canDecrement : s.canIncrement },
+                    frame: { [weak self] in
+                        guard let s = self, let win = s.window else { return .zero }
+                        let w = GeekNumericStepper.wingWidth
+                        let local = delta < 0
+                            ? NSRect(x: 0, y: 0, width: w, height: s.bounds.height)
+                            : NSRect(x: s.bounds.width - w, y: 0, width: w, height: s.bounds.height)
+                        return win.convertToScreen(s.convert(local, to: nil))
+                    },
+                    onPress: { [weak self] in self?.triggerStep(delta); return self != nil }
+                )
+            }
         }
         guard let btns = axButtonsCache, btns.count == 2 else { return [field] }
         return [btns[0], field, btns[1]]

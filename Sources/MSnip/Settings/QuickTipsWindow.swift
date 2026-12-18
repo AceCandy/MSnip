@@ -200,7 +200,7 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
 
         root.addSubview(rowsContainer)
 
-        let okBtn = QuickTipsActionButton(title: L("知道了"))
+        let okBtn = GeekButton(title: L("知道了"), style: .primary)
         let okW = okBtn.widthFitting(atLeast: 168)
         okBtn.frame = NSRect(x: round((W - okW) * 0.5), y: ctaY, width: okW, height: 30)
         okBtn.onClick = { [weak self] in self?.close() }
@@ -400,68 +400,6 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
                 detail: L("在「设置 › 通用」将「通知停留时间」设为 0 秒，可关闭 MSnip 日常提示。")
             )
         ]
-    }
-}
-
-/// Apple 欢迎页底部简洁纯色主按钮（悬停、按下、键盘与旁白支持）
-private final class QuickTipsActionButton: NSView {
-    let title: String
-    var onClick: (() -> Void)?
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    private var pressed = false { didSet { if oldValue != pressed { needsDisplay = true } } }
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override var acceptsFirstResponder: Bool { GeekAccessibility.acceptsKeyboardFocus }
-    override var canBecomeKeyView: Bool { GeekAccessibility.canBecomeKeyView(self) }
-
-    init(title: String) {
-        self.title = title
-        super.init(frame: .zero)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(title)
-    }
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    func widthFitting(atLeast minW: CGFloat) -> CGFloat {
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12.8, weight: .semibold)]
-        return max(minW, ceil((title as NSString).size(withAttributes: attrs).width) + 48)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
-    override func mouseDown(with event: NSEvent) { pressed = true }
-    override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        pressed = false
-        if inside { onClick?() }
-    }
-    override func keyDown(with event: NSEvent) {
-        if GeekAccessibility.isActivationKey(event) { onClick?(); return }
-        super.keyDown(with: event)
-    }
-    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
-    override func drawFocusRingMask() { GeekAccessibility.fillRoundedMask(bounds, radius: 8.5) }
-    override var focusRingMaskBounds: NSRect { bounds }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let base = GeekTheme.accent
-        let fill: NSColor = pressed ? base.blended(withFraction: 0.18, of: .black) ?? base
-            : (hovered ? base.blended(withFraction: 0.12, of: .white) ?? base : base)
-        ctx.fillRoundedRect(bounds, radius: 8.5, color: GeekTheme.resolvedCGColor(fill, for: self))
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12.8, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let sz = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(at: NSPoint(x: round((bounds.width - sz.width) * 0.5), y: round((bounds.height - sz.height) * 0.5)), withAttributes: attrs)
     }
 }
 

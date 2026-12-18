@@ -98,49 +98,46 @@ final class PreviewStageView: NSView, NSDraggingSource {
 
 // MARK: - 缩放比例中心轻提示浮标
 
-final class PreviewZoomHUDView: NSView {
+@MainActor
+final class PreviewZoomHUD {
+    let view: GeekCustomDrawView
     private let label = NSTextField(labelWithString: "100%")
     private var fadeWork: DispatchWorkItem?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true; alphaValue = 0; isHidden = true
+    init() {
+        let v = GeekCustomDrawView(flipped: false, passThrough: true) { _, ctx, bounds in
+            ctx.drawRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 16,
+                                fill: NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.78).cgColor,
+                                stroke: NSColor(white: 1.0, alpha: 0.16).cgColor, lineWidth: 0.75)
+        }
+        v.wantsLayer = true; v.alphaValue = 0; v.isHidden = true
         label.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold)
         label.textColor = .white; label.alignment = .center
-        addSubview(label)
+        v.addSubview(label)
+        view = v
     }
-
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func flash(_ text: String, in parentBounds: NSRect) {
         fadeWork?.cancel()
         label.stringValue = text
         let cellW = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 400, height: 30)).width ?? 52
         let w = max(68, ceil(cellW) + 26), h: CGFloat = 32
-        frame = NSRect(x: round(parentBounds.midX - w * 0.5), y: round(parentBounds.midY - h * 0.5), width: w, height: h)
+        view.frame = NSRect(x: round(parentBounds.midX - w * 0.5), y: round(parentBounds.midY - h * 0.5), width: w, height: h)
         label.frame = NSRect(x: 0, y: 7, width: w, height: 18)
-        isHidden = false; alphaValue = 1; needsDisplay = true
+        view.isHidden = false; view.alphaValue = 1; view.needsDisplay = true
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.22; self.animator().alphaValue = 0
+                ctx.duration = 0.22; self.view.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
-                MainActor.assumeIsolated { if self?.alphaValue == 0 { self?.isHidden = true } }
+                MainActor.assumeIsolated { if self?.view.alphaValue == 0 { self?.view.isHidden = true } }
             })
         }
         fadeWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
     }
 
-    func cancel() { fadeWork?.cancel(); fadeWork = nil; isHidden = true; alphaValue = 0 }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.drawRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 16,
-                            fill: NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.78).cgColor,
-                            stroke: NSColor(white: 1.0, alpha: 0.16).cgColor, lineWidth: 0.75)
-    }
+    func cancel() { fadeWork?.cancel(); fadeWork = nil; view.isHidden = true; view.alphaValue = 0 }
 }
 
 // MARK: - 多图底部迷你缩略图胶片带

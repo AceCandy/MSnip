@@ -99,13 +99,17 @@ release_flags() {
         -Xfrontend -disable-reflection-metadata
         -cross-module-optimization
         -Xfrontend -enable-single-module-llvm-emission
-        # 把重复的 LLVM 指令序列与等价函数合并，并开启 Machine Outliner 二次扫描（arm64 可额外净减约 29 KB）。
+        # 把重复的 LLVM 指令序列与等价函数合并，并在两端统一启用 IR 层分支合并与保守内联。
         -Xllvm -ir-outliner
         -Xllvm -enable-linkonceodr-ir-outlining
         -Xllvm -enable-linkonceodr-outlining
         -Xllvm -enable-merge-functions
         -Xllvm -mergefunc-use-aliases
-        -Xllvm -swiftmergefunc-threshold=6
+        -Xllvm -swiftmergefunc-threshold=3
+        -Xllvm -enable-gvn-hoist
+        -Xllvm -enable-gvn-sink
+        -Xllvm -tail-merge-size=1
+        -Xllvm -inline-threshold=0
         # 只在打包时禁用 LLVM 增量代码生成，避免沿用启用上述选项之前的目标文件。
         -Xfrontend -disable-incremental-llvm-codegen
         -Xfrontend -internalize-at-link
@@ -121,30 +125,28 @@ release_flags() {
         # ObjC 消息桩用精简版（每个 12 字节，默认快速版 32 字节；多一次取址，可忽略），arm64 约省 16 KB
         -Xlinker -objc_stubs_small
     )
+    # macOS 15 运行机的 Swift 6.2 不识别这个 LLVM 选项。用空输入探测，兼容不同 Xcode 工具链。
+    if swiftc -parse -Xllvm -enable-global-merge-func - </dev/null >/dev/null 2>&1; then
+        RELEASE_SWIFT_FLAGS+=(-Xllvm -enable-global-merge-func)
+    fi
     if [ "$arch" = "x86_64" ]; then
         # x86_64 默认不开启 Machine Outliner，直接开启会因大量小函数回退到 DWARF .eh_frame 抵消收益；
-        # 设 20 字节门槛并配合共用二次扫描，仅在无法生成 Compact Unwind 时才写 .eh_frame，可净减约 140 KB。
+        # 设 20 字节门槛并配合叶子候选与二次扫描，仅在无法生成 Compact Unwind 时才写 .eh_frame。
         RELEASE_SWIFT_FLAGS+=(
-            -Xllvm -machine-outliner-reruns=1
+            -Xllvm -enable-misched=false
+            -Xllvm -machine-outliner-reruns=2
             -Xllvm -enable-machine-outliner=always
+            -Xllvm -outliner-leaf-descendants
             -Xllvm -outliner-benefit-threshold=20
+            -Xllvm -x86-and-imm-shrink
             -Xllvm -emit-dwarf-unwind=no-compact-unwind
         )
     else
-        # arm64 共用函数序言、尾声及 ObjC 类消息桩，合并相同的机器码。
-        # 对长截图的逐帧核验，限制重复内联并合并分支中的公共计算。保留运行时检查。
-        RELEASE_SWIFT_FLAGS+=(-Xllvm -homogeneous-prolog-epilog)
-        # macOS 15 运行机的 Swift 6.2 不识别这个 LLVM 选项。用空输入探测，兼容不同 Xcode 工具链。
-        if swiftc -parse -Xllvm -enable-global-merge-func - </dev/null >/dev/null 2>&1; then
-            RELEASE_SWIFT_FLAGS+=(-Xllvm -enable-global-merge-func)
-        fi
+        # arm64 共用函数序言、尾声及 ObjC 类消息桩，合并相同的机器码。保留运行时检查。
         RELEASE_SWIFT_FLAGS+=(
+            -Xllvm -homogeneous-prolog-epilog
             -Xllvm -enable-misched=false
-            -Xllvm -enable-gvn-hoist
             -Xllvm -machine-outliner-reruns=2
-            -Xllvm -tail-merge-size=1
-            -Xllvm -inline-threshold=0
-            -Xllvm -enable-gvn-sink
         )
     fi
     # 按当前工具链支持情况按需启用较新的 Swift 前端优化选项（兼容 Swift 6.2 CI 与 Swift 6.3 本机工具链）。
@@ -155,6 +157,10 @@ release_flags() {
     # 允许链接器 -dead_strip 一并剔除已死代码类型的协议一致性记录（纯链接期裁剪，不改变运行时 ABI）。
     if [[ "$help" == *"-conditional-runtime-records"* ]]; then
         RELEASE_SWIFT_FLAGS+=(-Xfrontend -conditional-runtime-records)
+    fi
+    # 省略静态预特化泛型元数据表，改为首次使用时由 macOS 14+ Swift 运行时按需实例化，零行为变化。
+    if [[ "$help" == *"-disable-generic-metadata-prespecialization"* ]]; then
+        RELEASE_SWIFT_FLAGS+=(-Xfrontend -disable-generic-metadata-prespecialization)
     fi
     # 合并相同的运行时检查失败指令，保留越界、溢出等检查。
     if [[ "$help" == *"-mergeable-traps"* ]]; then

@@ -689,7 +689,7 @@ extension TextTranslateWindowController {
               slots.count == PolishTone.allCases.count, let first = slots.first else {
             return ["TextTranslate: invalid tone bar layout"]
         }
-        guard let children = bar.accessibilityChildren() as? [GeekSegmentAXItem], children.count == slots.count,
+        guard let children = bar.accessibilityChildren() as? [GeekActionAXItem], children.count == slots.count,
               let last = children.last, GeekAccessibility.name(of: bar) == L("风格") else {
             return ["TextTranslate: missing tone bar accessibility label or options"]
         }
@@ -697,7 +697,7 @@ extension TextTranslateWindowController {
         for (i, slot) in slots.enumerated() {
             let center = NSPoint(x: slot.midX, y: slot.midY)
             let point = panel.convertPoint(toScreen: bar.convert(center, to: nil))
-            if !children[i].accessibilityFrame().contains(point) || (bar.accessibilityHitTest(point) as? GeekSegmentAXItem) !== children[i] {
+            if !children[i].accessibilityFrame().contains(point) || (bar.accessibilityHitTest(point) as? GeekActionAXItem) !== children[i] {
                 failures.append("TextTranslate: tone \(i) hit test differs from VoiceOver frame")
             }
         }

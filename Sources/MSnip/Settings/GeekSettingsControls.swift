@@ -216,6 +216,16 @@ final class GeekDropdownPill: NSView {
     private func syncTooltip() {
         toolTip = helpText ?? customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : nil)
     }
+
+    /// 完整显示图标、当前文字与下拉箭头所需的最小宽度
+    var fittingWidth: CGFloat {
+        var leftX: CGFloat = 11
+        if let sym = symbolName {
+            leftX += max(14, GeekTheme.symbolEntry(sym, pointSize: 12.0, weight: .medium)?.pointSize.width ?? 14) + 7
+        }
+        let text = customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : "—")
+        return ceil(leftX + GeekTheme.measureTextWidth(text, font: .systemFont(ofSize: 12.5, weight: .medium)) + 28)
+    }
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
