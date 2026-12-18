@@ -377,11 +377,11 @@ bash scripts/bundle.sh --arch x86_64 # 交叉编译 Intel 版（解压约 4–5 
 
 ## 支持 MSnip
 
-如果 MSnip 对你有帮助，欢迎请我喝杯咖啡。
+如果 MSnip 帮到了你，欢迎通过微信或支付宝赞助任意金额。感谢你的支持！
 
-收到的赞助将用于支付 Apple 开发者年费（99 美元/年）。有了 Developer ID 签名和 Apple 公证，安装和更新 MSnip 都会更加方便，也能省去每次更新后重新授权的麻烦。
+赞助将用于支付 Apple 开发者年费（99 美元/年），以便为 MSnip 提供 Developer ID 签名和 Apple 公证，让安装和更新更方便。
 
-赞助完全自愿，不影响任何功能的使用。感谢大家的支持！
+赞助完全自愿，不影响任何功能的使用。
 
 <p align="center">
   <img src="docs/wechat-pay.jpg" width="280" alt="通过微信支付赞助 MSnip 的收款码">

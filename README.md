@@ -376,11 +376,11 @@ bash scripts/bundle.sh --arch x86_64 # cross-compile Intel build (~4–5 MB unpa
 
 ## Support MSnip
 
-If MSnip has been useful to you, you’re welcome to buy me a coffee.
+If you find MSnip helpful, you can contribute any amount via WeChat Pay or Alipay. Thank you for your support!
 
-Contributions will go toward the $99 annual Apple Developer Program fee. Developer ID signing and Apple notarization will make MSnip easier to install and update, so you won’t have to grant permissions again after every update.
+Contributions help cover the $99 annual Apple Developer Program fee. This lets me sign MSnip with a Developer ID and have Apple notarize it, making installation and updates easier.
 
-Contributions are entirely optional. All features are available whether you contribute or not. Thanks for your support!
+Contributions are entirely optional. All features are available whether you contribute or not.
 
 <p align="center">
   <img src="docs/wechat-pay.jpg" width="280" alt="WeChat Pay QR code to support MSnip">
