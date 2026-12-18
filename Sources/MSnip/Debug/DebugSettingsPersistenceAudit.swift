@@ -75,9 +75,12 @@ enum DebugSettingsPersistenceAudit {
         settings.changeCredentialStorage(to: true)
         expect(readModes == [false, false] && translation.preferKeychainStorage, "Migration must read both domains in their original mode")
         expectEvents(["translation", "ocr.keychain", "latex.keychain"], 1, "Enabling keychain must migrate both domains")
+        settings.isPinned = false
+        expect(!settings.canAutoCloseSettings, "An unsaved OCR draft on an inactive tab must prevent automatic close")
         failOCR = false
         settings.windowDidResignKey(event)
         expectEvents(["ocr.keychain"], 1, "Retry only the recognition domain whose save failed")
+        expect(settings.canAutoCloseSettings, "A successful retry must release the draft protection")
         readModes.removeAll()
         failOCR = true
         settings.changeCredentialStorage(to: false)
@@ -216,10 +219,113 @@ enum DebugSettingsPersistenceAudit {
             expect(!permBtn.isHidden && statusLbl.frame.maxX <= permBtn.frame.minX,
                    "Missing Accessibility must still show authorize button without overlapping status text")
         } else { failures.append("Missing priority takeover status controls") }
-        recWin.cancelInlineHotKeyRecording(restoreHotKeys: true)
-        expect(!recWin.isRecordingHotKey && tapActive, "Cancelling hotkey recording must restore priority tap")
+        var committed = false
+        recWin.shortcutAudit.pendingSingleCommit = { committed = true }
+        recWin.isPinned = true
+        recWin.windowDidResignKey(event)
+        expect(!recWin.isRecordingHotKey && tapActive && !committed && recWin.shortcutAudit.pendingSingleCommit == nil,
+               "Losing focus must discard an unfinished shortcut and restore global hotkeys even when pinned")
+        recWin.switchShortcutSubMode(1)
+        recWin.canvasKeyPills.values.first?.onClick?()
+        expect(recWin.isRecordingHotKey, "Missing canvas shortcut recording fixture")
+        recWin.windowDidResignKey(event)
+        expect(!recWin.isRecordingHotKey && tapActive, "Losing focus must also end canvas shortcut recording")
         recWin.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: recWin.window))
+        failures += auditAppSwitch()
         return failures
+    }
+
+    /// 只给离屏测试进程发送应用通知。失去键盘焦点与离开应用要分开测试。
+    private static func auditAppSwitch() -> [String] {
+        let settings = TranslationSettingsWindow()
+        var saved = TranslationSettingsConfig(profiles: [.makePreset(.openAICompatible)])
+        var allowSave = false, writes = 0, closes = 0
+        var config = AppConfig()
+        settings.appConfigProvider = { config }
+        settings.onAppConfigMutated = { $0(&config) }
+        settings.persistence = SettingsPersistence(
+            loadTranslation: { saved }, loadOCR: { OCRRecognitionConfig() }, loadLatex: { LatexRecognitionConfig() },
+            saveTranslation: { value in
+                writes += 1
+                guard allowSave else { return false }
+                saved = value
+                return true
+            },
+            saveOCR: { _, _ in true }, saveLatex: { _, _ in true }, notify: {}, saveWindowSize: { _ in })
+        settings.persistence.saveApp = { _ in allowSave }
+        settings.onWindowClosed = { closes += 1 }
+        settings.prepareToShow(tab: .translation)
+        guard let win = settings.window else { return ["Missing settings focus fixture"] }
+        defer { if win.isVisible { win.close() } }
+        win.alphaValue = 0
+        win.ignoresMouseEvents = true
+        win.setFrameOrigin(NSPoint(x: (NSScreen.screens.map(\.frame.minX).min() ?? 0) - win.frame.width - 10, y: 0))
+        win.orderFront(nil)
+        settings.isPinned = false
+        settings.syncPinButtonAndWindowLevel()
+        guard settings.topPinBtn.style == .ghost, settings.topPinBtn.symbolName == "pin" else {
+            return ["Settings must show a borderless pin when unpinned"]
+        }
+        let center = NotificationCenter.default
+        let lostKey = Notification(name: NSWindow.didResignKeyNotification, object: win)
+        func leave() { center.post(name: NSApplication.didResignActiveNotification, object: NSApp) }
+        func reenter() { center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.22)) }
+
+        settings.windowDidResignKey(lostKey)
+        settle()
+        guard win.isVisible, closes == 0, writes == 0 else { return ["Internal focus change must keep Settings open"] }
+        settings.switchTab(.general)
+        guard let field = settings.modeControls.extra.filenameField, win.makeFirstResponder(field),
+              let editor = field.currentEditor() as? NSTextView else { return ["Missing filename field editor"] }
+        editor.string = "fixture-{date}"
+        editor.didChangeText()
+        settings.windowDidResignKey(lostKey)
+        guard config.filenameTemplate == "fixture-{date}" else { return ["Losing focus must commit an active filename edit"] }
+        settings.switchTab(.translation)
+        settings.nameField.stringValue = "Pending fixture"
+        settings.windowDidResignKey(lostKey)
+        leave()
+        settle()
+        guard !settings.canAutoCloseSettings, closes == 0, writes == 1, settings.footerTipLabel.stringValue == L("未保存"),
+              settings.draft.profiles.first?.name == "Pending fixture" else { return ["Failed save lost the settings draft"] }
+        reenter()
+        settings.appConfigSaveFailed = true
+        allowSave = true
+        settings.windowDidResignKey(lostKey)
+        guard settings.canAutoCloseSettings, !settings.appConfigSaveFailed, writes == 2, settings.footerTipLabel.stringValue == L("自动保存"),
+              saved.profiles.first?.name == "Pending fixture" else { return ["Failed settings retry"] }
+        settings.appConfigSaveFailed = true
+        allowSave = false
+        settings.windowDidResignKey(lostKey)
+        guard !settings.canAutoCloseSettings else { return ["Unsaved general settings must prevent automatic close"] }
+        allowSave = true
+        settings.windowDidResignKey(lostKey)
+
+        leave()
+        reenter()
+        settle()
+        guard closes == 0 else { return ["Returning immediately must cancel automatic close"] }
+        leave()
+        settings.isPinned = true
+        settings.syncPinButtonAndWindowLevel()
+        settle()
+        guard closes == 0, settings.topPinBtn.symbolName == "pin.fill", settings.topPinBtn.style == .accent else {
+            return ["Pinning must highlight the pin and cancel a pending close"]
+        }
+        reenter()
+        settings.isPinned = false
+        settings.syncPinButtonAndWindowLevel()
+        settings.autoClose.keepOpenForExternalAction()
+        leave()
+        settle()
+        guard closes == 0 else { return ["Opening a key or permission page closed Settings"] }
+        reenter()
+        leave()
+        let deadline = Date().addingTimeInterval(1)
+        while closes == 0 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        guard closes == 1, !win.isVisible, writes == 2 else { return ["Settings must close exactly once after a normal app switch"] }
+        return []
     }
 }
 #endif

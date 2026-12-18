@@ -5,8 +5,8 @@ import MSnipCore
 
 /// 统一专业大图预览窗口（菜单栏最近截图 `⌥ + 点击`、顶部暂存架右键、拼图工作室高清预览共用）：
 /// - 稳态大画布（翻页 `← / →` 窗口外框与按钮位置纹丝不动）、纯净深/浅中性暗房底衬（可一键切透明棋盘格底）；
-/// - 遵循常规窗口层级（在 MSnip 内高于贴图，切走不遮挡其他应用；顶栏可按需一键置顶）；
-/// - 底部悬浮毛玻璃控制条（缩放、1:1、适应、旋转、镜像、OCR、贴图、标注、保存、共享、访达/预览打开）+ 多图缩略图带。
+/// - 切走应用时收起未置顶的普通预览，保留正在编辑或有临时修改的图片；
+/// - 单行顶栏负责浏览、缩放和图片操作，底部只在多图时显示可收起的缩略图带。
 @MainActor
 final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWindowOwner {
     var onWindowClosed: (() -> Void)?
@@ -29,26 +29,31 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
 
     private enum AutoFitMode { case fitWindow, fitWidth, fitHeight, manual }
 
-    static let barHeight: CGFloat = 38
-    private static let dockMarginBottom: CGFloat = 14
-    private static let dockClearance: CGFloat = 60
-    private static let stageInset: CGFloat = 20
+    static let barHeight: CGFloat = 42
+    static let editorBarHeight: CGFloat = 38
+    private static let stageInset: CGFloat = 16
     private static let minZoom: CGFloat = 0.08, maxZoom: CGFloat = 6.0
 
+    let header = GeekCustomDrawView(flipped: false)
     let heading = ResultWindowChrome.makeLabel(L("最近截图"), size: 13, weight: .semibold, color: ResultTheme.inkPrimary)
     let dimensions = ResultWindowChrome.makeLabel("", size: 11, weight: .regular, color: ResultTheme.inkMuted)
     let position = ResultWindowChrome.makeLabel("", size: 12, weight: .semibold, color: ResultTheme.inkSecondary)
+    var prevButton, nextButton: OCRPillButton?
+    let alwaysOnTopBtn = GeekButton(title: "", style: .ghost)
+    var isPinned = false { didSet { alwaysOnTopBtn.syncWindowPin(isPinned) } }
+    let zoomButton = GeekButton(title: "", style: .ghost)
+    let ocrButton = GeekButton(title: L("识字"), symbol: "text.viewfinder", style: .ghost)
+    let pinButton = GeekButton(title: L("贴图"), symbol: "photo.on.rectangle", style: .ghost)
+    let editButton = GeekButton(title: L("编辑"), symbol: "pencil", style: .ghost)
+    let saveButton = GeekButton(title: "", symbol: "square.and.arrow.down", style: .ghost)
     let copyButton = GeekButton(title: "", symbol: "doc.on.doc", style: .ghost)
-    var filmstripBtn: OCRPillButton?
-    var alwaysOnTopBtn: OCRPillButton?
+    let moreButton = GeekButton(title: "", symbol: "ellipsis", style: .ghost)
 
     var window: HistoryPreviewPanel?
-    var backdropView: PreviewStudioBackdropView?
+    var backdropView: GeekCustomDrawView?
     var scrollView: NSScrollView?
     var stageView: PreviewStageView?
     var liveImageView: LiveTextImageView?
-    var prevButton, nextButton: OCRPillButton?
-    var bottomDock: PreviewBottomDockView?
     var zoomHUD: PreviewZoomHUDView?
     var filmstripView: PreviewFilmstripView?
     var inlineEditor: ImageInlineEditorView?
@@ -59,17 +64,26 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     var currentImage: CGImage?
     var currentScale: CGFloat = 2.0
     var currentLogicalSize = NSSize(width: 320, height: 220)
-    var zoom: CGFloat = 1.0, defaultZoom: CGFloat = 1.0
+    private(set) var zoom: CGFloat = 1 {
+        didSet {
+            // 比例按钮固定宽度，捏合缩放时不用重排整行控件和缩略图。
+            if round(zoom * 100) != round(oldValue * 100) {
+                zoomButton.setAccessibilityValue(zoomPercentage)
+                zoomButton.needsDisplay = true
+            }
+        }
+    }
     private var fitMode: AutoFitMode = .fitWindow
     var showsFilmstrip = true, isUpdatingWindowFrame = false
     private var panStartOrigin: NSPoint = .zero
     private var activeSharingPicker: NSSharingServicePicker?
+    private weak var activeSharingService: NSSharingService?
+    private var isPresentingMenuOrPanel = false
+    let autoClose = AppSwitchAutoClose()
     nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
-    nonisolated(unsafe) private var activationObservers: [NSObjectProtocol] = []
 
     deinit {
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) }
-        for obs in activationObservers { NotificationCenter.default.removeObserver(obs) }
     }
 
     var canPanCanvas: Bool {
@@ -93,6 +107,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
 
     func present(sources: [Source], startIndex: Int, editing: Bool = false) {
         guard !sources.isEmpty else { NSSound.beep(); return }
+        autoClose.cancel()
         dismissInlineEditorIfNeeded()
         self.sources = sources; self.transformedImages.removeAll()
         self.currentIndex = min(max(0, startIndex), sources.count - 1)
@@ -118,12 +133,12 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         win.isReleasedWhenClosed = false
         win.delegate = self; win.owner = self
         ResultWindowChrome.applyWindowLevel(to: win, alwaysOnTop: ResultWindowKind.historyPreview.isAlwaysOnTop)
-        activationObservers = ResultWindowChrome.observeAppActivation(of: win, kind: .historyPreview)
+        autoClose.observe(win, kind: .historyPreview) { [weak self] in self?.canAutoClosePreview == true }
 
         let root = NSView(frame: NSRect(origin: .zero, size: win.frame.size))
         root.wantsLayer = true; win.contentView = root
 
-        let backdrop = PreviewStudioBackdropView(frame: .zero)
+        let backdrop = PreviewStageView.makeStudioBackdrop()
         root.addSubview(backdrop)
 
         let sv = NSScrollView(frame: .zero)
@@ -139,28 +154,10 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         sv.documentView = stage
         root.addSubview(sv)
 
-        prevButton = ResultWindowChrome.addPill(
-            symbol: "chevron.left", height: 28, tip: L("上一张") + "  ←", a11y: L("上一张"), in: root
-        ) { [weak self] in self?.step(by: -1) }
-        nextButton = ResultWindowChrome.addPill(
-            symbol: "chevron.right", height: 28, tip: L("下一张") + "  →", a11y: L("下一张"), in: root
-        ) { [weak self] in self?.step(by: 1) }
-        prevButton?.isBorderless = true; nextButton?.isBorderless = true
-
-        let dock = PreviewBottomDockView(callbacks: .init(
-            onZoomOut: { [weak self] in self?.stepZoom(-1, flashHUD: true) },
-            onToggleZoom: { [weak self] in self?.toggleFitOrActual(anchorInWindow: nil, flashHUD: true) },
-            onZoomIn: { [weak self] in self?.stepZoom(1, flashHUD: true) },
-            onFitWindow: { [weak self] in self?.resetOrToggleFitZoom(flashHUD: true) },
-            onRotateCW: { [weak self] in self?.rotateCurrent(clockwise: true) },
-            onFlipH: { [weak self] in self?.flipCurrentHorizontal() },
-            onOCR: { [weak self] in self?.ocrCurrent() },
-            onPin: { [weak self] in self?.pinCurrent() },
-            onEdit: { [weak self] in self?.enterInlineEditor() },
-            onSave: { [weak self] saveAs in if saveAs { self?.saveCurrentAs() } else { self?.quickSaveCurrent() } },
-            onMore: { [weak self] anchor in self?.presentMoreMenu(anchoredTo: anchor) }
-        ))
-        root.addSubview(dock)
+        // 手势说明只供旁白读取，避免画布的系统提示盖住图片或按钮。
+        sv.setAccessibilityHelp(L("双击切换实际大小与适应窗口 · ⌘滚轮或双指缩放 · ⌘拖拽分享文件"))
+        configurePreviewHeader()
+        root.addSubview(header)
 
         let hud = PreviewZoomHUDView(frame: .zero); root.addSubview(hud)
         let strip = PreviewFilmstripView(frame: .zero)
@@ -170,28 +167,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         }
         root.addSubview(strip)
 
-        sv.toolTip = L("双击切换实际大小与适应窗口 · ⌘滚轮或双指缩放 · ⌘拖拽分享文件")
-        heading.lineBreakMode = .byTruncatingMiddle; heading.cell?.truncatesLastVisibleLine = true
-        dimensions.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        position.alignment = .center; position.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        root.addSubview(heading); root.addSubview(dimensions); root.addSubview(position)
-
-        let stripBtn = ResultWindowChrome.addPill(
-            symbol: "rectangle.grid.1x2", height: 28,
-            tip: L("显示 / 隐藏缩略图带") + "  F", a11y: L("显示 / 隐藏缩略图带"), in: root
-        ) { [weak self] in self?.toggleFilmstrip() }
-        stripBtn.isBorderless = true; stripBtn.isToggledOn = showsFilmstrip
-
-        let pinWinBtn = ResultWindowChrome.makePinButton(kind: .historyPreview) { [weak self] in self?.window }
-        pinWinBtn.isBorderless = true; pinWinBtn.setAccessibilityLabel(L("固定窗口")); root.addSubview(pinWinBtn)
-
-        copyButton.setAccessibilityLabel(L("复制"))
-        copyButton.toolTip = L("复制 (⌘C) · 复制并关闭 (⌘↩)")
-        copyButton.onClick = { [weak self] in self?.copyCurrent() }; root.addSubview(copyButton)
-
         self.backdropView = backdrop; self.scrollView = sv; self.stageView = stage; self.liveImageView = view
-        self.bottomDock = dock; self.zoomHUD = hud
-        self.filmstripView = strip; self.filmstripBtn = stripBtn; self.alwaysOnTopBtn = pinWinBtn; self.window = win
+        self.zoomHUD = hud; self.filmstripView = strip; self.window = win
         applyTheme(); layoutPreview()
 
         if appearanceObserver == nil {
@@ -208,20 +185,14 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         if let root = window.contentView { ResultWindowChrome.invalidateSubtree(root) }
     }
 
-    private static func labelWidth(_ field: NSTextField) -> CGFloat {
-        let cellW = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 4000, height: 40)).width ?? 0
-        return ceil(max(field.intrinsicContentSize.width, cellW)) + 2
-    }
-
-    func updateHeader(pixelWidth: Int? = nil, pixelHeight: Int? = nil) {
+    func updateHeader() {
         guard sources.indices.contains(currentIndex) else { return }
         let src = sources[currentIndex]
-        let pw = pixelWidth ?? currentImage?.width ?? src.pixelWidth
-        let ph = pixelHeight ?? currentImage?.height ?? src.pixelHeight
+        let pw = currentImage?.width ?? src.pixelWidth
+        let ph = currentImage?.height ?? src.pixelHeight
         heading.stringValue = src.title ?? L("最近截图")
         dimensions.stringValue = "\(pw) × \(ph) px"
         position.stringValue = "\(currentIndex + 1) / \(sources.count)"
-        bottomDock?.updateZoomPercent(Int(round(zoom * 100)))
         window?.title = "\(heading.stringValue) · \(position.stringValue) · \(dimensions.stringValue)"
         layoutPreview()
     }
@@ -231,15 +202,12 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     func resizePreview() {
         layoutPreview()
         guard !isUpdatingWindowFrame, !isEditing else { return }
-        if fitMode != .manual {
-            zoom = clampZoom(computeAutoFitZoom(for: fitMode)); defaultZoom = zoom
-            updateHeader(pixelWidth: currentImage?.width, pixelHeight: currentImage?.height)
-        }
+        if fitMode != .manual { zoom = computeAutoFitZoom(for: fitMode) }
         layoutStage(preservingScrollOrigin: true)
     }
 
     private func canvasBounds() -> NSRect {
-        guard let root = window?.contentView else { return NSRect(x: 0, y: 0, width: 760, height: 482) }
+        guard let root = window?.contentView else { return .zero }
         let bottom = filmstripHeight
         return NSRect(x: 0, y: bottom, width: max(1, root.bounds.width), height: max(1, root.bounds.height - Self.barHeight - bottom))
     }
@@ -248,7 +216,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         let cb = canvasBounds()
         return NSSize(
             width: max(80, cb.width - Self.stageInset * 2),
-            height: max(80, cb.height - Self.stageInset - Self.dockClearance)
+            height: max(80, cb.height - Self.stageInset * 2)
         )
     }
 
@@ -264,69 +232,24 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
 
     func layoutPreview() {
         guard let root = window?.contentView else { return }
-        let w = root.bounds.width, h = root.bounds.height, cy = h - Self.barHeight / 2
-        ResultWindowChrome.alignTrafficLights(in: window, barHeight: Self.barHeight)
+        ResultWindowChrome.alignTrafficLights(in: window, barHeight: isEditing ? Self.editorBarHeight : Self.barHeight)
         if isEditing {
             syncPreviewEditorChromeVisibility()
             layoutInlineEditorIfActive(in: root)
             return
         }
 
-        let multi = sources.count > 1
-        let stripH = filmstripHeight
-        let canvasRect = NSRect(x: 0, y: stripH, width: w, height: max(0, h - Self.barHeight - stripH))
-        backdropView?.frame = canvasRect
-        scrollView?.frame = canvasRect
-
+        let canvas = canvasBounds()
+        backdropView?.frame = canvas
+        scrollView?.frame = canvas
         filmstripView?.isHidden = !isFilmstripVisible
         if isFilmstripVisible {
-            filmstripView?.frame = NSRect(x: 0, y: 0, width: w, height: stripH)
+            filmstripView?.frame = NSRect(x: 0, y: 0, width: canvas.width, height: filmstripHeight)
             filmstripView?.layoutStrip()
         }
 
-        // 底部居中悬浮毛玻璃控制条
-        if let dock = bottomDock {
-            let sz = dock.preferredSize(maxWidth: max(200, w - 28))
-            dock.frame = NSRect(x: round((w - sz.width) * 0.5), y: stripH + Self.dockMarginBottom, width: sz.width, height: sz.height)
-        }
-
-        // 页码按总张数预留宽度。个位数翻到两位数时，箭头与右侧操作均不挪位。
-        let end = w - 12
-        copyButton.frame = NSRect(x: end - 28, y: cy - 14, width: 28, height: 28)
-        alwaysOnTopBtn?.frame = copyButton.frame.offsetBy(dx: -34, dy: 0)
-        filmstripBtn?.frame = copyButton.frame.offsetBy(dx: -68, dy: 0)
-        filmstripBtn?.isHidden = !multi
-        filmstripBtn?.isToggledOn = showsFilmstrip
-        position.isHidden = !multi
-        prevButton?.isHidden = !multi
-        nextButton?.isHidden = !multi
-        var limit = end - 70
-        if multi {
-            let full = "\(sources.count) / \(sources.count)"
-            let countW = max(46, ceil(GeekTheme.measureTextWidth(full, font: position.font ?? .systemFont(ofSize: 12))) + 8)
-            let posX = min(round((w - countW) * 0.5), end - 136 - countW)
-            ResultWindowChrome.placeCenteredNonFlipped(position, x: posX, width: countW, centerY: cy)
-            prevButton?.frame = NSRect(x: posX - 30, y: cy - 14, width: 28, height: 28)
-            nextButton?.frame = NSRect(x: posX + countW + 2, y: cy - 14, width: 28, height: 28)
-            limit = posX - 38
-        }
-
-        let titleX: CGFloat = 78
-        let fullTitleW = Self.labelWidth(heading)
-        let sizeW = Self.labelWidth(dimensions)
-        let availW = limit - titleX
-        // 窄窗宁可省掉放不下的长标题，也不要只剩首尾几个字符。
-        if availW >= min(fullTitleW, 84) {
-            heading.isHidden = false
-            let titleW = min(fullTitleW, availW)
-            heading.toolTip = (titleW < fullTitleW) ? heading.stringValue : nil
-            ResultWindowChrome.placeCenteredNonFlipped(heading, x: titleX, width: titleW, centerY: cy)
-            ResultWindowChrome.placeCenteredNonFlipped(dimensions, x: heading.frame.maxX + 10, width: sizeW, centerY: cy)
-            dimensions.isHidden = (titleW < fullTitleW) || (dimensions.frame.maxX > limit)
-        } else {
-            heading.isHidden = true
-            dimensions.isHidden = true
-        }
+        header.frame = NSRect(x: 0, y: canvas.maxY, width: canvas.width, height: Self.barHeight)
+        layoutPreviewHeader()
     }
 
     func layoutStage(preservingScrollOrigin: Bool) {
@@ -335,22 +258,11 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         let prevOrigin = sv.contentView.bounds.origin
         let imgW = max(1, round(currentLogicalSize.width * zoom))
         let imgH = max(1, round(currentLogicalSize.height * zoom))
-        let topPad: CGFloat = Self.stageInset
-        let bottomPad: CGFloat = Self.dockClearance
-        let sidePad: CGFloat = Self.stageInset
-
-        let fitsVisually = (imgW <= vp.width - sidePad * 2 + 1) && (imgH <= vp.height - topPad - bottomPad + 1)
-        let stageW = fitsVisually ? vp.width : max(vp.width, imgW + sidePad * 2)
-        let stageH = fitsVisually ? vp.height : max(vp.height, imgH + topPad + bottomPad)
+        // 四边留白相等。长图的原点仍在顶部，放大时整张图片都可以滚到。
+        let stageW = max(vp.width, imgW + Self.stageInset * 2)
+        let stageH = max(vp.height, imgH + Self.stageInset * 2)
         let imgX = round((stageW - imgW) * 0.5)
-        let imgY: CGFloat
-        if fitsVisually {
-            // 整图可见时居中在顶边到底部悬浮控制条上方的净空区，绝不被底部工具条压住底边
-            let freeH = max(imgH, vp.height - bottomPad)
-            imgY = max(8, round((freeH - imgH) * 0.5))
-        } else {
-            imgY = (imgH + topPad + bottomPad <= vp.height) ? max(topPad, round((vp.height - bottomPad - imgH) * 0.5)) : topPad
-        }
+        let imgY = round((stageH - imgH) * 0.5)
 
         stage.frame = NSRect(x: 0, y: 0, width: stageW, height: stageH)
         let imgRect = NSRect(x: imgX, y: imgY, width: imgW, height: imgH)
@@ -420,7 +332,6 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             y: min(max(0, round(newImgRect.minY + fyFromTop * newImgRect.height - dy)), max(0, stageSz.height - vp.height))
         ))
         sv.reflectScrolledClipView(sv.contentView)
-        updateHeader(pixelWidth: currentImage?.width, pixelHeight: currentImage?.height)
         if let flashText { zoomHUD?.flash(flashText, in: canvasBounds()) }
     }
 
@@ -438,22 +349,26 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         setZoom(1.0, mode: .manual, anchorInWindow: anchorInWindow, flashText: flashHUD ? "100%" : nil)
     }
 
-    func resetOrToggleFitZoom(flashHUD: Bool = true) {
-        let fitAll = computeAutoFitZoom(for: .fitWindow)
-        if abs(zoom - defaultZoom) > 0.015 {
-            setZoom(defaultZoom, mode: defaultFitModeForCurrentImage(), anchorInWindow: nil, flashText: flashHUD ? L("适应窗口") : nil)
+    // 菜单里的「适应窗口」始终显示整图。长图初次打开时仍按可读宽度起读。
+    func fitToWindow() {
+        setZoom(computeAutoFitZoom(for: .fitWindow), mode: .fitWindow, flashText: L("适应窗口"))
+    }
+
+    func resetOrToggleFitZoom() {
+        let mode = defaultFitModeForCurrentImage()
+        let defaultZoom = computeAutoFitZoom(for: mode)
+        if mode != .fitWindow && abs(zoom - defaultZoom) > 0.015 {
+            setZoom(defaultZoom, mode: mode, flashText: L("适应窗口"))
             scrollView?.contentView.scroll(to: .zero)
             if let sv = scrollView { sv.reflectScrolledClipView(sv.contentView) }
-        } else if abs(zoom - fitAll) > 0.015 {
-            setZoom(fitAll, mode: .fitWindow, anchorInWindow: nil, flashText: flashHUD ? L("适应窗口") : nil)
-        } else if flashHUD {
-            zoomHUD?.flash(L("适应窗口"), in: canvasBounds())
-        }
+        } else { fitToWindow() }
     }
 
     func toggleFitOrActual(anchorInWindow: NSPoint?, flashHUD: Bool = true) {
+        let mode = defaultFitModeForCurrentImage()
+        let defaultZoom = computeAutoFitZoom(for: mode)
         if abs(zoom - defaultZoom) > 0.015 {
-            setZoom(defaultZoom, mode: defaultFitModeForCurrentImage(), anchorInWindow: anchorInWindow, flashText: flashHUD ? L("适应窗口") : nil)
+            setZoom(defaultZoom, mode: mode, anchorInWindow: anchorInWindow, flashText: flashHUD ? L("适应窗口") : nil)
         } else {
             let target: CGFloat = (defaultZoom < 0.96) ? 1.0 : 2.0
             setZoom(target, mode: .manual, anchorInWindow: anchorInWindow, flashText: flashHUD ? "\(Int(round(target * 100)))%" : nil)
@@ -526,8 +441,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             let vf = (MSnipUITheme.activeScreen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let maxW = max(720, round(vf.width * 0.84))
             let maxH = max(500, round(vf.height * 0.84))
-            let extraH = Self.barHeight + Self.stageInset + Self.dockClearance + filmstripHeight
             let extraW = Self.stageInset * 2
+            let extraH = Self.barHeight + extraW + filmstripHeight
             let targetW = min(maxW, max(editing ? 840 : 720, ceil(logical.width + extraW)))
             let targetH = min(maxH, max(editing ? 540 : 480, ceil(logical.height + extraH)))
             let frameSz = win.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetW, height: targetH))).size
@@ -537,10 +452,9 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             isUpdatingWindowFrame = false
         }
 
-        layoutPreview()
+        updateHeader()
         fitMode = defaultFitModeForCurrentImage()
         zoom = computeAutoFitZoom(for: fitMode)
-        defaultZoom = zoom
         layoutStage(preservingScrollOrigin: false)
         scrollView?.contentView.scroll(to: .zero)
         if let sv = scrollView {
@@ -548,7 +462,6 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             if canPanCanvas { sv.flashScrollers() }
         }
         filmstripView?.updateSelection(to: idx)
-        updateHeader(pixelWidth: cg.width, pixelHeight: cg.height)
         view.configure(cgImage: cg, logicalSize: logical, highlightBlocks: false)
         return true
     }
@@ -573,16 +486,14 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             resizePreview()
             return
         }
-        layoutPreview()
+        updateHeader()
         let logical = NSSize(width: max(1, CGFloat(next.width) / currentScale), height: max(1, CGFloat(next.height) / currentScale))
         currentLogicalSize = logical
         fitMode = defaultFitModeForCurrentImage()
         zoom = computeAutoFitZoom(for: fitMode)
-        defaultZoom = zoom
         layoutStage(preservingScrollOrigin: false)
         scrollView?.contentView.scroll(to: .zero)
         if let sv = scrollView { sv.reflectScrolledClipView(sv.contentView) }
-        updateHeader(pixelWidth: next.width, pixelHeight: next.height)
         view.configure(cgImage: next, logicalSize: logical, highlightBlocks: false)
     }
 
@@ -600,13 +511,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     func toggleFilmstrip() {
         guard sources.count > 1 else { return }
         showsFilmstrip.toggle()
-        layoutPreview()
-        if fitMode != .manual {
-            zoom = computeAutoFitZoom(for: fitMode)
-            defaultZoom = zoom
-            updateHeader(pixelWidth: currentImage?.width, pixelHeight: currentImage?.height)
-        }
-        layoutStage(preservingScrollOrigin: true)
+        resizePreview()
     }
 
     #if DEBUG
@@ -643,7 +548,10 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     }
 
     func quickSaveCurrent() { if let img = currentImage { onQuickSaveImage?(img, currentScale) } }
-    func saveCurrentAs() { if let img = currentImage { onSaveImageAs?(img, currentScale) } }
+    func saveCurrentAs() {
+        guard let img = currentImage else { return }
+        withPreviewPanel { onSaveImageAs?(img, currentScale) }
+    }
 
     private func currentDiskURL() -> URL? {
         guard transformedImages[currentIndex] == nil, sources.indices.contains(currentIndex),
@@ -651,11 +559,9 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         return url
     }
 
-    var sourceCount: Int { sources.count }
-    var showsFilmstripSetting: Bool { showsFilmstrip }
-    var isCheckerboardEnabled: Bool { stageView?.showsCheckerboard == true }
     var hasDiskFile: Bool { currentDiskURL() != nil }
-    var previewContentView: NSView? { window?.contentView }
+    var isFittingWindow: Bool { fitMode == .fitWindow }
+    var isShowingActualSize: Bool { fitMode == .manual && zoom == 1 }
 
     func revealInFinder() {
         guard let url = currentDiskURL() else { NSSound.beep(); return }
@@ -679,10 +585,6 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     }
 
     func shareFromDefaultAnchor() {
-        if let anchor = bottomDock ?? window?.contentView { shareCurrent(from: anchor) }
-    }
-
-    private func shareCurrent(from anchor: NSView) {
         let item: Any?
         if let existing = currentDiskURL() {
             item = existing
@@ -692,18 +594,15 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         } else { item = nil }
         guard let item else { return }
         let picker = NSSharingServicePicker(items: [item])
+        picker.delegate = self
         activeSharingPicker = picker
-        picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        picker.show(relativeTo: moreButton.bounds, of: moreButton, preferredEdge: .minY)
     }
 
     func isCanvasInteractionPoint(_ windowPt: NSPoint) -> Bool {
-        guard let root = window?.contentView, let hit = root.hitTest(windowPt) else { return false }
-        if windowPt.y >= root.bounds.height - Self.barHeight || windowPt.y < filmstripHeight { return false }
-        if hit is NSScroller { return false }
-        for overlay in [bottomDock as NSView?, filmstripView] {
-            if let ov = overlay, !ov.isHidden, hit.isDescendant(of: ov) { return false }
-        }
-        return true
+        guard let root = window?.contentView, let sv = scrollView, sv.frame.contains(windowPt),
+              let hit = root.hitTest(windowPt), !(hit is NSScroller) else { return false }
+        return hit.isDescendant(of: sv)
     }
 
     func hasLiveTextHit(at pt: NSPoint) -> Bool { liveImageView?.hasInteractiveItemNear(atWindowPoint: pt, radius: 3) ?? false }
@@ -717,19 +616,64 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     }
 
     func windowWillClose(_ notification: Notification) {
+        autoClose.stop()
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
-        for obs in activationObservers { NotificationCenter.default.removeObserver(obs) }
-        activationObservers.removeAll()
         zoomHUD?.cancel()
         inlineEditor?.dismissInline()
         inlineEditor = nil
         liveImageView?.clearAll()
         liveImageView = nil; stageView = nil; scrollView = nil; backdropView = nil
         copyButton.resetCopyFeedback()
-        prevButton = nil; nextButton = nil; bottomDock = nil; zoomHUD = nil
-        filmstripView = nil; filmstripBtn = nil; alwaysOnTopBtn = nil
-        activeSharingPicker = nil; currentImage = nil; transformedImages.removeAll(); sources = []
+        header.subviews = []
+        prevButton = nil; nextButton = nil
+        zoomHUD = nil; filmstripView = nil
+        activeSharingPicker?.delegate = nil
+        activeSharingPicker = nil; activeSharingService = nil
+        currentImage = nil; transformedImages.removeAll(); sources = []
         window?.owner = nil; window?.delegate = nil; window?.contentView = nil; window = nil
         onWindowClosed?()
+    }
+}
+
+// MARK: - 预览的失焦与系统面板
+
+extension HistoryPreviewController: NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+    // 任意一页的旋转、翻转和标注都可能只存在于当前会话，翻到别页后仍要保护。
+    var canAutoClosePreview: Bool {
+        return window != nil && !isPinned && !isEditing && transformedImages.isEmpty &&
+            !isPresentingMenuOrPanel && activeSharingPicker == nil && activeSharingService == nil && stageView?.isDraggingFile != true
+    }
+
+    // 菜单操作可能嵌套打开另存为对话框。
+    func withPreviewPanel(_ body: () -> Void) {
+        autoClose.cancel()
+        let previous = isPresentingMenuOrPanel
+        isPresentingMenuOrPanel = true
+        defer { isPresentingMenuOrPanel = previous }
+        body()
+    }
+
+    nonisolated func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        let id = ObjectIdentifier(picker)
+        DispatchQueue.main.async { [weak self] in
+            guard let picker = self?.activeSharingPicker, ObjectIdentifier(picker) == id else { return }
+            self?.activeSharingPicker = nil
+        }
+    }
+
+    nonisolated func sharingServicePicker(_ picker: NSSharingServicePicker, delegateFor service: NSSharingService) -> NSSharingServiceDelegate? {
+        self
+    }
+
+    func sharingService(_ service: NSSharingService, willShareItems items: [Any]) {
+        activeSharingService = service
+    }
+
+    func sharingService(_ service: NSSharingService, didShareItems items: [Any]) {
+        if activeSharingService === service { activeSharingService = nil }
+    }
+
+    func sharingService(_ service: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        if activeSharingService === service { activeSharingService = nil }
     }
 }

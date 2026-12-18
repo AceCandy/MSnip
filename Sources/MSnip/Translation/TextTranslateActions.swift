@@ -6,7 +6,13 @@ import MSnipCore
 @MainActor
 extension TextTranslateWindowController {
     func syncControlsFromState() {
-        modeBar.selectedMode = selectedMode
+        modeBar.selectedIndex = TranslationTaskMode.allCases.firstIndex(of: selectedMode) ?? 0
+        polishToneBar.selectedIndex = PolishTone.allCases.firstIndex(of: selectedPolishTone) ?? 0
+        translateNowBtn.toolTip = selectedMode.actionButtonTip
+        if copyFeedbackWork == nil {
+            hintLabel.stringValue = selectedMode.defaultFooterHint
+            hintLabel.textColor = ResultTheme.inkMuted
+        }
         sourceLangPill.customDisplayTitle = selectedSourceLang.shortDisplayName
         targetLangPill.customDisplayTitle = selectedTargetLang.shortDisplayName
         mergeLinesBtn.isToggledOn = autoMergeLines
@@ -53,7 +59,7 @@ extension TextTranslateWindowController {
 
     func selectMode(_ mode: TranslationTaskMode) {
         selectedMode = mode
-        modeBar.selectedMode = mode
+        modeBar.selectedIndex = TranslationTaskMode.allCases.firstIndex(of: mode) ?? 0
         if mode != .translate {
             dictionaryTask?.cancel()
             currentDictEntry = nil
@@ -62,6 +68,13 @@ extension TextTranslateWindowController {
         rebuildResultCards()
         syncControlsFromState()
         relayoutContent(autoAdjustHeight: true)
+        triggerTranslationIfNonEmpty()
+    }
+
+    func selectPolishTone(_ tone: PolishTone) {
+        guard selectedPolishTone != tone else { return }
+        selectedPolishTone = tone
+        polishToneBar.selectedIndex = PolishTone.allCases.firstIndex(of: tone) ?? 0
         triggerTranslationIfNonEmpty()
     }
 
@@ -317,26 +330,27 @@ extension TextTranslateWindowController {
 
     private static func sessionCacheKey(
         source: String, sourceLang: TranslationSourceLang, targetLang: TranslationTargetLang,
-        mode: TranslationTaskMode, profileID: UUID?
+        mode: TranslationTaskMode, polishTone: PolishTone, profileID: UUID?
     ) -> String {
-        "\(mode.rawValue)|\(sourceLang.rawValue)|\(targetLang.rawValue)|\(profileID?.uuidString ?? "")|\(source)"
+        let toneTag = (mode == .polish) ? polishTone.rawValue : ""
+        return "\(mode.rawValue)|\(toneTag)|\(sourceLang.rawValue)|\(targetLang.rawValue)|\(profileID?.uuidString ?? "")|\(source)"
     }
 
     private func storeSessionCache(
         text: String, parallelBadge: String, singleBadge: String,
         source: String, sourceLang: TranslationSourceLang, targetLang: TranslationTargetLang,
-        mode: TranslationTaskMode, profileID: UUID?
+        mode: TranslationTaskMode, polishTone: PolishTone, profileID: UUID?
     ) {
         if sessionResultCache.count >= 24 { sessionResultCache.removeAll() }
-        let key = Self.sessionCacheKey(source: source, sourceLang: sourceLang, targetLang: targetLang, mode: mode, profileID: profileID)
+        let key = Self.sessionCacheKey(source: source, sourceLang: sourceLang, targetLang: targetLang, mode: mode, polishTone: polishTone, profileID: profileID)
         sessionResultCache[key] = "\(parallelBadge)\u{1F}\(singleBadge)\u{1F}\(text)"
     }
 
     private func cachedSessionEntry(
         source: String, sourceLang: TranslationSourceLang, targetLang: TranslationTargetLang,
-        mode: TranslationTaskMode, profileID: UUID?, isParallel: Bool
+        mode: TranslationTaskMode, polishTone: PolishTone, profileID: UUID?, isParallel: Bool
     ) -> (badge: String, text: String)? {
-        let key = Self.sessionCacheKey(source: source, sourceLang: sourceLang, targetLang: targetLang, mode: mode, profileID: profileID)
+        let key = Self.sessionCacheKey(source: source, sourceLang: sourceLang, targetLang: targetLang, mode: mode, polishTone: polishTone, profileID: profileID)
         guard let raw = sessionResultCache[key],
               let i1 = raw.firstIndex(of: "\u{1F}") else { return nil }
         let s2 = raw.index(after: i1)
@@ -345,8 +359,8 @@ extension TextTranslateWindowController {
         return (badge, String(raw[raw.index(after: i2)...]))
     }
 
-    private func setCardState(_ card: TranslationResultCardView, text: String, badge: String, finished: Bool, color: NSColor, relayoutCard: Bool = false, scrollToTop: Bool = false) {
-        card.textView.string = text
+    private func setCardState(_ card: TranslationResultCardView, text: String, badge: String, finished: Bool, color: NSColor, richMarkdown: Bool = false, relayoutCard: Bool = false, scrollToTop: Bool = false) {
+        card.setContentText(text, richMarkdown: richMarkdown)
         card.setBadge(badge, color: color)
         card.hasFinishedResult = finished
         if scrollToTop { card.scrollView.contentView.scroll(to: .zero) }
@@ -376,18 +390,18 @@ extension TextTranslateWindowController {
     private func runSingleTranslation(source: String, token: UInt64, forceRefresh: Bool) {
         if resultCards.count != 1 { rebuildResultCards() }
         guard let card = resultCards.first else { return }
-        let srcLang = selectedSourceLang, dstLang = selectedTargetLang
-        let mode = selectedMode, solo = soloParallelProfile
-        let engID = effectiveSingleEngineID, hostWin = self.window
+        let mode = selectedMode, tone = selectedPolishTone, solo = soloParallelProfile
+        let srcLang = selectedSourceLang, dstLang: TranslationTargetLang = (mode == .polish) ? .autoZhEn : selectedTargetLang
+        let engID = effectiveSingleEngineID, hostWin = self.window, rich = mode.rendersRichMarkdown
         card.titleLabel.stringValue = solo?.displayName ?? mode.title
 
-        if !forceRefresh, let hit = cachedSessionEntry(source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: engID, isParallel: solo != nil) {
-            setCardState(card, text: hit.text, badge: hit.badge, finished: true, color: MSnipUITheme.success, scrollToTop: true)
+        if !forceRefresh, let hit = cachedSessionEntry(source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, polishTone: tone, profileID: engID, isParallel: solo != nil) {
+            setCardState(card, text: hit.text, badge: hit.badge, finished: true, color: MSnipUITheme.success, richMarkdown: rich, scrollToTop: true)
             flushStreamingRelayoutNow()
             return
         }
 
-        setCardState(card, text: L("正在翻译…"), badge: L("正在请求翻译…"), finished: false, color: MSnipUITheme.accent, relayoutCard: true)
+        setCardState(card, text: mode.inProgressText, badge: mode.requestingBadge, finished: false, color: MSnipUITheme.accent, relayoutCard: true)
         flushStreamingRelayoutNow()
 
         var lastGrowthLen = 0
@@ -397,10 +411,10 @@ extension TextTranslateWindowController {
             do {
                 let res = try await TranslationService.shared.translateDocument(
                     text: source, sourceOverride: srcLang, targetOverride: dstLang,
-                    mode: mode, profileOverrideID: engID, hostWindow: hostWin,
+                    mode: mode, polishTone: tone, profileOverrideID: engID, hostWindow: hostWin,
                     onStreamChunk: { [weak self, weak card] partial in
                         guard let self, let card, self.translationToken == token else { return }
-                        card.textView.string = partial
+                        card.setContentText(partial, richMarkdown: rich)
                         if partial.count - lastGrowthLen >= 48 {
                             lastGrowthLen = partial.count
                             self.scheduleStreamingRelayout()
@@ -414,13 +428,13 @@ extension TextTranslateWindowController {
                 let singleBadge = "✓ \(res.providerName)\(fbNote) · \(elapsed)\(skipNote)"
                 let parallelBadge = "✓ \(elapsed)"
                 self.storeSessionCache(text: res.translatedText, parallelBadge: parallelBadge, singleBadge: singleBadge,
-                                       source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: engID)
+                                       source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, polishTone: tone, profileID: engID)
                 if let actualID = res.profileID, actualID != engID {
                     self.storeSessionCache(text: res.translatedText, parallelBadge: parallelBadge, singleBadge: singleBadge,
-                                           source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: actualID)
+                                           source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, polishTone: tone, profileID: actualID)
                 }
                 let shownBadge = (solo != nil && !res.usedFallback && res.skippedDefault == nil) ? parallelBadge : singleBadge
-                self.setCardState(card, text: res.translatedText, badge: shownBadge, finished: true, color: MSnipUITheme.success)
+                self.setCardState(card, text: res.translatedText, badge: shownBadge, finished: true, color: MSnipUITheme.success, richMarkdown: rich)
                 self.flushStreamingRelayoutNow()
                 self.onRecordHistory?(TextTranslationHistoryItem(
                     sourceText: source, translatedText: res.translatedText,
@@ -429,8 +443,15 @@ extension TextTranslateWindowController {
                 ))
             } catch {
                 guard !Task.isCancelled, self.translationToken == token else { return }
-                self.setCardState(card, text: L("翻译未完成：%@\n\n点击右上角设置图标可切换免费的 macOS 原生离线翻译或检查 API Key。", error.localizedDescription),
-                                  badge: L("翻译未完成"), finished: false, color: MSnipUITheme.warning)
+                let msg: String
+                if case TranslationService.ServiceError.llmRequiredForMode = error {
+                    msg = error.localizedDescription
+                } else if mode.requiresLLM {
+                    msg = L("%@：%@\n\n点击右上角设置图标可检查大模型 API Key 或切换其他大模型服务。", mode.failedBadge, error.localizedDescription)
+                } else {
+                    msg = L("翻译未完成：%@\n\n点击右上角设置图标可切换免费的 macOS 原生离线翻译或检查 API Key。", error.localizedDescription)
+                }
+                self.setCardState(card, text: msg, badge: mode.failedBadge, finished: false, color: MSnipUITheme.warning)
                 self.flushStreamingRelayoutNow()
             }
         }
@@ -440,16 +461,17 @@ extension TextTranslateWindowController {
     private func runExplicitCard(
         profile: TranslationProviderProfile, card: TranslationResultCardView,
         source: String, srcLang: TranslationSourceLang, dstLang: TranslationTargetLang,
-        mode: TranslationTaskMode, hostWin: NSWindow?, token: UInt64
+        mode: TranslationTaskMode, polishTone: PolishTone, hostWin: NSWindow?, token: UInt64
     ) async {
         var lastGrowthLen = 0
+        let rich = mode.rendersRichMarkdown
         do {
             let res = try await TranslationService.shared.translateExplicitProfile(
                 text: source, sourceOverride: srcLang, targetOverride: dstLang,
-                mode: mode, profile: profile, hostWindow: hostWin,
+                mode: mode, polishTone: polishTone, profile: profile, hostWindow: hostWin,
                 onStreamChunk: { [weak self, weak card] partial in
                     guard let self, let card, self.translationToken == token else { return }
-                    card.textView.string = partial
+                    card.setContentText(partial, richMarkdown: rich)
                     if partial.count - lastGrowthLen >= 40 {
                         lastGrowthLen = partial.count
                         self.scheduleStreamingRelayout()
@@ -461,8 +483,8 @@ extension TextTranslateWindowController {
             let pBadge = "✓ \(elapsed)"
             let sBadge = "✓ \(res.providerName) · \(elapsed)"
             storeSessionCache(text: res.translatedText, parallelBadge: pBadge, singleBadge: sBadge,
-                              source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: profile.id)
-            setCardState(card, text: res.translatedText, badge: pBadge, finished: true, color: MSnipUITheme.success)
+                              source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, polishTone: polishTone, profileID: profile.id)
+            setCardState(card, text: res.translatedText, badge: pBadge, finished: true, color: MSnipUITheme.success, richMarkdown: rich)
             flushStreamingRelayoutNow()
             onRecordHistory?(TextTranslationHistoryItem(
                 sourceText: source, translatedText: res.translatedText,
@@ -471,25 +493,26 @@ extension TextTranslateWindowController {
             ))
         } catch {
             guard !Task.isCancelled, self.translationToken == token else { return }
-            setCardState(card, text: error.localizedDescription, badge: L("翻译未完成"), finished: false, color: MSnipUITheme.warning)
+            setCardState(card, text: error.localizedDescription, badge: mode.failedBadge, finished: false, color: MSnipUITheme.warning)
             flushStreamingRelayoutNow()
         }
     }
 
     private func runParallelTranslation(source: String, profiles: [TranslationProviderProfile], token: UInt64, forceRefresh: Bool) {
         if resultCards.count != profiles.count { rebuildResultCards() }
-        let srcLang = selectedSourceLang, dstLang = selectedTargetLang
-        let mode = selectedMode, hostWin = self.window
+        let mode = selectedMode, tone = selectedPolishTone, rich = mode.rendersRichMarkdown
+        let srcLang = selectedSourceLang, dstLang: TranslationTargetLang = (mode == .polish) ? .autoZhEn : selectedTargetLang
+        let hostWin = self.window
         let cardsSnapshot = resultCards
 
         var pending: [(TranslationProviderProfile, TranslationResultCardView)] = []
         for (idx, profile) in profiles.enumerated() {
             guard cardsSnapshot.indices.contains(idx) else { continue }
             let card = cardsSnapshot[idx]
-            if !forceRefresh, let hit = cachedSessionEntry(source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, profileID: profile.id, isParallel: true) {
-                setCardState(card, text: hit.text, badge: hit.badge, finished: true, color: MSnipUITheme.success, scrollToTop: true)
+            if !forceRefresh, let hit = cachedSessionEntry(source: source, sourceLang: srcLang, targetLang: dstLang, mode: mode, polishTone: tone, profileID: profile.id, isParallel: true) {
+                setCardState(card, text: hit.text, badge: hit.badge, finished: true, color: MSnipUITheme.success, richMarkdown: rich, scrollToTop: true)
             } else {
-                setCardState(card, text: L("正在翻译…"), badge: L("请求中…"), finished: false, color: MSnipUITheme.accent, relayoutCard: true)
+                setCardState(card, text: mode.inProgressText, badge: L("请求中…"), finished: false, color: MSnipUITheme.accent, relayoutCard: true)
                 pending.append((profile, card))
             }
         }
@@ -503,7 +526,7 @@ extension TextTranslateWindowController {
                     group.addTask { @MainActor [weak self, weak card] in
                         guard let self, let card else { return }
                         await self.runExplicitCard(profile: profile, card: card, source: source,
-                                                   srcLang: srcLang, dstLang: dstLang, mode: mode, hostWin: hostWin, token: token)
+                                                   srcLang: srcLang, dstLang: dstLang, mode: mode, polishTone: tone, hostWin: hostWin, token: token)
                     }
                 }
             }
@@ -519,15 +542,16 @@ extension TextTranslateWindowController {
         let source = sourceTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else { return }
         let token = translationToken
-        let srcLang = selectedSourceLang, dstLang = selectedTargetLang
-        let mode = selectedMode, hostWin = self.window
+        let mode = selectedMode, tone = selectedPolishTone
+        let srcLang = selectedSourceLang, dstLang: TranslationTargetLang = (mode == .polish) ? .autoZhEn : selectedTargetLang
+        let hostWin = self.window
         card.isCollapsed = false
-        setCardState(card, text: L("正在翻译…"), badge: L("请求中…"), finished: false, color: MSnipUITheme.accent, relayoutCard: true)
+        setCardState(card, text: mode.inProgressText, badge: L("请求中…"), finished: false, color: MSnipUITheme.accent, relayoutCard: true)
         relayoutContent(autoAdjustHeight: true)
         Task { @MainActor [weak self, weak card] in
             guard let self, let card else { return }
             await self.runExplicitCard(profile: profile, card: card, source: source,
-                                       srcLang: srcLang, dstLang: dstLang, mode: mode, hostWin: hostWin, token: token)
+                                       srcLang: srcLang, dstLang: dstLang, mode: mode, polishTone: tone, hostWin: hostWin, token: token)
         }
     }
 
@@ -535,7 +559,7 @@ extension TextTranslateWindowController {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { NSSound.beep(); return }
         ClipboardAndSave.copyText(trimmed)
-        showTemporaryHint(L("✓ 已复制译文"))
+        showTemporaryHint(selectedMode.copiedHint)
         if closeAfterIfUnpinned && !isPinned { closeWindow() }
     }
 
@@ -639,7 +663,7 @@ extension TextTranslateWindowController {
         let token = translationToken
 
         selectedMode = entry.mode
-        modeBar.selectedMode = entry.mode
+        modeBar.selectedIndex = TranslationTaskMode.allCases.firstIndex(of: entry.mode) ?? 0
         rebuildResultCards()
         syncControlsFromState()
         selectedSourceLang = entry.sourceLang
@@ -652,11 +676,12 @@ extension TextTranslateWindowController {
         sourceScrollView.reflectScrolledClipView(sourceScrollView.contentView)
 
         var missingCards: [TranslationResultCardView] = []
+        let rich = entry.mode.rendersRichMarkdown
         if isParallelMode {
             for card in resultCards {
                 card.isCollapsed = false
                 if let hit = entry.result(forProfileID: card.profileID, providerName: card.titleLabel.stringValue) {
-                    setCardState(card, text: hit.translatedText, badge: "✓ \(L("历史"))", finished: true, color: MSnipUITheme.success, scrollToTop: true)
+                    setCardState(card, text: hit.translatedText, badge: "✓ \(L("历史"))", finished: true, color: MSnipUITheme.success, richMarkdown: rich, scrollToTop: true)
                 } else {
                     setCardState(card, text: "", badge: "", finished: false, color: MSnipUITheme.inkMuted, relayoutCard: true)
                     missingCards.append(card)
@@ -668,7 +693,7 @@ extension TextTranslateWindowController {
             first.isCollapsed = false
             first.titleLabel.stringValue = solo?.displayName ?? entry.mode.title
             let badge = solo != nil ? "✓ \(L("历史"))" : "✓ \(hit?.providerName ?? entry.providerName) · \(L("历史"))"
-            setCardState(first, text: hit?.translatedText ?? entry.translatedText, badge: badge, finished: true, color: MSnipUITheme.success, scrollToTop: true)
+            setCardState(first, text: hit?.translatedText ?? entry.translatedText, badge: badge, finished: true, color: MSnipUITheme.success, richMarkdown: rich, scrollToTop: true)
         }
 
         refreshDictionaryIfEligible(for: entry.sourceText, token: token)
@@ -702,7 +727,7 @@ extension TextTranslateWindowController {
 
     func resetResultCardsText(placeholder: String) {
         for card in resultCards {
-            card.textView.string = placeholder
+            card.setContentText(placeholder, richMarkdown: false)
             card.badgeLabel.stringValue = ""
             card.hasFinishedResult = false
             card.layoutCard()
@@ -748,28 +773,13 @@ extension TextTranslateWindowController {
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.hintLabel.stringValue = L("↩ 翻译 · ⇧↩ 换行")
+                self.copyFeedbackWork = nil
+                self.hintLabel.stringValue = self.selectedMode.defaultFooterHint
                 self.hintLabel.textColor = ResultTheme.inkMuted
                 self.relayoutContent(autoAdjustHeight: false)
             }
         }
         copyFeedbackWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
-    }
-
-    func adjustFontSize(_ step: Int) {
-        editorFontSize = (step == 0) ? 13.5 : min(22.0, max(11.0, editorFontSize + CGFloat(step) * 1.5))
-        applyFontSize(editorFontSize)
-        onFontSizeChanged?(editorFontSize)
-        relayoutContent(autoAdjustHeight: true)
-    }
-
-    func applyFontSize(_ size: CGFloat) {
-        let font = NSFont.systemFont(ofSize: size)
-        sourceTextView?.font = font
-        if let para = sourceTextView?.defaultParagraphStyle {
-            sourceTextView?.typingAttributes = [.font: font, .foregroundColor: ResultTheme.text, .paragraphStyle: para]
-        }
-        for card in resultCards { card.applyFontSize(size) }
     }
 }

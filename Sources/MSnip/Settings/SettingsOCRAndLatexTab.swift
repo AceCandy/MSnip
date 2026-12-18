@@ -441,7 +441,9 @@ extension TranslationSettingsWindow {
             let getBtn = GeekButton(title: L("获取"), symbol: "arrow.up.right", style: .accent)
             getBtn.frame = NSRect(x: cardW - insetX - 70, y: ctrlY, width: 70, height: ctrlH)
             getBtn.autoresizingMask = [.minXMargin]
-            getBtn.onClick = { if let u = URL(string: urlStr) { NSWorkspace.shared.open(u) } }
+            getBtn.onClick = { [weak self] in
+                if let url = URL(string: urlStr) { self?.openSettingsLink(url) }
+            }
             row.addSubview(getBtn)
         }
         return (row, sf)
@@ -684,6 +686,7 @@ extension TranslationSettingsWindow {
             ocrLatex.savedLatex = ocrLatex.latexConfig
             changed = true
         }
+        refreshSaveStatus()
         if changed { persistence.notify() }
     }
 

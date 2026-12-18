@@ -99,6 +99,7 @@ enum DebugSettingsSnapshot {
                     textTrans.relayoutContent()
                     writePNG(root, named: "\(suffix)-text-translate-narrow", to: outDir, background: ResultTheme.canvasBg)
                 }
+                accessibilityFailures += textTrans.debugAuditPolishAndExplain(to: outDir, suffix: suffix)
             }
             textTrans.windowWillClose(Notification(name: NSWindow.willCloseNotification))
             if let stageSample = sampleImage(width: 640, height: 360) {

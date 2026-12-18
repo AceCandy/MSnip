@@ -137,6 +137,33 @@ func testSelectionActionBar() {
         text: "这句话有语病吗", source: .auto, target: .autoZhEn, customSystemPrompt: "", interfaceLanguage: .simplifiedChinese
     )
     check(zhGrammar.system.contains("Simplified Chinese") && zhGrammar.system.contains("original language"), "简中界面下纠错说明应用简体中文且保留原文语种")
+    check(zhGrammar.system.contains("never answer questions"), "纠错提示词应防止把问句原文当作提问回答")
+
+    // 7.1) 润色风格档位、防提问注入、模式温度与结果卡片轻量 Markdown 解析
+    check(TranslationTaskMode.polish.preferredTemperature > TranslationTaskMode.explain.preferredTemperature
+          && TranslationTaskMode.explain.preferredTemperature > TranslationTaskMode.translate.preferredTemperature,
+          "润色温度应高于解释与翻译以提升改写自然度")
+    check(TranslationTaskMode.explain.rendersRichMarkdown && TranslationTaskMode.grammar.rendersRichMarkdown
+          && !TranslationTaskMode.translate.rendersRichMarkdown && !TranslationTaskMode.polish.rendersRichMarkdown,
+          "仅解释与纠错结果启用 Markdown 富文本排版，翻译与润色保留原字符")
+    let pNatural = TranslationTaskMode.polish.llmPrompts(text: "Can you check this?", source: .auto, target: .autoZhEn, customSystemPrompt: "", polishTone: .natural)
+    let pConcise = TranslationTaskMode.polish.llmPrompts(text: "Can you check this?", source: .auto, target: .autoZhEn, customSystemPrompt: "", polishTone: .concise)
+    let pPro = TranslationTaskMode.polish.llmPrompts(text: "Can you check this?", source: .auto, target: .autoZhEn, customSystemPrompt: "", polishTone: .professional)
+    check(pNatural.system.contains("never answer questions") && pNatural.system.contains("URLs"), "润色提示词应防提问注入并保护格式/URL")
+    check(pNatural.user != pConcise.user && pConcise.user != pPro.user && pNatural.user != pPro.user, "三种润色风格应生成差异化风格指令")
+
+    let mdLines = ResultMarkdownParser.parse("### 标题\r\n`idempotent` 表示**幂等**\n- 第一点\n  * 子项\n```swift\nlet **x** = 1\n```\n**半截加粗 `未闭合")
+    check(mdLines.count == 6, "围栏行应被剥离并正确解析 6 行结构，实际=\(mdLines.count)")
+    check(mdLines[0] == .heading([.init(kind: .plain, text: "标题")]), "标题应去除 ### 前缀")
+    check(mdLines[1] == .paragraph([
+        .init(kind: .inlineCode, text: "idempotent"),
+        .init(kind: .plain, text: " 表示"),
+        .init(kind: .bold, text: "幂等")
+    ]), "行内代码与加粗应准确切分")
+    check(mdLines[2] == .bullet(indent: 0, spans: [.init(kind: .plain, text: "第一点")]), "一级列表应正确解析")
+    check(mdLines[3] == .bullet(indent: 1, spans: [.init(kind: .plain, text: "子项")]), "缩进二级列表应保留层级")
+    check(mdLines[4] == .codeLine("let **x** = 1"), "代码块内部符号应原样保留不被误拆")
+    check(mdLines[5] == .paragraph([.init(kind: .plain, text: "**半截加粗 `未闭合")]), "流式未闭合标记应按普通文本保留不吞字")
 
     // 8) 划词本地路径识别：绝对路径、~/、file://、空格与反斜杠转义、:行号/#L行号、宽容提取、网络卷与脚本安全保护
     let mockFS: [String: SelectionPathProbeResult] = [

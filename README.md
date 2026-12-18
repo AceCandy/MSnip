@@ -18,7 +18,7 @@ Zero third-party dependencies · 0% idle CPU · Local-first privacy · Free for 
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-PolyForm_Noncommercial-D97706?style=flat-square"></a>
 </p>
 
-[**🌐 Website**](https://msnip.online/en/) · [**⬇️ Install**](#quick-install) · [Compare](#how-it-compares) · [Overview](#see-it-in-action) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
+[**Website**](https://msnip.online/en/) · [**Install**](#quick-install) · [Compare](#how-it-compares) · [Overview](#see-it-in-action) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
 
 </div>
 

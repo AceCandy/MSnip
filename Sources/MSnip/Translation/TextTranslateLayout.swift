@@ -6,10 +6,27 @@ import MSnipCore
 @MainActor
 extension TextTranslateWindowController {
     func buildSubtree(in root: NSView) {
-        modeBar = TextTranslateModeBar()
-        modeBar.selectedMode = selectedMode
-        modeBar.onSelectMode = { [weak self] mode in self?.selectMode(mode) }
+        modeBar = TextTranslateSegmentBar(
+            options: TranslationTaskMode.allCases.map { .init(title: $0.title, toolTip: $0.toolTip) },
+            height: 20
+        )
+        modeBar.selectedIndex = TranslationTaskMode.allCases.firstIndex(of: selectedMode) ?? 0
+        modeBar.onSelect = { [weak self] idx in
+            guard TranslationTaskMode.allCases.indices.contains(idx) else { return }
+            self?.selectMode(TranslationTaskMode.allCases[idx])
+        }
         root.addSubview(modeBar)
+
+        polishToneBar = TextTranslateSegmentBar(
+            options: PolishTone.allCases.map { .init(title: $0.title, toolTip: $0.toolTip) },
+            height: 22, inlineLabel: L("风格")
+        )
+        polishToneBar.selectedIndex = PolishTone.allCases.firstIndex(of: selectedPolishTone) ?? 0
+        polishToneBar.isHidden = (selectedMode != .polish)
+        polishToneBar.onSelect = { [weak self] idx in
+            guard PolishTone.allCases.indices.contains(idx) else { return }
+            self?.selectPolishTone(PolishTone.allCases[idx])
+        }
 
         pinBtn = ResultWindowChrome.addPill(symbol: isPinned ? "pin.fill" : "pin", a11y: L("固定窗口"), in: root) { [weak self] in self?.togglePin() }
         themeBtn = ResultWindowChrome.addPill(symbol: ResultWindowChrome.prefersDarkAppearance ? "sun.max" : "moon", a11y: L("切换深浅外观"), in: root) {
@@ -22,11 +39,12 @@ extension TextTranslateWindowController {
             self?.onOpenSettings?()
         }
 
-        // 两组控件各自共用一块底板，弹窗依然锚定在原来的语种 / 引擎按钮上。
+        // 润色时引擎底板铺满整行，风格条放在它上方。下拉弹窗仍锚定原来的按钮。
         languageGroup = GeekCustomDrawView(passThrough: true)
         engineGroup = GeekCustomDrawView(passThrough: true)
         root.addSubview(languageGroup)
         root.addSubview(engineGroup)
+        root.addSubview(polishToneBar)
         sourceLangPill = LightDropdownPill()
         sourceLangPill.fontSize = 11
         sourceLangPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
@@ -376,21 +394,35 @@ extension TextTranslateWindowController {
         let modeW = min(modeBar.intrinsicContentSize.width, max(120, rightX - modeX - 6))
         modeBar.frame = NSRect(x: modeX, y: topBtnY, width: modeW, height: 20)
 
-        // 2) 紧凑语种与引擎行（含并行对比图标按钮，左右与卡片边界严丝合缝）
+        // 2) 紧凑语种/润色风格与引擎行（含并行对比图标按钮，左右与卡片边界严丝合缝）
         let rowY = H - topH - rowH - 1
         let swapW: CGFloat = 22, cmpW: CGFloat = 22, smallGap = ResultControlSpacing.tools, groupGap: CGFloat = 10
-        let pillsSpan = max(170, finalContentW - swapW - cmpW - smallGap * 2 - groupGap - 3)
-        // 最窄窗口也为英文 Auto-detect 留出文字、内边距和下拉箭头的位置。
-        let srcW = max(86, round(pillsSpan * 0.25))
-        let dstW = round(pillsSpan * 0.26)
-        let engW = pillsSpan - srcW - dstW
-        sourceLangPill.frame = NSRect(x: pad, y: rowY, width: srcW, height: rowH)
-        swapLangBtn.frame = NSRect(x: sourceLangPill.frame.maxX + smallGap, y: rowY, width: swapW, height: rowH)
-        targetLangPill.frame = NSRect(x: swapLangBtn.frame.maxX + smallGap, y: rowY, width: dstW, height: rowH)
-        languageGroup.frame = sourceLangPill.frame.union(targetLangPill.frame)
-        enginePill.frame = NSRect(x: languageGroup.frame.maxX + groupGap, y: rowY, width: engW, height: rowH)
+        let isPolish = (selectedMode == .polish)
+        sourceLangPill.isHidden = isPolish
+        swapLangBtn.isHidden = isPolish
+        targetLangPill.isHidden = isPolish
+        languageGroup.isHidden = isPolish
+        polishToneBar.isHidden = !isPolish
+        let engineX: CGFloat
+        if isPolish {
+            let toneW = min(polishToneBar.intrinsicContentSize.width, finalContentW - cmpW - 3 - 90)
+            polishToneBar.frame = NSRect(x: pad, y: rowY, width: toneW, height: rowH)
+            engineX = polishToneBar.frame.maxX
+        } else {
+            let pillsSpan = max(170, finalContentW - swapW - cmpW - smallGap * 2 - groupGap - 3)
+            // 最窄窗口也为英文 Auto-detect 留出文字、内边距和下拉箭头的位置。
+            let srcW = max(86, round(pillsSpan * 0.25))
+            let dstW = round(pillsSpan * 0.26)
+            sourceLangPill.frame = NSRect(x: pad, y: rowY, width: srcW, height: rowH)
+            swapLangBtn.frame = NSRect(x: sourceLangPill.frame.maxX + smallGap, y: rowY, width: swapW, height: rowH)
+            targetLangPill.frame = NSRect(x: swapLangBtn.frame.maxX + smallGap, y: rowY, width: dstW, height: rowH)
+            languageGroup.frame = sourceLangPill.frame.union(targetLangPill.frame)
+            engineX = languageGroup.frame.maxX + groupGap
+        }
+        let groupX = isPolish ? pad : engineX
+        engineGroup.frame = NSRect(x: groupX, y: rowY, width: W - pad - groupX, height: rowH)
+        enginePill.frame = NSRect(x: engineX, y: rowY, width: W - pad - engineX - cmpW - 3, height: rowH)
         compareBtn.frame = NSRect(x: enginePill.frame.maxX, y: rowY + 1, width: cmpW, height: rowH - 2)
-        engineGroup.frame = NSRect(x: enginePill.frame.minX, y: rowY, width: engW + cmpW + 3, height: rowH)
 
         var availTopY = rowY - 7
 
@@ -537,6 +569,22 @@ extension TextTranslateWindowController {
         ResultWindowChrome.invalidateSubtree(root)
     }
 
+    func adjustFontSize(_ step: Int) {
+        editorFontSize = (step == 0) ? 13.5 : min(22.0, max(11.0, editorFontSize + CGFloat(step) * 1.5))
+        applyFontSize(editorFontSize)
+        onFontSizeChanged?(editorFontSize)
+        relayoutContent(autoAdjustHeight: true)
+    }
+
+    func applyFontSize(_ size: CGFloat) {
+        let font = NSFont.systemFont(ofSize: size)
+        sourceTextView?.font = font
+        if let para = sourceTextView?.defaultParagraphStyle {
+            sourceTextView?.typingAttributes = [.font: font, .foregroundColor: ResultTheme.text, .paragraphStyle: para]
+        }
+        for card in resultCards { card.applyFontSize(size) }
+    }
+
     #if DEBUG
     func debugPrepareForAudit() {
         // 单引擎样例不沿用本机勾选的并行服务，避免额外的空卡片干扰截图。
@@ -585,6 +633,107 @@ extension TextTranslateWindowController {
         pasteBackBtn.isHidden = false
         updateResultCardSelectionBorder()
         updateSourceMetaAndPlaceholder(autoResize: true)
+    }
+
+    func debugAuditPolishAndExplain(to dir: URL, suffix: String) -> [String] {
+        guard let panel = window, let root = panel.contentView else { return ["TextTranslate unavailable"] }
+        var failures: [String] = []
+        compareProfileIDs = []
+        selectedMode = .polish
+        selectedPolishTone = .concise
+        rebuildResultCards()
+        syncControlsFromState()
+        enginePill.customDisplayTitle = "DeepSeek"
+        setSourceTextProgrammatically("We should probably try to fix this bug as soon as possible.")
+        if let first = resultCards.first {
+            first.setContentText("Let's fix this bug as soon as possible.", richMarkdown: false)
+            first.setBadge("✓ DeepSeek · 420 ms", color: MSnipUITheme.success)
+        }
+        panel.setContentSize(NSSize(width: panel.minSize.width, height: 290))
+        applyWindowTheme(dark: false)
+        relayoutContent(autoAdjustHeight: false)
+        DebugSettingsSnapshot.writePNG(root, named: "\(suffix)-text-polish", to: dir, background: ResultTheme.canvasBg)
+        failures += DebugSettingsSnapshot.checkRow([polishToneBar, enginePill, compareBtn], "TextTranslate polish")
+        failures += debugAuditPolishTone()
+
+        selectedMode = .explain
+        rebuildResultCards()
+        syncControlsFromState()
+        enginePill.customDisplayTitle = "DeepSeek"
+        setSourceTextProgrammatically("idempotent")
+        if let first = resultCards.first {
+            let md = "### 核心含义\n`idempotent` 表示**幂等性**。\n- 多次执行同一操作结果一致\n- 常见于 **HTTP PUT** 与重试设计"
+            first.setContentText(md, richMarkdown: true)
+            first.setBadge("✓ DeepSeek · 510 ms", color: MSnipUITheme.success)
+            let rendered = first.textView.string
+            if rendered.contains("**") || rendered.contains("`") || rendered.contains("###") {
+                failures.append("TextTranslate explain: raw markdown markers leaked into rendered text")
+            }
+        }
+        applyWindowTheme(dark: true)
+        relayoutContent(autoAdjustHeight: true)
+        if !polishToneBar.isHidden || languageGroup.isHidden || engineGroup.frame.minX != enginePill.frame.minX {
+            failures.append("TextTranslate explain: language and engine groups did not return after polishing")
+        }
+        DebugSettingsSnapshot.writePNG(root, named: "\(suffix)-text-explain-dark", to: dir, background: ResultTheme.canvasBg)
+        return failures
+    }
+
+    private func debugAuditPolishTone() -> [String] {
+        guard let bar = polishToneBar, let panel = window else { return ["TextTranslate: missing tone bar"] }
+        let slots = bar.segmentRects()
+        guard !bar.isHidden, languageGroup.isHidden,
+              engineGroup.frame.minX == sourceCard.frame.minX, engineGroup.frame.maxX == sourceCard.frame.maxX,
+              bar.frame.minX == engineGroup.frame.minX, bar.frame.maxX == enginePill.frame.minX,
+              bar.frame.height == engineGroup.frame.height, bar.frame.width >= bar.intrinsicContentSize.width,
+              slots.count == PolishTone.allCases.count, let first = slots.first else {
+            return ["TextTranslate: invalid tone bar layout"]
+        }
+        guard let children = bar.accessibilityChildren() as? [GeekSegmentAXItem], children.count == slots.count,
+              let last = children.last, GeekAccessibility.name(of: bar) == L("风格") else {
+            return ["TextTranslate: missing tone bar accessibility label or options"]
+        }
+        var failures = GeekAccessibility.audit(in: bar)
+        for (i, slot) in slots.enumerated() {
+            let center = NSPoint(x: slot.midX, y: slot.midY)
+            let point = panel.convertPoint(toScreen: bar.convert(center, to: nil))
+            if !children[i].accessibilityFrame().contains(point) || (bar.accessibilityHitTest(point) as? GeekSegmentAXItem) !== children[i] {
+                failures.append("TextTranslate: tone \(i) hit test differs from VoiceOver frame")
+            }
+        }
+        // 空原文走真实风格回调，不发起翻译。标签、分隔线和已选中项都不应重跑。
+        let source = sourceTextView.string, selected = selectedPolishTone, callback = bar.onSelect
+        var picked: [Int] = []
+        setSourceTextProgrammatically("")
+        bar.onSelect = { picked.append($0); callback?($0) }
+        defer {
+            bar.onSelect = callback
+            selectPolishTone(selected)
+            setSourceTextProgrammatically(source)
+        }
+        func click(_ x: CGFloat) {
+            let location = bar.convert(NSPoint(x: x, y: first.midY), to: nil)
+            if let click = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                bar.mouseDown(with: click)
+            } else {
+                failures.append("TextTranslate: could not synthesize tone click")
+            }
+        }
+        click(first.minX / 2)
+        click(bar.bounds.maxX - 3)
+        if !picked.isEmpty { failures.append("TextTranslate: tone label or divider selected an option") }
+        click(first.midX)
+        click(first.midX)
+        guard let right = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: panel.windowNumber, context: nil, characters: "\u{F703}",
+                                          charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124)
+        else { return failures + ["TextTranslate: could not synthesize arrow key"] }
+        bar.keyDown(with: right)
+        if !last.accessibilityPerformPress() || picked != [0, 1, 2] || selectedPolishTone != .professional {
+            failures.append("TextTranslate: unexpected mouse, keyboard or VoiceOver tone selection \(picked)")
+        }
+        return failures
     }
     #endif
 }

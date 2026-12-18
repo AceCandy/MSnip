@@ -7,27 +7,35 @@ import MSnipCore
 extension CollageStudioController {
     func wireInlineEditorCallbacks() {
         inlineEditor.onBack = { [weak self] in self?.layoutUI() }
-        inlineEditor.onApplySourceItem = { [weak self] idx, updated in self?.applyEditedSourceItem(at: idx, cgImage: updated) }
-        inlineEditor.onRevertSourceItem = { [weak self] idx in self?.revertSourceItem(at: idx) }
-        inlineEditor.onCommitStitched = { [weak self] baked, base, doc, geoMod in
+        inlineEditor.onCommit = { [weak self] res in
             guard let self else { return }
-            if !doc.isEmpty || geoMod {
-                self.editedCollageOverride = baked; self.collageEditorBase = base
-                self.collageEditorDoc = doc; self.collageEditorGeoModified = geoMod
-            } else { self.resetCollageEdits() }
-            self.syncAnnotateButtonBadge(); self.layoutUI(); self.schedulePreviewRender()
-        }
-        inlineEditor.onRevertStitched = { [weak self] in
-            guard let self else { return }
-            self.resetCollageEdits(); self.layoutUI(); self.schedulePreviewRender()
-        }
-        inlineEditor.onExportStitched = { [weak self] img, scale, act in
-            let mapped: ExportAction
-            switch act {
-            case .copy: mapped = .copy
-            case .pin: mapped = .pin
-            case .save, .saveAs: mapped = .save
+            switch res.mode {
+            case .sourceItem(let idx, _):
+                self.applyEditedSourceItem(at: idx, cgImage: res.baked)
+            case .stitchedCollage:
+                if !res.doc.isEmpty || res.geometryModified {
+                    self.editedCollageOverride = res.baked; self.collageEditorBase = res.base
+                    self.collageEditorDoc = res.doc; self.collageEditorGeoModified = res.geometryModified
+                } else { self.resetCollageEdits() }
+                self.syncAnnotateButtonBadge(); self.layoutUI(); self.schedulePreviewRender()
+            case .preview:
+                break
             }
+        }
+        inlineEditor.onRevert = { [weak self] mode in
+            guard let self else { return nil }
+            switch mode {
+            case .sourceItem(let idx, _):
+                self.revertSourceItem(at: idx)
+            case .stitchedCollage:
+                self.resetCollageEdits(); self.layoutUI(); self.schedulePreviewRender()
+            case .preview:
+                break
+            }
+            return nil
+        }
+        inlineEditor.onExport = { [weak self] img, scale, act in
+            let mapped: ExportAction = act == .copy ? .copy : (act == .pin ? .pin : .save)
             self?.deliverStitchedExport(img, scale: scale, action: mapped)
         }
     }

@@ -4,6 +4,7 @@ import MSnipCore
 /// 设置窗的存储边界。离屏交互测试用内存替换这些操作，避免触碰用户的配置和钥匙串。
 @MainActor
 final class SettingsPersistence {
+    var saveApp: @MainActor (AppConfig) -> Bool = { $0.save() }
     var loadTranslation: @MainActor () -> TranslationSettingsConfig
     var loadOCR: @MainActor () -> OCRRecognitionConfig
     var loadLatex: @MainActor () -> LatexRecognitionConfig

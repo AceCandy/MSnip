@@ -127,14 +127,14 @@ enum GeekAccessibility {
         func visit(_ v: NSView) {
             let element: NSView? = (v as? GeekInputBox)?.field
                 ?? (v as? GeekNumericStepper)?.field
-                ?? ((v is GeekButton || v is GeekSegmentControl || v is GeekDropdownPill || v is GeekToggleSwitch
+                ?? ((v is GeekButton || v is GeekSegmentedView || v is GeekDropdownPill || v is GeekToggleSwitch
                     || v is GeekHotKeyPill || v is GeekProgressSlider) ? v : nil)
             if let e = element {
                 // 离屏时系统控件的类型由单元格提供（控件本身报 AXUnknown），这里按单元格的读
                 let cellRole = (e as? NSControl)?.cell?.accessibilityRole()
                 let role = (e.accessibilityRole() == .unknown ? cellRole : e.accessibilityRole())?.rawValue ?? "-"
                 let value = e.accessibilityValue().map { "\($0)" } ?? ""
-                let items = (e as? GeekSegmentControl)?.items.joined(separator: " / ") ?? ""
+                let items = (e as? GeekSegmentedView)?.segmentTitles.joined(separator: " / ") ?? ""
                 lines.append([role, name(of: e) ?? "(无名称)", items.isEmpty ? value : items].joined(separator: " | "))
             }
             for sub in v.subviews { visit(sub) }
@@ -153,8 +153,8 @@ enum GeekAccessibility {
         }
         func visit(_ v: NSView) {
             switch v {
-            case let seg as GeekSegmentControl:
-                if seg.items.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) || (seg.accessibilityChildren()?.count ?? 0) != seg.items.count {
+            case let seg as GeekSegmentedView where !seg.isHiddenOrHasHiddenAncestor:
+                if seg.segmentTitles.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) || (seg.accessibilityChildren()?.count ?? 0) != seg.segmentTitles.count {
                     failures.append("\(place(seg)): every segment needs a readable title")
                 }
                 let children = seg.accessibilityChildren() as? [GeekSegmentAXItem] ?? []
@@ -325,10 +325,10 @@ final class SelectionActionAXButton: NSAccessibilityElement {
 
 /// 分段控件里的一段，旁白当作单选按钮读
 final class GeekSegmentAXItem: NSAccessibilityElement {
-    weak var owner: GeekSegmentControl?
+    weak var owner: GeekSegmentedView?
     let index: Int
 
-    init(owner: GeekSegmentControl, index: Int) {
+    init(owner: GeekSegmentedView, index: Int) {
         self.owner = owner
         self.index = index
         super.init()
@@ -337,10 +337,13 @@ final class GeekSegmentAXItem: NSAccessibilityElement {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
     override func accessibilityLabel() -> String? {
-        guard let owner, owner.items.indices.contains(index) else { return nil }
-        return owner.items[index]
+        guard let titles = owner?.segmentTitles, titles.indices.contains(index) else { return nil }
+        return titles[index]
     }
-    override func isAccessibilityEnabled() -> Bool { owner?.items.indices.contains(index) == true }
+    override func isAccessibilityEnabled() -> Bool {
+        guard let owner else { return false }
+        return owner.isAccessibilityEnabled() && owner.segmentTitles.indices.contains(index)
+    }
     override func accessibilityValue() -> Any? { NSNumber(value: owner?.selectedIndex == index ? 1 : 0) }
     override func accessibilityParent() -> Any? { owner }
     override func accessibilityFrame() -> NSRect { owner?.screenFrame(ofSegment: index) ?? .zero }
@@ -351,10 +354,25 @@ final class GeekSegmentAXItem: NSAccessibilityElement {
     }
 }
 
-extension GeekSegmentControl {
+/// 设置分段和翻译工具条共用选择、键盘及旁白。子类提供与实际绘制一致的各段位置。
+class GeekSegmentedView: NSView {
+    var segmentTitles: [String] { [] }
+    var selectedIndex: Int
+    var onSelect: ((Int) -> Void)?
+    private var accessibilityItems: [GeekSegmentAXItem] = []
+
+    init(selectedIndex: Int) {
+        self.selectedIndex = selectedIndex
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
+
+    func segmentRects() -> [CGRect] { [] }
+
     /// 键盘或旁白选中某一段：与鼠标点击一样回调 `onSelect`，选中项不变时不回调
     func selectSegment(_ index: Int) {
-        guard items.indices.contains(index), index != selectedIndex else { return }
+        guard !isHiddenOrHasHiddenAncestor, segmentTitles.indices.contains(index), index != selectedIndex else { return }
         selectedIndex = index
         onSelect?(index)
         GeekAccessibility.announceValueChange(self)
@@ -370,18 +388,18 @@ extension GeekSegmentControl {
     override var canBecomeKeyView: Bool { GeekAccessibility.canBecomeKeyView(self) }
     override func becomeFirstResponder() -> Bool { GeekAccessibility.didBecomeFocused(self, super.becomeFirstResponder()) }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { GeekAccessibility.fillRoundedMask(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8) }
+    override func drawFocusRingMask() { GeekAccessibility.fillRoundedMask(focusRingMaskBounds.insetBy(dx: 0.5, dy: 0.5), radius: 8) }
     override func keyDown(with event: NSEvent) {
-        guard let step = GeekAccessibility.arrowStep(event), !items.isEmpty else { return super.keyDown(with: event) }
-        selectSegment(min(items.count - 1, max(0, selectedIndex + step)))
+        guard let step = GeekAccessibility.arrowStep(event), !segmentTitles.isEmpty else { return super.keyDown(with: event) }
+        selectSegment(min(segmentTitles.count - 1, max(0, selectedIndex + step)))
     }
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
-    override func isAccessibilityEnabled() -> Bool { !items.isEmpty }
+    override func isAccessibilityEnabled() -> Bool { !segmentTitles.isEmpty && !isHiddenOrHasHiddenAncestor }
     override func accessibilityChildren() -> [Any]? {
-        if accessibilityItems.count != items.count {
-            accessibilityItems = items.indices.map { GeekSegmentAXItem(owner: self, index: $0) }
+        if accessibilityItems.count != segmentTitles.count {
+            accessibilityItems = segmentTitles.indices.map { GeekSegmentAXItem(owner: self, index: $0) }
         }
         return accessibilityItems
     }

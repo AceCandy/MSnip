@@ -37,17 +37,14 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var onWindowClosed: (() -> Void)?
     var isWindowVisible: Bool { window?.isVisible ?? false }
     nonisolated(unsafe) var appearanceObserver: NSObjectProtocol?
-    nonisolated(unsafe) var activationObserver: NSObjectProtocol?
-    nonisolated(unsafe) var outsideClickMonitor: Any?
-    nonisolated(unsafe) var localOutsideClickMonitor: Any?
-    var pendingAutoCloseWork: DispatchWorkItem?
+    let autoClose = AppSwitchAutoClose()
+    var appConfigSaveFailed = false {
+        didSet { if appConfigSaveFailed != oldValue { refreshSaveStatus() } }
+    }
     var isSuppressingAutoClose = false
     var autoCloseGraceToken: UInt64 = 0
     deinit {
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) }
-        if let obs = activationObserver { NotificationCenter.default.removeObserver(obs) }
-        if let mon = outsideClickMonitor { NSEvent.removeMonitor(mon) }
-        if let mon = localOutsideClickMonitor { NSEvent.removeMonitor(mon) }
     }
     var activeTab: SettingsTab = .general
     var topBarView: GeekSurfaceView!
@@ -162,14 +159,12 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
                let moved = WindowPlacementGeometry.repositionVisibleFrame(win.frame, onto: vf) {
                 win.setFrame(moved, display: true)
             }
-            beginShowingAutoCloseGrace()
+            autoClose.cancel()
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
-            installOutsideClickDismissMonitors()
             return
         }
         prepareToShow(tab: tab ?? .general)
-        beginShowingAutoCloseGrace()
         NSApp.activate(ignoringOtherApps: true)
         if let win = window {
             let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? NSScreen.screens.first
@@ -182,7 +177,6 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
             MSnipUITheme.centerOnActiveScreen(win)
         }
         window?.makeKeyAndOrderFront(nil)
-        installOutsideClickDismissMonitors()
         onSettingsOpened?()
     }
 
@@ -206,6 +200,9 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         }
 
         ensureWindowBuilt()
+        if let window {
+            autoClose.observe(window) { [weak self] in self?.canAutoCloseSettings == true }
+        }
         isPinned = UserDefaults.standard.bool(forKey: Self.pinnedDefaultsKey)
         syncPinButtonAndWindowLevel()
         refreshAvailableUpdate(availableUpdateVersionProvider?(), notes: availableUpdateNotesProvider?())
@@ -440,7 +437,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
+        autoClose.cancel()
         refreshPermissionsRows()
         if !(ScreenCapturer.runtimeVerifiedAccess || CGPreflightScreenCaptureAccess()) {
             Task { @MainActor [weak self] in
@@ -461,7 +458,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     }
 
     func windowWillClose(_ notification: Notification) {
-        removeOutsideClickDismissMonitors()
+        autoClose.stop()
         saveCurrentWindowSize()
         activeTestTask?.cancel(); activeFetchModelsTask?.cancel()
         ocrLatex.ocrTestTask?.cancel(); ocrLatex.latexTestTask?.cancel()
@@ -476,7 +473,29 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         onWindowClosed?()
     }
 
+    var canAutoCloseSettings: Bool {
+        !isPinned && !isSuppressingAutoClose && !hasOpenPopover &&
+            (window?.firstResponder as? NSTextView)?.isFieldEditor != true && !hasUnsavedSettings
+    }
+
+    // 窗口失焦时已保存表单。任何一项仍和已写入的快照不同，都要保留草稿。
+    private var hasUnsavedSettings: Bool {
+        appConfigSaveFailed || draft != savedDraft || (ocrLatex.hasLoadedConfigs &&
+            (ocrLatex.ocrConfig != ocrLatex.savedOCR || ocrLatex.latexConfig != ocrLatex.savedLatex))
+    }
+
+    func refreshSaveStatus() {
+        guard let footerTipLabel else { return }
+        let unsaved = hasUnsavedSettings
+        let status = unsaved ? L("未保存") : L("自动保存")
+        guard footerTipLabel.stringValue != status else { return }
+        footerTipLabel.stringValue = status
+        footerTipLabel.textColor = unsaved ? GeekTheme.danger : GeekTheme.inkMuted
+        layoutFooterBar(width: footerBarView.bounds.width)
+    }
+
     func flushActiveSettingsPage() {
+        if appConfigSaveFailed, let config = appConfigProvider?() { appConfigSaveFailed = !persistence.saveApp(config) }
         if activeTab == .translation { commitCurrentFormEdits() }
         if activeTab == .ocrAndLatex { commitOCRAndLatexEdits() }
         // 非活跃页只有上次保存失败的草稿需要重试。两域同时更新时合并布局通知。
@@ -488,6 +507,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
 
     @discardableResult
     func persistDraft(notify: Bool = true) -> Bool {
+        defer { refreshSaveStatus() }
         guard draft != savedDraft else { return true }
         guard persistence.saveTranslation(draft) else { return false }
         savedDraft = draft
@@ -597,8 +617,10 @@ extension TranslationSettingsWindow {
 
         let sysLangBtn = GeekButton(title: L("打开系统翻译语言设置…"), symbol: "globe", style: .subtle)
         sysLangBtn.frame = NSRect(x: 16, y: 130, width: sysLangBtn.widthFitting(atLeast: 208), height: 30)
-        sysLangBtn.onClick = {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") { NSWorkspace.shared.open(url) }
+        sysLangBtn.onClick = { [weak self] in
+            if let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
+                self?.openSettingsLink(url)
+            }
         }
         nativeCardBox.addSubview(sysLangBtn)
         content.addSubview(nativeCardBox)

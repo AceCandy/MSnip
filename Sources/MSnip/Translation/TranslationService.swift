@@ -94,6 +94,7 @@ final class TranslationService {
         sourceOverride: TranslationSourceLang? = nil,
         targetOverride: TranslationTargetLang? = nil,
         mode: TranslationTaskMode = .translate,
+        polishTone: PolishTone = .natural,
         profileOverrideID: UUID? = nil,
         hostWindow: NSWindow? = nil,
         onStreamChunk: (@MainActor @Sendable (String) -> Void)? = nil
@@ -121,6 +122,7 @@ final class TranslationService {
                 source: source,
                 target: target,
                 mode: mode,
+                polishTone: polishTone,
                 profile: primary,
                 hostWindow: hostWindow,
                 onStreamChunk: onStreamChunk
@@ -146,6 +148,7 @@ final class TranslationService {
                         source: source,
                         target: target,
                         mode: mode,
+                        polishTone: polishTone,
                         profile: fb,
                         hostWindow: hostWindow,
                         onStreamChunk: onStreamChunk
@@ -179,6 +182,7 @@ final class TranslationService {
         sourceOverride: TranslationSourceLang? = nil,
         targetOverride: TranslationTargetLang? = nil,
         mode: TranslationTaskMode = .translate,
+        polishTone: PolishTone = .natural,
         profile: TranslationProviderProfile,
         hostWindow: NSWindow? = nil,
         onStreamChunk: (@MainActor @Sendable (String) -> Void)? = nil
@@ -202,6 +206,7 @@ final class TranslationService {
             source: source,
             target: target,
             mode: mode,
+            polishTone: polishTone,
             profile: profile,
             hostWindow: hostWindow,
             onStreamChunk: onStreamChunk
@@ -293,6 +298,7 @@ final class TranslationService {
         source: TranslationSourceLang,
         target: TranslationTargetLang,
         mode: TranslationTaskMode = .translate,
+        polishTone: PolishTone = .natural,
         profile: TranslationProviderProfile,
         hostWindow: NSWindow?,
         onStreamChunk: (@MainActor @Sendable (String) -> Void)?
@@ -316,6 +322,7 @@ final class TranslationService {
                 source: source,
                 target: target,
                 mode: mode,
+                polishTone: polishTone,
                 profile: profile,
                 onChunk: onStreamChunk.map { cb in
                     { @Sendable chunk in Task { @MainActor in cb(chunk) } }

@@ -361,13 +361,19 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
                 symbol: "pin.fill",
                 tone: IconTone(darkHex: 0xFF9F0AFF, lightHex: 0xE67E00FF),
                 title: L("窗口固定"),
-                detail: L("点击右上角的 {pin} 固定设置、识字或翻译窗口，切换应用时也能保持打开。")
+                detail: L("设置、预览等窗口切走自动关闭，不留多余窗口，点右上角 {pin} 可固定。")
             ),
             TipItem(
                 symbol: "text.viewfinder",
                 tone: IconTone(darkHex: 0x4DA3FFFF, lightHex: 0x0A6EF0FF),
                 title: L("贴图选字"),
                 detail: L("可直接划选并复制贴图文字。按住 ⌥ 拖动，或用工具栏的 {move} 移动贴图。")
+            ),
+            TipItem(
+                symbol: "photo.on.rectangle.angled",
+                tone: IconTone(darkHex: 0x2DD4BFFF, lightHex: 0x00897BFF),
+                title: L("暂存架预览"),
+                detail: L("右键点击暂存架中的图片即可预览，按 ← → 翻页。")
             ),
             TipItem(
                 symbol: "terminal.fill",

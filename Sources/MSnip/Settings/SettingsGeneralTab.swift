@@ -480,7 +480,7 @@ extension TranslationSettingsWindow {
                 self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = true }
                 return
             }
-            // 系统 TCC 弹窗抢焦点及点击「允许」期间抑制设置窗「失焦/点窗外自动收起」，并提前捕获持久化回调，
+            // 系统 TCC 弹窗抢焦点及点击「允许」期间暂停自动关窗，并提前捕获持久化回调，
             // 防止点完系统授权框后设置窗已销毁导致开关状态未落盘、用户被迫再点第二次
             let mutateConfig = self.onAppConfigMutated
             Task { @MainActor [weak self] in
@@ -502,8 +502,9 @@ extension TranslationSettingsWindow {
                         subtitle: L("请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip"),
                         actionTitle: L("打开设置 ›"),
                         essential: true,
-                        onAction: {
+                        onAction: { [weak self] in
                             if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                                self?.autoClose.keepOpenForExternalAction()
                                 NSWorkspace.shared.open(u)
                             }
                         }

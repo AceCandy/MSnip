@@ -51,39 +51,20 @@ final class ShelfCardView: NSView, NSDraggingSource {
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    func clearHover() {
-        overlayView.setHover(active: false, btnTag: nil)
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { FloatingTooltipHUD.hide(for: self) }
-    }
+    func clearHover() { overlayView.setHover(active: false, btnTag: nil); toolTip = nil }
 
     func updateHover(at localPoint: CGPoint) {
         guard bounds.contains(localPoint) else { clearHover(); return }
         onHoverStart?(self)
-        let hitSlot = overlayView.actionSlots().slots.first(where: { $0.rect.contains(localPoint) })
-        overlayView.setHover(active: true, btnTag: hitSlot?.tag)
-        let tip: String
-        let anchor: CGRect
-        if let slot = hitSlot {
-            switch slot.tag {
-            case 3:  tip = L("标注与编辑")
-            case 0:  tip = isFileNonImage ? L("在访达中显示") : L("贴图到桌面")
-            case 1:  tip = L("提取文字 (OCR)")
-            case 2:  tip = L("从暂存架移除")
-            default: tip = ""
-            }
-            anchor = CGRect(x: slot.rect.minX, y: 0, width: slot.rect.width, height: bounds.height)
-        } else {
-            tip = isFileNonImage
-                ? L("点击复制文件 · 右键更多")
-                : (canOCR ? L("点击复制 · 右键打开预览") : L("点击复制 · 右键更多"))
-            anchor = visibleRect.isEmpty ? bounds : visibleRect
+        let hit = overlayView.actionSlots().slots.first(where: { $0.rect.contains(localPoint) })?.tag
+        overlayView.setHover(active: true, btnTag: hit)
+        switch hit {
+        case 3:  toolTip = L("标注与编辑")
+        case 0:  toolTip = isFileNonImage ? L("在访达中显示") : L("贴图到桌面")
+        case 1:  toolTip = L("提取文字 (OCR)")
+        case 2:  toolTip = L("从暂存架移除")
+        default: toolTip = nil
         }
-        FloatingTooltipHUD.show(tip, anchorRectInView: anchor, of: self, preferBelow: true)
     }
 
     override func updateTrackingAreas() {
@@ -102,7 +83,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
-        FloatingTooltipHUD.hide(for: self)
         if event.modifierFlags.intersection([.control, .command, .option]) == .control, canOCR {
             dragStartPoint = nil
             onPreview?(item)
@@ -126,7 +106,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard let start = dragStartPoint else { return }
         let cur = convert(event.locationInWindow, from: nil)
         guard hypot(cur.x - start.x, cur.y - start.y) >= 5.0 else { return }
-        FloatingTooltipHUD.hide(for: self)
         dragStartPoint = nil
         guard let writer = dragWriterProvider?(item) else { return }
         let di = NSDraggingItem(pasteboardWriter: writer)
@@ -143,7 +122,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        FloatingTooltipHUD.hide(for: self)
         dragStartPoint = nil
         if canOCR {
             onPreview?(item)
@@ -317,7 +295,6 @@ final class ShelfHorizontalScrollView: NSScrollView {
         guard let doc = documentView else { super.scrollWheel(with: event); return }
         let maxX = max(0, doc.frame.width - contentView.bounds.width)
         guard maxX > 0.5 else { return }
-        FloatingTooltipHUD.hideAll()
         if event.hasPreciseScrollingDeltas && abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
             super.scrollWheel(with: event); onScrollOffsetChanged?(); return
         }
@@ -333,7 +310,6 @@ final class ShelfHorizontalScrollView: NSScrollView {
         guard let doc = documentView else { return }
         let maxX = max(0, doc.frame.width - contentView.bounds.width)
         guard maxX > 0.5 else { return }
-        FloatingTooltipHUD.hideAll()
         let targetX = min(max(0, contentView.bounds.origin.x + deltaX), maxX)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18; ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)

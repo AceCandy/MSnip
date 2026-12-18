@@ -21,7 +21,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var editorFontSize: CGFloat = 13.5
 
     // 顶栏与语种控制行
-    var modeBar: TextTranslateModeBar!
+    var modeBar: TextTranslateSegmentBar!
+    var polishToneBar: TextTranslateSegmentBar!
     var historyBtn: OCRPillButton!
     var settingsBtn: OCRPillButton!
     var themeBtn: OCRPillButton!
@@ -73,6 +74,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     var rawSourceBeforeMerge: String?
     var currentDictEntry: SystemDictionaryEntry?
     var selectedMode: TranslationTaskMode = .translate
+    var selectedPolishTone: PolishTone = .natural
     var isPinned: Bool = ResultWindowKind.textTranslate.isAlwaysOnTop
     var autoMergeLines: Bool = TranslationService.shared.settings.autoMergeLineBreaks
     /// 源语种只在这个窗口里生效，不写进全局设置（截图翻译始终自动检测）

@@ -317,29 +317,32 @@ struct AppConfig: Codable {
 
     @MainActor func scheduleSave() {
         Self.pendingWrite?.cancel()
-        let work = DispatchWorkItem { self.writeToDisk() }
+        let work = DispatchWorkItem { _ = self.writeToDisk() }
         Self.pendingWrite = work
         Self.writeQueue.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
-    @MainActor func save() {
+    @discardableResult
+    @MainActor func save() -> Bool {
         Self.pendingWrite?.cancel()
         Self.pendingWrite = nil
         // 旧快照可能已经开始写入。新值排到同一串行队列，返回时一定已最后写入。
-        Self.writeQueue.sync { writeToDisk() }
+        return Self.writeQueue.sync { writeToDisk() }
     }
 
     @MainActor func flushPendingSave() {
         if Self.pendingWrite != nil { save() }
     }
 
-    private func writeToDisk() {
+    private func writeToDisk() -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             try encoder.encode(self).write(to: Self.configURL, options: .atomic)
+            return true
         } catch {
             MSnipLog.error(.config, "Saving config.json failed", error: error)
+            return false
         }
     }
 

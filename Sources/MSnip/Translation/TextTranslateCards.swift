@@ -77,31 +77,56 @@ final class TextCardView: NSView {
     }
 }
 
-/// 顶栏内嵌超紧凑四态任务模式分段条（翻译 / 润色 / 纠错 / 解释），按各文字实测宽度自适应分槽，0 垂直高度增量
-final class TextTranslateModeBar: NSView {
-    var selectedMode: TranslationTaskMode = .translate { didSet { needsDisplay = true } }
-    var onSelectMode: ((TranslationTaskMode) -> Void)?
-
-    private var hoveredIndex: Int? { didSet { needsDisplay = true } }
-    private var slotRects: [CGRect] = []
-    private let modes = TranslationTaskMode.allCases
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override var intrinsicContentSize: NSSize {
-        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        let total = modes.reduce(CGFloat(4)) { acc, mode in
-            acc + ceil(GeekTheme.measureTextWidth(mode.title, font: font)) + 14
-        }
-        return NSSize(width: total, height: 20)
+/// 顶栏保留分段胶囊。带标签的润色风格直接画在引擎底板上，标签和分隔线不参与选项命中。
+final class TextTranslateSegmentBar: GeekSegmentedView {
+    struct Option {
+        let title: String
+        let toolTip: String
     }
 
-    override func layout() {
-        super.layout()
-        recomputeSlots()
+    private let titles: [String]
+    private let toolTips: [String]
+    override var segmentTitles: [String] { titles }
+    override var selectedIndex: Int { didSet { if oldValue != selectedIndex { needsDisplay = true } } }
+    private let inlineLabel: String?
+    private let labelWidth: CGFloat
+    private let optionWidths: [CGFloat]
+    private let optionsWidth: CGFloat
+    private var dividerWidth: CGFloat { inlineLabel == nil ? 0 : 10 }
+    private let barHeight: CGFloat
+    private var slotSize: NSSize = .zero
+    private var slots: [CGRect] = []
+
+    private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
+    private var optionsRect: CGRect {
+        CGRect(x: labelWidth, y: 0, width: max(0, bounds.width - labelWidth - dividerWidth), height: bounds.height)
+    }
+
+    override var isFlipped: Bool { true }
+    override var focusRingMaskBounds: NSRect { optionsRect }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(optionsRect, cursor: .pointingHand) }
+
+    init(options: [Option], height: CGFloat = 20, inlineLabel: String? = nil) {
+        titles = options.map(\.title)
+        toolTips = options.map(\.toolTip)
+        self.barHeight = height
+        self.inlineLabel = inlineLabel
+        labelWidth = inlineLabel.map { max(40, ceil(GeekTheme.measureTextWidth($0, font: .systemFont(ofSize: 10.5))) + 14) } ?? 0
+        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        optionWidths = options.map { ceil(GeekTheme.measureTextWidth($0.title, font: font)) + 14 }
+        optionsWidth = optionWidths.reduce(0, +)
+        super.init(selectedIndex: 0)
+        setAccessibilityLabel(inlineLabel ?? L("文本翻译"))
+    }
+
+    @available(*, unavailable)
+    required convenience init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        let width = inlineLabel == nil ? optionsWidth + 4 : max(124, optionsWidth + 4)
+        return NSSize(width: labelWidth + width + dividerWidth, height: barHeight)
     }
 
     override func updateTrackingAreas() {
@@ -122,17 +147,16 @@ final class TextTranslateModeBar: NSView {
         FloatingTooltipHUD.hide(for: self)
     }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        hoveredIndex = nil
+        FloatingTooltipHUD.hide(for: self)
+    }
+
     override func mouseDown(with event: NSEvent) {
         FloatingTooltipHUD.hide(for: self)
-        recomputeSlots()
         let pt = convert(event.locationInWindow, from: nil)
-        if let idx = slotRects.firstIndex(where: { $0.contains(pt) }), modes.indices.contains(idx) {
-            let next = modes[idx]
-            if next != selectedMode {
-                selectedMode = next
-                onSelectMode?(next)
-            }
-        }
+        if let idx = segmentRects().firstIndex(where: { $0.contains(pt) }) { selectSegment(idx) }
     }
 
     override func viewDidMoveToWindow() {
@@ -141,48 +165,55 @@ final class TextTranslateModeBar: NSView {
     }
 
     private func updateHover(at pt: NSPoint) {
-        recomputeSlots()
-        let next = slotRects.firstIndex(where: { $0.contains(pt) })
-        hoveredIndex = next
-        if let idx = next, modes.indices.contains(idx) {
-            FloatingTooltipHUD.show(modes[idx].toolTip, anchorRectInView: slotRects[idx], of: self)
+        let slots = segmentRects()
+        hoveredIndex = slots.firstIndex(where: { $0.contains(pt) })
+        if let idx = hoveredIndex {
+            FloatingTooltipHUD.show(toolTips[idx], anchorRectInView: slots[idx], of: self)
         } else {
             FloatingTooltipHUD.hide(for: self)
         }
     }
 
-    private func recomputeSlots() {
-        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        let rawWidths = modes.map { ceil(GeekTheme.measureTextWidth($0.title, font: font)) + 14 }
-        let rawSum = max(1, rawWidths.reduce(0, +))
-        let avail = max(40, bounds.width - 4)
-        var x: CGFloat = 2
-        var rects: [CGRect] = []
-        for (i, rw) in rawWidths.enumerated() {
-            let w = (i == rawWidths.count - 1) ? max(16, bounds.width - 2 - x) : round(avail * (rw / rawSum))
-            rects.append(CGRect(x: x, y: 2, width: w, height: max(12, bounds.height - 4)))
+    override func segmentRects() -> [CGRect] {
+        // 标题在创建后不变。尺寸没变时，悬停、绘制与旁白直接复用同一组位置。
+        if slotSize == bounds.size { return slots }
+        slotSize = bounds.size
+        let area = optionsRect
+        let avail = max(0, area.width - 4)
+        var x = area.minX + 2
+        slots.removeAll(keepingCapacity: true)
+        for (i, rw) in optionWidths.enumerated() {
+            let w = (i == optionWidths.count - 1) ? max(0, area.maxX - 2 - x) : round(avail * (rw / optionsWidth))
+            slots.append(CGRect(x: x, y: 2, width: w, height: max(0, bounds.height - 4)))
             x += w
         }
-        slotRects = rects
+        return slots
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        if slotRects.count != modes.count { recomputeSlots() }
-        let outer = bounds.insetBy(dx: 0.5, dy: 0.5)
         ctx.saveGState()
-        ctx.drawRoundedRect(outer, radius: 5.5, fill: ResultTheme.subtleFill.cgColor, stroke: ResultTheme.borderHairline.cgColor)
+        if let inlineLabel {
+            GeekTheme.drawText(inlineLabel, in: CGRect(x: 11, y: 0, width: labelWidth - 14, height: bounds.height),
+                               font: .systemFont(ofSize: 10.5), color: ResultTheme.inkMuted.withAlphaComponent(0.94), align: .center)
+            ctx.setFillColor(ResultTheme.borderStrong.cgColor)
+            ctx.fill(CGRect(x: bounds.maxX - 3, y: bounds.midY - 6, width: 1, height: 12))
+        } else {
+            ctx.drawRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5, fill: ResultTheme.subtleFill.cgColor, stroke: ResultTheme.borderHairline.cgColor)
+        }
 
-        for (i, mode) in modes.enumerated() {
-            let rect = slotRects[i]
-            let active = (mode == selectedMode)
-            if active {
+        for (i, rect) in segmentRects().enumerated() {
+            let active = (i == selectedIndex)
+            if inlineLabel != nil && (active || hoveredIndex == i) {
+                let fill = active ? ResultTheme.accent.withAlphaComponent(0.12) : ResultTheme.inkPrimary.withAlphaComponent(0.06)
+                ctx.fillRoundedRect(rect, radius: 5, color: fill.cgColor)
+            } else if active {
                 ctx.drawRoundedRect(rect, radius: 4.0, fill: ResultTheme.cardSolid.cgColor, stroke: ResultTheme.borderStrong.cgColor, lineWidth: 0.75)
             } else if hoveredIndex == i {
                 ctx.fillRoundedRect(rect, radius: 4.0, color: ResultTheme.activeSoftFill.withAlphaComponent(0.35).cgColor)
             }
             GeekTheme.drawText(
-                mode.title,
+                titles[i],
                 in: rect.insetBy(dx: 2, dy: 0),
                 font: .systemFont(ofSize: 10.5, weight: active ? .semibold : .medium),
                 color: active ? ResultTheme.accent : ResultTheme.inkSecondary,
@@ -190,6 +221,73 @@ final class TextTranslateModeBar: NSView {
             )
         }
         ctx.restoreGState()
+    }
+}
+
+/// 将 `ResultMarkdownParser` 解析结果渲染为适配明暗主题的原生 `NSAttributedString`
+@MainActor
+enum ResultMarkdownRenderer {
+    static func render(_ raw: String, fontSize: CGFloat) -> NSAttributedString {
+        guard !raw.isEmpty else { return NSAttributedString() }
+        let lines = ResultMarkdownParser.parse(raw)
+        let out = NSMutableAttributedString()
+        let baseFont = NSFont.systemFont(ofSize: fontSize)
+        let boldFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let headFont = NSFont.systemFont(ofSize: fontSize + 0.5, weight: .semibold)
+        let codeFont = NSFont.monospacedSystemFont(ofSize: max(11, fontSize - 0.8), weight: .medium)
+        let blockCodeFont = NSFont.monospacedSystemFont(ofSize: max(11, fontSize - 1.0), weight: .regular)
+        let textCol = ResultTheme.text
+        let strongCol = ResultTheme.inkPrimary
+        let accentCol = ResultTheme.accent
+        let codeBg = ResultTheme.subtleFill
+
+        func paraStyle(lineSpacing: CGFloat = 4.0, before: CGFloat = 0, after: CGFloat = 2.5, firstIndent: CGFloat = 0, headIndent: CGFloat = 0) -> NSParagraphStyle {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = lineSpacing; p.paragraphSpacingBefore = before; p.paragraphSpacing = after
+            p.firstLineHeadIndent = firstIndent; p.headIndent = headIndent
+            return p
+        }
+
+        func appendSpans(_ spans: [ResultMarkdownParser.Span], defaultFont: NSFont, defaultColor: NSColor, para: NSParagraphStyle) {
+            for span in spans {
+                var attrs: [NSAttributedString.Key: Any] = [.paragraphStyle: para]
+                switch span.kind {
+                case .plain:
+                    attrs[.font] = defaultFont; attrs[.foregroundColor] = defaultColor
+                case .bold:
+                    attrs[.font] = boldFont; attrs[.foregroundColor] = strongCol
+                case .inlineCode:
+                    attrs[.font] = codeFont; attrs[.foregroundColor] = accentCol; attrs[.backgroundColor] = codeBg
+                }
+                out.append(NSAttributedString(string: span.text, attributes: attrs))
+            }
+        }
+
+        for (idx, line) in lines.enumerated() {
+            if idx > 0 {
+                let nlFont = (line == .blank) ? NSFont.systemFont(ofSize: max(6, fontSize * 0.45)) : baseFont
+                out.append(NSAttributedString(string: "\n", attributes: [.font: nlFont]))
+            }
+            switch line {
+            case .blank:
+                break
+            case .heading(let spans):
+                let p = paraStyle(lineSpacing: 3.5, before: idx == 0 ? 0 : 4, after: 2.5)
+                appendSpans(spans, defaultFont: headFont, defaultColor: strongCol, para: p)
+            case .bullet(let indent, let spans):
+                let lead = CGFloat(indent) * 12
+                let p = paraStyle(lineSpacing: 4.0, after: 2.0, firstIndent: lead, headIndent: lead + 12)
+                out.append(NSAttributedString(string: "• ", attributes: [.font: boldFont, .foregroundColor: accentCol, .paragraphStyle: p]))
+                appendSpans(spans, defaultFont: baseFont, defaultColor: textCol, para: p)
+            case .codeLine(let code):
+                let p = paraStyle(lineSpacing: 3.0, after: 1.5, firstIndent: 6, headIndent: 6)
+                out.append(NSAttributedString(string: code, attributes: [.font: blockCodeFont, .foregroundColor: strongCol, .backgroundColor: codeBg, .paragraphStyle: p]))
+            case .paragraph(let spans):
+                let p = paraStyle(lineSpacing: 4.0, after: 2.5)
+                appendSpans(spans, defaultFont: baseFont, defaultColor: textCol, para: p)
+            }
+        }
+        return out
     }
 }
 
@@ -324,6 +422,8 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
     private let collapseChevron = GeekCustomDrawView(passThrough: true, allowWindowDrag: false)
     private var headerClickRect: NSRect = .zero
     private var headerToolTipTag: NSView.ToolTipTag?
+    private var rawRichMarkdownText: String?
+    private var currentFontSize: CGFloat
     let titleLabel: NSTextField
     let badgeLabel: NSTextField
     private let speakBtn: OCRPillButton
@@ -339,6 +439,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         self.cardKey = cardKey
         self.profileID = profileID
         self.isParallelCard = isParallel
+        self.currentFontSize = fontSize
 
         titleLabel = Self.makeHeaderLabel(title, size: 11, weight: .semibold, color: ResultTheme.selectedInk)
         badgeLabel = Self.makeHeaderLabel("", size: 10, weight: .medium, color: ResultTheme.inkMuted)
@@ -454,11 +555,31 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         ResultWindowChrome.setStatus(badgeLabel, text: text, color: color)
     }
 
+    func setContentText(_ text: String, richMarkdown: Bool) {
+        if richMarkdown, !text.isEmpty {
+            rawRichMarkdownText = text
+            textView.textStorage?.setAttributedString(ResultMarkdownRenderer.render(text, fontSize: currentFontSize))
+        } else {
+            rawRichMarkdownText = nil
+            let font = NSFont.systemFont(ofSize: currentFontSize)
+            let para = textView.defaultParagraphStyle ?? {
+                let p = NSMutableParagraphStyle(); p.lineSpacing = 4.0; return p
+            }()
+            textView.textStorage?.setAttributedString(
+                NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ResultTheme.text, .paragraphStyle: para])
+            )
+        }
+    }
+
     func applyFontSize(_ size: CGFloat) {
+        currentFontSize = size
         let font = NSFont.systemFont(ofSize: size)
         textView.font = font
         if let para = textView.defaultParagraphStyle {
             textView.typingAttributes = [.font: font, .foregroundColor: ResultTheme.text, .paragraphStyle: para]
+        }
+        if let raw = rawRichMarkdownText {
+            textView.textStorage?.setAttributedString(ResultMarkdownRenderer.render(raw, fontSize: size))
         }
     }
 
@@ -467,6 +588,9 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         ResultWindowChrome.styleCardLayer(self, dark: dark, selected: selected)
         titleLabel.textColor = selected ? ResultTheme.selectedInk : ResultTheme.text
         collapseChevron.needsDisplay = true
+        if let raw = rawRichMarkdownText {
+            textView.textStorage?.setAttributedString(ResultMarkdownRenderer.render(raw, fontSize: currentFontSize))
+        }
     }
 
     func measuredTextHeight(forCardWidth width: CGFloat) -> CGFloat {

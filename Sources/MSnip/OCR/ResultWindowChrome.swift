@@ -146,6 +146,60 @@ struct ResultPaneLayout {
     }
 }
 
+/// 设置和预览共用。窗口之间换焦点不触发关窗，只在应用离开前台且稳定后复核。
+@MainActor
+final class AppSwitchAutoClose {
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    private var pending: DispatchWorkItem?
+    private var keepOpenUntil: TimeInterval = 0
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    func observe(_ window: NSWindow, kind: ResultWindowKind? = nil, canClose: @escaping @MainActor () -> Bool) {
+        stop()
+        observers = ResultWindowChrome.observeAppActivation(of: window, kind: kind) { [weak self, weak window] active in
+            guard let self, let window else { return }
+            cancel()
+            let protected = keepOpenUntil > ProcessInfo.processInfo.systemUptime
+            keepOpenUntil = 0
+            guard !active, !protected, Self.isReady(window), canClose() else { return }
+            let work = DispatchWorkItem { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.pending = nil
+                guard !NSApp.isActive, !NSApp.isHidden, !window.isKeyWindow,
+                      Self.isReady(window), canClose() else { return }
+                window.close()
+            }
+            pending = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        }
+    }
+
+    private static func isReady(_ window: NSWindow) -> Bool {
+        window.isVisible && !window.isMiniaturized && window.attachedSheet == nil && NSApp.modalWindow == nil
+    }
+
+    // 主动跳转授权或获取密钥只保护这一次切换。外部应用没有打开时也会过期。
+    func keepOpenForExternalAction() {
+        cancel()
+        keepOpenUntil = ProcessInfo.processInfo.systemUptime + 3
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+
+    func stop() {
+        cancel()
+        keepOpenUntil = 0
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+    }
+}
+
 /// OCR / LaTeX 对照窗口共用标题栏置顶按钮、深浅色外观切换、窗口层级控制与卡片工厂
 enum ResultWindowChrome {
     private static let appearanceKey = "MSnip.ResultWindow.appearanceMode"
@@ -194,12 +248,14 @@ enum ResultWindowChrome {
 
     /// 常规层级的窗口跟着 App 前后台切换层级；返回的观察者在关窗时移除
     @MainActor
-    static func observeAppActivation(of window: NSWindow, kind: ResultWindowKind) -> [NSObjectProtocol] {
+    static func observeAppActivation(of window: NSWindow, kind: ResultWindowKind?,
+                                     onChange: (@MainActor (Bool) -> Void)? = nil) -> [NSObjectProtocol] {
         [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak window] _ in
                 MainActor.assumeIsolated {
                     guard let window, window.isVisible else { return }
-                    applyWindowLevel(to: window, alwaysOnTop: kind.isAlwaysOnTop)
+                    if let kind { applyWindowLevel(to: window, alwaysOnTop: kind.isAlwaysOnTop) }
+                    onChange?(name == NSApplication.didBecomeActiveNotification)
                 }
             }
         }

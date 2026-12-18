@@ -21,9 +21,9 @@ extension HistoryPreviewController {
         guard inlineEditor == nil else { return }
         let editor = ImageInlineEditorView(frame: .zero)
         editor.onBack = { [weak self] in self?.handleEditorBackButton() }
-        editor.onCommitStandalone = { [weak self] baked, changed in self?.handleEditorCommit(baked: baked, changed: changed) }
-        editor.onRevertStandalone = { [weak self] in self?.handleEditorRevertToSource() }
-        editor.onExportStandalone = { [weak self] baked, scale, action in self?.handleEditorExport(baked: baked, scale: scale, action: action) }
+        editor.onCommit = { [weak self] res in self?.handleEditorCommit(baked: res.baked, changed: res.hasChanges) }
+        editor.onRevert = { [weak self] _ in self?.handleEditorRevertToSource() }
+        editor.onExport = { [weak self] baked, scale, action in self?.handleEditorExport(baked: baked, scale: scale, action: action) }
         root.addSubview(editor)
         root.addSubview(editor.topControlsView)
         inlineEditor = editor
@@ -31,6 +31,7 @@ extension HistoryPreviewController {
 
     func enterInlineEditor() {
         guard let img = currentImage, let win = window, let root = win.contentView else { return }
+        autoClose.cancel()
         setupInlineEditorIfNeeded(in: root)
         guard let editor = inlineEditor else { return }
 
@@ -60,17 +61,9 @@ extension HistoryPreviewController {
         let editing = isEditing
         backdropView?.isHidden = editing
         scrollView?.isHidden = editing
-        bottomDock?.isHidden = editing
-        alwaysOnTopBtn?.isHidden = editing
-        copyButton.isHidden = editing
+        header.isHidden = editing
         if editing {
-            prevButton?.isHidden = true
-            nextButton?.isHidden = true
             filmstripView?.isHidden = true
-            filmstripBtn?.isHidden = true
-            heading.isHidden = true
-            dimensions.isHidden = true
-            position.isHidden = true
             zoomHUD?.cancel()
         }
     }
@@ -80,8 +73,8 @@ extension HistoryPreviewController {
         let w = root.bounds.width, h = root.bounds.height
         editor.isHidden = false
         editor.topControlsView.isHidden = false
-        editor.frame = NSRect(x: 0, y: 0, width: w, height: max(120, h - Self.barHeight))
-        editor.topControlsView.frame = NSRect(x: 72, y: h - Self.barHeight, width: max(120, w - 72), height: Self.barHeight)
+        editor.frame = NSRect(x: 0, y: 0, width: w, height: max(120, h - Self.editorBarHeight))
+        editor.topControlsView.frame = NSRect(x: 72, y: h - Self.editorBarHeight, width: max(120, w - 72), height: Self.editorBarHeight)
         editor.layoutEditor()
     }
 
@@ -123,34 +116,6 @@ extension HistoryPreviewController {
             onSaveImageAs?(baked, scale)
         }
     }
-
-    func handleEditorEscape() { inlineEditor?.cancelAndExit() }
-
-    func handleEditorCopyShortcut() {
-        inlineEditor?.finishWithExport(.copy)
-    }
-
-    func handleEditorSaveShortcut(saveAs: Bool) {
-        guard let editor = inlineEditor, editor.isActive else { return }
-        if sources.indices.contains(currentIndex), sources[currentIndex].onApplyEditedImage != nil {
-            editor.commitPrimaryAction()
-        } else {
-            editor.finishWithExport(saveAs ? .saveAs : .save)
-        }
-    }
-
-    func handleEditorCommitShortcut() {
-        inlineEditor?.commitPrimaryAction()
-    }
-
-    func handleEditorZoomByFactor(_ factor: CGFloat, anchorInWindow: NSPoint) {
-        guard let editor = inlineEditor, editor.isActive else { return }
-        editor.setManualZoom(editor.currentZoom * factor, anchorInWindow: anchorInWindow)
-    }
-
-    func handleEditorZoomStep(_ direction: Int) { inlineEditor?.stepZoom(direction) }
-    func handleEditorZoomFit() { inlineEditor?.resetZoomToFit() }
-    func handleEditorZoomActual() { inlineEditor?.zoomToActualSize() }
 }
 
 #if DEBUG
@@ -158,7 +123,7 @@ extension HistoryPreviewController {
     func auditHeader(with image: CGImage, to dir: URL, suffix: String) -> [String] {
         ensureWindowCreated()
         guard let win = window, let root = win.contentView,
-              let filmstripBtn, let alwaysOnTopBtn, let bottomDock else {
+              let scrollView, let stageView else {
             return ["History preview unavailable"]
         }
         currentLogicalSize = NSSize(width: max(1, image.width / 2), height: max(1, image.height / 2))
@@ -166,19 +131,49 @@ extension HistoryPreviewController {
         let sample = Source(title: L("截图 %@", "07:45:40"), pixelWidth: image.width, pixelHeight: image.height,
                             scaleFactor: 2, loadImage: { image })
         var failures: [String] = []
-        for (width, count) in [(760, 4), (420, 200), (420, 1)] {
+        if scrollView.toolTip != nil || scrollView.accessibilityHelp()?.isEmpty != false {
+            failures.append("History: canvas gestures should be available to VoiceOver without a hover tooltip")
+        }
+        let buttons = [zoomButton, ocrButton, pinButton, editButton, saveButton, copyButton, moreButton]
+        if buttons.contains(where: { $0.toolTip?.isEmpty != false || $0.accessibilityLabel()?.isEmpty != false }) {
+            failures.append("History: preview toolbar buttons must retain their individual tooltips")
+        }
+        for (width, count) in [(1024, 16), (900, 8), (760, 4), (420, 200), (420, 1)] {
             sources = Array(repeating: sample, count: count)
-            currentIndex = count - 1
+            currentIndex = count == 16 ? 5 : count - 1
             rebuildFilmstrip()
             isUpdatingWindowFrame = true
             win.setContentSize(NSSize(width: width, height: width >= 760 ? 520 : 340))
             isUpdatingWindowFrame = false
             updateHeader()
             layoutStage(preservingScrollOrigin: false)
-            let isDark = (count == 200)
+            let isDark = count == 200 || count == 8
             ResultWindowChrome.applyAppearance(to: win, dark: isDark)
             let snapBg = NSColor(cgColor: ResultTheme.cgColor(ResultTheme.canvasBg, dark: isDark)) ?? ResultTheme.canvasBg
             DebugSettingsSnapshot.writePNG(root, named: "\(suffix)-history-\(count)", to: dir, background: snapBg)
+            let initialPin = isPinned
+            let pinFrame = NSRect(x: header.bounds.width - 38, y: header.bounds.midY - 14, width: 28, height: 28)
+            let moreFrame = moreButton.frame
+            for pinned in [false, true] {
+                isPinned = pinned
+                layoutPreviewHeader()
+                if alwaysOnTopBtn.isHidden || alwaysOnTopBtn.frame != pinFrame ||
+                    !alwaysOnTopBtn.title.isEmpty || moreButton.frame != moreFrame ||
+                    pinFrame.minX - moreFrame.maxX != (width >= 560 ? 9 : 2) ||
+                    alwaysOnTopBtn.symbolName != (pinned ? "pin.fill" : "pin") ||
+                    alwaysOnTopBtn.style != (pinned ? .accent : .ghost) ||
+                    !alwaysOnTopBtn.acceptsFirstMouse(for: nil) ||
+                    alwaysOnTopBtn.accessibilityLabel() != (pinned ? L("取消置顶") : L("置顶窗口")) ||
+                    alwaysOnTopBtn.toolTip?.isEmpty != false {
+                    failures.append("History \(width): pin must stay at the right edge with a stable hit area and tooltip")
+                }
+                if count == 16 || count == 8 || count == 200 {
+                    DebugSettingsSnapshot.writePNG(header, named: "\(suffix)-history-pin-\(width)-\(pinned ? "on" : "off")",
+                                                   to: dir, background: snapBg)
+                }
+            }
+            isPinned = initialPin
+            layoutPreviewHeader()
             if count == 4, let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
                 root.cacheDisplay(in: root.bounds, to: rep)
                 if let mid = rep.colorAt(x: Int(root.bounds.midX), y: Int(root.bounds.midY)),
@@ -186,11 +181,8 @@ extension HistoryPreviewController {
                     failures.append("History 4: center preview image was obscured by sibling view")
                 }
             }
-            let topControls: [NSView] = [heading, dimensions, prevButton, position, nextButton,
-                                         filmstripBtn, alwaysOnTopBtn, copyButton].compactMap { $0 }
-            let top = root.bounds.height - Self.barHeight
             for arrow in [prevButton, nextButton].compactMap({ $0 }) {
-                if arrow.isHidden != (count == 1) || (count > 1 && arrow.frame.minY < top) {
+                if arrow.isHidden != (count == 1) || arrow.superview !== header {
                     failures.append("History: navigation must stay in header and disappear on a single image")
                 }
             }
@@ -198,15 +190,42 @@ extension HistoryPreviewController {
                 copyButton.shortcutHint != nil || copyButton.accessibilityLabel()?.isEmpty != false {
                 failures.append("History: compact Copy must stay accessible")
             }
-            failures += DebugSettingsSnapshot.checkRow(topControls, "History \(count)")
+            failures += DebugSettingsSnapshot.checkRow(header.subviews, "History \(count)")
+            let more = buildMoreMenu()
+            let display = buildZoomMenu()
+            for (button, title) in [(ocrButton as NSView, L("提取文字 (OCR)")), (pinButton, L("贴图到桌面")),
+                                    (saveButton, L("一键保存到默认目录")), (alwaysOnTopBtn, L("固定窗口"))] {
+                if (more.item(withTitle: title) != nil) != button.isHidden {
+                    failures.append("History \(width): \(title) must be either in the header or in More")
+                }
+            }
+            if (display.item(withTitle: L("显示缩略图")) != nil) != (count > 1) ||
+                more.item(withTitle: L("显示缩略图")) != nil || more.item(withTitle: L("透明背景棋盘格")) != nil ||
+                more.item(withTitle: L("另存为…"))?.keyEquivalentModifierMask != [.command, .shift] ||
+                more.item(withTitle: L("在访达中显示")) != nil {
+                failures.append("History \(width): misplaced view or file commands")
+            }
+            if width >= 900, heading.isHidden || dimensions.isHidden || alwaysOnTopBtn.isHidden ||
+                ocrButton.showsIconOnly || pinButton.showsIconOnly || editButton.showsIconOnly ||
+                pinButton.symbolName == alwaysOnTopBtn.symbolName {
+                failures.append("History \(width): wide header must show the title, size and labeled actions")
+            }
             for lbl in [heading, dimensions, position] where !lbl.isHidden {
                 let cellW = ceil(lbl.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 4000, height: 40)).width ?? 0)
-                if lbl.lineBreakMode != .byTruncatingMiddle && lbl.bounds.width < cellW {
+                if lbl.bounds.width < cellW && (lbl !== heading || width >= 760 || lbl.toolTip != lbl.stringValue) {
                     failures.append("History \(width)pt: '\(lbl.stringValue)' cellWidth \(cellW) > bounds \(lbl.bounds.width)")
                 }
             }
-            if bottomDock.frame.maxX > root.bounds.width || bottomDock.frame.minX < 0 {
-                failures.append("History \(count): bottom dock out of window bounds")
+            if header.frame.maxY != root.bounds.maxY || header.frame.minY != scrollView.frame.maxY ||
+                scrollView.frame.minY != (count == 1 ? 0 : PreviewFilmstripView.barHeight) ||
+                abs(stageView.imageFrame.midY - stageView.bounds.midY) > 0.5 {
+                failures.append("History \(count): canvas must be centered between the header and thumbnails")
+            }
+            let canvasCenter = NSPoint(x: scrollView.frame.midX, y: scrollView.frame.midY)
+            if !isCanvasInteractionPoint(canvasCenter) ||
+                isCanvasInteractionPoint(NSPoint(x: header.frame.midX, y: header.frame.midY)) ||
+                (count > 1 && isCanvasInteractionPoint(NSPoint(x: header.frame.midX, y: 24))) {
+                failures.append("History \(count): canvas gestures must exclude both control rows")
             }
             if count == 200 {
                 currentIndex = 8
@@ -231,16 +250,17 @@ extension HistoryPreviewController {
                 Source(title: "Wide", pixelWidth: 1178, pixelHeight: 90, scaleFactor: 2, loadImage: { image })
             ]
             rebuildFilmstrip()
-            if !showEntry(at: 0, sizeWindow: true) || zoom < 0.95 || !canPanCanvas || scrollView?.contentView.bounds.origin != .zero {
+            if !showEntry(at: 0, sizeWindow: true) || zoom < 0.95 || !canPanCanvas || scrollView.contentView.bounds.origin != .zero {
                 failures.append("History long-image preview did not open at readable width from top")
             }
+            failures += auditPreviewMenus(file: dir.appendingPathComponent("\(suffix)-history-4.png"))
             let steadyFrame = win.frame
             _ = showEntry(at: 1, sizeWindow: false)
             if win.frame != steadyFrame {
                 failures.append("History preview window jumped size on page step")
             }
             let wBefore = currentImage?.width ?? 0, hBefore = currentImage?.height ?? 0
-            rotateCurrent(clockwise: true)
+            performPreviewCommand(L("向右旋转 90°"), in: buildMoreMenu())
             if currentImage?.width != hBefore || currentImage?.height != wBefore {
                 failures.append("History preview rotate did not swap image dimensions")
             }
@@ -282,6 +302,106 @@ extension HistoryPreviewController {
         }
         let actions = HistoryPreviewController()
         failures += actions.auditPreviewActions(sample: sample, to: dir, suffix: suffix)
+        failures += HistoryPreviewController().auditPreviewFocus(sample: sample)
+        return failures
+    }
+
+    // 调试进程不激活应用。透明、离屏的面板跑真实的延迟关窗路径，不切走用户当前应用。
+    private func auditPreviewFocus(sample: Source) -> [String] {
+        ensureWindowCreated()
+        defer { window?.close() }
+        guard let win = window else { return ["History: missing focus fixture"] }
+        let pin = alwaysOnTopBtn
+        win.alphaValue = 0
+        win.ignoresMouseEvents = true
+        // 命中检查走父视图，测试窗口要能容纳整个宽度范围的顶栏。
+        win.setContentSize(NSSize(width: 1060, height: 520))
+        win.setFrameOrigin(NSPoint(x: (NSScreen.screens.map(\.frame.minX).min() ?? 0) - win.frame.width - 10, y: 0))
+        win.orderFront(nil)
+        isPinned = false
+        for count in [1, 2, 16, 200, 1000] {
+            sources = Array(repeating: sample, count: count)
+            currentIndex = count - 1
+            updateHeader()
+            for width in stride(from: 420, through: 1060, by: 2) {
+                header.setFrameSize(NSSize(width: CGFloat(width), height: Self.barHeight))
+                layoutPreviewHeader()
+                let issues = DebugSettingsSnapshot.checkRow(header.subviews, "History \(width)pt, \(count) images")
+                if !issues.isEmpty { return issues }
+                if pin.isHidden || pin.frame.maxX != header.bounds.width - 10 ||
+                    header.subviews.contains(where: { !$0.isHidden && $0.frame.minX < 78 }) {
+                    return ["History: missing pin or intrusion into window controls at \(width)pt for \(count) images"]
+                }
+            }
+        }
+        sources = [sample]
+        guard showEntry(at: 0, sizeWindow: false), win.isVisible else { return ["History: missing offscreen window"] }
+        let center = NotificationCenter.default
+        center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.22))
+        guard window === win else { return ["History: quickly returning must cancel pending close"] }
+        center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        isPinned = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.22))
+        guard window === win else { return ["History: a new pin must prevent pending close"] }
+        isPinned = false
+        center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        let deadline = Date().addingTimeInterval(1)
+        while window != nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        guard window == nil, sources.isEmpty, currentImage == nil else {
+            return ["History: switching away from a clean preview must close it and release the image"]
+        }
+        return []
+    }
+
+    // 直接执行实际菜单项的 target / action，不弹系统菜单，不操作用户文件。
+    private func performPreviewCommand(_ title: String, in menu: NSMenu) {
+        if let item = menu.item(withTitle: title), let action = item.action, item.target === self {
+            NSApp.sendAction(action, to: self, from: item)
+        }
+    }
+
+    private func auditPreviewMenus(file: URL) -> [String] {
+        var failures: [String] = []
+        let frame = zoomButton.frame
+        performPreviewCommand(L("适应窗口"), in: buildZoomMenu())
+        if canPanCanvas || buildZoomMenu().item(withTitle: L("适应窗口"))?.state != .on {
+            failures.append("History: Fit to Window must show the whole long image")
+        }
+        let fitted = zoom
+        performPreviewCommand(L("显示缩略图"), in: buildZoomMenu())
+        if filmstripView?.isHidden != true || zoom <= fitted || buildZoomMenu().item(withTitle: L("显示缩略图"))?.state != .off {
+            failures.append("History: hiding thumbnails must reclaim the whole row")
+        }
+        performPreviewCommand(L("实际大小 (100%)"), in: buildZoomMenu())
+        performPreviewCommand(L("显示缩略图"), in: buildZoomMenu())
+        if !isShowingActualSize || filmstripView?.isHidden != false || !canPanCanvas {
+            failures.append("History: showing thumbnails must preserve actual size")
+        }
+        performPreviewCommand(L("放大"), in: buildZoomMenu())
+        if zoom != 1.25 || zoomButton.frame != frame || zoomButton.accessibilityValue() as? String != "125%" {
+            failures.append("History: Zoom In moved the control or failed to update its value")
+        }
+        performPreviewCommand(L("缩小"), in: buildZoomMenu())
+        performPreviewCommand(L("透明背景棋盘格"), in: buildZoomMenu())
+        if zoom != 1 || buildZoomMenu().item(withTitle: L("透明背景棋盘格"))?.state != .on {
+            failures.append("History: zoom or checkerboard menu actions failed")
+        }
+        performPreviewCommand(L("透明背景棋盘格"), in: buildZoomMenu())
+        sources[currentIndex].fileURL = file
+        var savedAs = false
+        onSaveImageAs = { _, _ in savedAs = true }
+        performPreviewCommand(L("另存为…"), in: buildMoreMenu())
+        onSaveImageAs = nil
+        if !savedAs || buildMoreMenu().item(withTitle: L("在访达中显示")) == nil {
+            failures.append("History: a saved image needs Save As and Reveal in Finder")
+        }
+        performPreviewCommand(L("水平翻转"), in: buildMoreMenu())
+        if transformedImages[currentIndex] == nil || buildMoreMenu().item(withTitle: L("在访达中显示")) != nil {
+            failures.append("History: an edited image cannot reveal a stale original")
+        }
+        zoomHUD?.cancel()
         return failures
     }
 
@@ -300,6 +420,24 @@ extension HistoryPreviewController {
         debugCopyImage = { image, scale in
             !reject && ClipboardImagePromise.write(cgImage: image, scaleFactor: scale, to: board) >= 0
         }
+        // 只改变离屏窗口状态，不写用户的窗口置顶偏好。
+        isPinned = true
+        if canAutoClosePreview { failures.append("History: pinned preview must survive app switches") }
+        isPinned = false
+        withPreviewPanel {
+            withPreviewPanel {}
+            if canAutoClosePreview { failures.append("History: active menu must protect preview after a nested panel") }
+        }
+        onSaveImageAs = { [weak self] _, _ in
+            if self?.canAutoClosePreview != false { failures.append("History: Save As must protect preview") }
+        }
+        saveCurrentAs()
+        onSaveImageAs = nil
+        let service = NSSharingService(title: "Fixture", image: NSImage(size: NSSize(width: 16, height: 16)), alternateImage: nil) {}
+        sharingService(service, willShareItems: [])
+        if canAutoClosePreview { failures.append("History: active sharing service must protect preview") }
+        sharingService(service, didShareItems: [])
+        if !canAutoClosePreview { failures.append("History: clean preview should close after switching apps") }
         func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = .command) -> Bool {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                 windowNumber: win.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
@@ -321,8 +459,10 @@ extension HistoryPreviewController {
         }
         win.setContentSize(NSSize(width: 420, height: 340))
         let narrow = win.frame
-        enterInlineEditor()
+        _ = editButton.accessibilityPerformPress()
         guard let ed = inlineEditor, let canvas = ed.annotationCanvas else { return failures + ["History: editor unavailable"] }
+        if canAutoClosePreview { failures.append("History: editor must survive an app switch") }
+        if !header.isHidden || filmstripView?.isHidden != true { failures.append("History: browser controls visible while editing") }
         if win.frame != narrow { failures.append("History: entering edit mode resized the narrow preview") }
         for tool in ToolKind.allCases {
             ed.handleToolbarAction(.selectTool(tool))
@@ -362,7 +502,8 @@ extension HistoryPreviewController {
             failures.append("History: copying the rotated draft must not apply it")
         }
         _ = ed.backBtn?.accessibilityPerformPress()
-        if isEditing || currentImage !== original || window !== win || transformedImages[0] != nil {
+        if isEditing || header.isHidden || filmstripView?.isHidden != false ||
+            currentImage !== original || window !== win || transformedImages[0] != nil {
             failures.append("History: Back must discard the copied draft")
         }
         _ = showEntry(at: 0, sizeWindow: true, editing: true)
@@ -381,6 +522,9 @@ extension HistoryPreviewController {
         if isEditing || currentImage?.width != original.height || transformedImages[0] == nil || window !== win {
             failures.append("History: Done must return to the updated preview")
         }
+        _ = showEntry(at: 1, sizeWindow: false)
+        if canAutoClosePreview { failures.append("History: changes on another page must protect the session") }
+        _ = showEntry(at: 0, sizeWindow: false)
         enterInlineEditor()
         _ = ed.revertBtn?.accessibilityPerformPress()
         win.cancelOperation(nil)

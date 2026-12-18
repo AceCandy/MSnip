@@ -7,26 +7,6 @@ enum ImageEditorExportAction {
     case copy, pin, save, saveAs
 }
 
-/// 编辑器舞台滚动容器：支持长图平滑滚动，并响应 ⌘/⌃+滚轮 与双指捏合缩放
-final class EditorStageScrollView: NSScrollView {
-    var onZoomByFactor: ((CGFloat, NSPoint) -> Void)?
-
-    override func scrollWheel(with event: NSEvent) {
-        if !event.modifierFlags.intersection([.command, .control]).isEmpty {
-            let raw = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : (event.scrollingDeltaY * 14.0)
-            if abs(raw) > 0.01 {
-                onZoomByFactor?(pow(1.006, raw), event.locationInWindow)
-            }
-            return
-        }
-        super.scrollWheel(with: event)
-    }
-
-    override func magnify(with event: NSEvent) {
-        onZoomByFactor?(max(0.25, 1.0 + event.magnification), event.locationInWindow)
-    }
-}
-
 /// 通用原窗口内嵌图片编辑器（供大图预览窗、暂存架/截后/长截图直接标注与拼图工作室共同复用）：
 /// - 支持自由裁剪、无损 90° 旋转、水平镜像翻转、11 种标注工具与离线隐私自动打码；
 /// - 舞台自带滚轮/捏合缩放与长图可读宽度起读滚动，滚动长截图不再被压缩成细线。
@@ -38,18 +18,22 @@ final class ImageInlineEditorView: NSView {
         case preview(writesToCollage: Bool, hasRevert: Bool)
     }
 
+    struct CommitResult {
+        let mode: Mode
+        let baked: CGImage
+        let base: CGImage
+        let doc: AnnotationDocument
+        let geometryModified: Bool
+        let hasChanges: Bool
+    }
+
     private static let minZoom: CGFloat = 0.08
     private static let maxZoom: CGFloat = 6.0
 
     var onBack: (() -> Void)?
-    var onApplySourceItem: ((Int, CGImage) -> Void)?
-    var onRevertSourceItem: ((Int) -> Void)?
-    var onCommitStitched: ((CGImage, CGImage, AnnotationDocument, Bool) -> Void)?
-    var onRevertStitched: (() -> Void)?
-    var onExportStitched: ((CGImage, CGFloat, ImageEditorExportAction) -> Void)?
-    var onCommitStandalone: ((CGImage, Bool) -> Void)?
-    var onRevertStandalone: (() -> CGImage?)?
-    var onExportStandalone: ((CGImage, CGFloat, ImageEditorExportAction) -> Void)?
+    var onCommit: ((CommitResult) -> Void)?
+    var onRevert: ((Mode) -> CGImage?)?
+    var onExport: ((CGImage, CGFloat, ImageEditorExportAction) -> Void)?
 
     let topControlsView = GeekFlippedView(frame: .zero)
     var backBtn, cropBtn, rotateBtn, flipBtn, revertBtn: GeekButton?
@@ -57,8 +41,8 @@ final class ImageInlineEditorView: NSView {
     var titleLabel: NSTextField?
     private var titlePrefix = ""
 
-    private let backdrop = PreviewStudioBackdropView(frame: .zero)
-    var stageScrollView: EditorStageScrollView?
+    private let backdrop = PreviewStageView.makeStudioBackdrop()
+    var stageScrollView: NSScrollView?
     var stageDocView: GeekCustomDrawView?
     var imageStageView: GeekCustomDrawView?
     private var stageImageFrame: NSRect = .zero
@@ -133,17 +117,13 @@ final class ImageInlineEditorView: NSView {
 
         addSubview(backdrop)
 
-        let sv = EditorStageScrollView(frame: .zero)
+        let sv = NSScrollView(frame: .zero)
         sv.drawsBackground = false; sv.borderType = .noBorder
         sv.verticalScroller = MSnipSlimScroller(); sv.horizontalScroller = MSnipSlimScroller()
         sv.hasVerticalScroller = true; sv.hasHorizontalScroller = true
         sv.autohidesScrollers = true; sv.scrollerStyle = .overlay
         sv.verticalScrollElasticity = .automatic; sv.horizontalScrollElasticity = .automatic
         sv.clipsToBounds = true
-        sv.onZoomByFactor = { [weak self] factor, winPt in
-            guard let self else { return }
-            self.setManualZoom(self.currentZoom * factor, anchorInWindow: winPt)
-        }
 
         let doc = GeekCustomDrawView(allowWindowDrag: false) { [weak self] view, ctx, _ in
             guard let self, self.stageImageFrame.width > 4, self.stageImageFrame.height > 4 else { return }
@@ -169,11 +149,17 @@ final class ImageInlineEditorView: NSView {
         imgV.clipsToBounds = true
         doc.addSubview(imgV)
 
-        bottomDock.onDraw = { [weak self] view, ctx, _ in
+        bottomDock.onDraw = { [weak self] view, ctx, bounds in
             guard let self else { return }
-            let joined = !subbarView.isHidden && toolbarView.frame.midY == subbarView.frame.midY
-            PreviewBottomDockView.drawBackground(in: view, ctx: ctx,
-                dividers: joined ? [round((toolbarView.frame.maxX + subbarView.frame.minX) * 0.5)] : [])
+            let dark = Self.isDarkAppearance(of: view)
+            let fill = dark ? NSColor(srgbRed: 0.13, green: 0.15, blue: 0.20, alpha: 0.90) : NSColor(white: 0.99, alpha: 0.92)
+            let stroke = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.18 : 0.11)
+            ctx.drawRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 19, fill: fill.cgColor, stroke: stroke.cgColor, lineWidth: 0.8)
+            if !subbarView.isHidden && toolbarView.frame.midY == subbarView.frame.midY {
+                let x = round((toolbarView.frame.maxX + subbarView.frame.minX) * 0.5)
+                ctx.setFillColor(NSColor(white: dark ? 1 : 0, alpha: dark ? 0.15 : 0.10).cgColor)
+                ctx.fill(CGRect(x: x, y: bounds.midY - 8, width: 1, height: 16))
+            }
         }
         addSubview(bottomDock)
         toolbarView.showsPinEditorActions = false
@@ -413,6 +399,66 @@ final class ImageInlineEditorView: NSView {
     func zoomToActualSize() {
         setManualZoom(1.0, anchorInWindow: nil)
     }
+
+    /// 供宿主窗口在编辑态拦截 ⌘/⌃+滚轮 与双指捏合缩放
+    func handleZoomEvent(_ event: NSEvent) -> Bool {
+        guard isActive else { return false }
+        switch event.type {
+        case .scrollWheel where !event.modifierFlags.intersection([.command, .control]).isEmpty:
+            let raw = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : (event.scrollingDeltaY * 14.0)
+            if abs(raw) > 0.01 { setManualZoom(currentZoom * pow(1.006, raw), anchorInWindow: event.locationInWindow) }
+            return true
+        case .magnify:
+            setManualZoom(currentZoom * max(0.25, 1.0 + event.magnification), anchorInWindow: event.locationInWindow)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 供宿主窗口复用的编辑态快捷键路由；返回 `nil` 时交回 `super.performKeyEquivalent`
+    func handleKeyEquivalent(_ event: NSEvent, in window: NSWindow) -> Bool? {
+        guard isActive else { return nil }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if flags == .command && ch == "w" { window.close(); return true }
+        if flags == .command || flags == [.command, .shift] {
+            if ch == "=" || ch == "+" { stepZoom(1); return true }
+            if ch == "-" || ch == "_" { stepZoom(-1); return true }
+            if ch == "0" { resetZoomToFit(); return true }
+            if flags == .command && ch == "1" { zoomToActualSize(); return true }
+        }
+        let isSave = ch == "s" && (flags == .command || flags == [.command, .shift])
+        func triggerSave() {
+            switch mode {
+            case .sourceItem, .preview(writesToCollage: true, _):
+                commitPrimaryAction()
+            case .stitchedCollage:
+                finishWithExport(.save)
+            case .preview(writesToCollage: false, _):
+                finishWithExport(flags.contains(.shift) ? .saveAs : .save)
+            }
+        }
+        if window.firstResponder is NSTextView {
+            if isSave { triggerSave(); return true }
+            if flags.isEmpty && event.keyCode == 53 && !(window.firstResponder?.nextResponder is PinAnnotationCanvasView) {
+                window.makeFirstResponder(nil); return true
+            }
+            return nil
+        }
+        if let canvas = window.firstResponder as? PinAnnotationCanvasView {
+            if isSave { triggerSave(); return true }
+            if flags == .command && ch == "c" && canvas.selectedIndex == nil { finishWithExport(.copy); return true }
+            return canvas.performKeyEquivalent(with: event)
+        }
+        if flags == .command && ch == "c" { finishWithExport(.copy); return true }
+        if window.firstResponder is PinCropOverlayView { return false }
+        if isSave { triggerSave(); return true }
+        if flags == .command && ch == "v" { return true }
+        if flags.isEmpty && event.keyCode == 53 { cancelAndExit(); return true }
+        if flags.isEmpty && (event.keyCode == 36 || event.keyCode == 76) { commitPrimaryAction(); return true }
+        return nil
+    }
 }
 
 // MARK: - 内嵌二次标注操作与工具栏
@@ -575,13 +621,13 @@ extension ImageInlineEditorView {
 
     func handleRevertAction() {
         switch mode {
-        case .sourceItem(let idx, let hasBackup):
-            if hasBackup { dismissInline(); onRevertSourceItem?(idx) }
+        case .sourceItem(_, let hasBackup):
+            if hasBackup { let m = mode; dismissInline(); _ = onRevert?(m) }
             else { cancelAndExit() }
         case .stitchedCollage:
-            dismissInline(); onRevertStitched?()
+            let m = mode; dismissInline(); _ = onRevert?(m)
         case .preview(let writesToCollage, _):
-            guard let orig = onRevertStandalone?() ?? initialEntryImage else { return }
+            guard let orig = onRevert?(mode) ?? initialEntryImage else { return }
             geometryModified = false
             mode = .preview(writesToCollage: writesToCollage, hasRevert: false)
             loadBaseImage(orig, initialDoc: AnnotationDocument(), resetScroll: true)
@@ -595,21 +641,13 @@ extension ImageInlineEditorView {
             cropOverlay.commitCurrentCrop()
             guard self.cropOverlay == nil, baseImage !== original else { return }
         }
-        switch mode {
-        case .sourceItem(let idx, _):
-            guard let baked = bakeCurrentImage() else { return }
-            guard hasUnsavedChanges else { cancelAndExit(); return }
-            dismissInline(); onApplySourceItem?(idx, baked)
-        case .stitchedCollage:
-            guard let base = baseImage, let baked = bakeCurrentImage() else { return }
-            let doc = annotationCanvas?.doc ?? AnnotationDocument()
-            let geoMod = geometryModified
-            dismissInline(); onCommitStitched?(baked, base, doc, geoMod)
-        case .preview:
-            guard let baked = bakeCurrentImage() else { return }
-            let changed = hasUnsavedChanges
-            dismissInline(); onCommitStandalone?(baked, changed)
-        }
+        guard let base = baseImage, let baked = bakeCurrentImage() else { return }
+        if case .sourceItem = mode, !hasUnsavedChanges { cancelAndExit(); return }
+        let res = CommitResult(mode: mode, baked: baked, base: base,
+                               doc: annotationCanvas?.doc ?? AnnotationDocument(),
+                               geometryModified: geometryModified, hasChanges: hasUnsavedChanges)
+        dismissInline()
+        onCommit?(res)
     }
 
     func finishWithExport(_ action: ImageEditorExportAction) {
@@ -624,15 +662,16 @@ extension ImageInlineEditorView {
             return
         case .stitchedCollage:
             if action != .copy {
-                let doc = annotationCanvas?.doc ?? AnnotationDocument()
-                let geoMod = geometryModified
+                let res = CommitResult(mode: mode, baked: baked, base: base,
+                                       doc: annotationCanvas?.doc ?? AnnotationDocument(),
+                                       geometryModified: geometryModified, hasChanges: hasUnsavedChanges)
                 dismissInline()
-                onCommitStitched?(baked, base, doc, geoMod)
+                onCommit?(res)
             }
-            onExportStitched?(baked, sc, action)
+            onExport?(baked, sc, action)
         case .preview:
             if action == .pin { dismissInline() }
-            onExportStandalone?(baked, sc, action)
+            onExport?(baked, sc, action)
         }
     }
 }

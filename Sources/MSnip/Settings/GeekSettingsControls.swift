@@ -19,11 +19,22 @@ final class GeekButton: NSView {
     var mono: Bool = false
     var contentAlignment: NSTextAlignment = .center { didSet { needsDisplay = true } }
     var isEnabled: Bool = true { didSet { needsDisplay = true } }
+    var acceptsInactiveClick = false
     var customIconDrawer: ((CGContext, CGRect, NSColor) -> Void)? { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
+    private var hoverToolTip: String?
+    override var toolTip: String? {
+        get { hoverToolTip }
+        set {
+            hoverToolTip = newValue
+            super.toolTip = nil
+            if hovered { FloatingTooltipHUD.show(newValue, anchorRectInView: bounds, of: self) }
+        }
+    }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { acceptsInactiveClick || super.acceptsFirstMouse(for: event) }
 
     init(title: String, symbol: String? = nil, style: Style = .subtle, mono: Bool = false) {
         self.title = title; self.symbolName = symbol; self.style = style; self.mono = mono
@@ -35,9 +46,39 @@ final class GeekButton: NSView {
         super.updateTrackingAreas()
         refreshBoundsTrackingArea()
     }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { if isEnabled { onClick?() } }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        FloatingTooltipHUD.show(hoverToolTip, anchorRectInView: bounds, of: self)
+    }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        FloatingTooltipHUD.hide(for: self)
+    }
+    override func mouseDown(with event: NSEvent) {
+        FloatingTooltipHUD.hide(for: self)
+        if isEnabled { onClick?() }
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            hovered = false
+            FloatingTooltipHUD.hide(for: self)
+        }
+    }
+    override func viewDidHide() {
+        super.viewDidHide()
+        hovered = false
+        FloatingTooltipHUD.hide(for: self)
+    }
+
+    /// 设置与预览共用的窗口图钉，未固定时沿用顶栏的无底色按钮。
+    func syncWindowPin(_ pinned: Bool) {
+        symbolName = pinned ? "pin.fill" : "pin"
+        style = pinned ? .accent : .ghost
+        toolTip = pinned ? L("取消置顶") : L("置顶窗口，切换应用时保持显示")
+        setAccessibilityLabel(pinned ? L("取消置顶") : L("置顶窗口"))
+        setAccessibilityHelp(pinned ? nil : toolTip)
+    }
 
     private var titleFont: NSFont {
         mono ? .monospacedSystemFont(ofSize: 12.0, weight: .medium)

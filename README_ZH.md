@@ -19,7 +19,7 @@
   <a href="https://linux.do/"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX_DO-Community-1677FF?style=flat-square"></a>
 </p>
 
-[**🌐 官网**](https://msnip.online/) · [**⬇️ 快速安装**](#快速安装) · [功能对比](#和常见截图工具比较) · [产品全览](#操作实录) · [核心功能](#核心功能) · [常见问题](#常见问题) · [English](README.md)
+[**官网**](https://msnip.online/) · [**快速安装**](#快速安装) · [功能对比](#和常见截图工具比较) · [产品全览](#操作实录) · [核心功能](#核心功能) · [常见问题](#常见问题) · [English](README.md)
 
 </div>
 

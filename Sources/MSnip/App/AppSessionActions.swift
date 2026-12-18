@@ -94,6 +94,7 @@ extension AppController {
 
     func makePermissionGuide() -> PermissionGuideController {
         let g = PermissionGuideController()
+        g.onWillOpenSystemSettings = { [weak self] in self?.settingsSlot.loaded?.autoClose.keepOpenForExternalAction() }
         g.onPermissionChanged = { [weak self] in
             guard let self else { return }
             self.hotKeyManager.apply(config: self.config)
@@ -110,7 +111,7 @@ extension AppController {
         c.onRestoreAnchorFocus = { [weak self] in
             guard let self, let settings = self.settingsSlot.loaded,
                   let win = settings.window, win.isVisible, !win.isMiniaturized else { return }
-            settings.beginShowingAutoCloseGrace(duration: 0.28)
+            settings.autoClose.cancel()
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
         }
@@ -120,7 +121,7 @@ extension AppController {
     func showQuickTips() {
         let settings = settingsSlot.loaded
         let anchor = (settings?.isWindowVisible == true) ? settings?.window : nil
-        settings?.beginShowingAutoCloseGrace(duration: 0.28)
+        settings?.autoClose.cancel()
         quickTipsWindow.show(markSeen: true, anchorWindow: anchor)
     }
 
@@ -131,13 +132,14 @@ extension AppController {
         w.shortcutAudit.failedHotKeyActionsProvider = { [weak self] in self?.hotKeyManager.failedActions ?? [] }
         w.onReapplyHotKeys = { [weak self] in guard let self else { return }; self.hotKeyManager.apply(config: self.config) }
         w.onPreviewPinGlow = { [weak self] g in self?.pinManager.applyGlowStrengthToAll(g) }
-        w.onAppConfigMutated = { [weak self] mutate in
+        w.onAppConfigMutated = { [weak self, weak w] mutate in
             guard let self else { return }
             let oldGlow = self.config.pinGlowStrength
             let oldHistoryLimit = self.config.captureHistoryLimit
             let oldShowMenuBarIcon = self.config.showMenuBarIcon
             mutate(&self.config)
-            self.config.save()
+            let saved = self.config.save()
+            w?.appConfigSaveFailed = !saved
             SmartClipboardProjectionManager.shared.isAdaptiveEnabled = self.config.terminalPasteAdaptEnabled
             ToastHUD.configuredDurationSeconds = self.config.toastDurationSeconds
             if self.config.showMenuBarIcon != oldShowMenuBarIcon {

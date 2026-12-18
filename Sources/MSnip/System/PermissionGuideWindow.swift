@@ -12,6 +12,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
     var onWindowClosed: (() -> Void)?
     var isWindowVisible: Bool { isSessionActive || (panel?.isVisible ?? false) || settingsDock.isDockVisible }
     var onPermissionChanged: (() -> Void)?
+    var onWillOpenSystemSettings: (() -> Void)?
 
     private var panel: NSPanel?
     private var pollTimer: Timer?
@@ -322,6 +323,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
             }
             guard !Task.isCancelled, self.isSessionActive else { return }
             self.openPaneUptime = ProcessInfo.processInfo.systemUptime
+            self.onWillOpenSystemSettings?()
             if let url = pane.settingsURL { NSWorkspace.shared.open(url) }
             self.activateSystemSettings()
             self.settingsDock.startTracking(for: pane)

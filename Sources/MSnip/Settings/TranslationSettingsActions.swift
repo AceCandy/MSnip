@@ -105,7 +105,7 @@ extension TranslationSettingsWindow {
         guard draft.profiles.indices.contains(selectedIndex),
               let urlStr = draft.profiles[selectedIndex].consoleURL,
               let url = URL(string: urlStr) else { return }
-        NSWorkspace.shared.open(url)
+        openSettingsLink(url)
     }
 
     func updateFieldVisibility(for p: TranslationProviderProfile) {
@@ -768,7 +768,15 @@ extension TranslationSettingsWindow {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        // 切到另一个 MSnip 窗口也要恢复全局热键，不把等待双击的按键写成新绑定。
+        if isRecordingHotKey {
+            shortcutAudit.clearRecordingPending()
+            cancelInlineHotKeyRecording(restoreHotKeys: true)
+        }
+        // 切窗不会自动结束 AppKit 的共享编辑器。先让文件名、步进框等提交当前输入。
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            guard !editor.hasMarkedText(), window?.makeFirstResponder(nil) == true else { return }
+        }
         flushActiveSettingsPage()
-        scheduleAutoCloseIfInactive()
     }
 }

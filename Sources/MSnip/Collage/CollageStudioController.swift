@@ -159,34 +159,10 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
                 Task { @MainActor [weak self] in self?.applyTheme() }
             }
         }
-        win.onEscapeShortcut = { [weak self] in
-            guard let self, self.inlineEditor.isActive else { return false }
-            self.inlineEditor.cancelAndExit(); return true
-        }
-        win.onCopyShortcut = { [weak self] in
-            guard let self else { return }
-            if self.inlineEditor.isActive {
-                if case .stitchedCollage = self.inlineEditor.mode { self.inlineEditor.finishWithExport(.copy) }
-            } else { self.exportCollage(action: .copy) }
-        }
-        win.onPasteShortcut = { [weak self] in if let self, !self.inlineEditor.isActive { self.appendFromClipboard() } }
-        win.onSaveShortcut = { [weak self] in
-            guard let self else { return }
-            if self.inlineEditor.isActive {
-                if case .stitchedCollage = self.inlineEditor.mode { self.inlineEditor.finishWithExport(.save) }
-                else { self.inlineEditor.commitPrimaryAction() }
-            } else { self.exportCollage(action: .save) }
-        }
-        win.onZoomShortcut = { [weak self] kind in
-            guard let self, self.inlineEditor.isActive else { return false }
-            switch kind {
-            case .zoomIn:  self.inlineEditor.stepZoom(1)
-            case .zoomOut: self.inlineEditor.stepZoom(-1)
-            case .fit:     self.inlineEditor.resetZoomToFit()
-            case .actual:  self.inlineEditor.zoomToActualSize()
-            }
-            return true
-        }
+        win.inlineEditor = inlineEditor
+        win.onCopyShortcut = { [weak self] in self?.exportCollage(action: .copy) }
+        win.onPasteShortcut = { [weak self] in self?.appendFromClipboard() }
+        win.onSaveShortcut = { [weak self] in self?.exportCollage(action: .save) }
 
         let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: 920, height: 600))
         let tBar = GeekSurfaceView(frame: .zero); root.addSubview(tBar)
@@ -334,43 +310,31 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
 
 /// 拼图工作室自定义浮窗（自动兼容内嵌标注画布的 Esc / ⌘Z / ⌘C / ⌘V / ⌘S 快捷键分发）
 final class CollageStudioWindow: NSWindow {
-    enum ZoomShortcut { case zoomIn, zoomOut, fit, actual }
+    weak var inlineEditor: ImageInlineEditorView?
     var onCopyShortcut: (() -> Void)?
     var onPasteShortcut: (() -> Void)?
     var onSaveShortcut: (() -> Void)?
-    var onEscapeShortcut: (() -> Bool)?
-    var onZoomShortcut: ((ZoomShortcut) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if inlineEditor?.handleZoomEvent(event) == true { return }
+        super.sendEvent(event)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let handled = inlineEditor?.handleKeyEquivalent(event, in: self) { return handled }
+        if inlineEditor?.isActive == true { return super.performKeyEquivalent(with: event) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command && ch == "w" { close(); return true }
-        if flags == .command || flags == [.command, .shift] {
-            if (ch == "=" || ch == "+"), onZoomShortcut?(.zoomIn) == true { return true }
-            if (ch == "-" || ch == "_"), onZoomShortcut?(.zoomOut) == true { return true }
-            if ch == "0", onZoomShortcut?(.fit) == true { return true }
-            if flags == .command && ch == "1", onZoomShortcut?(.actual) == true { return true }
-        }
         if firstResponder is NSTextView {
             if flags == .command && ch == "s" { onSaveShortcut?(); return true }
-            if flags.isEmpty && event.keyCode == 53 && !(firstResponder?.nextResponder is PinAnnotationCanvasView) {
-                makeFirstResponder(nil); return true
-            }
+            if flags.isEmpty && event.keyCode == 53 { makeFirstResponder(nil); return true }
             return super.performKeyEquivalent(with: event)
         }
-        if let canvas = firstResponder as? PinAnnotationCanvasView {
-            if flags == .command && ch == "s" { onSaveShortcut?(); return true }
-            if flags == .command && ch == "c" && canvas.selectedIndex == nil { onCopyShortcut?(); return true }
-            return canvas.performKeyEquivalent(with: event)
-        }
         if flags == .command && ch == "c" { onCopyShortcut?(); return true }
-        if firstResponder is PinCropOverlayView { return false }
         if flags == .command && ch == "v" { onPasteShortcut?(); return true }
         if flags == .command && ch == "s" { onSaveShortcut?(); return true }
-        if flags.isEmpty && event.keyCode == 53 {
-            if onEscapeShortcut?() == true { return true }
-            close(); return true
-        }
+        if flags.isEmpty && event.keyCode == 53 { close(); return true }
         return super.performKeyEquivalent(with: event)
     }
 }

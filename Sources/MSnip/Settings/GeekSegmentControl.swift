@@ -5,7 +5,8 @@ import MSnipCore
 import QuartzCore
 
 /// 极客单色分段切换控件（支持图文图标混排、等宽/按需分配、半点光学居中与弹簧滑块动效）
-final class GeekSegmentControl: NSView {
+final class GeekSegmentControl: GeekSegmentedView {
+    override var segmentTitles: [String] { items }
     var items: [String] {
         didSet {
             syncSubviews(animated: false)
@@ -19,7 +20,7 @@ final class GeekSegmentControl: NSView {
             labelsView.needsDisplay = true
         }
     }
-    var selectedIndex: Int = 0 {
+    override var selectedIndex: Int {
         didSet {
             guard oldValue != selectedIndex else { return }
             let animate = hasDrawnOnce && !isHiddenOrHasHiddenAncestor
@@ -40,9 +41,6 @@ final class GeekSegmentControl: NSView {
             labelsView.needsDisplay = true
         }
     }
-    var onSelect: ((Int) -> Void)?
-    /// 旁白读到的各段（见 GeekControlAccessibility），段数变化时重建
-    var accessibilityItems: [GeekSegmentAXItem] = []
     fileprivate var hoveredIdx: Int? { didSet { if oldValue != hoveredIdx { labelsView.needsDisplay = true } } }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -70,9 +68,8 @@ final class GeekSegmentControl: NSView {
     init(items: [String], symbols: [String]? = nil, selectedIndex: Int = 0, mono: Bool = false) {
         self.items = items
         self.symbols = symbols
-        self.selectedIndex = selectedIndex
         self.monoFont = mono
-        super.init(frame: .zero)
+        super.init(selectedIndex: selectedIndex)
         wantsLayer = true
         pillView.wantsLayer = true
         pillView.layer?.contentsCenter = CGRect(x: 0.35, y: 0.35, width: 0.30, height: 0.30)
@@ -147,7 +144,7 @@ final class GeekSegmentControl: NSView {
         ceil((contentWidths().max() ?? 0) * CGFloat(items.count) + Self.pad * 2)
     }
 
-    func segmentRects() -> [CGRect] {
+    override func segmentRects() -> [CGRect] {
         let inner = bounds.width - Self.pad * 2
         let h = bounds.height - Self.pad * 2
         var widths = Array(repeating: inner / CGFloat(max(1, items.count)), count: items.count)
