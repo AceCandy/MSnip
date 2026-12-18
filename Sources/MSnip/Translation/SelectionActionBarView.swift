@@ -4,7 +4,7 @@ import Foundation
 import MSnipCore
 
 /// PopClip 风格划词悬浮动作胶囊（单动作自动退化为 26×26 圆形译标，多动作展示 28pt 高毛玻璃/液态玻璃胶囊）
-final class SelectionActionBarView: NSView {
+final class SelectionActionBarView: NSView, GeekAXItemOwner {
     static let singleSize = NSSize(width: 26, height: 26)
     static let barHeight: CGFloat = 28
     private static let horizontalPad: CGFloat = 4
@@ -19,22 +19,17 @@ final class SelectionActionBarView: NSView {
     var isHostedOverGlassBackdrop = false
 
     private(set) var slotRects: [NSRect] = []
-    private lazy var buttons: [GeekActionAXItem] = actions.indices.map { i in
-        let action = actions[i]
-        return GeekActionAXItem(
-            parent: self, role: .button,
-            label: { action.title },
-            enabled: { [weak self] in self?.window != nil && self?.onTrigger != nil },
-            focused: { [weak self] in self?.keyboardIndex == i },
-            frame: { [weak self] in
-                guard let s = self, let win = s.window, s.slotRects.indices.contains(i) else { return .zero }
-                return win.convertToScreen(s.convert(s.slotRects[i], to: nil))
-            },
-            onPress: { [weak self] in
-                guard let trigger = self?.onTrigger else { return false }
-                trigger(action); return true
-            }
-        )
+    private lazy var buttons = actions.indices.map { GeekActionAXItem(parent: self, role: .button, index: $0) }
+    func axLabel(at i: Int) -> String? { actions.indices.contains(i) ? actions[i].title : nil }
+    func axEnabled(at i: Int) -> Bool { window != nil && onTrigger != nil }
+    func axFocused(at i: Int) -> Bool? { keyboardIndex == i }
+    func axFrame(at i: Int) -> NSRect {
+        guard let win = window, slotRects.indices.contains(i) else { return .zero }
+        return win.convertToScreen(convert(slotRects[i], to: nil))
+    }
+    func axPress(at i: Int) -> Bool {
+        guard actions.indices.contains(i), let onTrigger else { return false }
+        onTrigger(actions[i]); return true
     }
     private(set) var keyboardIndex: Int? {
         didSet {

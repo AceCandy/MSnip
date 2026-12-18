@@ -683,14 +683,7 @@ enum TextCardMetrics {
         guard !raw.isEmpty, !raw.allSatisfy(\.isWhitespace) else { return 24 }
         let scrollW = max(20, cardWidth - 8)
         let containerW = max(80, scrollW - tv.textContainerInset.width * 2)
-        guard let lm = tv.layoutManager, let tc = tv.textContainer else {
-            return measureTextHeight(
-                tv.string,
-                font: tv.font ?? .systemFont(ofSize: fallbackFontSize),
-                lineSpacing: fallbackLineSpacing,
-                width: max(80, containerW - tcPadding(tv))
-            )
-        }
+        guard let lm = tv.layoutManager, let tc = tv.textContainer else { return 24 }
         if abs(tc.containerSize.width - containerW) > 0.5 {
             tc.containerSize = NSSize(width: containerW, height: CGFloat.greatestFiniteMagnitude)
         }
@@ -699,22 +692,5 @@ enum TextCardMetrics {
         let extra = lm.extraLineFragmentRect
         let textH = max(used.height, extra.height > 0 ? extra.maxY : 0)
         return max(24, ceil(textH) + 4)
-    }
-
-    private static func tcPadding(_ tv: NSTextView) -> CGFloat {
-        (tv.textContainer?.lineFragmentPadding ?? 5) * 2
-    }
-
-    static func measureTextHeight(_ text: String, font: NSFont, lineSpacing: CGFloat, width: CGFloat) -> CGFloat {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 24 }
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = lineSpacing
-        let attr = NSAttributedString(string: trimmed, attributes: [.font: font, .paragraphStyle: para])
-        let rect = attr.boundingRect(
-            with: NSSize(width: max(80, width), height: 4000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        )
-        return max(24, ceil(rect.height) + 4)
     }
 }

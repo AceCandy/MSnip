@@ -133,6 +133,7 @@ release_flags() {
         # x86_64 默认不开启 Machine Outliner，直接开启会因大量小函数回退到 DWARF .eh_frame 抵消收益；
         # 设 20 字节门槛并配合叶子候选与二次扫描，仅在无法生成 Compact Unwind 时才写 .eh_frame。
         RELEASE_SWIFT_FLAGS+=(
+            -Xllvm -enable-global-merge
             -Xllvm -enable-misched=false
             -Xllvm -machine-outliner-reruns=2
             -Xllvm -enable-machine-outliner=always

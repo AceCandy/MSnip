@@ -188,6 +188,7 @@
 "开发者自由定制 URL、请求体模版与 JSON 提取路径" = "Set your own URL, body template and JSON result path";
 "系统离线 & 传统云翻译" = "Offline & Cloud Translation";
 "自定义" = "Custom";
+"自定义…" = "Customize…";
 "本机免 Key" = "Local · No Key";
 "✓ 当前" = "✓ Current";
 
@@ -334,7 +335,7 @@
 "在其他应用中拖选或双击文字后，光标旁显示划词工具条。连按两次 Control 可用键盘操作，右键可自定义或关闭。需要「辅助功能」权限。" = "Select text in another app to show the action bar. Press Control twice to use the keyboard or right-click to customize or disable the bar. Requires Accessibility access.";
 "自动划词取词与划词工具条需要「辅助功能」权限" = "Selection capture and the action bar need Accessibility access";
 "划词工具条动作" = "Selection bar actions";
-"勾选动作并拖动排序，只留一项时显示单个图标。选中网址或路径才显示打开动作。点击相对路径时才查找本机文件。「贴便签」也可贴色卡或图片。" = "Choose actions and drag to reorder. Keep one for a single icon. Open actions appear for links and paths. MSnip looks up relative paths locally only when you click Open Path. Pin Note can also pin colors and images.";
+"自定义划词工具条的按钮和顺序，只留一项时收成单个图标；网址、文件路径等按钮仅在选中对应内容时出现。" = "Choose and reorder buttons on the selection bar. One enabled action shows a single icon; link and path buttons appear only when matching text is selected.";
 "勾选按钮并拖动或 ⌥↑/↓ 排序（至少留 1 项）" = "Toggle actions and drag or press ⌥↑/↓ to reorder (keep at least 1)";
 "%@ 等 %@ 项" = "%@ +%@ total";
 "划词搜索引擎" = "Selection search engine";

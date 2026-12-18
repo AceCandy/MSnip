@@ -103,16 +103,28 @@ extension TranslationSettingsWindow {
         axRow.addSubview(axDot)
         selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
 
-        // 划词动作胶囊自定义（多选 + 拖拽排序；只留 1 项自动缩为经典圆形译标）
-        let actTip = L("勾选动作并拖动排序，只留一项时显示单个图标。选中网址或路径才显示打开动作。点击相对路径时才查找本机文件。「贴便签」也可贴色卡或图片。")
+        // 划词动作自定义（左侧淡灰摘要 + 右侧固定「自定义…」按钮，彻底避免增减项时宽度跳动）
+        let actTip = L("自定义划词工具条的按钮和顺序，只留一项时收成单个图标；网址、文件路径等按钮仅在选中对应内容时出现。")
         let actRow = makeOCRLatexDynRow(L("划词工具条动作"), cardW: cardW, in: selCard, tip: actTip)
-        let actPill = GeekDropdownPill(symbol: "sparkles", items: [])
-        actPill.helpText = actTip
-        actPill.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
-        actPill.autoresizingMask = [.minXMargin]
-        actPill.onCustomClick = { [weak self] anchor in self?.presentSelectionActionsPopover(anchoredTo: anchor) }
-        actRow.addSubview(actPill)
-        ocrLatex.selectionActionsRow = actRow; ocrLatex.selectionActionsPill = actPill
+        let actBtn = GeekButton(title: L("自定义…"), style: .subtle)
+        let actBtnW = actBtn.widthFitting(atLeast: 72)
+        actBtn.frame = NSRect(x: cardW - insetX - actBtnW, y: ctrlY, width: actBtnW, height: ctrlH)
+        actBtn.autoresizingMask = [.minXMargin]
+        actBtn.toolTip = actTip
+        actBtn.onClick = { [weak self, weak actBtn] in
+            guard let actBtn else { return }
+            self?.presentSelectionActionsPopover(anchoredTo: actBtn)
+        }
+        actRow.addSubview(actBtn)
+        let actLabelRight = actRow.subviews.compactMap { $0 as? NSTextField }.first?.frame.maxX ?? 160
+        let actSummaryX = actLabelRight + 12
+        let actSummary = NSTextField.msnipLabel("", size: 12.2, color: GeekTheme.inkSecondary, truncate: .byTruncatingTail)
+        actSummary.alignment = .right
+        actSummary.autoresizingMask = [.width]
+        actSummary.toolTip = actTip
+        GeekTheme.placeCentered(actSummary, x: actSummaryX, width: max(40, actBtn.frame.minX - 10 - actSummaryX), centerY: rowH * 0.5)
+        actRow.addSubview(actSummary)
+        ocrLatex.selectionActionsRow = actRow; ocrLatex.selectionActionsSummary = actSummary; ocrLatex.selectionActionsBtn = actBtn
 
         // 划词搜索引擎（仅启用「搜索」动作时显示）
         let searchTip = L("点击「搜索」时，MSnip 将选中文字合并成一行，取前 300 个字符，通过默认浏览器发送给所选搜索引擎。")
@@ -264,25 +276,16 @@ extension TranslationSettingsWindow {
 
     func refreshSelectionBarControls(with cfg: AppConfig) {
         let actions = SelectionActionKind.sanitized(cfg.selectionBubbleActions)
-        if let pill = ocrLatex.selectionActionsPill {
-            let primary = actions.filter { !$0.isContextOnly }
-            let preview = primary.isEmpty ? actions : primary
-            pill.symbolName = actions.count == 1 ? actions[0].symbolName : "sparkles"
-            pill.customDisplayTitle = actions.count <= 3
-                ? actions.map(\.title).joined(separator: " · ")
-                : L("%@ 等 %@ 项", preview.prefix(2).map(\.title).joined(separator: " · "), actions.count)
-            if !MSnipOptionPopover.shared.isShown { layoutSelectionActionsPill() }
-        }
+        let primary = actions.filter { !$0.isContextOnly }
+        let preview = primary.isEmpty ? actions : primary
+        let summary = actions.count <= 3
+            ? actions.map(\.title).joined(separator: " · ")
+            : L("%@ 等 %@ 项", preview.prefix(2).map(\.title).joined(separator: " · "), actions.count)
+        ocrLatex.selectionActionsSummary?.stringValue = summary
+        ocrLatex.selectionActionsBtn?.setAccessibilityValue(summary)
         if let idx = SelectionSearchEngine.allCases.firstIndex(of: cfg.selectionSearchEngine) {
             ocrLatex.selectionSearchSegment?.selectedIndex = idx
         }
-    }
-
-    private func layoutSelectionActionsPill() {
-        guard let pill = ocrLatex.selectionActionsPill,
-              let rowW = ocrLatex.selectionActionsRow?.bounds.width, rowW > 40 else { return }
-        let w = min(276, max(96, pill.fittingWidth))
-        pill.frame = NSRect(x: rowW - 16 - w, y: pill.frame.origin.y, width: w, height: pill.frame.height)
     }
 
     func presentSelectionActionsPopover(anchoredTo anchor: NSView) {
@@ -326,9 +329,8 @@ extension TranslationSettingsWindow {
             headerSubtitle: L("勾选按钮并拖动或 ⌥↑/↓ 排序（至少留 1 项）"),
             reordersAllItems: true,
             itemsProvider: makeItems,
-            minWidth: max(316, anchor.bounds.width),
+            minWidth: 316,
             maxWidth: 380,
-            onDidClose: { [weak self] in self?.layoutSelectionActionsPill() },
             onReorder: { fromIdx, toIdx in
                 var (order, enabled) = currentState()
                 guard order.indices.contains(fromIdx), order.indices.contains(toIdx), fromIdx != toIdx else { return }

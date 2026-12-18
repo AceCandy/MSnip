@@ -4,7 +4,7 @@ import MSnipCore
 
 /// 拼图底色快捷色板：一排圆点，点一下就换底色（纯白、柔灰、暖米、暗炭、极光渐变、透明）。
 /// 任意颜色、其他渐变与吸色仍在色值框打开的弹窗里。
-final class CollageQuickFillRow: NSView {
+final class CollageQuickFillRow: NSView, GeekAXItemOwner {
     struct Fill {
         let title: String
         let selection: CollageColorPickerPopover.Selection
@@ -123,17 +123,14 @@ final class CollageQuickFillRow: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
     override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? L("底色") }
+    func axLabel(at i: Int) -> String? { visibleFills.indices.contains(i) ? visibleFills[i].title : nil }
+    func axValue(at i: Int) -> Any? { NSNumber(value: selectedIndex == i ? 1 : 0) }
+    func axFrame(at i: Int) -> NSRect { screenFrame(ofFill: i) }
+    func axPress(at i: Int) -> Bool { select(i); return true }
+
     override func accessibilityChildren() -> [Any]? {
         if axItems.count != visibleFills.count {
-            axItems = visibleFills.indices.map { i in
-                GeekActionAXItem(
-                    parent: self, role: .radioButton,
-                    label: { [weak self] in guard let s = self, s.visibleFills.indices.contains(i) else { return nil }; return s.visibleFills[i].title },
-                    value: { [weak self] in NSNumber(value: self?.selectedIndex == i ? 1 : 0) },
-                    frame: { [weak self] in self?.screenFrame(ofFill: i) ?? .zero },
-                    onPress: { [weak self] in self?.select(i); return self != nil }
-                )
-            }
+            axItems = visibleFills.indices.map { GeekActionAXItem(parent: self, role: .radioButton, index: $0) }
         }
         return axItems
     }
