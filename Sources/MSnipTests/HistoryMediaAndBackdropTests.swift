@@ -609,6 +609,7 @@ private func runAsyncSync<T: Sendable>(_ operation: @escaping @Sendable () async
 private final class MockClipboardProjectionDriver: ClipboardProjectionDriver {
     var frontmostPID: pid_t = 4242
     var changeCount: Int = 100
+    var failsWrite = false
     var writtenModes: [ClipboardProjectionMode] = []
     var syntheticCommandVCount = 0
     var pendingProbes: [@MainActor (EditorFocusClassification) -> Void] = []
@@ -618,6 +619,7 @@ private final class MockClipboardProjectionDriver: ClipboardProjectionDriver {
     func pasteboardChangeCount() -> Int { changeCount }
 
     func writeProjection(mode: ClipboardProjectionMode, transient: Bool, probe: ClipboardConsumptionProbe?) -> Int {
+        guard !failsWrite else { return -1 }
         changeCount += 1
         writtenModes.append(mode)
         return changeCount
@@ -656,6 +658,18 @@ private final class MockClipboardProjectionDriver: ClipboardProjectionDriver {
 private func testAsyncEditorClipboardProjectionStateMachine(sampleImage: CGImage) {
     let editorPID: pid_t = 4242
     let editorBID = "com.google.antigravity"
+
+    do {
+        let drv = MockClipboardProjectionDriver()
+        let mgr = SmartClipboardProjectionManager(testDriver: drv)
+        drv.failsWrite = true
+        check(!mgr.writeImage(sampleImage, scaleFactor: 2), "剪贴板拒绝图像时不能报告复制成功")
+        check(!mgr.writeImage(sampleImage, scaleFactor: 2, forceIncludePath: true) && mgr.currentProjectionMode == .imageOnly,
+              "路径投影写入失败应立即清理状态")
+        drv.failsWrite = false
+        check(mgr.writeImage(sampleImage, scaleFactor: 2), "失败后可以重新复制图像")
+        mgr.clearTrackedState()
+    }
 
     // 1) 切进内置终端后在异步探测返回前立刻按 ⌘V：探测命中终端时应升格路径并补发 1 次合成 ⌘V，不吞首贴
     do {

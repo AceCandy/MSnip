@@ -351,51 +351,122 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
 
 // MARK: - 全局快捷键组合与 Carbon 映射
 
-/// 跨模块可序列化的全局快捷键组合（封装虚拟键码与 Carbon 修饰键掩码）
+/// 跨模块可序列化的全局快捷键组合（封装虚拟键码、Carbon 修饰键掩码与双击触发标记）
 public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
+    /// 纯单修饰键双击（如 `⌘⌘`、`⌥⌥`、`⌃⌃`、`⇧⇧`）使用的哨兵键码
+    public static let modifierOnlyKeyCode: UInt32 = 0xFFFF
+
     public var keyCode: UInt32
     public var carbonModifiers: UInt32
+    public var isDoubleTap: Bool
 
-    public init(keyCode: UInt32, carbonModifiers: UInt32) {
-        self.keyCode = keyCode
-        self.carbonModifiers = carbonModifiers
+    private enum CodingKeys: String, CodingKey {
+        case keyCode, carbonModifiers, isDoubleTap
     }
 
-    /// 从 Cocoa `NSEvent` 构造有效全局热键（普通按键必须至少包含 `⌘ / ⌥ / ⌃` 之一；`F1-F19` 可单独使用）
-    public static func from(event: NSEvent) -> KeyCombo? {
-        let code = UInt32(event.keyCode)
-        // 忽略纯修饰键与 Esc / Delete / Return
-        guard !(54...63).contains(code), code != 53, code != 51, code != 117, code != 36, code != 76 else {
+    public init(keyCode: UInt32, carbonModifiers: UInt32, isDoubleTap: Bool = false) {
+        self.keyCode = keyCode
+        self.carbonModifiers = carbonModifiers
+        self.isDoubleTap = isDoubleTap || (keyCode == Self.modifierOnlyKeyCode)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let code = try c.decode(UInt32.self, forKey: .keyCode)
+        let mods = try c.decode(UInt32.self, forKey: .carbonModifiers)
+        let dbl = (try? c.decodeIfPresent(Bool.self, forKey: .isDoubleTap)) ?? false
+        self.init(keyCode: code, carbonModifiers: mods, isDoubleTap: dbl)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(keyCode, forKey: .keyCode)
+        try c.encode(carbonModifiers, forKey: .carbonModifiers)
+        if isDoubleTap {
+            try c.encode(true, forKey: .isDoubleTap)
+        }
+    }
+
+    /// 是否为纯单修饰键双击（`⌘⌘` / `⌥⌥` / `⌃⌃` / `⇧⇧`）
+    public var isModifierOnly: Bool { keyCode == Self.modifierOnlyKeyCode }
+
+    /// 去掉双击标记后的基础单次组合键
+    public var baseSingleCombo: KeyCombo {
+        KeyCombo(keyCode: keyCode, carbonModifiers: carbonModifiers, isDoubleTap: false)
+    }
+
+    /// 构造单修饰键双击热键（仅接受 `⌘` / `⌥` / `⌃` / `⇧` 单一掩码）
+    public static func modifierDoubleTap(carbonModifier: UInt32) -> KeyCombo? {
+        guard modifierSymbol(for: carbonModifier) != nil else { return nil }
+        return KeyCombo(keyCode: modifierOnlyKeyCode, carbonModifiers: carbonModifier, isDoubleTap: true)
+    }
+
+    /// 将左右修饰键物理键码映射为单一 Carbon 修饰掩码（忽略 CapsLock / Fn）
+    public static func singleModifierMask(forKeyCode code: UInt16) -> UInt32? {
+        switch code {
+        case 55, 54: return UInt32(cmdKey)
+        case 58, 61: return UInt32(optionKey)
+        case 59, 62: return UInt32(controlKey)
+        case 56, 60: return UInt32(shiftKey)
+        default:     return nil
+        }
+    }
+
+    /// 单一 Carbon 修饰掩码对应的紧凑符号
+    public static func modifierSymbol(for carbonModifier: UInt32) -> String? {
+        switch carbonModifier {
+        case UInt32(controlKey): return "⌃"
+        case UInt32(optionKey):  return "⌥"
+        case UInt32(shiftKey):   return "⇧"
+        case UInt32(cmdKey):     return "⌘"
+        default:                 return nil
+        }
+    }
+
+    public static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        let clean = flags.intersection(.deviceIndependentFlagsMask)
+        var carbon: UInt32 = 0
+        if clean.contains(.control) { carbon |= UInt32(controlKey) }
+        if clean.contains(.option)  { carbon |= UInt32(optionKey) }
+        if clean.contains(.shift)   { carbon |= UInt32(shiftKey) }
+        if clean.contains(.command) { carbon |= UInt32(cmdKey) }
+        return carbon
+    }
+
+    /// 从底层虚拟键码与 Carbon 修饰掩码构造有效单次全局热键（供 `NSEvent` 与 `CGEventTap` 共用）
+    public static func from(keyCode code: UInt32, carbonModifiers carbon: UInt32) -> KeyCombo? {
+        guard !(54...63).contains(code), code != 53, code != 51, code != 117, code != 36, code != 76, code != modifierOnlyKeyCode else {
             return nil
         }
-
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var carbon: UInt32 = 0
-        if flags.contains(.control) { carbon |= UInt32(controlKey) }
-        if flags.contains(.option)  { carbon |= UInt32(optionKey) }
-        if flags.contains(.shift)   { carbon |= UInt32(shiftKey) }
-        if flags.contains(.command) { carbon |= UInt32(cmdKey) }
-
-        let hasPrimaryMod = flags.contains(.command) || flags.contains(.option) || flags.contains(.control)
+        let hasPrimaryMod = (carbon & UInt32(cmdKey | optionKey | controlKey)) != 0
         let isFunctionKey = Self.functionKeyMap[Int(code)] != nil
         guard hasPrimaryMod || isFunctionKey else { return nil }
         guard Self.keyDisplayTable[Int(code)] != nil || isFunctionKey else { return nil }
         return KeyCombo(keyCode: code, carbonModifiers: carbon)
     }
 
-    /// 用于工具栏提示、HUD 与录制按钮展示的紧凑文案（如 `⌘1`、`⌘⇧A`、`⌃⌥S`、`F3`）
+    /// 从 Cocoa `NSEvent` 构造有效单次全局热键（普通按键必须至少包含 `⌘ / ⌥ / ⌃` 之一；`F1-F19` 可单独使用）
+    public static func from(event: NSEvent) -> KeyCombo? {
+        from(keyCode: UInt32(event.keyCode), carbonModifiers: carbonModifiers(from: event.modifierFlags))
+    }
+
+    /// 用于工具栏提示、HUD 与录制按钮展示的紧凑文案（如 `⌘1`、`⌘⌘`、`⌥⌥`、`⌘C ×2`、`F3`）
     public var displayString: String {
+        if isModifierOnly, let sym = Self.modifierSymbol(for: carbonModifiers) {
+            return sym + sym
+        }
         var out = ""
         if (carbonModifiers & UInt32(controlKey)) != 0 { out += "⌃" }
         if (carbonModifiers & UInt32(optionKey)) != 0  { out += "⌥" }
         if (carbonModifiers & UInt32(shiftKey)) != 0   { out += "⇧" }
         if (carbonModifiers & UInt32(cmdKey)) != 0     { out += "⌘" }
         out += Self.keyLabel(for: Int(keyCode))
-        return out
+        return isDoubleTap ? "\(out) ×2" : out
     }
 
-    /// 供 `NSMenuItem.keyEquivalent` 使用的字符
+    /// 供 `NSMenuItem.keyEquivalent` 使用的字符（双击快捷键返回空串，改由菜单徽标展示，防止单按 `⌘C` 被菜单栏误吞）
     public var menuKeyEquivalent: String {
+        guard !isDoubleTap, !isModifierOnly else { return "" }
         if let f = Self.functionKeyMap[Int(keyCode)] {
             return String(UnicodeScalar(f.scalar)!)
         }
@@ -406,6 +477,7 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
 
     /// 供 `NSMenuItem.keyEquivalentModifierMask` 使用的 Cocoa 修饰位掩码
     public var cocoaModifierMask: NSEvent.ModifierFlags {
+        guard !isDoubleTap, !isModifierOnly else { return [] }
         var mask: NSEvent.ModifierFlags = []
         if (carbonModifiers & UInt32(controlKey)) != 0 { mask.insert(.control) }
         if (carbonModifiers & UInt32(optionKey)) != 0  { mask.insert(.option) }
@@ -466,4 +538,114 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
         kVK_ANSI_Slash: "/", kVK_ANSI_Backslash: "\\",
         kVK_ANSI_Grave: "`", kVK_Space: "␣", kVK_Tab: "⇥"
     ]
+}
+
+/// 纯值类型双击热键状态机（支持单修饰键连按 `⌘⌘ / ⌥⌥ / ⌃⌃ / ⇧⇧` 与组合键连按 `⌘C ×2 / ⌥A ×2`，100% 可单测）：
+/// - 单修饰键要求两次独立干净点按（单次按下至松开 ≤ `maxModifierHold`，期间无其他按键、多修饰键或鼠标点击，第二次松开时触发）；
+/// - 组合键要求两次非长按自动连发的真实按下（间隔 ≤ `maxTapInterval`，中间穿插其他键或点击鼠标即作废，触发后立即清零防三连击重入）。
+public struct HotKeyDoubleTapDetector: Sendable {
+    public enum ModifierStep: Equatable, Sendable {
+        case none
+        case firstTapCompleted(carbonModifier: UInt32)
+        case doubleTapped(KeyCombo)
+    }
+
+    public var maxModifierHold: TimeInterval
+    public var maxTapInterval: TimeInterval
+
+    private struct PressedModifier: Sendable {
+        let keyCode: UInt16
+        let mod: UInt32
+        let downAt: TimeInterval
+    }
+    private struct CompletedModifierTap: Sendable {
+        let keyCode: UInt16
+        let mod: UInt32
+        let upAt: TimeInterval
+    }
+    private struct PendingComboTap: Sendable {
+        let combo: KeyCombo
+        let at: TimeInterval
+        let pasteboardCount: Int
+    }
+
+    private var pressedModifier: PressedModifier?
+    private var firstModifierTap: CompletedModifierTap?
+    private var pendingCombo: PendingComboTap?
+
+    public init(maxModifierHold: TimeInterval = 0.30, maxTapInterval: TimeInterval = 0.38) {
+        self.maxModifierHold = maxModifierHold
+        self.maxTapInterval = maxTapInterval
+    }
+
+    public mutating func cancelPending() {
+        pressedModifier = nil
+        firstModifierTap = nil
+        pendingCombo = nil
+    }
+
+    private mutating func cancelModifierOnly() {
+        pressedModifier = nil
+        firstModifierTap = nil
+    }
+
+    public mutating func feedFlagsChanged(keyCode: UInt16, activeCarbonModifiers: UInt32, now: TimeInterval) -> ModifierStep {
+        guard let mod = KeyCombo.singleModifierMask(forKeyCode: keyCode) else {
+            cancelModifierOnly()
+            return .none
+        }
+        if activeCarbonModifiers == mod {
+            if pressedModifier != nil {
+                cancelModifierOnly()
+                return .none
+            }
+            pressedModifier = PressedModifier(keyCode: keyCode, mod: mod, downAt: now)
+            return .none
+        }
+        if activeCarbonModifiers == 0 {
+            guard let down = pressedModifier, down.keyCode == keyCode, down.mod == mod else {
+                cancelModifierOnly()
+                return .none
+            }
+            pressedModifier = nil
+            guard now >= down.downAt, (now - down.downAt) <= maxModifierHold else {
+                firstModifierTap = nil
+                return .none
+            }
+            if let prev = firstModifierTap,
+               prev.keyCode == keyCode, prev.mod == mod,
+               now >= prev.upAt, (now - prev.upAt) <= maxTapInterval,
+               let combo = KeyCombo.modifierDoubleTap(carbonModifier: mod) {
+                firstModifierTap = nil
+                return .doubleTapped(combo)
+            }
+            firstModifierTap = CompletedModifierTap(keyCode: keyCode, mod: mod, upAt: now)
+            return .firstTapCompleted(carbonModifier: mod)
+        }
+        cancelModifierOnly()
+        return .none
+    }
+
+    public mutating func feedKeyDown(
+        combo: KeyCombo?,
+        isRepeat: Bool,
+        now: TimeInterval,
+        pasteboardCount: Int = 0
+    ) -> (doubleTap: KeyCombo?, firstTapPasteboardCount: Int?) {
+        cancelModifierOnly()
+        if isRepeat { return (nil, nil) }
+        guard let raw = combo, !raw.isModifierOnly else {
+            pendingCombo = nil
+            return (nil, nil)
+        }
+        let base = raw.baseSingleCombo
+        if let prev = pendingCombo,
+           prev.combo == base,
+           now >= prev.at, (now - prev.at) <= maxTapInterval {
+            pendingCombo = nil
+            return (KeyCombo(keyCode: base.keyCode, carbonModifiers: base.carbonModifiers, isDoubleTap: true), prev.pasteboardCount)
+        }
+        pendingCombo = PendingComboTap(combo: base, at: now, pasteboardCount: pasteboardCount)
+        return (nil, nil)
+    }
 }

@@ -6,7 +6,7 @@ import MSnipCore
 /// 顶部高密度实用暂存条（MSnip Shelf）控制器：
 /// 仅 `98pt` 紧凑高度、零浪费顶栏、右侧 3 行规整工具列与自适应宽度卡片带，兼顾 550ms 顶边悬停呼出与 3 模式切换（截图静默入架不弹窗打扰）。
 @MainActor
-final class ShelfPanelController {
+final class ShelfPanelController: NSObject {
     static let panelHeight: CGFloat = 98.0
     /// 右侧操作栏宽度（英文计数与「Collage / PDF」更长，略放宽）
     static var railWidth: CGFloat { MSnipL10n.usesEnglish ? 128.0 : 112.0 }
@@ -16,11 +16,12 @@ final class ShelfPanelController {
     var onEditHistory: ((CaptureHistoryEntry) -> Void)?
     var onPinHistory: ((CaptureHistoryEntry) -> Void)?
     var onOCRHistory: ((CaptureHistoryEntry) -> Void)?
-    var onEditImage: ((CGImage, CGFloat) -> Void)?
+    var onEditImage: ((CGImage, CGFloat, String, URL?) -> Void)?
     var onPinImage: ((CGImage, CGFloat) -> Void)?
     var onOCRImage: ((CGImage, CGFloat) -> Void)?
     var onPinText: ((String) -> Void)?
     var onOpenCollageStudio: (([CaptureHistoryEntry], [(String, CGImage, CGFloat)]) -> Void)?
+    var onPreviewImages: (([HistoryPreviewController.Source], Int) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onHistoryMutated: (() -> Void)?
 
@@ -39,6 +40,7 @@ final class ShelfPanelController {
     var emptyLabel: NSTextField?
     weak var activeHoveredCard: ShelfCardView?
     var selectedItemIDs: [UUID] = []
+    private var contextMenuItem: ShelfCardItem?
 
     var isPinnedOpen = false
     private var manuallyHidden = false
@@ -63,6 +65,7 @@ final class ShelfPanelController {
 
     init(historyRing: CaptureHistoryRing) {
         self.historyRing = historyRing
+        super.init()
         edgeWatcher.onTriggerShow = { [weak self] anchorX in
             self?.show(on: nil, peekDuration: 0, fromHotkey: false, triggerAnchorX: anchorX)
         }
@@ -512,6 +515,8 @@ extension ShelfPanelController {
             card.selectionOrder = selectedItemIDs.firstIndex(of: item.id).map { $0 + 1 }
             card.onHoverStart = { [weak self] c in self?.setActiveHoveredCard(c) }
             card.onToggleSelect = { [weak self] it in self?.toggleSelection(for: it) }
+            card.onPreview = { [weak self] it in self?.handlePreview(it) }
+            card.onContextMenu = { [weak self] it, ev in self?.handleContextMenu(it, with: ev) }
             card.frame = NSRect(x: x, y: 0, width: cardW, height: cardH)
             stripView.addSubview(card)
             x += cardW + Self.cardGap
@@ -534,6 +539,112 @@ extension ShelfPanelController {
             }
         }
         railView?.selectedCount = selectedItemIDs.count
+    }
+
+    func handlePreview(_ target: ShelfCardItem) {
+        let displayed = stripView?.subviews.compactMap { ($0 as? ShelfCardView)?.item } ?? []
+        let items = displayed.isEmpty ? store.mergedItems(historyRing: historyRing) : displayed
+        let ring = historyRing
+        let defaultScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        var previewPairs: [(id: UUID, source: HistoryPreviewController.Source)] = []
+        for item in items {
+            switch item {
+            case .history(let entry):
+                let src = HistoryPreviewController.Source(
+                    title: nil, pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight, scaleFactor: entry.scaleFactor,
+                    fileURL: ring.fileURL(for: entry),
+                    thumbnail: { [weak ring] in ring?.shelfThumbnail(for: entry) },
+                    loadImage: { [weak ring] in ring?.loadCGImage(for: entry) }
+                )
+                previewPairs.append((item.id, src))
+            case .custom(let custom) where custom.kind == .file:
+                guard let path = custom.filePath, FileManager.default.fileExists(atPath: path) else { continue }
+                let url = URL(fileURLWithPath: path)
+                guard ShelfStore.imageExtensions.contains(url.pathExtension.lowercased()) else { continue }
+                let src = HistoryPreviewController.Source(
+                    title: custom.title, pixelWidth: 0, pixelHeight: 0, scaleFactor: defaultScale,
+                    fileURL: url,
+                    thumbnail: { ShelfStore.loadCardThumbnail(fileURL: url, maxPixelSize: 120) },
+                    loadImage: { ImageOrientationLoader.loadOrientedCGImage(from: url) }
+                )
+                previewPairs.append((item.id, src))
+            default:
+                continue
+            }
+        }
+        guard let idx = previewPairs.firstIndex(where: { $0.id == target.id }) else {
+            NSSound.beep()
+            return
+        }
+        if triggerMode != .alwaysShown && !isPinnedOpen {
+            hide(manual: false)
+        }
+        onPreviewImages?(previewPairs.map(\.source), idx)
+    }
+
+    func buildContextMenu(for item: ShelfCardItem) -> NSMenu? {
+        guard case .custom(let c) = item else { return nil }
+        contextMenuItem = item
+        let menu = NSMenu()
+        func add(_ title: String, _ sel: Selector) {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self; menu.addItem(it)
+        }
+        if c.kind == .text {
+            add(L("复制文本"), #selector(shelfCtxCopy))
+            add(L("贴成便签"), #selector(shelfCtxPin))
+        } else if c.kind == .file {
+            add(L("打开文件"), #selector(shelfCtxOpenFile))
+            add(L("在访达中显示"), #selector(shelfCtxReveal))
+            add(L("复制文件"), #selector(shelfCtxCopy))
+        }
+        menu.addItem(.separator())
+        add(L("从暂存架移除"), #selector(shelfCtxRemove))
+        return menu
+    }
+
+    private func handleContextMenu(_ item: ShelfCardItem, with event: NSEvent) {
+        guard isVisible, panel?.isVisible == true, let host = rootView, let menu = buildContextMenu(for: item) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: host)
+    }
+
+    @objc private func shelfCtxCopy() { if let item = contextMenuItem { handleCopy(item) } }
+    @objc private func shelfCtxPin() { if let item = contextMenuItem { handlePin(item) } }
+    @objc private func shelfCtxRemove() { if let item = contextMenuItem { handleRemove(item) } }
+    @objc private func shelfCtxOpenFile() {
+        if case .custom(let c) = contextMenuItem, let p = c.filePath { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
+    }
+    @objc private func shelfCtxReveal() {
+        if case .custom(let c) = contextMenuItem, let p = c.filePath { ClipboardAndSave.revealInFinder(URL(fileURLWithPath: p)) }
+    }
+
+    /// 将当前 ⌘ 勾选的条目（或默认最近 2 张截图）送入多图拼接与合并 PDF 工作室
+    func triggerCollageStudio() {
+        let allItems = store.mergedItems(historyRing: historyRing)
+        let byID = Dictionary(uniqueKeysWithValues: allItems.map { ($0.id, $0) })
+        let chosen = selectedItemIDs.compactMap { byID[$0] }
+        selectedItemIDs.removeAll()
+        hide(manual: triggerMode != .alwaysShown)
+
+        if chosen.isEmpty {
+            onOpenCollageStudio?([], [])
+            return
+        }
+        var imgs: [(String, CGImage, CGFloat)] = []
+        let tf = DateFormatter(); tf.dateFormat = "HH:mm:ss"
+        for it in chosen {
+            switch it {
+            case .history(let e):
+                if let cg = historyRing.loadCGImage(for: e) { imgs.append((L("截图 %@", tf.string(from: e.createdAt)), cg, e.scaleFactor)) }
+            case .custom(let c):
+                if c.kind == .file, let p = c.filePath, let cg = loadImage(at: p) {
+                    imgs.append((c.title, cg, 2.0))
+                } else if c.kind == .text, let txt = c.textContent, let cg = TextPinCardRenderer.render(text: txt, scale: 2.0) {
+                    imgs.append((c.title, cg, 2.0))
+                }
+            }
+        }
+        onOpenCollageStudio?([], imgs)
     }
 
     /// 仅在短暂悬停展开期间启用全局监听；常驻/钉住模式走面板内局部 `NSTrackingArea`，屏幕外零唤醒
@@ -628,6 +739,39 @@ extension ShelfPanelController {
                 if style == .frosted && count == 15 {
                     DebugSettingsSnapshot.writePNG(host, named: "\(suffix)-shelf-scroll-\(width)", to: dir, background: GeekTheme.windowBg)
                 }
+            }
+        }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        if let ctx = CGContext(data: nil, width: 16, height: 12, bitsPerComponent: 8, bytesPerRow: 64,
+                               space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+           let cg = ctx.makeImage(),
+           let e1 = ring.record(cgImage: cg, scaleFactor: 2),
+           let e2 = ring.record(cgImage: cg, scaleFactor: 2) {
+            var previewed: (count: Int, index: Int)?
+            shelf.onPreviewImages = { srcs, idx in previewed = (srcs.count, idx) }
+            shelf.populateCards([.history(e2), items[0], .history(e1)])
+            if let cards = shelf.stripView?.subviews.compactMap({ $0 as? ShelfCardView }), cards.count == 3,
+               let ev = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                cards[1].rightMouseDown(with: ev)
+                if previewed != nil { failures.append("Shelf: text card right-click should not open image preview") }
+                if (shelf.buildContextMenu(for: items[0])?.items.count ?? 0) < 3 {
+                    failures.append("Shelf: text card context menu missing expected actions")
+                }
+                cards[2].rightMouseDown(with: ev)
+                if previewed?.count != 2 || previewed?.index != 1 {
+                    failures.append("Shelf: right-click on second image card did not open preview at index 1")
+                }
+                if let sampleURL = ring.fileURL(for: e1) {
+                    if ShelfStore.resolveClipboardLocalFileURL(from: "'\(sampleURL.path)'")?.standardizedFileURL != sampleURL.standardizedFileURL {
+                        failures.append("Shelf: quoted local image path from clipboard was not resolved")
+                    }
+                    if ShelfStore.resolveClipboardLocalFileURL(from: "see \(sampleURL.path) please") != nil {
+                        failures.append("Shelf: sentence containing path should stay plain text")
+                    }
+                }
+            } else {
+                failures.append("Shelf: could not build mixed preview cards")
             }
         }
         return failures

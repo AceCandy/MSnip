@@ -22,10 +22,14 @@ extension AppController {
         to targetMenu: NSMenu, title: String, symbol: String, action: Selector, slot: GlobalHotKeyAction, toolTip: String? = nil
     ) -> NSMenuItem {
         let combo = config.hotKeysEnabled ? config.activeCombo(for: slot) : nil
-        return addMenuItem(
+        let item = addMenuItem(
             to: targetMenu, title: title, symbol: symbol, action: action,
             key: combo?.menuKeyEquivalent ?? "", mods: combo?.cocoaModifierMask ?? [], toolTip: toolTip
         )
+        if let combo, combo.isDoubleTap {
+            item.badge = NSMenuItemBadge(string: combo.displayString)
+        }
+        return item
     }
 
     func rebuildMenu() {
@@ -329,4 +333,23 @@ extension AppController {
 
     @objc func quitApp() { NSApp.terminate(nil) }
     @objc func openUpdatePage() { updateChecker.performUpdate() }
+
+    func makeHistoryPreviewController() -> HistoryPreviewController {
+        let c = HistoryPreviewController()
+        c.onPinImage = { [weak self] img, scale in
+            guard let self, let scr = MSnipUITheme.activeScreen else { return }
+            self.pinManager.pin(cgImage: img, scaleFactor: scale, topLeftOnScreen: nil, screen: scr)
+        }
+        c.onOCRImage = { [weak self] img, scale in
+            guard let self, let scr = MSnipUITheme.activeScreen else { return }
+            self.presentOCR(img: img, scale: scale, screen: scr, optionHeld: NSEvent.modifierFlags.contains(.option))
+        }
+        c.onQuickSaveImage = { [weak self] img, scale in
+            self?.performQuickSave(img: img, scale: scale)
+        }
+        c.onSaveImageAs = { [weak self] img, scale in
+            self?.performInteractiveSave(img: img, scale: scale)
+        }
+        return c
+    }
 }

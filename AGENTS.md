@@ -54,7 +54,7 @@
 - `Resources/<语言>.lproj/`：`Localizable.strings`（英文译文表，键为源码中的中文原文）与 `InfoPlist.strings`（权限说明）；繁体中文没有全量译文表，`zh-Hant.lproj/Localizable.strings` 将 `\t` 前缀的词组规则（简体片段 → 台湾繁体片段，每条都是片段单独转换的结果，套在任何文字上都成立）与规则表达不了的整条译文合并在同一个文件里，由 `swift scripts/generate-zh-hant.swift` 生成，用语改 `scripts/zh-hant-terms.tsv`，不要手改。繁体表和系统读取的 `InfoPlist.strings` 去掉空行和整行注释，注释请写在单行 `/* … */` 内。
 - 打包文案时，`scripts/pack-localizations.swift` 只在新建的源码副本内把 `L("中文原文")` 的字面量换成按 UTF-8 排序的编号，`bundle.sh` 仅为这份副本设置 `MSNIP_INDEXED_LOCALIZATION`。简中原文经 LZMA 压缩后嵌入主程序的 `__TEXT,__msnip_l10n` 节，英文只打包同序的 `en.lproj/Localizable.values.lzma`，`IndexedStrings.swift` 校验摘要与条数后按字节偏移读取。繁体仍用 `zh-Hant.lproj/Localizable.strings.lzma`。签名前 `scripts/verify-localizations.swift` 用宿主机上的独立验证包逐条核对三种语言。编号只在同一次打包内有效，日常开发和单测照旧用中文原文，不要手写编号或提交生成文件。
 - `scripts/`：`bundle.sh`（单文件行数守门、按芯片单架构构建（默认本机架构，`--arch x86_64` 交叉编译 Intel 版；arm64 ≤ 3.6 MB、x86_64 ≤ 5.0 MB 体积守门）、纯矢量图标 `.icns` 生成（切片存为调色板 PNG，超过 256 色的大尺寸只合并抗锯齿边缘色，误差超限自动回退真彩）与签名；本地构建也开启加固运行时，`--release` 改用 Developer ID 签名并公证）、`notarize.sh`（Developer ID 签名、Apple 公证、盖章与 Gatekeeper 复核）、`install.sh`（本机安装须带 `--rebuild` 走本机固定证书签名，避免误装 ad-hoc 包清掉权限）、`setup-cert.sh`、`generate-zh-hant.swift`（经 OpenCC `s2twp` 与台湾用语表算出每个键的繁体译文，再反推成词组规则（只取片段单独转换的结果）与少量整条译文，并按运行时的算法逐条核对与译文一致，需 `brew install opencc`；重复运行结果逐字节相同）、`update-cask.sh`（按 Release 上 arm64 与 x86_64 两个包生成按芯片分发的 Cask，并核对包内版本与架构）。
-- `.github/workflows/`：`ci.yml`（行数守门、单测与 arm64 / x86_64 打包；只改 `Casks/`、`docs/` 或 Markdown 时不运行，推送标签也不运行，同一分支或 PR 有新提交时取消旧任务）、`release.yml`（推送 `v*` 标签时签名公证、上传草稿 Release 并提 Cask PR；仓库变量 `MSNIP_RELEASE_SIGNING=true` 才运行，配置见 `docs/RELEASING.md`）。
+- `.github/workflows/`：`release-tests.yml`（CI 与发版共用的 macOS 15 和 26 Release 回归）、`ci.yml`（行数守门、单测与 arm64 / x86_64 打包；只改 `Casks/`、`docs/` 或 Markdown 时不运行，推送标签也不运行，同一分支或 PR 有新提交时取消旧任务）、`release.yml`（推送 `v*` 标签时签名公证、上传草稿 Release 并提 Cask PR；仓库变量 `MSNIP_RELEASE_SIGNING=true` 才运行，配置见 `docs/RELEASING.md`）。
 
 ## 3. 代码铁律
 1. **按模块内聚组织（硬护栏 ≤ 800 行）**：同一类或同一完整职责模块优先放在同一文件（推荐 200–600 行），避免为机械凑行数将单模块过度切碎；同时任何 `.swift` 源文件不得超过 800 行，超出时按清晰边界拆分。
@@ -63,11 +63,17 @@
    - 视图与鼠标交互使用窗口逻辑点（`CGPoint` / `CGRect`，在 `isFlipped = true` 的覆盖层视图中统一为**左上角原点**）；
    - 最终导出与马赛克/毛玻璃采样按屏幕 `backingScaleFactor` 换算为物理像素，严禁 Retina 模糊失真。
 4. **内存零驻留**：截图/录屏/预览会话结束后必须释放所有全屏 `CGImage`、临时暂存文件、渲染切片缓存与子进程窗口引用。设置、拼图、识字、公式与权限引导这类偶尔打开的窗口用 `OnDemandWindowSlot` 关窗即释放（控制器遵循 `ReleasableWindowOwner`，在 `windowWillClose` 末尾调用 `onWindowClosed`），不要写成 `lazy var` 常驻；新增此类窗口时加进 `--debug-render-settings` 的回收检查（控制器渲染后未被销毁、即存在循环引用时以退出码 3 结束）。注意：首次打开窗口后系统会缓存字形、SF Symbols 与色彩转换表（约十几 MB，内存紧张时由系统回收），这部分不是泄漏，也无公开接口可主动释放。
-5. **日志只记事件不记内容**：失败路径用 `MSnipLog` 记录事件、计数、状态码与 `error:`；绝不传入截图内容、识别/翻译/剪贴板文本、API Key、接口地址或完整路径，也不在鼠标移动、逐帧编码等高频路径打日志。打包时用 `-disable-reflection-names` 省略反射名称，保留 SwiftUI 所需的字段信息。枚举写日志用字符串 `rawValue` 或显式 `logTag`，避免直接插值依赖 case 名。
+5. **日志只记事件不记内容**：失败路径用 `MSnipLog` 记录事件、计数、状态码与 `error:`；绝不传入截图内容、识别/翻译/剪贴板文本、API Key、接口地址或完整路径，也不在鼠标移动、逐帧编码等高频路径打日志。枚举日志用字符串 `rawValue` 或显式 `logTag`，错误用 `LocalizedError` 或 `CustomStringConvertible` 明确给出描述，不能依赖默认的 case 名或字段名。
 6. **界面文案走 `L()`**：用户可见文案写成 `L("中文原文")`，带参数的写成 `L("已复制 %@ 项", count)`（只用 `%@`，不要插值进键），并在 `Resources/en.lproj/Localizable.strings` 补英文（繁体不用补：新键不重新生成也能正常显示，运行时按 ICU 逐字转换，再套上对任何文字都成立的词组规则；装了 OpenCC 时运行 `swift scripts/generate-zh-hant.swift` 重新生成，新键的台湾用语才齐全）；数量可能是 1 的英文译文写成 `item(s)`，`MSnipL10n.format` 会按它前面最近的数量参数自动变成 `1 item` / `3 items`；`swift run MSnipTests` 会拦下缺译、多余键、占位符不一致与仍含中文的译文。日志、发给模型的提示词、用于匹配或持久化的字符串不包 `L()`。固定宽度的按钮与分段控件用 `widthFitting(atLeast:)` / `fittingWidth` 给较长译文留位（`GeekTheme.drawText` 放不下时会先缩字到 82% 再截断，`GeekButton` 截断时自动补完整提示，分段控件放不下自动按文字宽度分配，这些只是兜底）。改完界面必须运行 `swift run MSnip --debug-render-settings <目录> --lang en`（中文去掉 `--lang en`、繁体改成 `--lang zh-Hant` 各跑一次）：它会离屏渲染各窗口并输出 `truncation-report-*.txt`，有任何截断时以退出码 2 结束，报告清零才算完成；新增窗口或弹窗时把它加进渲染清单。显示服务名用 `TranslationProviderProfile.displayName`（内置默认名随界面语言翻译），不要直接显示 `name`。
 7. **自绘控件要能用旁白和键盘操作**：设置窗口的 Geek 控件在 `Settings/GeekControlAccessibility.swift` 里提供旁白的类型、名称、值与按下 / 增减动作，以及键盘操作（系统打开「键盘导航」后 Tab 可达并显示焦点环，空格 / 回车触发，分段与滑块用方向键；鼠标按下时不接收焦点，不打断正在编辑的输入框）。新增可交互的自绘控件要在这里补齐；没有文字的控件由 `GeekAccessibility.linkRowLabels` 自动配上同一行左侧的标签，配不上时显式 `setAccessibilityLabel`。`--debug-render-settings` 发现缺名称或键盘 / 旁白操作失效时以退出码 6 结束，并输出 `a11y-report-*.txt`（类型｜名称｜值）供核对配对是否正确。
 8. **联网要写进隐私说明**：除用户自己配置的云服务外，新增任何网络请求都要同步更新 README.md 与 README_ZH.md「会联网、上传截图或收集数据吗？」一节，并在设置里提供开关。
 9. **本机安装必须带 `--rebuild` 保留系统权限**：本机安装或更新 `/Applications/MSnip.app` 必须执行 `bash scripts/install.sh --rebuild`（走 `--local-cert` 本机固定证书签名）；严禁在运行 `bash scripts/bundle.sh`（会在 `dist/MSnip.app` 留下 ad-hoc 临时签名包）之后不带 `--rebuild` 直接执行 `bash scripts/install.sh`，否则会把 ad-hoc 包装入 `/Applications` 并触发 `tccutil reset` 清空屏幕录制与辅助功能权限。
+
+### Release 反射限制与验证
+- `scripts/bundle.sh` 在临时目录里将 `Sources/MSnip` 和 `Sources/MSnipCore` 合并为一个模块，保留相对路径和所有导入。`MSnipCore` 的空模块只参与导入解析。两目录的 Swift 文件名须唯一，不要占用生成文件名 `BundledLocalization.swift`。日常开发和 Debug 单测仍是两个模块。
+- `scripts/release-build.sh` 开启 `-disable-reflection-metadata`，发布代码不依赖存储属性、枚举 case 或闭包捕获的反射信息。禁用 `Mirror`、`String(reflecting:)`、`dump` 和 `debugPrint`，包括别名和插值中的调用。`String(describing:)` 不能用来恢复字段或 case 名。
+- `SystemTranslationTaskView` 仅用普通 `let` 输入。不要在发布模块引入依赖 SwiftUI 字段发现的 `DynamicProperty`（含自定义包装器、`@State`、`@Binding`、`@Environment`、`@ObservedObject` 等）。需要这类状态时先恢复相应反射元数据并复测体积和界面行为。
+- 打包时按目标架构检查编译器生成的 Swift 中间代码（SIL）。升级工具链或改压缩参数时，执行下列 Release 回归和双架构打包，确认危险样例仍被拦截。改动原生翻译桥接后还要在 macOS 15 核对取消、首次下载和重启后翻译，见 `docs/RELEASING.md`。Debug 测试不覆盖这些发布条件。
 
 ## 4. 常用命令
 ```bash
@@ -79,6 +85,9 @@ swift run -c release Replay ~/.cache/msnip-memtest/longshot-corpus --traj auto  
 swift run -c release Replay ~/.cache/msnip-memtest/longshot-corpus --traj tail  # 从页底往上 3000 CSS 像素起自动滚到真正的页底再停 3 帧，核对矮选区在页底补上的行（报告「页端补行」），32 例，不在 126 例之内
 swift run -c release Replay ~/.cache/msnip-memtest/longshot-corpus --mode short-top,short-bottom # 贴着窗口上沿（离 72 点，避开吸顶导航栏）或下沿（离 8 点）的矮选区，这时取整个窗口；可与 --traj tail 合用，不在 126 例之内
 swift run -c release Replay --desktop-1x chrome-full-uptop /tmp/chrome-full-uptop.png  # 按本机 1× 实测夹具复核导出图高度和逐行刻度
+bash scripts/test-release-packaging.sh  # 快速验证导入、路径冲突、反射正反例
+bash scripts/test-release.sh            # 上述检查 + 压缩参数下的单模块单测、截图复制、配置与翻译。加 --translation 只测配置与翻译
+bash scripts/test-release.sh --overlay-copy  # 只测截图调框后的复制保护，离屏运行，不写系统剪贴板
 bash scripts/bundle.sh                  # 本机单架构极致瘦身打包（约 3.5 MB，上限 3.6 MB）
 bash scripts/bundle.sh --arch x86_64    # 交叉编译 Intel 版（≤ 5.0 MB）；不加参数打本机架构
 bash scripts/bundle.sh --arch arm64 --release  # 发版包：Developer ID 签名 + Apple 公证（需证书与凭据，见 docs/RELEASING.md）

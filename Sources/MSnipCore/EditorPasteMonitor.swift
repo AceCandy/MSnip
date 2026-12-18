@@ -10,7 +10,7 @@ import Foundation
 @MainActor
 public final class EditorPasteMonitor {
     /// 合成粘贴事件的唯一签名标记，避免触发自身回调死循环
-    public static let syntheticPasteTag: Int64 = 0x4D53_4E50_5041_5354
+    public nonisolated static let syntheticPasteTag: Int64 = 0x4D53_4E50_5041_5354
 
     public var onFocusChanged: (() -> Void)?
     public var onCommandVPressed: (() -> Void)?

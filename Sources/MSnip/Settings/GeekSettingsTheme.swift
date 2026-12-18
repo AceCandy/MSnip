@@ -239,6 +239,11 @@ final class GeekSettingsWindowPanel: NSWindow {
         if onKeyDownIntercept?(event) == true { return }
         super.keyDown(with: event)
     }
+
+    override func flagsChanged(with event: NSEvent) {
+        if onKeyDownIntercept?(event) == true { return }
+        super.flagsChanged(with: event)
+    }
 }
 
 /// 极客暗色开关拨片（38 × 22，带细腻悬浮与旋钮阴影）

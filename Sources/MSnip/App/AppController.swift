@@ -57,7 +57,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     lazy var collageSlot = OnDemandWindowSlot { [unowned self] in self.makeCollageStudio() }
     var collageStudio: CollageStudioController { collageSlot.value }
     lazy var shelfController: ShelfPanelController = makeShelfController()
-    lazy var historyPreviewSlot = OnDemandWindowSlot { HistoryPreviewController() }
+    lazy var historyPreviewSlot = OnDemandWindowSlot { [unowned self] in self.makeHistoryPreviewController() }
     lazy var quickAccessOverlay: QuickAccessOverlayController = { hasQuickAccessInitialized = true; return makeQuickAccessOverlay() }()
     let selectionBubbleController = SelectionBubbleController()
     var activeSession: OverlaySession?
@@ -562,9 +562,7 @@ extension AppController {
             return NSScreen.screens.first(where: { $0.frame.contains(pt) }) ?? NSScreen.main ?? NSScreen.screens.first
         }
         qa.onAnnotateImage = { [weak self] img, scale in
-            guard let self, let scr = activeScreen() else { return }
-            let win = self.pinManager.pin(cgImage: img, scaleFactor: scale, topLeftOnScreen: nil, screen: scr)
-            win.beginAnnotationEditing()
+            self?.historyPreviewSlot.value.presentForEditing(cgImage: img, scaleFactor: scale, title: L("最近截图"))
         }
         qa.onPinImage = { [weak self] img, scale in
             guard let self, let scr = activeScreen() else { return }

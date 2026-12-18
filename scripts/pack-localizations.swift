@@ -68,8 +68,9 @@ struct PackLocalizations {
             static let englishDigest = "\(IndexedStrings.digest(translated))"
         }
         """
-        try constants.write(to: sources.appendingPathComponent("MSnipCore/BundledLocalization.swift"),
-                            atomically: true, encoding: .utf8)
+        // 生成文件名若与以后新增的业务文件冲突，拒绝打包，不能覆盖副本后继续编译。
+        let generated = sources.appendingPathComponent("MSnipCore/BundledLocalization.swift")
+        try Data(constants.utf8).write(to: generated, options: .withoutOverwriting)
         try source.write(to: output.appendingPathComponent("Source.lzma"), options: .atomic)
         try translated.write(to: output.appendingPathComponent("Localizable.values.lzma"), options: .atomic)
         print("  ✓ 已校验 \(keys.count) 条简中与英文文案，转换临时副本中的 \(calls) 处 L() 调用")

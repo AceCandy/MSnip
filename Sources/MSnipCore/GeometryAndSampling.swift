@@ -607,3 +607,181 @@ public enum WindowPlacementGeometry {
                       width: w, height: h).integral
     }
 }
+
+/// 截图覆盖层「快捷键提示卡」自适应避让布局（flipped 屏幕坐标系，纯几何可单测）：
+/// - 枚举屏幕四角（左下 → 左上 → 右上 → 右下）及选区外侧暗区空档（左 → 右 → 上 → 下）；
+/// - 严格避开全部悬浮控件（工具栏、二级栏、侧边胶囊、水印/圆角面板、保存菜单、尺寸胶囊、二维码条），绝不压在「复制」等按钮下方；
+/// - 先排除会遮住光标的位置，再优先选外侧暗区，最后贴靠选区四角内收 12pt。没有空位时隐藏。
+public enum OverlayShortcutTipsLayout {
+    public static func bestOrigin(
+        cardSize: CGSize, safeBounds: CGRect, innerSafeBounds: CGRect? = nil,
+        selection: CGRect?, hardObstacles: [CGRect], cursorPoint: CGPoint?, previousOrigin: CGPoint?
+    ) -> CGPoint? {
+        placement(cardSize: cardSize, safeBounds: safeBounds, innerSafeBounds: innerSafeBounds,
+                  selection: selection, hardObstacles: hardObstacles,
+                  cursorPoint: cursorPoint, previousOrigin: previousOrigin).origin
+    }
+
+    /// 一次返回提示卡落点和需要监听光标进出的区域，暂时隐藏时仍可监听离开事件。
+    public static func placement(
+        cardSize: CGSize,
+        safeBounds: CGRect,
+        innerSafeBounds: CGRect? = nil,
+        selection: CGRect?,
+        hardObstacles: [CGRect],
+        cursorPoint: CGPoint?,
+        previousOrigin: CGPoint?
+    ) -> (origin: CGPoint?, triggerZones: [CGRect]) {
+        guard cardSize.width > 0, cardSize.height > 0,
+              safeBounds.width >= cardSize.width,
+              safeBounds.height >= cardSize.height else { return (nil, []) }
+
+        let minX = safeBounds.minX
+        let maxX = safeBounds.maxX - cardSize.width
+        let minY = safeBounds.minY
+        let maxY = safeBounds.maxY - cardSize.height
+        func clamped(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: round(min(max(x, minX), maxX)), y: round(min(max(y, minY), maxY)))
+        }
+
+        // 外侧候选位（先屏幕四角，再选区外侧暗区空档，自动去重）
+        var outsideCandidates: [CGPoint] = []
+        func appendUnique(_ pt: CGPoint, to list: inout [CGPoint]) {
+            if !list.contains(where: { abs($0.x - pt.x) <= 2 && abs($0.y - pt.y) <= 2 }) {
+                list.append(pt)
+            }
+        }
+        appendUnique(clamped(minX, maxY), to: &outsideCandidates) // 左下（默认静息位）
+        appendUnique(clamped(minX, minY), to: &outsideCandidates) // 左上
+        appendUnique(clamped(maxX, minY), to: &outsideCandidates) // 右上
+        appendUnique(clamped(maxX, maxY), to: &outsideCandidates) // 右下
+
+        if let sel = selection {
+            let gap: CGFloat = 14
+            if sel.minX - cardSize.width >= minX {
+                appendUnique(clamped(minX, sel.maxY - cardSize.height), to: &outsideCandidates)
+                appendUnique(clamped(minX, sel.midY - cardSize.height * 0.5), to: &outsideCandidates)
+            }
+            if sel.maxX + cardSize.width <= safeBounds.maxX {
+                appendUnique(clamped(maxX, sel.minY), to: &outsideCandidates)
+                appendUnique(clamped(maxX, sel.midY - cardSize.height * 0.5), to: &outsideCandidates)
+            }
+            if sel.minY - cardSize.height >= minY {
+                let topY = sel.minY - gap - cardSize.height
+                appendUnique(clamped(sel.minX, topY), to: &outsideCandidates)
+                appendUnique(clamped(maxX, topY), to: &outsideCandidates)
+            }
+            if sel.maxY + cardSize.height <= safeBounds.maxY {
+                let botY = sel.maxY + gap
+                appendUnique(clamped(minX, botY), to: &outsideCandidates)
+                appendUnique(clamped(sel.minX, botY), to: &outsideCandidates)
+                appendUnique(clamped(maxX, botY), to: &outsideCandidates)
+            }
+        }
+
+        // 选区内部回落候选位（仅当四周暗区放不下且选区本身足够宽敞时启用）：四角统一内收 12pt，与框内工具栏底边/右边对齐
+        var innerCandidates: [CGPoint] = []
+        if let sel = selection,
+           sel.width >= cardSize.width + 48,
+           sel.height >= cardSize.height + 48 {
+            let inner = innerSafeBounds ?? safeBounds
+            let iMinX = inner.minX
+            let iMaxX = inner.maxX - cardSize.width
+            let iMinY = inner.minY
+            let iMaxY = inner.maxY - cardSize.height
+            if iMaxX >= iMinX, iMaxY >= iMinY {
+                let inset: CGFloat = 12
+                func clampedInner(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(x: round(min(max(x, iMinX), iMaxX)), y: round(min(max(y, iMinY), iMaxY)))
+                }
+                appendUnique(clampedInner(sel.minX + inset, sel.maxY - cardSize.height - inset), to: &innerCandidates)
+                appendUnique(clampedInner(sel.minX + inset, sel.minY + inset), to: &innerCandidates)
+                appendUnique(clampedInner(sel.maxX - cardSize.width - inset, sel.minY + inset), to: &innerCandidates)
+                appendUnique(clampedInner(sel.maxX - cardSize.width - inset, sel.maxY - cardSize.height - inset), to: &innerCandidates)
+            }
+        }
+
+        let paddedHard = hardObstacles
+            .filter { !$0.isEmpty && !$0.isNull }
+            .map { $0.insetBy(dx: -8, dy: -8) }
+        // 选区外框与 8 向手柄向外探出 ~5pt：外侧优先留 14pt 留白（tier 0）> 6pt 避手柄（tier 1）> 选区四角 12pt 内对齐回落（tier 2）
+        let hardSelection = selection?.insetBy(dx: -6, dy: -6)
+        let softSelection = selection?.insetBy(dx: -14, dy: -14)
+        func cursorZone(at origin: CGPoint) -> CGRect {
+            let pad: CGFloat = selection == nil ? 24 : 10
+            return CGRect(origin: origin, size: cardSize).insetBy(dx: -pad, dy: -pad)
+        }
+
+        func overlapArea(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            let inter = a.intersection(b)
+            return (inter.isNull || inter.width <= 0.5 || inter.height <= 0.5) ? 0 : inter.width * inter.height
+        }
+
+        struct Eval {
+            let origin: CGPoint
+            let idx: Int
+            let tier: Int
+            let overlap: CGFloat
+        }
+
+        func hitsHardObstacle(_ r: CGRect) -> Bool {
+            paddedHard.contains { overlapArea(r, $0) > 0 }
+        }
+
+        func isBetter(_ a: Eval, than b: Eval) -> Bool {
+            if a.tier != b.tier { return a.tier < b.tier }
+            if abs(a.overlap - b.overlap) > 1 { return a.overlap < b.overlap }
+            return a.idx < b.idx
+        }
+
+        var best: Eval?
+        var prevEval: Eval?
+        var zones: [CGRect] = []
+
+        func consider(_ ev: Eval) {
+            if let cursorPoint {
+                let zone = cursorZone(at: ev.origin)
+                if zone.contains(cursorPoint) {
+                    zones.append(zone)
+                    return
+                }
+            }
+            if let prev = previousOrigin, abs(ev.origin.x - prev.x) <= 1, abs(ev.origin.y - prev.y) <= 1 {
+                if let existing = prevEval {
+                    if isBetter(ev, than: existing) { prevEval = ev }
+                } else {
+                    prevEval = ev
+                }
+            }
+            if let cur = best {
+                if isBetter(ev, than: cur) { best = ev }
+            } else {
+                best = ev
+            }
+        }
+
+        for (i, pt) in outsideCandidates.enumerated() {
+            let r = CGRect(origin: pt, size: cardSize)
+            if hitsHardObstacle(r) { continue }
+            if let hs = hardSelection, overlapArea(r, hs) > 0 { continue }
+            let softSelArea = softSelection.map { overlapArea(r, $0) } ?? 0
+            let tier = (softSelArea == 0) ? 0 : 1
+            consider(Eval(origin: pt, idx: i, tier: tier, overlap: softSelArea))
+        }
+
+        for (i, pt) in innerCandidates.enumerated() {
+            let r = CGRect(origin: pt, size: cardSize)
+            if hitsHardObstacle(r) { continue }
+            consider(Eval(origin: pt, idx: i, tier: 2, overlap: 0))
+        }
+
+        guard var chosen = best else { return (nil, zones) }
+
+        // 选区锁定时：若当前位仍处同等层级、零障碍且未碰光标，保持原位防跳动
+        if selection != nil, let prev = prevEval, prev.tier <= chosen.tier {
+            chosen = prev
+        }
+        zones.append(cursorZone(at: chosen.origin))
+        return (chosen.origin, zones)
+    }
+}

@@ -12,19 +12,13 @@ extension TranslationSettingsWindow {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
         let segW: CGFloat = 276, segX = cardW - insetX - segW
 
-        // 1) 翻译（聚合截图翻译与划词/文本翻译，顶栏右侧直达划词快捷键）
+        // 1) 翻译（默认引擎 / 目标语言 / 截图与窗口展示）
         let trHdr = NSTextField(labelWithString: L("翻译"))
         trHdr.font = .systemFont(ofSize: 12.0, weight: .semibold); trHdr.textColor = GeekTheme.inkSecondary
         GeekTheme.placeCentered(trHdr, x: headerX, width: 180, centerY: 0)
         content.addSubview(trHdr); ocrLatex.transHeaderLabel = trHdr
 
-        let hkBtn = GeekButton(title: L("绑定快捷键 ›"), style: .ghost)
-        hkBtn.toolTip = L("在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）")
-        hkBtn.autoresizingMask = [.minXMargin]
-        hkBtn.onClick = { [weak self] in self?.revealGlobalShortcuts(.textTranslate, .translateReplace) }
-        content.addSubview(hkBtn); ocrLatex.textTransHotKeyBtn = hkBtn
-
-        let trCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 7))
+        let trCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 4))
         trCard.autoresizingMask = [.width]
         content.addSubview(trCard); ocrLatex.transCard = trCard
 
@@ -65,16 +59,32 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.textTranslatePlacement = all[idx] }
         }
 
+        // 2) 划词（划词工具条、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
+        let selHdr = NSTextField(labelWithString: L("划词"))
+        selHdr.font = .systemFont(ofSize: 12.0, weight: .semibold); selHdr.textColor = GeekTheme.inkSecondary
+        GeekTheme.placeCentered(selHdr, x: headerX, width: 180, centerY: 0)
+        content.addSubview(selHdr); ocrLatex.selectionHeaderLabel = selHdr
+
+        let hkBtn = GeekButton(title: L("绑定快捷键 ›"), style: .ghost)
+        hkBtn.toolTip = L("在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）")
+        hkBtn.autoresizingMask = [.minXMargin]
+        hkBtn.onClick = { [weak self] in self?.revealGlobalShortcuts(.textTranslate, .translateReplace) }
+        content.addSubview(hkBtn); ocrLatex.textTransHotKeyBtn = hkBtn
+
+        let selCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 5))
+        selCard.autoresizingMask = [.width]
+        content.addSubview(selCard); ocrLatex.selectionCard = selCard
+
         ocrLatex.selectionBubbleSwitch = addSwitchRow(
-            L("选中文字后显示悬浮译标"), row: 4, isOn: true,
-            tip: L("在其他应用中鼠标拖选或双击文字后，光标附近浮出轻巧译标，点击即翻；优先零剪贴板读取，终端与 Electron 自动无损兼容，右键译标可快速关闭（需「辅助功能」权限）"),
-            in: trCard
+            L("选中文字后显示划词工具条"), row: 0, isOn: true,
+            tip: L("在其他应用中拖选或双击文字后，光标旁显示划词工具条。连按两次 Control 可用键盘操作，右键可自定义或关闭。需要「辅助功能」权限。"),
+            in: selCard
         ) { [weak self] on in
             self?.onAppConfigMutated? { $0.selectionBubbleEnabled = on }
             self?.relayoutOCRLatexCards()
         }
 
-        // 动态权限轻提醒（仅开启悬浮译标且未授「辅助功能」权限时展开）
+        // 动态权限轻提醒（仅开启划词工具条且未授「辅助功能」权限时展开）
         let axRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 40))
         axRow.autoresizingMask = [.width]
         let axDiv = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
@@ -89,21 +99,48 @@ extension TranslationSettingsWindow {
         let axDot = GeekDotLabel(frame: NSRect(x: insetX, y: 0, width: axBtn.frame.minX - insetX - 10, height: 40))
         axDot.autoresizingMask = [.width]
         axDot.dotColor = GeekTheme.amber
-        axDot.text = L("自动划词取词与悬浮译标需要「辅助功能」权限")
+        axDot.text = L("自动划词取词与划词工具条需要「辅助功能」权限")
         axRow.addSubview(axDot)
-        trCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
+        selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
+
+        // 划词动作胶囊自定义（多选 + 拖拽排序；只留 1 项自动缩为经典圆形译标）
+        let actTip = L("勾选动作并拖动排序，只留一项时显示单个图标。选中网址或路径才显示打开动作。点击相对路径时才查找本机文件。「贴便签」也可贴色卡或图片。")
+        let actRow = makeOCRLatexDynRow(L("划词工具条动作"), cardW: cardW, in: selCard, tip: actTip)
+        let actPill = GeekDropdownPill(symbol: "sparkles", items: [])
+        actPill.helpText = actTip
+        actPill.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
+        actPill.autoresizingMask = [.minXMargin]
+        actPill.onCustomClick = { [weak self] anchor in self?.presentSelectionActionsPopover(anchoredTo: anchor) }
+        actRow.addSubview(actPill)
+        ocrLatex.selectionActionsRow = actRow; ocrLatex.selectionActionsPill = actPill
+
+        // 划词搜索引擎（仅启用「搜索」动作时显示）
+        let searchTip = L("点击「搜索」时，MSnip 将选中文字合并成一行，取前 300 个字符，通过默认浏览器发送给所选搜索引擎。")
+        let searchRow = makeOCRLatexDynRow(L("划词搜索引擎"), cardW: cardW, in: selCard, tip: searchTip)
+        let searchSeg = GeekSegmentControl(items: SelectionSearchEngine.allCases.map(\.title), selectedIndex: 0)
+        searchSeg.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
+        searchSeg.autoresizingMask = [.minXMargin]
+        searchSeg.toolTip = searchTip
+        searchSeg.onSelect = { [weak self] idx in
+            let all = SelectionSearchEngine.allCases
+            guard all.indices.contains(idx) else { return }
+            self?.onAppConfigMutated? { $0.selectionSearchEngine = all[idx] }
+        }
+        searchRow.addSubview(searchSeg)
+        ocrLatex.selectionSearchRow = searchRow; ocrLatex.selectionSearchSegment = searchSeg
 
         (ocrLatex.textAutoMergeRow, ocrLatex.textAutoMergeSwitch) = addDynSwitchRow(
             L("划词时自动合并断行"), cardW: cardW, isOn: draft.autoMergeLineBreaks,
             tip: L("从 PDF、论文或终端划词取词时，自动将多行硬换行合并成连贯段落后再翻译（小窗内可随时点「合并断行」还原）"),
-            in: trCard
+            in: selCard
         ) { [weak self] on in self?.draft.autoMergeLineBreaks = on; self?.persistDraft() }
 
         (ocrLatex.textDictRow, ocrLatex.textDictSwitch) = addDynSwitchRow(
             L("查词自动显示系统词典"), cardW: cardW,
             tip: L("选中或输入 1–3 个词时，在译文上方同步展示 macOS 内建词典音标与释义"),
-            in: trCard, onToggle: bindBoolConfig(\.textTranslateShowDictionary)
+            in: selCard, onToggle: bindBoolConfig(\.textTranslateShowDictionary)
         )
+        refreshSelectionBarControls(with: appConfigProvider?() ?? AppConfig())
     }
 
     private func translationProviderSymbol(_ kind: TranslationProviderKind) -> String {
@@ -216,7 +253,7 @@ extension TranslationSettingsWindow {
     }
 
     func refreshTextTranslateHotKeyBadge() {
-        guard let btn = ocrLatex.textTransHotKeyBtn, let card = ocrLatex.transCard else { return }
+        guard let btn = ocrLatex.textTransHotKeyBtn, let card = ocrLatex.selectionCard ?? ocrLatex.transCard else { return }
         let cfg = appConfigProvider?() ?? AppConfig()
         let combo = cfg.hotKeysEnabled ? cfg.activeCombo(for: .textTranslate)?.displayString : nil
         btn.title = combo.map { L("划词快捷键 · %@ ›", $0) } ?? L("绑定快捷键 ›")
@@ -225,29 +262,143 @@ extension TranslationSettingsWindow {
         btn.frame.origin.x = card.frame.maxX - 16 - btnW
     }
 
+    func refreshSelectionBarControls(with cfg: AppConfig) {
+        let actions = SelectionActionKind.sanitized(cfg.selectionBubbleActions)
+        if let pill = ocrLatex.selectionActionsPill {
+            let primary = actions.filter { !$0.isContextOnly }
+            let preview = primary.isEmpty ? actions : primary
+            pill.symbolName = actions.count == 1 ? actions[0].symbolName : "sparkles"
+            pill.customDisplayTitle = actions.count <= 3
+                ? actions.map(\.title).joined(separator: " · ")
+                : L("%@ 等 %@ 项", preview.prefix(2).map(\.title).joined(separator: " · "), actions.count)
+        }
+        if let idx = SelectionSearchEngine.allCases.firstIndex(of: cfg.selectionSearchEngine) {
+            ocrLatex.selectionSearchSegment?.selectedIndex = idx
+        }
+    }
+
+    func presentSelectionActionsPopover(anchoredTo anchor: NSView) {
+        let currentState: () -> (order: [SelectionActionKind], enabled: Set<SelectionActionKind>) = { [weak self] in
+            let cfg = self?.appConfigProvider?() ?? AppConfig()
+            let active = SelectionActionKind.sanitized(cfg.selectionBubbleActions)
+            let order = SelectionActionKind.fullOrder(cfg.selectionBubbleActionOrder.isEmpty ? active : cfg.selectionBubbleActionOrder)
+            return (order, Set(active))
+        }
+        let commitState: ([SelectionActionKind], Set<SelectionActionKind>, Bool) -> Void = { [weak self, weak anchor] order, enabled, announce in
+            guard let self else { return }
+            let full = SelectionActionKind.fullOrder(order)
+            let active = SelectionActionKind.sanitized(full.filter { enabled.contains($0) })
+            self.onAppConfigMutated? {
+                $0.selectionBubbleActionOrder = full
+                $0.selectionBubbleActions = active
+            }
+            let updated = self.appConfigProvider?() ?? AppConfig()
+            self.refreshSelectionBarControls(with: updated)
+            if announce {
+                self.relayoutOCRLatexCards()
+                if let anchor { GeekAccessibility.announceValueChange(anchor) }
+            }
+        }
+        let makeItems: () -> [MSnipOptionItem] = {
+            let state = currentState()
+            return state.order.map { kind in
+                MSnipOptionItem(
+                    id: kind.rawValue,
+                    title: kind.title,
+                    subtitle: kind.subtitle,
+                    symbol: kind.symbolName,
+                    isSelected: state.enabled.contains(kind)
+                )
+            }
+        }
+        MSnipOptionPopover.shared.showMultiSelect(
+            anchoredTo: anchor,
+            dark: GeekTheme.isDark,
+            headerTitle: L("划词工具条动作"),
+            headerSubtitle: L("勾选按钮并拖动或 ⌥↑/↓ 排序（至少留 1 项）"),
+            reordersAllItems: true,
+            itemsProvider: makeItems,
+            minWidth: max(316, anchor.bounds.width),
+            maxWidth: 380,
+            onReorder: { fromIdx, toIdx in
+                var (order, enabled) = currentState()
+                guard order.indices.contains(fromIdx), order.indices.contains(toIdx), fromIdx != toIdx else { return }
+                let moved = order.remove(at: fromIdx)
+                order.insert(moved, at: toIdx)
+                commitState(order, enabled, false)
+            },
+            onBatchToggle: { pickedItems, targetSelected in
+                var (order, enabled) = currentState()
+                let before = enabled
+                let kinds = pickedItems.compactMap { SelectionActionKind(rawValue: $0.id) }
+                if targetSelected {
+                    enabled.formUnion(kinds)
+                } else {
+                    for kind in kinds where enabled.contains(kind) {
+                        guard enabled.count > 1 else { break }
+                        enabled.remove(kind)
+                    }
+                }
+                guard enabled != before else { return }
+                commitState(order, enabled, true)
+            },
+            onToggle: { _, picked in
+                guard let kind = SelectionActionKind(rawValue: picked.id) else { return }
+                var (order, enabled) = currentState()
+                if enabled.contains(kind) {
+                    guard enabled.count > 1 else { NSSound.beep(); return }
+                    enabled.remove(kind)
+                } else {
+                    enabled.insert(kind)
+                }
+                commitState(order, enabled, true)
+            }
+        )
+    }
+
     func layoutTranslateSection(topY startY: CGFloat) -> CGFloat {
-        guard let trCard = ocrLatex.transCard else { return startY }
+        guard let trCard = ocrLatex.transCard, let selCard = ocrLatex.selectionCard else { return startY }
         if let hdr = ocrLatex.transHeaderLabel {
             GeekTheme.placeCentered(hdr, x: trCard.frame.minX + 16, width: 180, centerY: startY + 8.0)
         }
+        trCard.frame.origin.y = startY + 24
+        trCard.frame.size.height = 44 * 4
+
+        let selHeaderY = trCard.frame.maxY + 20
+        if let hdr = ocrLatex.selectionHeaderLabel {
+            GeekTheme.placeCentered(hdr, x: selCard.frame.minX + 16, width: 180, centerY: selHeaderY + 8.0)
+        }
         if let btn = ocrLatex.textTransHotKeyBtn {
             refreshTextTranslateHotKeyBadge()
-            btn.frame.origin.y = startY - 4
+            btn.frame.origin.y = selHeaderY - 4
         }
-        trCard.frame.origin.y = startY + 24
+        selCard.frame.origin.y = selHeaderY + 24
 
-        let showAXHint = (ocrLatex.selectionBubbleSwitch?.isOn == true) && !AXIsProcessTrusted()
+        let bubbleOn = (ocrLatex.selectionBubbleSwitch?.isOn == true)
+        let showAXHint = bubbleOn && !AXIsProcessTrusted()
+        let actions = SelectionActionKind.sanitized((appConfigProvider?() ?? AppConfig()).selectionBubbleActions)
+        let showSearch = bubbleOn && actions.contains(.search)
         let rows: [(GeekFlippedView?, Bool)] = [
             (ocrLatex.selectionAXHintRow, showAXHint),
+            (ocrLatex.selectionActionsRow, bubbleOn),
+            (ocrLatex.selectionSearchRow, showSearch),
             (ocrLatex.textAutoMergeRow, true),
             (ocrLatex.textDictRow, true)
         ]
-        var y: CGFloat = 44 * 5
+        var y: CGFloat = 44
         for (row, vis) in rows {
             row?.isHidden = !vis
             if vis, let r = row { r.frame.origin.y = y; y += r.frame.height }
         }
-        trCard.frame.size.height = y
-        return trCard.frame.maxY
+        selCard.frame.size.height = y
+        return selCard.frame.maxY
+    }
+
+    /// 右键划词工具条点「自定义动作条…」时直达「识字与翻译」页并滚至「划词」卡片
+    func revealSelectionSettingsSection() {
+        show(tab: .ocrAndLatex)
+        if let selCard = ocrLatex.selectionCard {
+            ocrLatex.scrollView?.documentView?.scrollToVisible(selCard.frame.insetBy(dx: 0, dy: -28))
+        }
     }
 }

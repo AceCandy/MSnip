@@ -49,13 +49,16 @@ final class OCRLatexSettingsControls {
     var latexTestRow: GeekFlippedView?; var latexTestBtn: GeekButton?; var latexTestStatusLabel: NSTextField?
     var latexTestTask: Task<Void, Never>?
 
-    // 3) 翻译（聚合截图翻译 + 划词与词典偏好）
+    // 3) 翻译与划词（翻译主卡 + 独立划词卡）
     var transHeaderLabel: NSTextField?; var transCard: GeekCardView?
+    var selectionHeaderLabel: NSTextField?; var selectionCard: GeekCardView?
     var transModeSegment: GeekSegmentControl?
     var textPlacementSegment: GeekSegmentControl?
     var transEnginePill: GeekDropdownPill?
     var textTransHotKeyBtn: GeekButton?
     var selectionBubbleSwitch: GeekToggleSwitch?; var selectionAXHintRow: GeekFlippedView?
+    var selectionActionsRow: GeekFlippedView?; var selectionActionsPill: GeekDropdownPill?
+    var selectionSearchRow: GeekFlippedView?; var selectionSearchSegment: GeekSegmentControl?
     var textAutoMergeRow: GeekFlippedView?; var textAutoMergeSwitch: GeekToggleSwitch?
     var textDictRow: GeekFlippedView?; var textDictSwitch: GeekToggleSwitch?
 
@@ -529,6 +532,7 @@ extension TranslationSettingsWindow {
         if let oIdx = OCRDefaultPresentation.allCases.firstIndex(of: appCfg.ocrPresentation) { ocrLatex.ocrModeSegment?.selectedIndex = oIdx }
         syncOCRAutoPolicyControls(with: appCfg.ocrAutoPolicy)
         ocrLatex.selectionBubbleSwitch?.isOn = appCfg.selectionBubbleEnabled
+        refreshSelectionBarControls(with: appCfg)
         if let pIdx = TextTranslateWindowPlacement.allCases.firstIndex(of: appCfg.textTranslatePlacement) {
             ocrLatex.textPlacementSegment?.selectedIndex = pIdx
         }
@@ -560,14 +564,14 @@ extension TranslationSettingsWindow {
     }
 
     func relayoutOCRLatexCards() {
-        guard let trCard = ocrLatex.transCard, let ocrCard = ocrLatex.ocrCard, let lxCard = ocrLatex.latexCard else { return }
+        guard let trCard = ocrLatex.transCard, let selCard = ocrLatex.selectionCard, let ocrCard = ocrLatex.ocrCard, let lxCard = ocrLatex.latexCard else { return }
         syncOCRLatexEnginePills()
 
         let viewW = ocrLatex.scrollView?.bounds.width ?? Self.defaultWindowSize.width
         let cardX = Self.adaptiveSidePad(for: viewW)
         let cardW = max(480, viewW - cardX * 2)
         let headerX = cardX + 16
-        for card in [trCard, ocrCard, lxCard] {
+        for card in [trCard, selCard, ocrCard, lxCard] {
             if abs(card.frame.minX - cardX) > 0.5 || abs(card.frame.width - cardW) > 0.5 {
                 card.frame.origin.x = cardX
                 card.frame.size.width = cardW

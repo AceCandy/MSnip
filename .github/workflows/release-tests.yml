@@ -1,0 +1,35 @@
+name: Release regression
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run optimized tests without downloading language packs
+        run: |
+          sw_vers
+          if [[ "${{ matrix.os }}" == macos-15 ]]; then
+            # 15.x 的默认 Xcode 16 无法编译 NSGlassEffectView。只切换 SDK，仍在 15.x 运行。
+            test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+            xcodes=(/Applications/Xcode_26*.app)
+            export DEVELOPER_DIR="${xcodes[0]}/Contents/Developer"
+            swift --version
+            bash scripts/test-release.sh --translation
+          else
+            swift --version
+            bash scripts/test-release.sh
+          fi

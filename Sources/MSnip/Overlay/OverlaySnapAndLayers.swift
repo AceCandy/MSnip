@@ -650,12 +650,16 @@ final class OverlayDimAndSnapView: NSView {
 
 /// 独立 GPU 缓存的快捷键提示卡（内容仅在模式切换时绘制一次，避让移动零 `blur: 22` 重绘）
 final class OverlayShortcutTipsView: GlassOverlayBarView {
+    private static let keyFont = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+    private static let descFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+    private static let hdrTitleFont = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+    private static let hdrHintFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
     private static let keycapKeyAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12.5, weight: .bold),
+        .font: keyFont,
         .foregroundColor: MSnipUITheme.inkPrimary
     ]
     private static let keycapDescAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 13.5, weight: .medium),
+        .font: descFont,
         .foregroundColor: MSnipUITheme.inkPrimary
     ]
     private static var textSizeCache: [String: CGSize] = [:]
@@ -696,13 +700,20 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
         self.contentSignature = signature
         self.rows = rows()
         self.hideKey = hideKey
+        let padX: CGFloat = 14, colGap: CGFloat = 10, rowStep: CGFloat = 28
         var maxCap: CGFloat = 0, maxDesc: CGFloat = 0
         for row in self.rows {
-            maxCap = max(maxCap, max(26, ceil(Self.cachedSize(row.key, isKey: true).width + 16)))
+            maxCap = max(maxCap, max(24, ceil(Self.cachedSize(row.key, isKey: true).width + 12)))
             maxDesc = max(maxDesc, ceil(Self.cachedSize(row.desc, isKey: false).width))
         }
         self.maxKeyCapW = maxCap
-        let sz = CGSize(width: max(224, ceil(36 + maxCap + 14 + maxDesc)), height: ceil(40 + CGFloat(self.rows.count) * 32 - 6 + 15))
+        let hdrLeftW = ceil((L("快捷键操作") as NSString).size(withAttributes: [.font: Self.hdrTitleFont]).width)
+        let hdrRightW = ceil((L("按 %@ 隐藏", hideKey) as NSString).size(withAttributes: [.font: Self.hdrHintFont]).width)
+        let hdrMinW = padX * 2 + hdrLeftW + 16 + hdrRightW
+        let sz = CGSize(
+            width: max(204, max(hdrMinW, ceil(padX * 2 + maxCap + colGap + maxDesc))),
+            height: ceil(38 + CGFloat(self.rows.count) * rowStep - 6 + 12)
+        )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         setFrameSize(sz)
@@ -720,26 +731,26 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
             ctx.drawRoundedRect(rect.insetBy(dx: 0.5, dy: 0.5), radius: 12, fill: MSnipUITheme.cardBg.cgColor, stroke: MSnipUITheme.borderStrong.cgColor)
         }
 
-        let padX: CGFloat = 18
-        let hdrH: CGFloat = 31
-        GeekTheme.drawText(L("快捷键操作"), in: CGRect(x: padX, y: 0, width: rect.width * 0.5, height: hdrH), font: .systemFont(ofSize: 12.0, weight: .bold), color: MSnipUITheme.accent)
-        GeekTheme.drawText(L("按 %@ 隐藏", hideKey), in: CGRect(x: padX, y: 0, width: rect.width - padX * 2, height: hdrH), font: .systemFont(ofSize: 11.0, weight: .medium), color: MSnipUITheme.inkMuted, align: .right)
+        let padX: CGFloat = 14
+        let hdrH: CGFloat = 29
+        GeekTheme.drawText(L("快捷键操作"), in: CGRect(x: padX, y: 0, width: rect.width * 0.55, height: hdrH), font: Self.hdrTitleFont, color: MSnipUITheme.accent)
+        GeekTheme.drawText(L("按 %@ 隐藏", hideKey), in: CGRect(x: padX, y: 0, width: rect.width - padX * 2, height: hdrH), font: Self.hdrHintFont, color: MSnipUITheme.inkMuted, align: .right)
         ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)
-        ctx.fill(CGRect(x: padX, y: 31, width: rect.width - padX * 2, height: 1))
+        ctx.fill(CGRect(x: padX, y: hdrH, width: rect.width - padX * 2, height: 1))
 
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let capFill = useGlass
             ? (isDark ? MSnipUITheme.rgba(0xFFFFFF24) : MSnipUITheme.rgba(0x00000011))
             : MSnipUITheme.subtleFill
-        let keySpineRightX = round(padX + maxKeyCapW), descLeftX = round(keySpineRightX + 14)
+        let keySpineRightX = round(padX + maxKeyCapW), descLeftX = round(keySpineRightX + 10)
         for (idx, row) in rows.enumerated() {
-            let rowTopY = round(41 + CGFloat(idx) * 32)
+            let rowTopY = round(38 + CGFloat(idx) * 28)
             let kSz = Self.cachedSize(row.key, isKey: true)
-            let capW = max(26, ceil(kSz.width + 16))
-            let capRect = CGRect(x: keySpineRightX - capW, y: rowTopY, width: capW, height: 24)
+            let capW = max(24, ceil(kSz.width + 12))
+            let capRect = CGRect(x: keySpineRightX - capW, y: rowTopY, width: capW, height: 22)
             ctx.drawRoundedRect(capRect.insetBy(dx: 0.5, dy: 0.5), radius: 5.5, fill: capFill.cgColor, stroke: MSnipUITheme.borderStrong.cgColor)
-            GeekTheme.drawText(row.key, in: capRect.insetBy(dx: 4, dy: 0), font: .systemFont(ofSize: 12.5, weight: .bold), color: MSnipUITheme.inkPrimary, align: .center)
-            GeekTheme.drawText(row.desc, in: CGRect(x: descLeftX, y: rowTopY, width: max(40, rect.width - descLeftX - padX), height: 24), font: .systemFont(ofSize: 13.5, weight: .medium), color: MSnipUITheme.inkPrimary)
+            GeekTheme.drawText(row.key, in: capRect.insetBy(dx: 3, dy: 0), font: Self.keyFont, color: MSnipUITheme.inkPrimary, align: .center)
+            GeekTheme.drawText(row.desc, in: CGRect(x: descLeftX, y: rowTopY, width: max(40, rect.width - descLeftX - padX), height: 22), font: Self.descFont, color: MSnipUITheme.inkPrimary)
         }
     }
 }

@@ -189,6 +189,7 @@ enum HotKeyConflictScanner {
 
     /// 通过 Carbon `kEventHotKeyExclusive` 瞬时探测某热键是否已被系统或其他常驻应用独占注册
     static func probeExclusive(combo: KeyCombo) -> Bool {
+        guard !combo.isDoubleTap, !combo.isModifierOnly else { return false }
         var ref: EventHotKeyRef?
         let id = EventHotKeyID(signature: probeSignature, id: 9001)
         let status = RegisterEventHotKey(

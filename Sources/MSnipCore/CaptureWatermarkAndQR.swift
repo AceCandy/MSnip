@@ -238,8 +238,9 @@ public struct OverlayToolbarLayout {
     }
 
     /// 优先放在选区下方。靠近屏幕顶底且两栏横向相撞时，给竖条留出最小高度，避免两栏隔开。
+    /// 当选区上下都放不下而回落到选区内部底缘时，与选区底边/右边保持均匀 12pt 内间隙（选区宽度接近主栏时水平居中对齐）。
     public func automaticOrigin(size: CGSize, showPills: Bool) -> CGPoint {
-        let x = min(max(safeBounds.minX + 10, selection.maxX - size.width), safeBounds.maxX - size.width - 10).rounded()
+        var x = min(max(safeBounds.minX + 10, selection.maxX - size.width), safeBounds.maxX - size.width - 10).rounded()
         var below = selection.maxY + 10
         var above = selection.minY - 10 - size.height
         if showPills && x < anchor.maxX + gap && x + size.width + gap > anchor.minX {
@@ -252,7 +253,15 @@ public struct OverlayToolbarLayout {
         } else if above >= safeBounds.minY {
             y = above
         } else {
-            y = max(safeBounds.minY, min(selection.maxY - size.height - 12, safeBounds.maxY - size.height))
+            let innerInset: CGFloat = 12
+            let rawX: CGFloat = (selection.width >= size.width + innerInset * 2)
+                ? (selection.maxX - size.width - innerInset)
+                : (selection.midX - size.width * 0.5)
+            // safeBounds 左右本身留有 6pt 外边距，再内收 6pt 即可在全屏选区时与底部 12pt 保持一致
+            let minInnerX = safeBounds.minX + 6
+            let maxInnerX = max(minInnerX, safeBounds.maxX - size.width - 6)
+            x = min(max(minInnerX, rawX), maxInnerX).rounded()
+            y = max(safeBounds.minY, min(selection.maxY - size.height - innerInset, safeBounds.maxY - size.height))
         }
         return CGPoint(x: x, y: y.rounded())
     }

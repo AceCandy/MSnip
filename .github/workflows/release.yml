@@ -16,8 +16,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-tests:
+    if: vars.MSNIP_RELEASE_SIGNING == 'true'
+    uses: ./.github/workflows/release-tests.yml
+    permissions:
+      contents: read
+
   release:
     if: vars.MSNIP_RELEASE_SIGNING == 'true'
+    needs: release-tests
     runs-on: macos-26  # 与 CI 一致，用最新工具链，体积与本地打包接近
     environment: release
     timeout-minutes: 60

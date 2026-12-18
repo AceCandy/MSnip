@@ -133,6 +133,7 @@ extension OverlayView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        didDragSelection = false
         autoSnap.clickSequence &+= 1
         if let win = window, !win.isKeyWindow { NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil) }
         window?.makeFirstResponder(self)
@@ -385,11 +386,14 @@ extension OverlayView {
             else { setNeedsDisplay(oldB); setNeedsDisplay(resized.bounds.insetBy(dx: -110, dy: -48)) }
             invalidateMagnifierMove(from: prevPt, to: p)
         }
+        // 单击选区内部也会进入 movingSelection，拖动后又可能回到原位，按实际拖拽事件判断。
+        if isDraggingSelectionBox { didDragSelection = true }
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let op = dragOp else { return }
         dragOp = nil
+        lastSelectionDragEnd = didDragSelection ? event.timestamp : nil
 
         switch op {
         case .pendingSnapOrCreate(let anchor, let snapRect):

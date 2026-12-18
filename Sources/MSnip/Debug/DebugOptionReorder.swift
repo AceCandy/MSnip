@@ -3,6 +3,105 @@ import AppKit
 import MSnipCore
 
 extension DebugSettingsSnapshot {
+    /// 不触碰真实选区和剪贴板。逐个核对动作的屏幕位置、旁白名称，以及鼠标以外的触发方式。
+    @MainActor
+    static func auditSelectionBar() -> [String] {
+        var failures = SelectionTextGrabber.auditAutomaticCopy()
+        guard let input = SelectionRelativePath("src/main.swift:42") else { return ["Selection: relative path not recognized"] }
+        for actions in [[SelectionResolvedAction.standard(.translate)],
+                        [.openRelativePath(input), .standard(.copy)],
+                        [.standard(.copy), .standard(.translate), .standard(.speak)]] {
+            let bar = SelectionActionBarView(actions: actions)
+            let panel = SelectionBubbleController.makePanel(frame: bar.bounds)
+            panel.contentView = bar
+            panel.initialFirstResponder = bar
+            defer { panel.contentView = nil }
+            if panel.level.rawValue <= NSWindow.Level.popUpMenu.rawValue || !panel.styleMask.contains(.nonactivatingPanel) {
+                failures.append("Selection: expected a nonactivating toolbar above popup windows, got level \(panel.level.rawValue)")
+            }
+            var fired: [SelectionResolvedAction] = []
+            bar.onTrigger = { fired.append($0) }
+            guard !panel.canBecomeKey, !bar.acceptsFirstResponder, bar.keyboardIndex == nil, bar.accessibilityRole() == .toolbar,
+                  let buttons = bar.accessibilityChildren() as? [NSAccessibilityElement], buttons.count == actions.count else {
+                failures.append("Selection: missing toolbar buttons or unexpected keyboard capture")
+                continue
+            }
+            for (index, button) in buttons.enumerated() {
+                let frame = button.accessibilityFrame()
+                let hit = bar.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY))
+                if frame.height != bar.bounds.height || (actions.count > 1 && frame.width != 28) {
+                    failures.append("Selection: button \(index) does not use the full toolbar height")
+                }
+                if button.accessibilityRole() != .button || button.accessibilityLabel() != actions[index].title
+                    || frame.isEmpty || hit as? NSAccessibilityElement !== button || !button.accessibilityPerformPress() {
+                    failures.append("Selection: inaccessible button \(index)")
+                }
+            }
+            if fired != actions { failures.append("Selection: wrong actions via VoiceOver") }
+            fired.removeAll()
+            for rect in bar.slotRects {
+                let top = NSPoint(x: rect.midX, y: 1)
+                let bottom = NSPoint(x: rect.midX, y: bar.bounds.height - 1)
+                func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: bar.convert(point, to: nil), modifierFlags: [],
+                        timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                }
+                if let down = mouse(.leftMouseDown, at: top), let up = mouse(.leftMouseUp, at: bottom) {
+                    bar.mouseDown(with: down)
+                    bar.mouseUp(with: up)
+                }
+            }
+            if fired != actions { failures.append("Selection: missed toolbar button edges") }
+            fired.removeAll()
+            panel.allowKey = true
+            guard bar.acceptsFirstResponder, panel.makeFirstResponder(bar) else {
+                failures.append("Selection: cannot focus action bar")
+                continue
+            }
+            for (key, chars) in [(124, "\u{f703}"), (49, " "), (48, "\t"), (36, "\r")] {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                    isARepeat: false, keyCode: UInt16(key)) else { continue }
+                bar.keyDown(with: event)
+            }
+            if fired != [actions[1 % actions.count], actions[2 % actions.count]] {
+                failures.append("Selection: arrow/Tab or activation key selected the wrong action")
+            }
+        }
+        return failures
+    }
+
+    /// 用虚构的同名路径验证候选面板，不查询 Spotlight，也不打开任何真实文件。
+    @MainActor
+    static func auditPathChooser(anchor: NSView, dir: URL, suffix: String) -> [String] {
+        let paths = ["/Projects/Reader/src/main.swift", "/Projects/Writer/src/main.swift"].map {
+            SelectionLocalPath(url: URL(fileURLWithPath: $0, isDirectory: false), isDirectory: false,
+                               isImage: false, isExecutableOrBundle: false)
+        }
+        let options = SelectionFileLookup.choices(paths)
+        let full = Array(repeating: paths[0], count: SelectionRelativePath.menuLimit)
+        guard options.map(\.title) == ["/Projects/Reader/src", "/Projects/Writer/src"],
+              SelectionFileLookup.choices(full + paths).count == full.count else {
+            return ["Selection: path candidate order or limit"]
+        }
+        var selection: [Int] = []
+        MSnipOptionPopover.shared.showSingleSelect(anchoredTo: anchor, dark: GeekTheme.isDark, headerTitle: "main.swift:42",
+            items: options, minWidth: 218, maxWidth: 440, animates: false) { row, _ in selection.append(row) }
+        guard let root = MSnipOptionPopover.shared.debugContentView,
+              let table = root.subviews.compactMap({ ($0 as? NSScrollView)?.documentView as? OptionPopoverTableView }).first else {
+            return ["Selection: missing path chooser"]
+        }
+        root.appearance = GeekTheme.windowAppearance
+        table.reloadData()
+        table.layoutSubtreeIfNeeded()
+        writePNG(root, named: "\(suffix)-pop-selection-path", to: dir, background: GeekTheme.cardBg)
+        guard let rows = table.accessibilityChildren() as? [NSAccessibilityElement], rows.count == paths.count,
+              rows[1].accessibilityLabel() == options[1].title, rows[1].accessibilityPerformPress(), selection == [1] else {
+            return ["Selection: path chooser accessibility or wrong action"]
+        }
+        return []
+    }
+
     /// 与真实清单共用行视图、拖动预览和排序回调，数据全在内存里，不启动翻译或读写设置。
     @MainActor
     static func auditComparePopover(anchor: NSView, dir: URL, suffix: String) -> [String] {
@@ -119,6 +218,82 @@ extension DebugSettingsSnapshot {
             if moves != 7 || items[2].id != "llm" { failures.append("Compare: keyboard focus must follow the moved row") }
         }
         return failures
+    }
+
+    /// 划词动作勾选或取消勾选均保持原位不跳动，仅在拖动或 ⌥↑/↓ 时改变行顺序。
+    @MainActor
+    static func auditSelectionOptions(anchor: NSView) -> [String] {
+        var config = AppConfig()
+        let original = config.selectionBubbleActions
+        let initialOrder = config.selectionBubbleActionOrder.map(\.rawValue)
+        let settings = TranslationSettingsWindow()
+        settings.appConfigProvider = { config }
+        settings.onAppConfigMutated = { $0(&config) }
+        settings.presentSelectionActionsPopover(anchoredTo: anchor)
+        guard let root = MSnipOptionPopover.shared.debugContentView,
+              let table = root.subviews.compactMap({ ($0 as? NSScrollView)?.documentView as? OptionPopoverTableView }).first,
+              table.options.map(\.id) == initialOrder,
+              let speak = table.options.firstIndex(where: { $0.id == SelectionActionKind.speak.rawValue }),
+              let rows = table.accessibilityChildren() as? [NSAccessibilityElement],
+              rows.indices.contains(speak), rows[speak].accessibilityPerformPress(),
+              config.selectionBubbleActions == original + [.speak],
+              table.options.map(\.id) == initialOrder else { return ["Selection: cannot enable Speak in place"] }
+        func press(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) {
+            let text = code == 49 ? " " : (code == 126 ? "\u{f700}" : "\u{f701}")
+            guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+            else { return }
+            table.keyDown(with: key)
+        }
+        press(49)
+        guard config.selectionBubbleActions == original, table.options.map(\.id) == initialOrder else {
+            return ["Selection: Space toggled the wrong row or shifted order"]
+        }
+        // 取消靠前的已勾选项时不应跳到底部，再次勾选应原位恢复原有相对顺序
+        guard table.onRowClicked?(1, false) == true,
+              table.options.map(\.id) == initialOrder,
+              !table.options[1].isSelected,
+              table.reorderableCount == initialOrder.count,
+              table.onRowClicked?(1, false) == true,
+              config.selectionBubbleActions == original else {
+            return ["Selection: unchecking top item shifted rows or broke reorder grips"]
+        }
+        table.onSelectAllToggle?()
+        table.onSelectAllToggle?()
+        press(125, .shift)
+        press(125, .shift)
+        let expected: [SelectionActionKind] = [.openLink, .openPath, .translate, .search]
+        guard config.selectionBubbleActions == expected, table.options.map(\.id) == initialOrder else {
+            return ["Selection: Shift-Down range check failed in stable order"]
+        }
+        press(126, .option)
+        guard config.selectionBubbleActions == [.openLink, .openPath, .search, .translate] else {
+            return ["Selection: Option-Up did not reorder in place"]
+        }
+
+        // 批量勾选到达上限，原目标被禁用后，确认与排序键都不能误改第一行。
+        var selected = ["A"], changes = 0
+        MSnipOptionPopover.shared.showMultiSelect(
+            anchoredTo: anchor, dark: true, headerTitle: "Limit", maxSelection: 2,
+            itemsProvider: {
+                ["A", "B", "C", "D"].map {
+                    MSnipOptionItem(id: $0, title: $0, isSelected: selected.contains($0),
+                                    isEnabled: selected.count < 2 || selected.contains($0))
+                }
+            },
+            onReorder: { _, _ in changes += 1 },
+            onBatchToggle: { items, _ in selected += items.map(\.id) },
+            onToggle: { _, _ in changes += 1 }
+        )
+        guard let limited = MSnipOptionPopover.shared.debugContentView?.subviews.compactMap({
+            ($0 as? NSScrollView)?.documentView as? OptionPopoverTableView
+        }).first, limited.onRowClicked?(3, true) == true else { return ["Compare: missing capped selection"] }
+        limited.onConfirmHighlight?(false)
+        limited.onMoveHighlight?(1, true)
+        guard changes == 0, selected == ["A", "B"] else { return ["Compare: disabled target changed another row"] }
+        limited.onMoveHighlight?(1, false)
+        limited.onConfirmHighlight?(false)
+        return changes == 1 ? [] : ["Compare: arrow navigation did not recover"]
     }
 }
 #endif

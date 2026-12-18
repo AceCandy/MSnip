@@ -53,7 +53,7 @@ extension TranslationSettingsWindow {
         permCard.addHairline(atY: rowH)
         axPermRow = GeekDotLabel(frame: NSRect(x: insetX, y: rowH, width: cardW - insetX * 2, height: rowH))
         axPermRow.autoresizingMask = [.width]
-        axPermRow.toolTip = L("用于窗口与控件自动吸附、划词自动取词与悬浮译标、译文一键回填，以及编辑器内置终端粘贴适配")
+        axPermRow.toolTip = L("用于窗口与控件自动吸附、选区读取与划词工具条、译文一键回填，以及编辑器内置终端粘贴适配")
         permCard.addSubview(axPermRow)
         axPermBtn = GeekButton(title: L("前往开启"), style: .subtle)
         axPermBtn.frame = NSRect(x: cardW - insetX - 84, y: rowH + segY, width: 84, height: segH)
@@ -88,7 +88,7 @@ extension TranslationSettingsWindow {
             guard all.indices.contains(idx), all[idx] != MSnipInterfaceLanguage.current() else { return }
             MSnipInterfaceLanguage.apply(all[idx])
             ToastHUD.show(message: L("界面语言将在重启 MSnip 后切换"), actionTitle: L("立即重启 ›"), essential: true) {
-                MSnipRelauncher.relaunch()
+                MSnipRelauncher.relaunch(arguments: ["--settings"])
             }
         }
         loginSwitch = addSwitchRow(L("开机自动启动"), row: 3, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }

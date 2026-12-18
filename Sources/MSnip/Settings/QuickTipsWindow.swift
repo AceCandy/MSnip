@@ -271,19 +271,19 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
         let textW = W - textX
 
         let titleLbl = NSTextField.msnipLabel(item.title, size: 12.8, weight: .semibold, color: GeekTheme.inkPrimary, truncate: .byTruncatingTail)
-        titleLbl.frame = NSRect(x: textX, y: 0, width: textW, height: 17)
-
         let detailLbl = NSTextField(wrappingLabelWithString: "")
         detailLbl.attributedStringValue = Self.attributedDetail(item.detail, fontSize: 11.4, color: GeekTheme.inkSecondary)
         detailLbl.setAccessibilityLabel(Self.plainText(from: item.detail))
         detailLbl.preferredMaxLayoutWidth = textW
-        let detailH = ceil(detailLbl.sizeThatFits(NSSize(width: textW, height: 80)).height)
-        detailLbl.frame = NSRect(x: textX, y: titleLbl.frame.maxY + 2, width: textW, height: detailH)
-
-        let rowH = max(iconSize + 2, detailLbl.frame.maxY)
+        // 译文换行时整行增高，图标仍与标题和正文整体居中。
+        let detailH = ceil(detailLbl.sizeThatFits(NSSize(width: textW, height: .greatestFiniteMagnitude)).height)
+        titleLbl.frame = NSRect(x: textX, y: 0, width: textW, height: 17)
+        detailLbl.frame = NSRect(x: textX, y: titleLbl.frame.maxY + 1, width: textW, height: detailH)
+        let rowH = detailLbl.frame.maxY
         let row = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: W, height: rowH))
 
-        let iconView = GeekCustomDrawView(frame: NSRect(x: 0, y: 2, width: iconSize, height: iconSize)) { view, ctx, b in
+        let iconY = round((rowH - iconSize) * 0.5)
+        let iconView = GeekCustomDrawView(frame: NSRect(x: 0, y: iconY, width: iconSize, height: iconSize)) { view, ctx, b in
             let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let c = MSnipUITheme.rgba(dark ? item.tone.darkHex : item.tone.lightHex)
             ctx.fillRoundedRect(b, radius: 8.5, color: c.withAlphaComponent(dark ? 0.16 : 0.11).cgColor)
@@ -310,6 +310,8 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
         alignment: NSTextAlignment = .left
     ) -> NSAttributedString {
         let para = NSMutableParagraphStyle()
+        // 图钉、移动等内联图标会撑高行框。给纯文字相同的行高，保持基线对齐。
+        para.minimumLineHeight = 16
         para.lineSpacing = 1.6
         para.alignment = alignment
         let baseAttrs: [NSAttributedString.Key: Any] = [
@@ -339,7 +341,7 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
                     symStr.addAttribute(.foregroundColor, value: entry.tint, range: NSRange(location: 0, length: symStr.length))
                     result.replaceCharacters(in: range, with: symStr)
                 } else {
-                    result.replaceCharacters(in: range, with: "")
+                    result.replaceCharacters(in: range, with: plainText(from: entry.token))
                 }
                 range = (result.string as NSString).range(of: entry.token)
             }
@@ -348,8 +350,8 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
     }
 
     private static func plainText(from raw: String) -> String {
-        raw.replacingOccurrences(of: "{pin}", with: "")
-            .replacingOccurrences(of: "{move}", with: "")
+        raw.replacingOccurrences(of: "{pin}", with: L("图钉"))
+            .replacingOccurrences(of: "{move}", with: L("移动图标"))
             .replacingOccurrences(of: "{help}", with: "?")
     }
 
@@ -359,31 +361,37 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
                 symbol: "pin.fill",
                 tone: IconTone(darkHex: 0xFF9F0AFF, lightHex: 0xE67E00FF),
                 title: L("窗口固定"),
-                detail: L("设置、识字和翻译窗失去焦点会自动关闭释放内存，常驻点右上角 {pin} 图钉。")
+                detail: L("点击右上角的 {pin} 固定设置、识字或翻译窗口，切换应用时也能保持打开。")
             ),
             TipItem(
                 symbol: "text.viewfinder",
                 tone: IconTone(darkHex: 0x4DA3FFFF, lightHex: 0x0A6EF0FF),
                 title: L("贴图选字"),
-                detail: L("桌面贴图里可以直接划选并复制文字；全是字拖不动时，按住 ⌥ 拖动，或拖悬停工具栏的 {move} 移动图标。")
+                detail: L("可直接划选并复制贴图文字。按住 ⌥ 拖动，或用工具栏的 {move} 移动贴图。")
             ),
             TipItem(
                 symbol: "terminal.fill",
                 tone: IconTone(darkHex: 0xA78BFAFF, lightHex: 0x6D4AFFff),
-                title: L("终端贴路径"),
-                detail: L("截完图切回终端按 ⌘V 会贴出临时 PNG 路径，不用先存再拖。")
+                title: L("终端粘贴"),
+                detail: L("截图后在终端按 ⌘V，即可粘贴临时 PNG 文件的路径。")
             ),
             TipItem(
                 symbol: "arrow.uturn.backward.circle.fill",
                 tone: IconTone(darkHex: 0xFF6B81FF, lightHex: 0xE03E52FF),
                 title: L("退出截图"),
-                detail: L("截图时 Esc 和右键会逐级退回，避免误触清掉标注；直接退出按 Q。")
+                detail: L("按 Esc 或点右键逐级返回，按 Q 直接退出截图。")
             ),
             TipItem(
                 symbol: "doc.on.clipboard.fill",
                 tone: IconTone(darkHex: 0x34D399FF, lightHex: 0x0D9468FF),
                 title: L("识字直拷"),
-                detail: L("小段识字默认直接复制不弹窗，长文或表格才开双栏；按住 ⌥ 点击切换。")
+                detail: L("短文默认直接复制，长文或表格打开双栏。按住 ⌥ 点击可切换。")
+            ),
+            TipItem(
+                symbol: "bell.slash.fill",
+                tone: IconTone(darkHex: 0x64D2FFFF, lightHex: 0x087EABFF),
+                title: L("操作提示"),
+                detail: L("在「设置 › 通用」将「通知停留时间」设为 0 秒，可关闭 MSnip 日常提示。")
             )
         ]
     }

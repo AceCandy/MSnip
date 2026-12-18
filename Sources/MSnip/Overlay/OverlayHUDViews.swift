@@ -174,7 +174,7 @@ extension OverlayView {
 
 /// 独立 GPU 快捷键提示卡布局调度 + 锁定选区描边与手柄绘制扩展（零全屏 `blur: 22` CPU 重绘）
 extension OverlayView {
-    /// 计算当前屏幕安全内边距（自动避让底部 Dock、侧边 Dock 与顶部菜单栏，并向屏幕内侧舒适内收防贴边）
+    /// 计算当前屏幕安全内边距（贴近可见区角落留白，自动避让底部/侧边 Dock 与顶部菜单栏）
     private func safeOverlayMargins() -> (left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat) {
         let sf = snapshot.screen.frame
         let vf = snapshot.screen.visibleFrame
@@ -183,10 +183,10 @@ extension OverlayView {
         let menuTop = max(0, sf.maxY - vf.maxY)
         let dockBottom = max(0, vf.minY - sf.minY)
         return (
-            left: round(dockLeft + 58),
-            right: round(dockRight + 58),
-            top: round(menuTop + 44),
-            bottom: round(dockBottom + 54)
+            left: round(dockLeft + 20),
+            right: round(dockRight + 20),
+            top: round(menuTop + 20),
+            bottom: round(dockBottom + 24)
         )
     }
 
@@ -239,15 +239,11 @@ extension OverlayView {
         ]
     }
 
-    /// 更新独立 GPU 快捷键提示卡内容与避让位置（内容缓存零重复绘制，光标靠近时仅 GPU 平移坐标）
+    /// 更新独立 GPU 快捷键提示卡内容与自适应避让位置（内容缓存零重复绘制，避开工具栏、选区与光标）
     func syncShortcutTipsView() {
         guard showShortcutTips, !isEditingText else {
             if !shortcutTipsView.isHidden { shortcutTipsView.isHidden = true }
-            cachedTipsTriggerZone = .zero
-            return
-        }
-        if let sel = selection, sel.width > bounds.width * 0.85, sel.height > bounds.height * 0.80 {
-            if !shortcutTipsView.isHidden { shortcutTipsView.isHidden = true }
+            cachedTipsTriggerZones = []
             return
         }
 
@@ -255,24 +251,51 @@ extension OverlayView {
         let sig = "\(isRecordingMode)|\(selection != nil)|\(inPlaceTranslationReady)|\(activePinCombo?.displayString ?? "")|\(autoSnapEnabled)|\(keyUpper(.toggleAutoSnap))|\(hideKey)|\(keyUpper(.copy))\(keyUpper(.caliper))\(keyUpper(.copyCoord))\(keyUpper(.backdropOrCoord))\(keyUpper(.toggleMagnifier))\(keyUpper(.pin))\(keyUpper(.quickSave))\(keyUpper(.ocr))\(keyUpper(.translate))\(keyUpper(.longShot))\(keyUpper(.record))\(keyUpper(.eraser))\(keyUpper(.snapWindow))\(keyUpper(.rect))\(keyUpper(.arrow))\(keyUpper(.pen))\(keyUpper(.text))\(keyUpper(.mosaic))"
         let cardSize = shortcutTipsView.updateContentIfNeeded(signature: sig, rows: { currentShortcutTipRows() }, hideKey: hideKey)
         let m = safeOverlayMargins()
+        let safeBounds = CGRect(
+            x: m.left,
+            y: m.top,
+            width: max(0, bounds.width - m.left - m.right),
+            height: max(0, bounds.height - m.top - m.bottom)
+        )
+        // 提示卡回落到选区内部四角时，与框内主工具栏使用一致的 12pt 屏幕边缘/Dock 安全界，保证底边完全齐平
+        let sf = snapshot.screen.frame
+        let vf = snapshot.screen.visibleFrame
+        let inLeft = round(max(0, vf.minX - sf.minX) + 12)
+        let inRight = round(max(0, sf.maxX - vf.maxX) + 12)
+        let inTop = round(max(12, max(0, sf.maxY - vf.maxY) + 12))
+        let inBottom = round(max(12, max(0, vf.minY - sf.minY) + 12))
+        let innerSafeBounds = CGRect(
+            x: inLeft,
+            y: inTop,
+            width: max(0, bounds.width - inLeft - inRight),
+            height: max(0, bounds.height - inTop - inBottom)
+        )
 
-        var origin = CGPoint(x: m.left, y: max(m.top, round(bounds.height - m.bottom - cardSize.height)))
-        let bottomTrigger = CGRect(origin: origin, size: cardSize).insetBy(dx: -24, dy: -24)
-        cachedTipsTriggerZone = bottomTrigger
+        var obstacles: [CGRect] = []
+        if !toolbar.isHidden { obstacles.append(toolbar.frame) }
+        if !subbar.isHidden { obstacles.append(subbar.frame) }
+        if !sidePills.isHidden { obstacles.append(sidePills.frame) }
+        if !cornerSlider.isHidden { obstacles.append(cornerSlider.frame) }
+        if !watermarkPanel.isHidden { obstacles.append(watermarkPanel.frame) }
+        if !saveMenu.isHidden { obstacles.append(saveMenu.frame) }
+        if !hudPillView.isHidden { obstacles.append(hudPillView.frame) }
+        for b in qrBanners where !b.isHidden { obstacles.append(b.frame) }
 
-        let cursorNearBottom = lastMousePoint.map { bottomTrigger.contains($0) } ?? false
-        let selNearBottom = selection.map { !$0.intersection(bottomTrigger).isNull } ?? false
-        let barNearBottom = (!toolbar.isHidden && !toolbar.frame.intersection(bottomTrigger).isNull)
-            || (!subbar.isHidden && !subbar.frame.intersection(bottomTrigger).isNull)
-        if cursorNearBottom || selNearBottom || barNearBottom {
-            origin = CGPoint(x: m.left, y: m.top)
-            let topCandidate = CGRect(origin: origin, size: cardSize).insetBy(dx: -16, dy: -16)
-            if let sel = selection, !sel.intersection(topCandidate).isNull {
-                origin = CGPoint(
-                    x: max(m.left, round(bounds.width - m.right - cardSize.width)),
-                    y: max(m.top, round(bounds.height - m.bottom - cardSize.height))
-                )
-            }
+        let prevOrigin = shortcutTipsView.isHidden ? nil : shortcutTipsView.frame.origin
+        // 没有别处可放时也保留光标占用的区域，离开任一候选位即重新布局。
+        let placement = OverlayShortcutTipsLayout.placement(
+            cardSize: cardSize,
+            safeBounds: safeBounds,
+            innerSafeBounds: innerSafeBounds,
+            selection: selection,
+            hardObstacles: obstacles,
+            cursorPoint: lastMousePoint,
+            previousOrigin: prevOrigin
+        )
+        cachedTipsTriggerZones = placement.triggerZones
+        guard let origin = placement.origin else {
+            if !shortcutTipsView.isHidden { shortcutTipsView.isHidden = true }
+            return
         }
 
         CATransaction.begin()

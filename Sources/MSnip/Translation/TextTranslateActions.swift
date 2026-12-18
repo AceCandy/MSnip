@@ -134,6 +134,9 @@ extension TextTranslateWindowController {
             },
             onReorder: { [weak self] from, to in
                 self?.reorderCompareProfile(from: from, to: to)
+            },
+            onBatchToggle: { [weak self] items, targetSelected in
+                self?.applyCompareProfiles(ids: items.compactMap { UUID(uuidString: $0.id) }, select: targetSelected)
             }
         ) { [weak self] _, item in
             if let pid = UUID(uuidString: item.id) {
@@ -143,19 +146,28 @@ extension TextTranslateWindowController {
     }
 
     private func toggleCompareProfile(id pid: UUID) {
-        let enabled = TranslationService.shared.selectableProfiles
-        let next = CompareEngineSelection.toggle(
-            profileID: pid,
-            compareIDs: compareProfileIDs,
-            activeSingleID: currentSingleEngineID,
-            availableIDs: enabled.map(\.id)
-        )
-        guard next.activeSingleID != selectedEngineID || next.compareIDs != compareProfileIDs else { return }
-        selectedEngineID = next.activeSingleID
-        compareProfileIDs = next.compareIDs
+        applyCompareProfiles(ids: [pid], select: !effectiveCompareSelectionIDs.contains(pid))
+    }
+
+    private func applyCompareProfiles(ids: [UUID], select: Bool) {
+        let enabledIDs = TranslationService.shared.selectableProfiles.map(\.id)
+        var curSingle = currentSingleEngineID
+        var curCompare = compareProfileIDs
+        for pid in ids {
+            let eff = CompareEngineSelection.effectiveSelected(compareIDs: curCompare, activeSingleID: curSingle, availableIDs: enabledIDs)
+            if eff.contains(pid) == select { continue }
+            let next = CompareEngineSelection.toggle(
+                profileID: pid, compareIDs: curCompare, activeSingleID: curSingle, availableIDs: enabledIDs
+            )
+            curSingle = next.activeSingleID
+            curCompare = next.compareIDs
+        }
+        guard curSingle != selectedEngineID || curCompare != compareProfileIDs else { return }
+        selectedEngineID = curSingle
+        compareProfileIDs = curCompare
         TranslationService.shared.updateSettings {
-            $0.activeProfileID = next.activeSingleID
-            $0.compareProfileIDs = next.compareIDs
+            $0.activeProfileID = curSingle
+            $0.compareProfileIDs = curCompare
         }
         rebuildResultCards()
         syncControlsFromState()

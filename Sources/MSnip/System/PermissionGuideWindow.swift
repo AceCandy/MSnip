@@ -568,20 +568,34 @@ extension PermissionGuideController {
 }
 #endif
 
-/// 等待当前进程完全退出后由 `open` 重新拉起本应用（授权生效、切换语言、应用内自更新共用，避免与单实例检查竞态）
+/// 等待当前进程完全退出后由 `open -n` 重新拉起本应用（授权生效、切换语言、应用内自更新共用，规避 LaunchServices 异步注销竞态）
 @MainActor
 enum MSnipRelauncher {
-    static func relaunch() {
+    static func relaunch(arguments: [String] = []) {
         let pid = ProcessInfo.processInfo.processIdentifier
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = [
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        var args = [
             "-c",
-            "i=0; while kill -0 \"$2\" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; open \"$1\"",
+            """
+            app="$1"; pid="$2"; shift 2
+            i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done
+            sleep 0.15
+            if [ $# -gt 0 ]; then
+                open -n "$app" --args "$@" || (sleep 0.35; open -n "$app" --args "$@")
+            else
+                open -n "$app" || (sleep 0.35; open -n "$app")
+            fi
+            """,
             "--",
             Bundle.main.bundlePath,
             "\(pid)"
         ]
+        args.append(contentsOf: arguments)
+        proc.arguments = args
         try? proc.run()
         NSApp.terminate(nil)
     }

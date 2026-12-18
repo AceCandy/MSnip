@@ -94,7 +94,7 @@ extension TranslationSettingsWindow {
         shortcutAudit.auditButton = auditBtn
         content.addSubview(auditBtn)
 
-        hotKeyHintLabel = .msnipLabel(L("点击键帽录入双键（如 ⌥A、⌃1、F1） · Esc 取消 · ⌫ 停用单项"), size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
+        hotKeyHintLabel = .msnipLabel(L("点击键帽录入组合键，或连按两次设为双击（如 ⌥⌥、⌘⌘、⌘C ×2） · Esc 取消 · ⌫ 停用"), size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
         hotKeyHintLabel.toolTip = hotKeyHintLabel.stringValue
         GeekTheme.placeCentered(hotKeyHintLabel, x: 44, width: auditBtn.frame.minX - 8 - 44, centerY: hintY + 13.0)
         hotKeyHintLabel.autoresizingMask = [.width]
@@ -147,7 +147,7 @@ extension TranslationSettingsWindow {
 
                 let pill = GeekHotKeyPill(frame: NSRect(x: docW - 144, y: 5, width: 128, height: 28))
                 pill.autoresizingMask = [.minXMargin]
-                pill.toolTip = L("点击录入新组合键 · 录入时按 ⌫ 停用该项")
+                pill.toolTip = L("点击录入快捷键（连按两次可设为双击，如 ⌥⌥ / ⌘C ×2） · 录入时按 ⌫ 停用")
                 pill.onClick = { [weak self] in self?.toggleInlineGlobalHotKey(slot) }
                 hotKeyPills[slot] = pill
                 row.addSubview(pill)
@@ -209,7 +209,7 @@ extension TranslationSettingsWindow {
             _ = rescanHotKeyConflicts(with: cfg)
         }
         retryPriorityHotKeysIfNeeded(with: cfg, accessibilityGranted: accessibilityGranted)
-        let priorityActive = syncPriorityTakeoverStatus(with: cfg)
+        let priorityActive = syncPriorityTakeoverStatus(with: cfg, accessibilityGranted: accessibilityGranted)
         hotKeyEnableSwitch.isOn = cfg.hotKeysEnabled
         presetPill.selectedIndex = HotKeyPreset.allCases.firstIndex(of: cfg.hotKeyPreset) ?? 0
         // 改过单项后仍以所选预设为底，只是标出「已改动」；重新选择预设会清掉单项改动
@@ -223,6 +223,15 @@ extension TranslationSettingsWindow {
             var conflicts = (cfg.hotKeysEnabled && active != nil)
                 ? HotKeyConflictScanner.evaluate(combo: active!, for: slot, config: cfg, snapshot: shortcutAudit.snapshot)
                 : []
+            if let active, cfg.hotKeysEnabled, active.isDoubleTap, !active.isModifierOnly, !accessibilityGranted {
+                conflicts.insert(HotKeyConflict(
+                    severity: .warning,
+                    owner: L("辅助功能"),
+                    shortBadge: L("需辅助功能"),
+                    detailMessage: L("跨应用监听双击组合键（%@）需开启「辅助功能」权限；双击单修饰键（如 ⌘⌘、⌥⌥）无需权限", active.displayString),
+                    requiresDoublePressConfirm: false
+                ), at: 0)
+            }
             if active != nil && failedRegs.contains(slot) && !conflicts.contains(where: { $0.severity == .blocking }) {
                 conflicts.insert(HotKeyConflict(
                     severity: .blocking,
@@ -240,12 +249,13 @@ extension TranslationSettingsWindow {
             if let titleLbl = shortcutAudit.rowTitleLabels[slot], let rowW = titleLbl.superview?.bounds.width {
                 titleLbl.frame.size.width = (top != nil) ? (rowW - 54 - 274) : (rowW - 54 - 160)
             }
+            let isRec = (activeRecordingSlot == slot)
             hotKeyPills[slot]?.configure(
                 label: active?.displayString,
-                recording: activeRecordingSlot == slot,
+                recording: isRec,
                 modified: isMod,
                 conflict: priorityActive ? nil : top?.severity,
-                prompt: L("按下双键…")
+                prompt: (isRec ? shortcutAudit.recordingPreviewText : nil) ?? L("按下双键…")
             )
         }
         if let btn = shortcutAudit.auditButton {
@@ -283,7 +293,13 @@ extension TranslationSettingsWindow {
     }
 
     private func toggleInlineGlobalHotKey(_ slot: GlobalHotKeyAction) {
-        if activeRecordingSlot == slot { cancelInlineHotKeyRecording(restoreHotKeys: true); return }
+        if activeRecordingSlot == slot {
+            shortcutAudit.flushPendingSingleIfNeeded()
+            if activeRecordingSlot == slot { cancelInlineHotKeyRecording(restoreHotKeys: true) }
+            return
+        }
+        shortcutAudit.flushPendingSingleIfNeeded()
+        shortcutAudit.clearRecordingPending()
         activeCanvasRecording = nil
         shortcutAudit.pendingForceCombo = nil
         activeRecordingSlot = slot
@@ -294,6 +310,8 @@ extension TranslationSettingsWindow {
     }
 
     func cancelInlineHotKeyRecording(restoreHotKeys: Bool) {
+        shortcutAudit.flushPendingSingleIfNeeded()
+        shortcutAudit.clearRecordingPending()
         let hadGlobal = (activeRecordingSlot != nil)
         let hadCanvas = (activeCanvasRecording != nil)
         guard hadGlobal || hadCanvas else { return }
@@ -301,7 +319,7 @@ extension TranslationSettingsWindow {
         activeCanvasRecording = nil
         shortcutAudit.pendingForceCombo = nil
         if hadGlobal && restoreHotKeys { onEndHotKeyRecording?() }
-        hotKeyHintLabel?.setTextWithTooltip(L("点击键帽录入双键（如 ⌥A、⌃1、F1） · Esc 取消 · ⌫ 停用单项"), color: GeekTheme.inkMuted)
+        hotKeyHintLabel?.setTextWithTooltip(L("点击键帽录入组合键，或连按两次设为双击（如 ⌥⌥、⌘⌘、⌘C ×2） · Esc 取消 · ⌫ 停用"), color: GeekTheme.inkMuted)
         canvasKeyHintLabel?.setTextWithTooltip(L("点击键帽直接按单键修改（中英文通用 · 冲突自动互换 · ⌫ 恢复默认）"), color: GeekTheme.inkMuted)
         refreshShortcutsPageUI()
     }
@@ -383,6 +401,8 @@ extension TranslationSettingsWindow {
 
     private func toggleInlineCanvasKey(_ action: CanvasAction) {
         if activeCanvasRecording == action { cancelInlineHotKeyRecording(restoreHotKeys: false); return }
+        shortcutAudit.flushPendingSingleIfNeeded()
+        shortcutAudit.clearRecordingPending()
         if activeRecordingSlot != nil {
             activeRecordingSlot = nil
             onEndHotKeyRecording?()
@@ -395,6 +415,7 @@ extension TranslationSettingsWindow {
 
     func handleInlineHotKeyEvent(_ event: NSEvent) -> Bool {
         if shortcutAudit.liveDetective.isListening {
+            if event.type == .flagsChanged { return false }
             if event.keyCode == 53 { stopLiveHotKeyProbe(restoreHotKeys: true); return true }
             if let combo = KeyCombo.from(event: event) {
                 let cfg = appConfigProvider?() ?? AppConfig(); let snap = shortcutAudit.snapshot
@@ -408,55 +429,131 @@ extension TranslationSettingsWindow {
             }
             return false
         }
-        if let canvasAct = activeCanvasRecording { return handleCanvasKeyRecordingEvent(event, for: canvasAct) }
+        if let canvasAct = activeCanvasRecording {
+            if event.type == .flagsChanged { return false }
+            return handleCanvasKeyRecordingEvent(event, for: canvasAct)
+        }
         guard let slot = activeRecordingSlot else { return false }
-        if event.keyCode == 53 { cancelInlineHotKeyRecording(restoreHotKeys: true); return true }
+
+        if event.type == .flagsChanged {
+            let mods = KeyCombo.carbonModifiers(from: event.modifierFlags)
+            switch shortcutAudit.recordingDetector.feedFlagsChanged(
+                keyCode: event.keyCode, activeCarbonModifiers: mods, now: ProcessInfo.processInfo.systemUptime
+            ) {
+            case .doubleTapped(let dblCombo):
+                shortcutAudit.clearRecordingPending()
+                commitRecordedGlobalCombo(dblCombo, for: slot)
+            case .firstTapCompleted(let mod):
+                guard shortcutAudit.pendingSingleCommit == nil, let sym = KeyCombo.modifierSymbol(for: mod) else { break }
+                let preview = "\(sym) · " + L("再按双击")
+                shortcutAudit.recordingPreviewText = preview
+                hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: preview)
+                hotKeyHintLabel.setTextWithTooltip(L("再按一次 %@ 设为双击 %@，或直接按下组合键", sym, sym + sym), color: GeekTheme.accent)
+                shortcutAudit.pendingSingleWork?.cancel()
+                let resetWork = DispatchWorkItem { [weak self] in
+                    guard let self, self.activeRecordingSlot == slot, self.shortcutAudit.pendingSingleCommit == nil else { return }
+                    self.shortcutAudit.recordingPreviewText = nil
+                    self.hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: L("按下双键…"))
+                    self.hotKeyHintLabel.setTextWithTooltip(L("请按下「%@」快捷键（实时检测系统与应用冲突 · Esc 取消 · ⌫ 停用）", slot.title), color: GeekTheme.accent)
+                }
+                shortcutAudit.pendingSingleWork = resetWork
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: resetWork)
+            case .none:
+                break
+            }
+            return true
+        }
+
+        if event.isARepeat { return true }
+        if event.keyCode == 53 {
+            shortcutAudit.clearRecordingPending()
+            cancelInlineHotKeyRecording(restoreHotKeys: true)
+            return true
+        }
         if event.keyCode == 51 || event.keyCode == 117 {
+            shortcutAudit.clearRecordingPending()
             applyGlobalCombo(nil, for: slot)
             hotKeyHintLabel.textColor = GeekTheme.inkSecondary
             hotKeyHintLabel.stringValue = L("已停用「%@」全局热键（可随时点击重新绑定或点右上角恢复默认）", slot.title)
             return true
         }
-        guard let combo = KeyCombo.from(event: event) else {
+        let singleCombo = KeyCombo.from(event: event)
+        let step = shortcutAudit.recordingDetector.feedKeyDown(
+            combo: singleCombo, isRepeat: false, now: ProcessInfo.processInfo.systemUptime
+        )
+        guard let combo = singleCombo else {
+            shortcutAudit.pendingSingleWork?.cancel()
+            shortcutAudit.pendingSingleWork = nil
+            shortcutAudit.pendingSingleCommit = nil
+            shortcutAudit.recordingPreviewText = nil
             NSSound.beep()
             hotKeyHintLabel.textColor = GeekTheme.amber
-            hotKeyHintLabel.stringValue = L("请按双键组合（如 ⌥A、⌥1、⌘E）或直接按 F1–F19")
+            hotKeyHintLabel.stringValue = L("请按组合键（如 ⌥A、F1），或连按两次设为双击（如 ⌘⌘、⌥⌥、⌘C ×2）")
+            hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: L("按下双键…"))
             return true
         }
+        if let dblCombo = step.doubleTap {
+            shortcutAudit.clearRecordingPending()
+            commitRecordedGlobalCombo(dblCombo, for: slot)
+            return true
+        }
+        shortcutAudit.pendingSingleWork?.cancel()
+        let preview = "\(combo.displayString) …"
+        shortcutAudit.recordingPreviewText = preview
+        hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: preview)
+        hotKeyHintLabel.setTextWithTooltip(L("已捕获 %@（0.4 秒内再按一次设为双击「%@ ×2」）", combo.displayString, combo.displayString), color: GeekTheme.accent)
+        let commitSingle: () -> Void = { [weak self] in
+            guard let self, self.activeRecordingSlot == slot else { return }
+            self.shortcutAudit.pendingSingleWork = nil
+            self.shortcutAudit.pendingSingleCommit = nil
+            self.shortcutAudit.recordingPreviewText = nil
+            self.commitRecordedGlobalCombo(combo, for: slot)
+        }
+        shortcutAudit.pendingSingleCommit = commitSingle
+        let work = DispatchWorkItem(block: commitSingle)
+        shortcutAudit.pendingSingleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: work)
+        return true
+    }
+
+    private func commitRecordedGlobalCombo(_ combo: KeyCombo, for slot: GlobalHotKeyAction) {
         let cfg = appConfigProvider?() ?? AppConfig()
         let conflicts = HotKeyConflictScanner.evaluate(
             combo: combo,
             for: slot,
             config: cfg,
             snapshot: shortcutAudit.snapshot,
-            probeLiveExclusive: true
+            probeLiveExclusive: !combo.isDoubleTap
         )
         if let internalHit = conflicts.first(where: { $0.owner == "MSnip" }) {
             NSSound.beep()
             shortcutAudit.pendingForceCombo = nil
+            hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: L("按下双键…"))
             hotKeyHintLabel.setTextWithTooltip(L("%@，请换一个按键", internalHit.detailMessage), color: GeekTheme.danger)
-            return true
+            return
         }
         if let top = conflicts.first, top.requiresDoublePressConfirm {
             if shortcutAudit.pendingForceCombo != combo {
                 NSSound.beep()
                 shortcutAudit.pendingForceCombo = combo
+                hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: L("按下双键…"))
                 hotKeyHintLabel.setTextWithTooltip(L("⚠ %@ · 建议换键（再按一次 %@ 强制绑定）", top.detailMessage, combo.displayString), color: (top.severity == .blocking) ? GeekTheme.danger : GeekTheme.amber)
-                return true
+                return
             }
             shortcutAudit.pendingForceCombo = nil
             applyGlobalCombo(combo, for: slot)
             hotKeyHintLabel.setTextWithTooltip(L("⚠ 已强制设为 %@（%@）", combo.displayString, top.detailMessage), color: GeekTheme.amber)
-            return true
+            return
         }
         shortcutAudit.pendingForceCombo = nil
         applyGlobalCombo(combo, for: slot)
-        if let warn = conflicts.first {
+        if combo.isDoubleTap && !combo.isModifierOnly && !RegionDetector.checkAccessibilityPermission(prompt: false) {
+            hotKeyHintLabel.setTextWithTooltip(L("⚠ 「%@」已设为 %@ · 跨应用生效需开启「辅助功能」权限", slot.title, combo.displayString), color: GeekTheme.amber)
+        } else if let warn = conflicts.first {
             hotKeyHintLabel.setTextWithTooltip(L("⚠ 已设为 %@ · %@", combo.displayString, warn.detailMessage), color: GeekTheme.amber)
         } else {
             hotKeyHintLabel.setTextWithTooltip(L("✓ 「%@」已设为 %@ · 系统与运行中应用均无冲突", slot.title, combo.displayString), color: GeekTheme.emerald)
         }
-        return true
     }
 
     private func handleCanvasKeyRecordingEvent(_ event: NSEvent, for action: CanvasAction) -> Bool {
@@ -498,6 +595,7 @@ extension TranslationSettingsWindow {
     }
 
     private func applyGlobalCombo(_ combo: KeyCombo?, for slot: GlobalHotKeyAction) {
+        shortcutAudit.clearRecordingPending()
         onAppConfigMutated? { c in
             if combo != nil { c.hotKeysEnabled = true }
             c.setGlobalCombo(combo, for: slot)
@@ -529,7 +627,14 @@ extension TranslationSettingsWindow {
             anchoredTo: anchor,
             configProvider: { [weak self] in self?.appConfigProvider?() ?? AppConfig() },
             snapshotProvider: { [weak self] in self?.shortcutAudit.snapshot ?? .empty },
-            isPriorityActiveProvider: { [weak self] in self?.isPriorityTapActiveProvider?() ?? false },
+            isPriorityActiveProvider: { [weak self] in
+                guard let self else { return false }
+                let cfg = self.appConfigProvider?() ?? AppConfig()
+                return self.isEffectivePriorityTakeoverActive(
+                    with: cfg,
+                    accessibilityGranted: RegionDetector.checkAccessibilityPermission(prompt: false)
+                )
+            },
             onRescan: { [weak self] in
                 guard let self else { return .empty }
                 let snap = self.rescanHotKeyConflicts()

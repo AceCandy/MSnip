@@ -26,8 +26,10 @@ enum SystemDictionaryLookup {
 final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
     private var cachedRankedVoices: [String: AVSpeechSynthesisVoice] = [:]
-    private(set) var activeOwnerID: String?
+    private var activeSpeech: (utterance: AVSpeechUtterance, ownerID: String)?
+    var activeOwnerID: String? { activeSpeech?.ownerID }
     var onStateChanged: ((String?) -> Void)?
+    var onDidStart: (() -> Void)?
 
     func toggleSpeak(text: String, ownerID: String, preferredLanguageCode: String? = nil) {
         if activeOwnerID == ownerID {
@@ -49,15 +51,15 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         let langID = resolveVoiceLanguage(text: cleaned, hintCode: preferredLanguageCode)
         utterance.voice = resolveBestVoice(for: langID)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-        activeOwnerID = ownerID
+        activeSpeech = (utterance, ownerID)
         onStateChanged?(ownerID)
         synth.speak(utterance)
     }
 
     func stop() {
         synthesizer?.stopSpeaking(at: .immediate)
-        if activeOwnerID != nil {
-            activeOwnerID = nil
+        if activeSpeech != nil {
+            activeSpeech = nil
             onStateChanged?(nil)
         }
     }
@@ -68,8 +70,9 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer?.delegate = nil
         synthesizer = nil
         cachedRankedVoices.removeAll()
-        activeOwnerID = nil
+        activeSpeech = nil
         onStateChanged = nil
+        onDidStart = nil
     }
 
     /// 优先跟随 macOS「辅助功能 › 朗读内容」系统偏好，其次自动挑选本机已安装的最高质量 Siri / 神经网络 / 增强音色
@@ -102,18 +105,26 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         return picked
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, self.synthesizer === synthesizer, !synthesizer.isSpeaking else { return }
-            self.activeOwnerID = nil
-            self.onStateChanged?(nil)
+            guard let self, self.activeSpeech?.utterance === utterance else { return }
+            self.onDidStart?()
         }
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        finish(utterance)
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        finish(utterance)
+    }
+
+    // didFinish 到达时 isSpeaking 仍可能为真。按语句身份处理，避免丢掉结束事件或清空新一段的状态。
+    private nonisolated func finish(_ utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, self.synthesizer === synthesizer, !synthesizer.isSpeaking else { return }
-            self.activeOwnerID = nil
+            guard let self, self.activeSpeech?.utterance === utterance else { return }
+            self.activeSpeech = nil
             self.onStateChanged?(nil)
         }
     }

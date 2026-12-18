@@ -1,3 +1,4 @@
+import Carbon
 import CoreGraphics
 import Foundation
 import MSnipCore
@@ -96,6 +97,7 @@ func testPixelCaliperMeasurement() {
 
 func testShortcutPresetsOverridesAndCanvasSwap() {
     // 0) 设置页按分组列出全局热键：每个动作恰好出现一次，且列在自己所属的组里
+    testDoubleTapHotKeys()
     let grouped = GlobalHotKeyActionGroup.allCases.flatMap(\.actions)
     check(grouped.count == GlobalHotKeyAction.allCases.count && Set(grouped) == Set(GlobalHotKeyAction.allCases),
           "全局热键分组应不重不漏地覆盖全部动作")
@@ -478,4 +480,107 @@ func testInputReplacementCore() {
           "密码框 role 必须命中受保护判定")
     check(InputReplacementFailure.translationFailed("secret").logTag == "translationFailed",
           "失败日志标签不应泄露具体错误正文")
+}
+
+private func testDoubleTapHotKeys() {
+    let cmd = UInt32(cmdKey), opt = UInt32(optionKey), ctrl = UInt32(controlKey), sh = UInt32(shiftKey)
+
+    // 1) 单修饰键双击与组合键双击展示、菜单防误吞与向后兼容 JSON 编解码
+    let dblCmd = KeyCombo.modifierDoubleTap(carbonModifier: cmd)
+    let dblOpt = KeyCombo.modifierDoubleTap(carbonModifier: opt)
+    let dblCtrl = KeyCombo.modifierDoubleTap(carbonModifier: ctrl)
+    let dblShift = KeyCombo.modifierDoubleTap(carbonModifier: sh)
+    check(dblCmd?.displayString == "⌘⌘" && dblOpt?.displayString == "⌥⌥"
+          && dblCtrl?.displayString == "⌃⌃" && dblShift?.displayString == "⇧⇧",
+          "单修饰键双击应紧凑展示为 ⌘⌘ / ⌥⌥ / ⌃⌃ / ⇧⇧")
+    check(KeyCombo.modifierDoubleTap(carbonModifier: cmd | sh) == nil, "多修饰键掩码不能当作单修饰键双击")
+
+    let dblCopy = KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: cmd, isDoubleTap: true)
+    check(dblCopy.displayString == "⌘C ×2", "组合键双击应展示为 ⌘C ×2，实际: \(dblCopy.displayString)")
+    check(dblCopy.menuKeyEquivalent.isEmpty && dblCopy.cocoaModifierMask.isEmpty,
+          "双击组合键不得暴露为菜单单次等效键，防止吞掉窗口内正常 ⌘C 复制")
+    check(dblCmd?.menuKeyEquivalent.isEmpty == true && dblCmd?.cocoaModifierMask.isEmpty == true,
+          "双击单修饰键不得设置菜单等效键")
+
+    let legacyJSON = Data(#"{"keyCode":8,"carbonModifiers":256}"#.utf8)
+    let decodedSingle = try? JSONDecoder().decode(KeyCombo.self, from: legacyJSON)
+    check(decodedSingle == KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: cmd, isDoubleTap: false),
+          "旧版不含 isDoubleTap 字段的配置应无损兼容解码为单次热键")
+    let encodedSingle = String(data: (try? JSONEncoder().encode(decodedSingle)) ?? Data(), encoding: .utf8) ?? ""
+    check(!encodedSingle.contains("isDoubleTap"), "普通单次热键编码应省略默认 false 的 isDoubleTap")
+    let roundTripDouble = (try? JSONEncoder().encode(dblCopy)).flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) }
+    check(roundTripDouble == dblCopy && roundTripDouble?.isDoubleTap == true, "双击组合键 JSON 往返后应保留 isDoubleTap=true")
+
+    // 2) 双击状态机：干净连按修饰键触发、防三连击重入、防长按、防左右混按、防 ⌘C→⌘V 与 ⌘→⌘Space 误触发
+    var det = HotKeyDoubleTapDetector(maxModifierHold: 0.30, maxTapInterval: 0.38)
+    check(det.feedFlagsChanged(keyCode: 55, activeCarbonModifiers: cmd, now: 1.00) == .none, "首次按下左 ⌘ 不触发")
+    check(det.feedFlagsChanged(keyCode: 55, activeCarbonModifiers: 0, now: 1.08) == .firstTapCompleted(carbonModifier: cmd),
+          "首次干净松开左 ⌘ 应记为第一击完成")
+    check(det.feedFlagsChanged(keyCode: 55, activeCarbonModifiers: cmd, now: 1.22) == .none, "第二次按下左 ⌘ 等待松开确认")
+    check(det.feedFlagsChanged(keyCode: 55, activeCarbonModifiers: 0, now: 1.29) == .doubleTapped(dblCmd!),
+          "第二次干净松开左 ⌘ 应触发 ⌘⌘")
+    check(det.feedFlagsChanged(keyCode: 55, activeCarbonModifiers: cmd, now: 1.35) == .none
+          && det.feedFlagsChanged(keyCode: 55, activeCarbonModifiers: 0, now: 1.40) == .firstTapCompleted(carbonModifier: cmd),
+          "触发后状态应清零，第三击不能连发第二次触发")
+
+    // 左右不同物理 Command 混按不应误判为同一键双击
+    _ = det.feedFlagsChanged(keyCode: 54, activeCarbonModifiers: cmd, now: 1.50)
+    check(det.feedFlagsChanged(keyCode: 54, activeCarbonModifiers: 0, now: 1.56) == .firstTapCompleted(carbonModifier: cmd),
+          "左 ⌘ 后紧跟右 ⌘ 应重新作为右 ⌘ 的第一击而非误触双击")
+
+    // 第一次点按 ⌘ 后紧跟 ⌘+Space（聚焦搜索），绝不能在松开 ⌘ 时误触 ⌘⌘
+    let cmdSpace = KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: cmd)
+    _ = det.feedFlagsChanged(keyCode: 58, activeCarbonModifiers: opt, now: 2.00)
+    _ = det.feedFlagsChanged(keyCode: 58, activeCarbonModifiers: 0, now: 2.06)
+    _ = det.feedFlagsChanged(keyCode: 58, activeCarbonModifiers: opt, now: 2.15)
+    _ = det.feedKeyDown(combo: KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt), isRepeat: false, now: 2.18)
+    check(det.feedFlagsChanged(keyCode: 58, activeCarbonModifiers: 0, now: 2.22) == .none,
+          "第二次按住修饰键期间按了字母键（⌥ → ⌥A）不得误触发 ⌥⌥")
+    _ = cmdSpace
+
+    // 长按修饰键超过上限不应算点按
+    _ = det.feedFlagsChanged(keyCode: 59, activeCarbonModifiers: ctrl, now: 3.00)
+    check(det.feedFlagsChanged(keyCode: 59, activeCarbonModifiers: 0, now: 3.45) == .none,
+          "长按修饰键超过 0.30s 松开不应记为点按")
+
+    // 3) 组合键双击：放行首击并保留剪贴板计数、忽略长按连发、穿插打字或点击鼠标即作废
+    let singleCopy = KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: cmd)
+    let firstCopy = det.feedKeyDown(combo: singleCopy, isRepeat: false, now: 5.00, pasteboardCount: 41)
+    check(firstCopy.doubleTap == nil, "组合键首击不触发双击")
+    let autoRep = det.feedKeyDown(combo: singleCopy, isRepeat: true, now: 5.12, pasteboardCount: 42)
+    check(autoRep.doubleTap == nil, "按住不放产生的键盘自动连发绝不能触发双击")
+    let secondCopy = det.feedKeyDown(combo: singleCopy, isRepeat: false, now: 5.20, pasteboardCount: 42)
+    check(secondCopy.doubleTap == dblCopy && secondCopy.firstTapPasteboardCount == 41,
+          "窗口期内真实二击 ⌘C 应触发 ⌘C ×2 并带回首击前的剪贴板计数")
+
+    _ = det.feedKeyDown(combo: singleCopy, isRepeat: false, now: 6.00)
+    _ = det.feedKeyDown(combo: nil, isRepeat: false, now: 6.10) // 中间打了普通单字
+    check(det.feedKeyDown(combo: singleCopy, isRepeat: false, now: 6.20).doubleTap == nil,
+          "两次 ⌘C 中间穿插其他普通按键后不得误判为双击")
+
+    _ = det.feedKeyDown(combo: singleCopy, isRepeat: false, now: 7.00)
+    det.cancelPending() // 中间点了鼠标
+    check(det.feedKeyDown(combo: singleCopy, isRepeat: false, now: 7.15).doubleTap == nil,
+          "两次 ⌘C 中间点击鼠标后不得误判为双击")
+
+    // 4) 冲突识别规则：⌘C ×2 不报通用复制冲突，但同键位单击与双击共存于 MSnip 内部必须拦截
+    let singleCopyConflicts = HotKeyConflictCatalog.evaluate(
+        combo: singleCopy, excluding: .textTranslate, ownBindings: [:],
+        systemEntries: [], runningAppEntries: [], carbonExclusiveOccupied: false
+    )
+    check(!singleCopyConflicts.isEmpty, "单次 ⌘C 应提示拦截前台复制")
+    let doubleCopyConflicts = HotKeyConflictCatalog.evaluate(
+        combo: dblCopy, excluding: .textTranslate, ownBindings: [:],
+        systemEntries: [], runningAppEntries: [], carbonExclusiveOccupied: true
+    )
+    check(doubleCopyConflicts.isEmpty, "双击 ⌘C ×2 不拦截单次复制且不走 Carbon 独占，应无冲突")
+
+    let optA = KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt)
+    let optADouble = KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt, isDoubleTap: true)
+    let sameKeyInternal = HotKeyConflictCatalog.evaluate(
+        combo: optADouble, excluding: .fullScreenCapture, ownBindings: [.capture: optA],
+        systemEntries: [], runningAppEntries: [], carbonExclusiveOccupied: false
+    )
+    check(sameKeyInternal.first?.owner == "MSnip" && sameKeyInternal.first?.severity == .blocking,
+          "同一按键同时绑定单击与双击时应识别为内部抢占冲突")
 }

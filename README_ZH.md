@@ -39,6 +39,15 @@ brew install --cask xy-tuoren/msnip/msnip
 
 <sub>推荐方式：自动识别 Apple / Intel 芯片并免除首次打开隔离提示（后续升级执行 <code>brew upgrade --cask msnip</code>）。手动下载压缩包可前往 <a href="https://github.com/xy-tuoren/MSnip/releases/latest">GitHub Releases</a>（完整说明见 <a href="#安装">直接下载与权限</a>）。</sub>
 
+<details>
+<summary>Homebrew 7.0.0 或 7.0.1 提示 <code>untrusted tap</code>？</summary>
+
+[Homebrew 7.0.2](https://github.com/Homebrew/brew/releases/tag/7.0.2) 已修复此问题。运行 `brew update` 后，重新执行上方两条安装命令。
+
+如果暂时无法更新，可先运行 `brew trust --cask xy-tuoren/msnip/msnip` 单独信任 MSnip，再从 `brew tap` 开始重试。
+
+</details>
+
 <a id="和常见截图工具比较"></a>
 ## 功能与性能对比
 
@@ -94,9 +103,9 @@ brew install --cask xy-tuoren/msnip/msnip
   <tr>
     <td width="50%" valign="top">
       <a id="划词翻译"></a><a id="文档划词"></a>
-      <b>网页划词悬浮译标</b><br/>
-      <sub>拖选句子光标旁自动浮出译标，点击即读离线译文并支持 <code>⌥↩</code> 回填。<a href="#selection-button-help">没看到译标？</a></sub><br/><br/>
-      <a href="docs/showcase/selection-translate-browser.gif"><img src="docs/showcase/selection-translate-browser.gif" width="100%" alt="网页划词悬浮译标"/></a>
+      <b>划词工具条</b><br/>
+      <sub>选中文字后点击「翻译」，用 <code>⌥↩</code> 回填译文。也可搜索或贴便签。<a href="#selection-button-help">没看到工具条？</a></sub><br/><br/>
+      <a href="docs/showcase/selection-translate-browser.gif"><img src="docs/showcase/selection-translate-browser.gif" width="100%" alt="划词工具条"/></a>
     </td>
     <td width="50%" valign="top">
       <a id="多引擎并行翻译"></a>
@@ -214,7 +223,7 @@ brew install --cask xy-tuoren/msnip/msnip
 
 - **终端智能粘贴图片路径**：复制截图后，在 Claude Code、Codex、Cursor、Ghostty、iTerm2 及编辑器内置终端按 `⌘V` 自动贴出临时 PNG 路径；在微信、飞书、浏览器与访达中正常粘贴图片或文件。
 - **智能截图、12 种标注与一键打码**：控件/窗口/区域精准吸附（`⌥A`）、带透明阴影的单窗抓拍（`⇧↩`）、1–60 秒延时（`⌥W`）、圆角（`B`）与快捷水印（`J`）；12 种可二次编辑标注工具与 100 步撤销，并支持本机离线一键遮盖 API Key、邮箱、手机号与卡号。
-- **原位、划词与多引擎翻译**：截图按 `Y` 原位覆盖译文，输入框写完母语按 `⌥⇧X` 零弹窗原地替换；划词小窗（`⌥X` / 悬浮译标）支持**固定窗位记忆**、**多引擎拖拽排序**、切换「翻译 / 润色 / 纠错 / 解释」会话缓存、系统词典与神经语音朗读；支持 Apple 离线翻译（macOS 15+）、免 Key Google、DeepL、百度、腾讯、有道以及 OpenAI / Anthropic / Gemini / Ollama 大模型。
+- **原位、划词与多引擎翻译**：截图按 `Y` 原位覆盖译文，输入框写完母语按 `⌥⇧X` 零弹窗原地替换；划词小窗（`⌥X` / 划词工具条）支持**固定窗位记忆**、**多引擎拖拽排序**、切换「翻译 / 润色 / 纠错 / 解释」会话缓存、系统词典与神经语音朗读；支持 Apple 离线翻译（macOS 15+）、免 Key Google、DeepL、百度、腾讯、有道以及 OpenAI / Anthropic / Gemini / Ollama 大模型。
 - **双向滚动长截图（`⌥F`）**：统一页面画布支持上下/左右双向拼接与折返续拼，滚前可调选区、自动借用同窗上下文、触控板回弹自动裁齐，自动滚动时随时可手动滚轮接管。
 - **边录边画录屏（`⌥R`）**：硬件 H.264 60fps MP4（支持系统内录声与麦克风旁白）与 LZ4 磁盘流式长 GIF，内置 8 种实时标注工具（常驻或 2.6 秒激光渐隐）、点击波纹、按键角标与无损首尾裁剪。
 - **贴图、暂存架、拼图与离线 OCR / LaTeX**：置顶贴图（`P`）支持实况文本直接划词、原位二次标注与 `⌘` 拖出 PNG；刘海/灵动岛避让顶部暂存架（`⌥Q`）与多图拼图工作台；Apple 离线识字（表格一键转 Markdown）、同屏多二维码提取与公式转 LaTeX 实时预览。
@@ -233,7 +242,7 @@ brew install --cask xy-tuoren/msnip/msnip
 > [!IMPORTANT]
 > 官方下载渠道只有 GitHub Releases 和 Homebrew。MSnip 对个人免费，如在别处付费购买请申请退款。
 
-**系统与权限**：支持 macOS 14 Sonoma 及以上（Apple 离线翻译需 macOS 15+）。仅**屏幕录制**为必需权限；**辅助功能**为可选（开启后支持控件级吸附、长截图自动滚动、网页划词悬浮译标、译文原地回填、终端识别与冲突热键接管）。
+**系统与权限**：支持 macOS 14 Sonoma 及以上（Apple 离线翻译需 macOS 15+）。仅**屏幕录制**为必需权限；**辅助功能**为可选（开启后支持控件级吸附、长截图自动滚动、划词工具条、译文原地回填、终端识别与冲突热键接管）。
 
 <details>
 <summary><b>从源码编译（可选）</b></summary>
@@ -269,18 +278,40 @@ bash scripts/install.sh --rebuild
 
 <a id="selection-button-help"></a>
 <details>
-<summary><strong>为什么有些网页或应用选了字，悬浮译标却没出现？</strong></summary>
+<summary><strong>为什么有些网页或应用选了字，划词工具条却没出现？</strong></summary>
 
-1. 在系统「隐私与安全性 › 辅助功能」中允许 MSnip，并在「设置 › 识字与翻译」开启「选中文字后显示悬浮译标」。
-2. 用鼠标拖选文字或双击选词后松开。
-3. 悬浮译标通过辅助功能读取选区、不碰剪贴板；对未暴露辅助功能选区的应用，保留选区直接按 `⌥X` 即可（密码框、远程桌面与虚拟机会主动跳过）。图片或扫描件请使用 `⌥D` 框选翻译。
+1. 在系统「隐私与安全性 › 辅助功能」中允许 MSnip，并在「设置 › 识字与翻译」开启「选中文字后显示划词工具条」。
+2. 拖选文字或双击选词后松开。仅勾选了「打开链接」或「打开路径」时，选中对应内容才会显示工具条。
+3. MSnip 优先通过辅助功能读取选区，也能读取终端自动复制的文字。在部分应用中，取不到选区时会尝试临时复制，再还原剪贴板。密码框会跳过。仍无法取词时，可按 `⌥X` 打开翻译小窗并手动粘贴。图片或扫描件请用 `⌥D` 框选翻译。
+
+工具条显示时，连按两次 Control 进入键盘操作。用方向键、Tab 或 Shift + Tab 选择动作，回车或空格执行，Esc 关闭。
+
+</details>
+
+<details>
+<summary><strong>如何打开相对路径？</strong></summary>
+
+选中 `Sources/MSnip/main.swift:183`、`./scripts/bundle.sh` 或 `README.md`，点击划词工具条上带放大镜的文件夹图标「查找本机路径」。按住 ⌥ 点击可在访达中定位文件。脚本、可执行文件和应用包只在访达中显示。
+
+如果文件默认用 Cursor、VS Code 或支持跳行的 JetBrains 编辑器打开，绝对路径和相对路径都能定位到代码行。`:4:35` 跳到第 4 行第 35 列，`:4-35` 和 `#L4-L35` 跳到第 4 行。其他应用照常打开文件。
+
+点击后，MSnip 优先使用来源窗口提供的文档目录或工作目录，并按需核对项目根目录。找不到起点或普通路径未命中时，会按文件名查询个人目录的本机 Spotlight 索引，再核对选中的各级目录。只有一个匹配目录时直接在访达打开。多个结果会列出所在目录，可用方向键和回车选择，按 Esc 取消，截图快捷键仍可用。仅凭文件名匹配，或当前目录未命中而从其他位置找到单个文件时，先在提示里确认位置。`../` 必须有可靠起点，且不能越出项目。
+
+无需添加搜索目录。MSnip 不扫描磁盘、不上传路径，最近一次选择只保存在内存中，用于将同一窗口的候选目录排在前面。可在「设置 › 识字与翻译 › 划词 › 划词工具条动作」取消勾选「打开路径」。
 
 </details>
 
 <details>
 <summary><strong>会联网、上传截图或收集数据吗？</strong></summary>
 
-无账号、无埋点，截图默认不出本机。仅在三种情况下联网：① 主动使用你配置的在线翻译（含内置免 Key Google 翻译）、OCR 或公式接口；② 打开公式窗口时从 jsDelivr 加载固定版本、带完整性校验的 KaTeX 脚本（不上传公式，离线回退 MathML）；③ 打开设置或展开菜单栏超过 10 分钟冷却时向 GitHub 查询一次最新版本号（复用 ETag，待机零轮询）。本机 `~/Library/Logs/MSnip` 日志（约 1 MB 以内，不含截图/文本/密钥）仅在你点击「复制诊断信息」时才会导出。
+MSnip 无需账号，不收集使用统计。截图默认保存在本机。以下操作会使用网络。
+
+- 使用在线翻译（含内置免 Key Google 翻译）、AI 润色或解释、云端 OCR 或公式识别时，所选服务会收到处理任务所需的文字或图片。
+- 点击划词工具条的「搜索」时，MSnip 将选中文字合并成一行，取前 300 个字符，通过默认浏览器发送给 Bing（默认）、Google 或百度。单纯划词不会发起搜索。在「设置 › 识字与翻译 › 划词 › 划词工具条动作」取消勾选「搜索」即可关闭。点击「打开链接」会在默认浏览器中访问所选网址。
+- 打开公式窗口时，MSnip 会从 jsDelivr 加载固定版本、带完整性校验的 KaTeX 脚本。加载脚本不上传公式，离线时使用 MathML。
+- 打开设置或展开菜单栏时，若距上次检查已超过 10 分钟，MSnip 会向 GitHub 查询最新版本。检查会复用 ETag，空闲时不轮询。
+
+本地日志位于 `~/Library/Logs/MSnip`，约 1 MB 以内，不含截图、选中文字或密钥。点击「复制诊断信息」才会导出。
 
 </details>
 

@@ -28,6 +28,9 @@ struct AppConfig: Codable {
     var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
     var translateAutoOpenDualPane: Bool = false
     var selectionBubbleEnabled: Bool = true
+    var selectionBubbleActions: [SelectionActionKind] = SelectionActionKind.defaultEnabled
+    var selectionBubbleActionOrder: [SelectionActionKind] = SelectionActionKind.fullOrder(SelectionActionKind.defaultEnabled)
+    var selectionSearchEngine: SelectionSearchEngine = .bing
     var textTranslateShowDictionary: Bool = true
     var textTranslatePlacement: TextTranslateWindowPlacement = .followCursor
     var exportImageFormat: CaptureExportFormat = .png
@@ -56,7 +59,7 @@ struct AppConfig: Codable {
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
-        case selectionBubbleEnabled, textTranslateShowDictionary, textTranslatePlacement
+        case selectionBubbleEnabled, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
         case filenameTemplate, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
         case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone
@@ -128,6 +131,18 @@ struct AppConfig: Codable {
         ocrAutoPolicy = Self.decodeVal(c, OCRAutoOpenPolicy.self, .ocrAutoPolicy) ?? .defaultPolicy
         translateAutoOpenDualPane = Self.decodeBool(c, .translateAutoOpenDualPane, false)
         selectionBubbleEnabled = Self.decodeBool(c, .selectionBubbleEnabled, true)
+        let bubbleRev = Self.decodeInt(c, .selectionBubbleActionsRevision, 0)
+        var decodedBubbleActions = SelectionActionKind.sanitized(
+            Self.decodeVal(c, [SelectionActionKind].self, .selectionBubbleActions) ?? SelectionActionKind.defaultEnabled
+        )
+        // 旧配置尚未包含可勾选的「打开链接 / 打开本地路径」上下文动作：首次升级时自动补入首位，后续用户手动取消则永久保留
+        if bubbleRev < 2 {
+            decodedBubbleActions = SelectionActionKind.sanitized([.openLink, .openPath] + decodedBubbleActions)
+        }
+        let rawOrder = Self.decodeVal(c, [SelectionActionKind].self, .selectionBubbleActionOrder) ?? decodedBubbleActions
+        selectionBubbleActionOrder = SelectionActionKind.fullOrder(bubbleRev < 2 ? ([.openLink, .openPath] + rawOrder) : rawOrder)
+        selectionBubbleActions = SelectionActionKind.sanitized(selectionBubbleActionOrder.filter { decodedBubbleActions.contains($0) })
+        selectionSearchEngine = Self.decodeVal(c, SelectionSearchEngine.self, .selectionSearchEngine) ?? .bing
         textTranslateShowDictionary = Self.decodeBool(c, .textTranslateShowDictionary, true)
         textTranslatePlacement = Self.decodeVal(c, TextTranslateWindowPlacement.self, .textTranslatePlacement) ?? .followCursor
         exportImageFormat = Self.decodeVal(c, CaptureExportFormat.self, .exportImageFormat) ?? .png
@@ -186,7 +201,13 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, 2, .ocrPresentationRevision)
         try Self.encodeVal(&c, ocrAutoPolicy, .ocrAutoPolicy)
         try Self.encodeVal(&c, translateAutoOpenDualPane, .translateAutoOpenDualPane)
+        let orderedKinds = SelectionActionKind.fullOrder(selectionBubbleActionOrder)
+        let enabledKinds = SelectionActionKind.sanitized(orderedKinds.filter { selectionBubbleActions.contains($0) })
         try Self.encodeVal(&c, selectionBubbleEnabled, .selectionBubbleEnabled)
+        try Self.encodeVal(&c, enabledKinds, .selectionBubbleActions)
+        try Self.encodeVal(&c, orderedKinds, .selectionBubbleActionOrder)
+        try Self.encodeVal(&c, 2, .selectionBubbleActionsRevision)
+        try Self.encodeVal(&c, selectionSearchEngine, .selectionSearchEngine)
         try Self.encodeVal(&c, textTranslateShowDictionary, .textTranslateShowDictionary)
         try Self.encodeVal(&c, textTranslatePlacement, .textTranslatePlacement)
         try Self.encodeVal(&c, exportImageFormat, .exportImageFormat)

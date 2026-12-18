@@ -52,6 +52,7 @@ enum ResultWindowKind: String {
     case ocr
     case latex
     case textTranslate
+    case historyPreview
 
     private var frameKey: String { "MSnip.ResultWindow.frame.\(rawValue)" }
     private var fixedFrameKey: String { "MSnip.ResultWindow.fixedFrame.\(rawValue)" }

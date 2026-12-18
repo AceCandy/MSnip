@@ -127,8 +127,8 @@ final class CollagePreviewCanvasView: NSView {
     }
 
     /// 成品预览和内嵌标注使用相同的点阵画布。
-    static func drawBoard(in bounds: CGRect, ctx: CGContext, shadow: CGRect? = nil) {
-        let isDark = GeekTheme.isDark
+    static func drawBoard(in bounds: CGRect, ctx: CGContext, shadow: CGRect? = nil, isDark: Bool? = nil) {
+        let isDark = isDark ?? GeekTheme.isDark
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let bgPath = CGPath(roundedRect: r, cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
 

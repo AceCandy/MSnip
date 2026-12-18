@@ -28,6 +28,7 @@ extension TranslationSettingsWindow {
         hotKeyEnableSwitch.frame = NSRect(x: cardW - 16 - 38, y: 11, width: 38, height: 22)
         hotKeyEnableSwitch.autoresizingMask = [.minXMargin]
         hotKeyEnableSwitch.onToggle = { [weak self] on in
+            self?.cancelInlineHotKeyRecording(restoreHotKeys: false)
             self?.onAppConfigMutated? { $0.hotKeysEnabled = on }
             _ = self?.rescanHotKeyConflicts()
             self?.refreshShortcutsPageUI()
@@ -53,6 +54,7 @@ extension TranslationSettingsWindow {
         prioSw.autoresizingMask = [.minXMargin]
         prioSw.onToggle = { [weak self] on in
             guard let self else { return }
+            self.cancelInlineHotKeyRecording(restoreHotKeys: false)
             self.onAppConfigMutated? { $0.forcePriorityHotKeys = on; if on { $0.hotKeysEnabled = true } }
             if on && !(self.isPriorityTapActiveProvider?() ?? false) {
                 self.onOpenPermissionGuide?(.accessibility)
@@ -118,8 +120,15 @@ extension TranslationSettingsWindow {
         onReapplyHotKeys?()
     }
 
-    func syncPriorityTakeoverStatus(with cfg: AppConfig) -> Bool {
-        let active = cfg.hotKeysEnabled && cfg.forcePriorityHotKeys && (isPriorityTapActiveProvider?() ?? false)
+    /// 判断「强制优先接管」是否处于有效工作态：录入快捷键或冲突实测期间会临时挂起底层监听以避免误触发动作，已获辅助功能授权时仍视为有效。
+    func isEffectivePriorityTakeoverActive(with cfg: AppConfig, accessibilityGranted: Bool) -> Bool {
+        guard cfg.hotKeysEnabled, cfg.forcePriorityHotKeys else { return false }
+        if isPriorityTapActiveProvider?() ?? false { return true }
+        return (isRecordingHotKey || shortcutAudit.liveDetective.isListening) && accessibilityGranted
+    }
+
+    func syncPriorityTakeoverStatus(with cfg: AppConfig, accessibilityGranted: Bool) -> Bool {
+        let active = isEffectivePriorityTakeoverActive(with: cfg, accessibilityGranted: accessibilityGranted)
         shortcutAudit.prioritySwitch?.isOn = cfg.forcePriorityHotKeys
         if !cfg.forcePriorityHotKeys {
             shortcutAudit.priorityStatusLabel?.setStatus(L("已关闭"), tip: L("已关闭 · 零底层监听（一键开关无副作用）"), color: GeekTheme.inkMuted)
@@ -133,6 +142,14 @@ extension TranslationSettingsWindow {
         } else {
             shortcutAudit.priorityStatusLabel?.setStatus(L("⚠ 需要辅助功能权限"), tip: L("⚠ 需先授予「辅助功能」权限，当前自动回退常规热键"), color: GeekTheme.amber)
             shortcutAudit.priorityPermBtn?.isHidden = false
+        }
+        if let prioTitle = shortcutAudit.priorityTitleLabel,
+           let prioSw = shortcutAudit.prioritySwitch,
+           let permBtn = shortcutAudit.priorityPermBtn,
+           let prioStatus = shortcutAudit.priorityStatusLabel {
+            let statusRight = permBtn.isHidden ? (prioSw.frame.minX - 10) : (permBtn.frame.minX - 8)
+            let statusX = prioTitle.frame.maxX + 10
+            GeekTheme.placeCentered(prioStatus, x: statusX, width: max(40, statusRight - statusX), centerY: 44 + 22)
         }
         return active
     }
@@ -163,8 +180,30 @@ final class ShortcutConflictUIState {
     var priorityPermBtn: GeekButton?
     var snapshot: HotKeyConflictSnapshot = .empty
     var pendingForceCombo: KeyCombo?
+    var recordingDetector = HotKeyDoubleTapDetector(maxModifierHold: 0.35, maxTapInterval: 0.44)
+    var pendingSingleWork: DispatchWorkItem?
+    var pendingSingleCommit: (() -> Void)?
+    var recordingPreviewText: String?
     var failedHotKeyActionsProvider: (() -> [GlobalHotKeyAction])?
     let liveDetective = HotKeyLiveDetective()
+
+    func clearRecordingPending() {
+        pendingSingleWork?.cancel()
+        pendingSingleWork = nil
+        pendingSingleCommit = nil
+        recordingPreviewText = nil
+        recordingDetector.cancelPending()
+    }
+
+    func flushPendingSingleIfNeeded() {
+        guard let commit = pendingSingleCommit else { return }
+        pendingSingleWork?.cancel()
+        pendingSingleWork = nil
+        pendingSingleCommit = nil
+        recordingPreviewText = nil
+        recordingDetector.cancelPending()
+        commit()
+    }
 }
 
 /// 快捷键列表行内冲突/接管微胶囊（冲突时红/橙预警，开启强制接管后转为清爽蓝色「已优先接管」）

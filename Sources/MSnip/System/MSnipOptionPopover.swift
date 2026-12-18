@@ -72,6 +72,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
 
     private var isDark = true
     private var isMultiSelect = false
+    private var reordersAllItems = false
     private var showLeadingGutter = true
     private var maxSelectionCount: Int?
     private var headerTitle: String?
@@ -87,12 +88,14 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private var allItems: [MSnipOptionItem] = []
     private var filteredIndices: [Int] = []
     private var highlightedRow: Int = -1
+    private var multiSelectAnchor: MultiSelectRangePlanner.Anchor?
 
     private var itemsProvider: (() -> [MSnipOptionItem])?
     private var footerProvider: (() -> MSnipOptionFooterAction?)?
     private var currentFooter: MSnipOptionFooterAction?
     private var onSelectSingle: ((Int, MSnipOptionItem) -> Void)?
     private var onToggleMulti: ((Int, MSnipOptionItem) -> Void)?
+    private var onBatchToggleMulti: (([MSnipOptionItem], Bool) -> Void)?
     private var onReorderMulti: ((Int, Int) -> Void)?
     private var onDidClose: (() -> Void)?
 
@@ -127,6 +130,11 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         if popover.isShown { popover.performClose(nil) }
     }
 
+    /// 截图前同步收起划词候选，不干扰此后由设置等其他窗口打开的列表。
+    func closeIfAnchored(to anchor: NSView) {
+        if currentAnchorID == ObjectIdentifier(anchor), popover.isShown { closeImmediately() }
+    }
+
     /// 弹出单选下拉列表（点击即选中并无闪烁收起）
     @inline(never)
     func showSingleSelect(
@@ -143,6 +151,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         minWidth: CGFloat? = nil,
         maxWidth: CGFloat = 340,
         maxListHeight: CGFloat? = nil,
+        animates: Bool = true,
         onDidClose: (() -> Void)? = nil,
         onSelect: @escaping (Int, MSnipOptionItem) -> Void
     ) {
@@ -150,6 +159,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         resetState()
         self.isDark = dark
         self.isMultiSelect = false
+        self.reordersAllItems = false
         self.maxSelectionCount = nil
         self.headerTitle = headerTitle
         self.headerSubtitle = headerSubtitle
@@ -163,10 +173,10 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         self.onSelectSingle = onSelect
         self.onDidClose = onDidClose
         self.maxListHeight = maxListHeight ?? (searchable ? 260 : 288)
-        present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
+        present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth, animates: animates)
     }
 
-    /// 弹出多选对照清单（点击行实时切换勾选状态，支持拖动或 ⌥↑ / ⌥↓ 调整顺序，尺寸全程锁定不抖动）
+    /// 弹出多选对照清单（点击行实时切换勾选，支持 `⇧ + 点击` / `⇧ + ↑↓` 范围快选、`⌘A` 全选/收起，以及拖动或 `⌥↑ / ⌥↓` 排序）
     @inline(never)
     func showMultiSelect(
         anchoredTo anchor: NSView,
@@ -175,18 +185,21 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         headerTitle: String,
         headerSubtitle: String? = nil,
         maxSelection: Int? = nil,
+        reordersAllItems: Bool = false,
         itemsProvider: @escaping () -> [MSnipOptionItem],
         footerProvider: (() -> MSnipOptionFooterAction?)? = nil,
         minWidth: CGFloat = 256,
         maxWidth: CGFloat = 330,
         onDidClose: (() -> Void)? = nil,
         onReorder: ((Int, Int) -> Void)? = nil,
+        onBatchToggle: (([MSnipOptionItem], Bool) -> Void)? = nil,
         onToggle: @escaping (Int, MSnipOptionItem) -> Void
     ) {
         if shouldConsumeToggleBounce(for: anchor) { return }
         resetState()
         self.isDark = dark
         self.isMultiSelect = true
+        self.reordersAllItems = reordersAllItems
         self.showLeadingGutter = true
         self.maxSelectionCount = maxSelection
         self.headerTitle = headerTitle
@@ -199,6 +212,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         self.currentFooter = footerProvider?()
         self.hasFooterSlot = (footerProvider != nil)
         self.onToggleMulti = onToggle
+        self.onBatchToggleMulti = onBatchToggle
         self.onReorderMulti = onReorder
         self.onDidClose = onDidClose
         self.maxListHeight = 310
@@ -207,6 +221,10 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
 
     private var reorderableSelectedCount: Int {
         guard isMultiSelect, onReorderMulti != nil else { return 0 }
+        if reordersAllItems {
+            let n = allItems.prefix(while: { $0.isEnabled && !$0.isSectionHeader }).count
+            return n >= 2 ? n : 0
+        }
         var n = 0
         for item in allItems {
             if item.isSelected { n += 1 } else { break }
@@ -245,8 +263,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         headerAreaHeight + (isSearchable ? 44 : 5)
     }
 
-    private func present(anchoredTo anchor: NSView, preferredEdge: NSRectEdge, minWidth: CGFloat?, maxWidth: CGFloat) {
+    private func present(anchoredTo anchor: NSView, preferredEdge: NSRectEdge, minWidth: CGFloat?, maxWidth: CGFloat, animates: Bool = true) {
         presentGeneration &+= 1
+        popover.animates = animates
         let baseMinW = minWidth ?? max(168, min(anchor.bounds.width, maxWidth))
         popoverWidth = computeIdealWidth(minWidth: baseMinW, maxWidth: maxWidth)
         filteredIndices = Array(allItems.indices)
@@ -416,9 +435,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tv.delegate = self
         tv.multiSelect = isMultiSelect
         tv.isDark = isDark
-        tv.onRowClicked = { [weak self, weak tv] row in
+        tv.onRowClicked = { [weak self, weak tv] row, shiftHeld in
             guard let self, let tv, self.tableView === tv else { return false }
-            return self.activateRow(at: row)
+            return self.activateRow(at: row, shiftHeld: shiftHeld)
         }
         if onReorderMulti != nil {
             tv.onReorder = { [weak self, weak tv] from, to in
@@ -429,13 +448,18 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tv.onMoveHighlight = { [weak self, weak tv] delta, reorder in
             guard let self, let tv, self.tableView === tv else { return }
             if reorder && tv.reorderableCount > 0 {
-                let row = max(0, self.highlightedRow)
+                let row = self.highlightedRow
                 tv.moveOption(from: row, to: row + delta)
             } else {
                 self.moveHighlight(by: delta)
             }
         }
-        tv.onConfirmHighlight = { [weak self] in self?.confirmHighlightedRow() }
+        tv.onExtendSelection = { [weak self, weak tv] delta in
+            guard let self, let tv, self.tableView === tv else { return }
+            self.extendMultiSelection(by: delta)
+        }
+        tv.onConfirmHighlight = { [weak self] shiftHeld in self?.confirmHighlightedRow(shiftHeld: shiftHeld) }
+        tv.onSelectAllToggle = { [weak self] in self?.toggleSelectAllMulti() }
         tv.onCancel = { [weak self] in self?.closeIfShown() }
         scroll.documentView = tv
         root.addSubview(scroll)
@@ -515,7 +539,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     // MARK: - 交互与键盘导航
 
     @discardableResult
-    private func activateRow(at row: Int) -> Bool {
+    private func activateRow(at row: Int, shiftHeld: Bool = false) -> Bool {
         guard !isClosing, filteredIndices.indices.contains(row) else { return false }
         let origIdx = filteredIndices[row]
         guard allItems.indices.contains(origIdx) else { return false }
@@ -523,8 +547,12 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         guard item.isEnabled else { return false }
 
         if isMultiSelect {
-            onToggleMulti?(origIdx, item)
-            reloadMultiSelectItems()
+            if shiftHeld {
+                applyRangeMultiSelect(targetRow: row)
+            } else {
+                onToggleMulti?(origIdx, item)
+                reloadMultiSelectItems(focusing: item.id, anchorState: !item.isSelected)
+            }
         } else {
             let callback = onSelectSingle
             closeImmediately()
@@ -533,15 +561,78 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         return true
     }
 
-    private func reorderRow(from: Int, to: Int) {
-        guard !isClosing, isMultiSelect, let handler = onReorderMulti else { return }
-        handler(from, to)
-        highlightedRow = to
-        reloadMultiSelectItems()
-        tableView?.scrollRowToVisible(to)
+    private func multiSelectEntries() -> [MultiSelectRangePlanner.Entry] {
+        filteredIndices.map { idx in
+            let it = allItems[idx]
+            return MultiSelectRangePlanner.Entry(id: it.id, isSelected: it.isSelected, isSelectable: it.isEnabled && !it.isSectionHeader)
+        }
     }
 
-    private func reloadMultiSelectItems() {
+    private func applyRangeMultiSelect(targetRow: Int) {
+        let entries = multiSelectEntries()
+        guard let batch = MultiSelectRangePlanner.rangeBatch(
+            entries: entries, targetRow: targetRow, anchor: multiSelectAnchor, maxSelection: maxSelectionCount
+        ) else {
+            NSSound.beep()
+            return
+        }
+        let id = entries[targetRow].id
+        applyBatchSelection(ids: batch.ids, targetSelected: batch.targetSelected)
+        reloadMultiSelectItems(focusing: id, anchorState: batch.targetSelected)
+    }
+
+    private func extendMultiSelection(by delta: Int) {
+        guard !isClosing, isMultiSelect, !filteredIndices.isEmpty else { return }
+        let prevRow = highlightedRow
+        let count = filteredIndices.count
+        var next = (prevRow < 0) ? (delta > 0 ? 0 : count - 1) : (prevRow + delta)
+        while filteredIndices.indices.contains(next) && !allItems[filteredIndices[next]].isEnabled {
+            next += delta
+        }
+        guard filteredIndices.indices.contains(next), allItems[filteredIndices[next]].isEnabled else { return }
+        if prevRow >= 0, filteredIndices.indices.contains(prevRow), multiSelectAnchor == nil {
+            let prevItem = allItems[filteredIndices[prevRow]]
+            if prevItem.isEnabled {
+                multiSelectAnchor = MultiSelectRangePlanner.Anchor(id: prevItem.id, row: prevRow, targetSelected: !prevItem.isSelected)
+            }
+        }
+        applyRangeMultiSelect(targetRow: next)
+    }
+
+    private func toggleSelectAllMulti() {
+        guard !isClosing, isMultiSelect else { return }
+        let entries = multiSelectEntries()
+        guard let batch = MultiSelectRangePlanner.toggleSelectAllBatch(entries: entries, maxSelection: maxSelectionCount) else {
+            NSSound.beep()
+            return
+        }
+        let id = entries.indices.contains(highlightedRow) ? entries[highlightedRow].id : nil
+        applyBatchSelection(ids: batch.ids, targetSelected: batch.targetSelected)
+        reloadMultiSelectItems(focusing: id)
+    }
+
+    private func applyBatchSelection(ids: [String], targetSelected: Bool) {
+        let idSet = Set(ids)
+        let pickedItems = ids.compactMap { id in allItems.first(where: { $0.id == id }) }
+        guard !pickedItems.isEmpty else { return }
+        if let onBatchToggleMulti {
+            onBatchToggleMulti(pickedItems, targetSelected)
+        } else {
+            for (origIdx, item) in allItems.enumerated() where idSet.contains(item.id) && item.isSelected != targetSelected {
+                onToggleMulti?(origIdx, item)
+            }
+        }
+    }
+
+    private func reorderRow(from: Int, to: Int) {
+        guard !isClosing, isMultiSelect, let handler = onReorderMulti, filteredIndices.indices.contains(from) else { return }
+        let id = allItems[filteredIndices[from]].id
+        handler(from, to)
+        reloadMultiSelectItems(focusing: id)
+    }
+
+    /// 勾选后条目会移入已选组。焦点、连选起点和滚动目标都跟随同一个条目。
+    private func reloadMultiSelectItems(focusing id: String?, anchorState: Bool? = nil) {
         if let provider = itemsProvider {
             allItems = provider()
             filteredIndices = Array(allItems.indices)
@@ -549,7 +640,16 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         if let fProvider = footerProvider {
             currentFooter = fProvider()
         }
+        highlightedRow = -1
+        multiSelectAnchor = nil
+        if let id, let row = filteredIndices.firstIndex(where: { allItems[$0].id == id && allItems[$0].isEnabled }) {
+            highlightedRow = row
+            if let anchorState, allItems[filteredIndices[row]].isSelected == anchorState {
+                multiSelectAnchor = .init(id: id, row: row, targetSelected: anchorState)
+            }
+        }
         refreshDynamicContent()
+        if highlightedRow >= 0 { tableView?.scrollRowToVisible(highlightedRow) }
     }
 
     private func triggerFooterAction() {
@@ -576,10 +676,11 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tableView?.scrollRowToVisible(next)
     }
 
-    private func confirmHighlightedRow() {
+    private func confirmHighlightedRow(shiftHeld: Bool = false) {
+        guard !isMultiSelect || highlightedRow >= 0 else { return }
         let target = highlightedRow >= 0 ? highlightedRow : filteredIndices.indices.first ?? -1
         guard target >= 0 else { return }
-        activateRow(at: target)
+        activateRow(at: target, shiftHeld: shiftHeld)
     }
 
     // MARK: - 搜索过滤
@@ -658,16 +759,19 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private func resetState() {
         tableView?.cancelReorder()
         isClosing = false
+        reordersAllItems = false
         currentAnchorID = nil
         allItems.removeAll()
         filteredIndices.removeAll()
         highlightedRow = -1
+        multiSelectAnchor = nil
         itemsProvider = nil
         footerProvider = nil
         currentFooter = nil
         hasFooterSlot = false
         onSelectSingle = nil
         onToggleMulti = nil
+        onBatchToggleMulti = nil
         onReorderMulti = nil
         onDidClose = nil
         headerBadgeLabel = nil

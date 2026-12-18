@@ -369,4 +369,30 @@ private func testOverlaySidePanels() {
     let panel = compact.panel(beside: strip, slotCenterY: 41, size: watermark)
     check(compact.safeBounds.contains(panel) && panel.maxX == strip.minX - 8 &&
           !compact.obstacles.contains(where: panel.intersects), "同侧上下都放不下水印面板时要换到竖条另一侧")
+
+    // 主工具栏落入选区内部时，右侧与底边统一保持 12pt 内间隙；选区宽度接近主栏时左右均匀居中
+    let fullSafe = CGRect(x: 6, y: 40, width: 1500, height: 930) // 1512×982 屏（Dock 隐藏，底边留 12pt）
+    let fullSel = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let fullLayout = OverlayToolbarLayout(selection: fullSel, pillSize: size, safeBounds: fullSafe)
+    let fullBarOrigin = fullLayout.automaticOrigin(size: bar.size, showPills: true)
+    let fullRightGap = fullSel.maxX - (fullBarOrigin.x + bar.size.width)
+    let fullBottomGap = fullSel.maxY - (fullBarOrigin.y + bar.size.height)
+    check(fullRightGap == 12 && fullBottomGap == 12,
+          "全屏选区内部工具栏右边距与底边距应均匀同为 12pt，实际 right=\(fullRightGap), bottom=\(fullBottomGap)")
+
+    let tallSel = CGRect(x: 160, y: 10, width: 1080, height: 940)
+    let tallLayout = OverlayToolbarLayout(selection: tallSel, pillSize: size, safeBounds: fullSafe)
+    let tallBarOrigin = tallLayout.automaticOrigin(size: bar.size, showPills: true)
+    let tallRightGap = tallSel.maxX - (tallBarOrigin.x + bar.size.width)
+    let tallBottomGap = tallSel.maxY - (tallBarOrigin.y + bar.size.height)
+    check(tallRightGap == 12 && tallBottomGap == 12,
+          "未贴屏边的大选区内部工具栏也应与选区右/底边均留 12pt 间隙，实际 right=\(tallRightGap), bottom=\(tallBottomGap)")
+
+    let snugSel = CGRect(x: 300, y: 10, width: bar.size.width + 16, height: 940)
+    let snugLayout = OverlayToolbarLayout(selection: snugSel, pillSize: size, safeBounds: fullSafe)
+    let snugOrigin = snugLayout.automaticOrigin(size: bar.size, showPills: true)
+    let snugLeftGap = snugOrigin.x - snugSel.minX
+    let snugRightGap = snugSel.maxX - (snugOrigin.x + bar.size.width)
+    check(snugLeftGap == 8 && snugRightGap == 8,
+          "选区宽度接近工具栏时落入框内应左右均匀居中留隙，实际 left=\(snugLeftGap), right=\(snugRightGap)")
 }

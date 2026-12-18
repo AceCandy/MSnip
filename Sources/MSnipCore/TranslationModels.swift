@@ -329,10 +329,20 @@ public enum TranslationTaskMode: String, CaseIterable, Codable, Sendable {
         text: String,
         source: TranslationSourceLang,
         target: TranslationTargetLang,
-        customSystemPrompt: String
+        customSystemPrompt: String,
+        interfaceLanguage: MSnipL10n.Language = MSnipL10n.language
     ) -> (system: String, user: String) {
         let resolved = TranslationTargetLang.resolve(source: source, target: target, sampleText: text)
         let targetName = resolved.concreteTarget.promptLanguageName
+        // 「自动互译」只用于翻译翻转中英；解释与纠错说明应跟随界面语言，避免选中文点「解释」反而输出英文
+        let commentaryLangName: String = {
+            guard target == .autoZhEn else { return targetName }
+            switch interfaceLanguage {
+            case .simplifiedChinese:  return "Simplified Chinese"
+            case .traditionalChinese: return "Traditional Chinese"
+            case .english:            return "English"
+            }
+        }()
         switch self {
         case .translate:
             let defaultSys = """
@@ -356,15 +366,15 @@ public enum TranslationTaskMode: String, CaseIterable, Codable, Sendable {
 
         case .grammar:
             let sys = """
-            You are a precise language proofreader. First output the corrected text cleanly. Then, if there were notable grammar, spelling, or phrasing issues, add a brief bulleted summary of key fixes in \(targetName). Keep it concise and skip markdown code fences.
+            You are a precise language proofreader. First output the corrected text cleanly in its original language. Then, if there were notable grammar, spelling, or phrasing issues, add a brief bulleted summary of key fixes in \(commentaryLangName). Keep it concise and skip markdown code fences.
             """
             return (sys, "Check and correct the grammar and spelling of the following text:\n\n\(text)")
 
         case .explain:
             let sys = """
-            You are a concise technical and linguistic explainer. Clearly explain the meaning, usage, or logic of the user's word, phrase, sentence, or code snippet in \(targetName). Be direct, well-structured, and concise without markdown code fences.
+            You are a concise technical and linguistic explainer. Clearly explain the meaning, usage, or logic of the user's word, phrase, sentence, or code snippet in \(commentaryLangName). Do not merely translate it into another language. Be direct, well-structured, and concise without markdown code fences.
             """
-            return (sys, "Explain the following in \(targetName):\n\n\(text)")
+            return (sys, "Explain the following in \(commentaryLangName):\n\n\(text)")
         }
     }
 }

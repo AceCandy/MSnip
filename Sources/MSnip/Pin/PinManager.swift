@@ -153,6 +153,49 @@ final class PinManager {
         return true
     }
 
+    /// 将划词选中的纯文本直接渲染为桌面便签并贴在光标附近
+    func pinText(_ raw: String, near point: NSPoint) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let scale = max(1.0, screen.backingScaleFactor)
+        guard let card = TextPinCardRenderer.render(text: trimmed, scale: scale) else { return }
+        let cascade = CGFloat((windows.count % 6) * 20)
+        pin(cgImage: card, scaleFactor: scale, topLeftOnScreen: nil, screen: screen, cascadeOffset: CGPoint(x: cascade, y: -cascade))
+        ToastHUD.show(message: L("已将选中文字贴为桌面便签"))
+    }
+
+    /// 将划词选中的色值直接渲染为桌面色卡并贴在屏幕上
+    func pinColor(_ color: RGBAColor, near point: NSPoint) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let scale = max(1.0, screen.backingScaleFactor)
+        guard let card = RGBAColor.renderColorPinCard(color, scale: scale) else { return }
+        let cascade = CGFloat((windows.count % 6) * 20)
+        pin(cgImage: card, scaleFactor: scale, topLeftOnScreen: nil, screen: screen, cascadeOffset: CGPoint(x: cascade, y: -cascade))
+        ToastHUD.show(message: L("已将色值 %@ 贴为桌面色卡", color.formatted(as: .hex)), swatch: color)
+    }
+
+    /// 将划词选中的本地图片文件直接贴到桌面悬浮预览
+    func pinImageFile(_ url: URL, near point: NSPoint) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let nsImage = NSImage(contentsOf: url) else {
+            NSSound.beep()
+            ToastHUD.show(message: L("无法读取该图片文件"))
+            return
+        }
+        var proposed = NSRect(origin: .zero, size: nsImage.size)
+        guard let cgImage = nsImage.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else {
+            NSSound.beep()
+            ToastHUD.show(message: L("无法读取该图片文件"))
+            return
+        }
+        let scale: CGFloat = (nsImage.size.width > 0 && cgImage.width > 0)
+            ? max(1.0, min(4.0, CGFloat(cgImage.width) / nsImage.size.width))
+            : max(1.0, screen.backingScaleFactor)
+        let cascade = CGFloat((windows.count % 6) * 20)
+        pin(cgImage: cgImage, scaleFactor: scale, topLeftOnScreen: nil, screen: screen, cascadeOffset: CGPoint(x: cascade, y: -cascade))
+    }
+
     /// 一键暂藏或恢复显示桌面上的全部贴图窗口
     func toggleAllVisibility() {
         guard !windows.isEmpty else {

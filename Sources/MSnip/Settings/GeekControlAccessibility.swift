@@ -293,6 +293,34 @@ extension OCRPillButton {
     override func accessibilityPerformPress() -> Bool { activate() }
 }
 
+/// 划词工具条的图标由同一视图绘制。每个图标单独提供位置和按下操作，面板收起后失效。
+final class SelectionActionAXButton: NSAccessibilityElement {
+    private weak var bar: SelectionActionBarView?
+    private let index: Int
+
+    init(bar: SelectionActionBarView, index: Int) {
+        self.bar = bar
+        self.index = index
+        super.init()
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(bar.actions[index].title)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityParent() -> Any? { bar }
+    override func isAccessibilityEnabled() -> Bool { bar?.window != nil && bar?.onTrigger != nil }
+    override func isAccessibilityFocused() -> Bool { bar?.keyboardIndex == index }
+    override func accessibilityFrame() -> NSRect {
+        guard let bar, let window = bar.window else { return .zero }
+        return window.convertToScreen(bar.convert(bar.slotRects[index], to: nil))
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard let bar, isAccessibilityEnabled(), let trigger = bar.onTrigger else { return false }
+        trigger(bar.actions[index])
+        return true
+    }
+}
+
 // MARK: - 分段（单选组）
 
 /// 分段控件里的一段，旁白当作单选按钮读

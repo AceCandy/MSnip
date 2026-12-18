@@ -115,11 +115,11 @@ public extension RGBAColor {
     }
 
     /// 解析剪贴板中的 `#RRGGBB` / `#RGB` / `rgb(r, g, b)` 色值文本（供 `⌘2` 一键生成色彩贴图卡）
-    static func parseColorString(_ raw: String) -> RGBAColor? {
+    static func parseColorString(_ raw: String, allowBareHex: Bool = true) -> RGBAColor? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3, trimmed.count <= 32 else { return nil }
 
-        let hexCandidate = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        let hexCandidate = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : (allowBareHex ? trimmed : "")
         if hexCandidate.count == 6, hexCandidate.allSatisfy(\.isHexDigit), let val = UInt32(hexCandidate, radix: 16) {
             return RGBAColor(UInt8((val >> 16) & 0xFF), UInt8((val >> 8) & 0xFF), UInt8(val & 0xFF))
         }
@@ -131,9 +131,12 @@ public extension RGBAColor {
         let lower = trimmed.lowercased()
         if lower.hasPrefix("rgb("), lower.hasSuffix(")") {
             let body = String(lower.dropFirst(4).dropLast())
-            let parts = body.components(separatedBy: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            if parts.count == 3, parts.allSatisfy({ (0...255).contains($0) }) {
-                return RGBAColor(UInt8(parts[0]), UInt8(parts[1]), UInt8(parts[2]))
+            let parts = body.components(separatedBy: ",")
+            if parts.count == 3,
+               let r = UInt8(parts[0].trimmingCharacters(in: .whitespaces)),
+               let g = UInt8(parts[1].trimmingCharacters(in: .whitespaces)),
+               let b = UInt8(parts[2].trimmingCharacters(in: .whitespaces)) {
+                return RGBAColor(r, g, b)
             }
         }
         return nil

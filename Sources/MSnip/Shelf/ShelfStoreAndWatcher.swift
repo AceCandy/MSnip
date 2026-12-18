@@ -28,7 +28,7 @@ enum ShelfCardItem: Identifiable {
 /// 截图直接复用 `CaptureHistoryRing` 磁盘缓存（零重复落盘），额外仅轻量持久化用户拖入的文件路径与文本片段。
 @MainActor
 final class ShelfStore {
-    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "gif", "tiff", "bmp"]
+    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "tiff", "tif", "bmp", "avif", "jfif"]
     private static let maxCustomCount = 16
     private static let storeURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -95,10 +95,24 @@ final class ShelfStore {
             guard historyRing.record(cgImage: cg, scaleFactor: scale) != nil else { return .historyDisabled }
             return .added(L("已将剪贴板图片挂上暂存架"))
         }
-        if let str = pb.string(forType: .string), addText(str) {
-            return .added(L("已将剪贴板文本挂上暂存架"))
+        if let str = pb.string(forType: .string) {
+            if let fileURL = Self.resolveClipboardLocalFileURL(from: str), addFileURLs([fileURL]) > 0 {
+                return .added(L("已挂架 %@ 个剪贴板文件", 1))
+            }
+            if addText(str) { return .added(L("已将剪贴板文本挂上暂存架")) }
         }
         return .empty
+    }
+
+    static func resolveClipboardLocalFileURL(from raw: String) -> URL? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !s.contains("\n"), !s.contains("\r") else { return nil }
+        for q in ["\"", "'", "`"] where s.count >= 2 && s.hasPrefix(q) && s.hasSuffix(q) {
+            s = String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard s.hasPrefix("/") || s.hasPrefix("~/") || s.lowercased().hasPrefix("file://"),
+              let hit = SelectionActionResolver.detectLocalPath(in: s), !hit.isDirectory else { return nil }
+        return hit.url
     }
 
     func removeCustom(id: UUID) { customItems.removeAll { $0.id == id }; save() }
@@ -185,28 +199,34 @@ extension ShelfPanelController {
         return card
     }
 
-    private func handleCopy(_ item: ShelfCardItem) {
+    func handleCopy(_ item: ShelfCardItem) {
         switch item {
         case .history(let e): onCopyHistory?(e)
         case .custom(let c):
             if c.kind == .file, let p = c.filePath {
-                let pb = NSPasteboard.general; pb.clearContents(); pb.writeObjects([URL(fileURLWithPath: p) as NSURL])
-                ToastHUD.show(message: L("已复制文件：%@", c.title))
+                let u = URL(fileURLWithPath: p), ext = u.pathExtension.lowercased()
+                if ShelfStore.imageExtensions.contains(ext), ext != "gif", let cg = loadImage(at: p) {
+                    ClipboardAndSave.copyToClipboard(cgImage: cg, scaleFactor: NSScreen.main?.backingScaleFactor ?? 2.0)
+                    ToastHUD.show(message: L("已复制暂存截图 · %@ × %@", cg.width, cg.height))
+                } else {
+                    let pb = NSPasteboard.general; pb.clearContents(); pb.writeObjects([u as NSURL])
+                    ToastHUD.show(message: L("已复制文件：%@", c.title))
+                }
             } else if let txt = c.textContent { ClipboardAndSave.copyText(txt); ToastHUD.show(message: L("已复制暂存文本 (%@ 字)", txt.count)) }
         }
     }
 
-    private func handleEdit(_ item: ShelfCardItem) {
+    func handleEdit(_ item: ShelfCardItem) {
         switch item {
         case .history(let e): onEditHistory?(e)
         case .custom(let c):
             if c.kind == .file, let p = c.filePath, let cg = loadImage(at: p) {
-                onEditImage?(cg, NSScreen.main?.backingScaleFactor ?? 2.0)
+                onEditImage?(cg, NSScreen.main?.backingScaleFactor ?? 2.0, c.title, URL(fileURLWithPath: p))
             }
         }
     }
 
-    private func handlePin(_ item: ShelfCardItem) {
+    func handlePin(_ item: ShelfCardItem) {
         switch item {
         case .history(let e): onPinHistory?(e)
         case .custom(let c):
@@ -232,7 +252,7 @@ extension ShelfPanelController {
         }
     }
 
-    private func handleRemove(_ item: ShelfCardItem) {
+    func handleRemove(_ item: ShelfCardItem) {
         switch item {
         case .custom(let c):
             store.removeCustom(id: c.id)
@@ -251,42 +271,13 @@ extension ShelfPanelController {
         }
     }
 
-    private func loadImage(at path: String) -> CGImage? {
+    func loadImage(at path: String) -> CGImage? {
         ImageOrientationLoader.loadOrientedCGImage(from: URL(fileURLWithPath: path))
     }
 
     func screenUnderCursor() -> NSScreen? {
         let pt = NSEvent.mouseLocation
         return NSScreen.screens.first(where: { ShelfTriggerGeometry.containsInclusive($0.frame, point: pt) }) ?? NSScreen.main ?? NSScreen.screens.first
-    }
-
-    /// 将当前 ⌘ 勾选的条目（或默认最近 2 张截图）送入多图拼接与合并 PDF 工作室
-    func triggerCollageStudio() {
-        let allItems = store.mergedItems(historyRing: historyRing)
-        let byID = Dictionary(uniqueKeysWithValues: allItems.map { ($0.id, $0) })
-        let chosen = selectedItemIDs.compactMap { byID[$0] }
-        selectedItemIDs.removeAll()
-        hide(manual: triggerMode != .alwaysShown)
-
-        if chosen.isEmpty {
-            onOpenCollageStudio?([], [])
-            return
-        }
-        var imgs: [(String, CGImage, CGFloat)] = []
-        let tf = DateFormatter(); tf.dateFormat = "HH:mm:ss"
-        for it in chosen {
-            switch it {
-            case .history(let e):
-                if let cg = historyRing.loadCGImage(for: e) { imgs.append((L("截图 %@", tf.string(from: e.createdAt)), cg, e.scaleFactor)) }
-            case .custom(let c):
-                if c.kind == .file, let p = c.filePath, let cg = loadImage(at: p) {
-                    imgs.append((c.title, cg, 2.0))
-                } else if c.kind == .text, let txt = c.textContent, let cg = TextPinCardRenderer.render(text: txt, scale: 2.0) {
-                    imgs.append((c.title, cg, 2.0))
-                }
-            }
-        }
-        onOpenCollageStudio?([], imgs)
     }
 }
 

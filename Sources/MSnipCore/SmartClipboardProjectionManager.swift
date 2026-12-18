@@ -133,7 +133,8 @@ public final class SmartClipboardProjectionManager {
     public func driveEditorCommandV() { handleEditorCommandVPressed() }
     public func driveEditorCopyOrCut() { handleEditorOtherKeyPressed() }
 
-    public func writeImage(_ cgImage: CGImage, scaleFactor: CGFloat, forceIncludePath: Bool = false) {
+    @discardableResult
+    public func writeImage(_ cgImage: CGImage, scaleFactor: CGFloat, forceIncludePath: Bool = false) -> Bool {
         registerObserversIfNeeded()
         cancelPendingTasks()
 
@@ -145,7 +146,7 @@ public final class SmartClipboardProjectionManager {
         if forceIncludePath {
             editorMonitor.stop(); activeEditorPID = 0; activeEditorFocus = .indeterminate
             writeProjection(mode: .terminalImageAndPath, transient: false, attachProbe: false)
-            return
+            return trackedChangeCount >= 0
         }
 
         let state = resolveImmediateTargetState(for: effectiveFrontmostApp())
@@ -153,9 +154,10 @@ public final class SmartClipboardProjectionManager {
         activeEditorFocus = .indeterminate
         syncEditorMonitor(forPID: state.editorPID)
         writeProjection(mode: state.mode, transient: false, attachProbe: state.editorPID > 0 && state.mode == .imageOnly)
-        if state.editorPID > 0 {
+        if trackedChangeCount >= 0, state.editorPID > 0 {
             refreshEditorFocusAsync(forPID: state.editorPID)
         }
+        return trackedChangeCount >= 0
     }
 
     public func clearTrackedState() {
@@ -465,6 +467,7 @@ public final class SmartClipboardProjectionManager {
             }
         }
         isInternalReproject = false
+        guard trackedChangeCount >= 0 else { clearTrackedState(); return }
         lastMode = mode
         currentProbe = probe
     }

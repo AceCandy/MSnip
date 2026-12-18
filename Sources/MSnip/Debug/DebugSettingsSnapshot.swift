@@ -144,6 +144,7 @@ enum DebugSettingsSnapshot {
         formFailures += LongShotSession.auditEdgeExport()
         accessibilityFailures += ShelfPanelController.auditScrollBounds(to: outDir, suffix: suffix)
         accessibilityFailures += LongShotControlBarView.auditControls()
+        accessibilityFailures += auditSelectionBar()
         formFailures += auditQuickSaveDelivery()
         formFailures += ToastHUD.auditProgressPresentation()
         renderCustomBars(to: outDir, suffix: suffix)
@@ -381,9 +382,17 @@ enum DebugSettingsSnapshot {
             long.isAutoScrolling = true
             writePNG(long, named: "\(suffix)-bar-longshot-horizontal\(modeSuffix)", to: dir, background: bg)
 
-            let bubble = SelectionBubbleView(frame: NSRect(origin: .zero, size: SelectionBubbleView.preferredSize))
-            bubble.appearance = app
-            writePNG(bubble, named: "\(suffix)-bar-selection-bubble\(modeSuffix)", to: dir, background: bg)
+            for (name, items) in [
+                ("bubble", [SelectionResolvedAction.standard(.translate)]),
+                ("default", SelectionActionResolver.resolvedActions(for: "Hello MSnip", configured: SelectionActionKind.defaultEnabled)),
+                ("url", SelectionActionResolver.resolvedActions(for: "https://msnip.online", configured: SelectionActionKind.defaultEnabled)),
+                ("relative", SelectionActionResolver.resolvedActions(for: "Sources/MSnip/main.swift:183", configured: SelectionActionKind.defaultEnabled)),
+                ("color", SelectionActionResolver.resolvedActions(for: "#3B82F6", configured: SelectionActionKind.defaultEnabled)),
+            ] {
+                let bar = SelectionActionBarView(actions: items)
+                bar.appearance = app
+                writePNG(bar, named: "\(suffix)-bar-selection-\(name)\(modeSuffix)", to: dir, background: bg)
+            }
         }
 
         let tipSingle = FloatingTooltipHUD.debugMakeBubbleView(
@@ -440,7 +449,9 @@ enum DebugSettingsSnapshot {
         LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: .auto, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "source-language")
 
+        failures += auditPathChooser(anchor: anchor, dir: dir, suffix: suffix)
         failures += auditComparePopover(anchor: anchor, dir: dir, suffix: suffix)
+        failures += auditSelectionOptions(anchor: anchor)
 
         var selectedIDs: [String] = []
         MSnipOptionPopover.shared.showSingleSelect(

@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
+source scripts/release-build.sh
 
 APP_NAME="MSnip"
 VERSION="1.3.2"
@@ -63,84 +64,25 @@ echo "==> [2/5] 构建 Release 二进制 (-Osize + 单单元 LLVM 优化 + 符�
 # 用宿主机运行文案生成器，交叉打包 Intel 版也不依赖 Rosetta。生成的编号只在临时包内有效。
 PACK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/msnip-package.XXXXXXXX")"
 trap 'rm -rf "$PACK_DIR"' EXIT
-swiftc -O -package-name MSnip -parse-as-library \
-    scripts/pack-localizations.swift Sources/MSnipTests/LocalizationScanner.swift \
-    Sources/MSnipCore/{Localization,CompactSort,IndexedStrings}.swift -o "$PACK_DIR/pack-localizations"
+build_localization_packer "$PACK_DIR"
 "$PACK_DIR/pack-localizations" "$PACK_DIR"
-cp Package.swift "$PACK_DIR/"
-mkdir "$PACK_DIR/scripts"
-cp -R scripts/longshot-replay "$PACK_DIR/scripts/"
+prepare_release_package "$PACK_DIR" "$TARGET_ARCH-apple-macosx$MIN_MACOS"
+check_release_reflection "$PACK_DIR" "$TARGET_ARCH-apple-macosx$MIN_MACOS"
+echo "  ✓ 已核对 Release 反射依赖"
 
 # 原文压缩后直接放进只读段，省去 Base64 编码开销。主程序和宿主机验证包使用同一份数据。
 L10N_LINK_FLAGS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __msnip_l10n -Xlinker "$PACK_DIR/Source.lzma")
 # 通过单 LLVM 单元合并、跨模块优化和仅导出 _main 缩小体积。
+release_flags "$TARGET_ARCH"
 BUILD_FLAGS=(
     "${L10N_LINK_FLAGS[@]}"
     --package-path "$PACK_DIR"
     -c release --product "$APP_NAME"
+    -Xswiftc -I -Xswiftc "$PACK_DIR/Imports"
     -Xswiftc -DMSNIP_INDEXED_LOCALIZATION
-    -Xswiftc -Osize
-    -Xswiftc -gnone
-    # 只省略存储属性和枚举成员的反射名称，保留 SwiftUI 识别动态属性所需的字段信息。
-    -Xswiftc -Xfrontend -Xswiftc -disable-reflection-names
-    -Xswiftc -cross-module-optimization
-    -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission
-    # 把重复的 LLVM 指令序列与等价函数合并，并开启 Machine Outliner 二次扫描（arm64 可额外净减约 29 KB）。
-    -Xswiftc -Xllvm -Xswiftc -ir-outliner
-    -Xswiftc -Xllvm -Xswiftc -enable-linkonceodr-ir-outlining
-    -Xswiftc -Xllvm -Xswiftc -enable-linkonceodr-outlining
-    -Xswiftc -Xllvm -Xswiftc -enable-merge-functions
-    -Xswiftc -Xllvm -Xswiftc -mergefunc-use-aliases
-    -Xswiftc -Xllvm -Xswiftc -swiftmergefunc-threshold=6
-    # 只在打包时禁用 LLVM 增量代码生成，避免沿用启用上述选项之前的目标文件。
-    -Xswiftc -Xfrontend -Xswiftc -disable-incremental-llvm-codegen
-    -Xswiftc -Xfrontend -Xswiftc -internalize-at-link
-    -Xlinker -dead_strip
-    -Xlinker -dead_strip_dylibs
-    -Xlinker -x
-    -Xlinker -exported_symbol -Xlinker _main
-    # 不写函数起始表（LC_FUNCTION_STARTS，只供调试器与性能分析器在无符号时划分函数，运行时不读；
-    # 崩溃符号化用 dSYM 不受影响），arm64 约省 33 KB
-    -Xlinker -no_function_starts
-    # ObjC 消息桩用精简版（每个 12 字节，默认快速版 32 字节；多一次取址，可忽略），arm64 约省 16 KB
-    -Xlinker -objc_stubs_small
+    "${RELEASE_LINK_FLAGS[@]}"
 )
-if [ "$TARGET_ARCH" = "x86_64" ]; then
-    # x86_64 默认不开启 Machine Outliner，直接开启会因大量小函数回退到 DWARF .eh_frame 抵消收益；
-    # 设 20 字节门槛并配合共用二次扫描，仅在无法生成 Compact Unwind 时才写 .eh_frame，可净减约 140 KB。
-    BUILD_FLAGS+=(
-        -Xswiftc -Xllvm -Xswiftc -machine-outliner-reruns=1
-        -Xswiftc -Xllvm -Xswiftc -enable-machine-outliner=always
-        -Xswiftc -Xllvm -Xswiftc -outliner-benefit-threshold=20
-        -Xswiftc -Xllvm -Xswiftc -emit-dwarf-unwind=no-compact-unwind
-    )
-else
-    # arm64 共用函数序言、尾声及 ObjC 类消息桩，合并相同的机器码。
-    # 对长截图的逐帧核验，限制重复内联并合并分支中的公共计算。保留运行时检查。
-    BUILD_FLAGS+=(
-        -Xswiftc -Xllvm -Xswiftc -homogeneous-prolog-epilog
-        -Xswiftc -Xllvm -Xswiftc -enable-global-merge-func
-        -Xswiftc -Xllvm -Xswiftc -enable-misched=false
-        -Xswiftc -Xllvm -Xswiftc -enable-gvn-hoist
-        -Xswiftc -Xllvm -Xswiftc -machine-outliner-reruns=2
-        -Xswiftc -Xllvm -Xswiftc -tail-merge-size=1
-        -Xswiftc -Xllvm -Xswiftc -inline-threshold=0
-        -Xswiftc -Xllvm -Xswiftc -enable-gvn-sink
-    )
-fi
-# 按当前工具链支持情况按需启用较新的 Swift 前端优化选项（兼容 Swift 6.2 CI 与 Swift 6.3 本机工具链）。
-SWIFT_FRONTEND_HELP="$(swiftc -frontend -help-hidden 2>/dev/null || true)"
-if [ "$TARGET_ARCH" != "x86_64" ] && [[ "$SWIFT_FRONTEND_HELP" == *"-enable-objc-msgsend-class-selector-stubs"* ]]; then
-    BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -enable-objc-msgsend-class-selector-stubs)
-fi
-# 合并相同的运行时检查失败指令，保留越界、溢出等检查。
-if [[ "$SWIFT_FRONTEND_HELP" == *"-mergeable-traps"* ]]; then
-    BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -mergeable-traps)
-fi
-# 在 -Osize 下减少大型调用方的函数内联，避免把同一段机器码复制到多处。
-if [[ "$SWIFT_FRONTEND_HELP" == *"-sil-inline-caller-benefit-reduction-factor"* ]]; then
-    BUILD_FLAGS+=(-Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 5)
-fi
+for flag in "${RELEASE_SWIFT_FLAGS[@]}"; do BUILD_FLAGS+=(-Xswiftc "$flag"); done
 SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 15.0)"
 
 if [ "$TARGET_ARCH" != "$HOST_ARCH" ]; then
@@ -167,6 +109,10 @@ chmod +x "$MACOS_DIR/$APP_NAME"
 
 # 交叉构建时不能直接运行成品，核对链接、vtool 和 strip 后的实际段内容。
 SOURCE_SECTION="$(otool -l "$MACOS_DIR/$APP_NAME" | awk '
+    $1 == "sectname" && ($2 == "__swift5_fieldmd" || $2 == "__swift5_reflstr") {
+        print "  ❌ 发布程序意外包含反射段 " $2 > "/dev/stderr"
+        exit 1
+    }
     $1 == "sectname" { found = ($2 == "__msnip_l10n") }
     found && $1 == "segname" { found = ($2 == "__TEXT") }
     found && $1 == "size" { bytes = $2 }
@@ -301,7 +247,13 @@ elif [ "$LOCAL_CERT" = "1" ]; then
     fi
     if [ "$SIGN_ID" != "-" ]; then
         echo "  ✓ 使用本机开发固定证书签名 ($SIGN_ID) — 仅限本机自用，升级免重授权限"
-        codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign "$SIGN_ID" "$APP_BUNDLE"
+        LOCAL_SIGN=(codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign "$SIGN_ID")
+        # setup-cert.sh 生成的单张自签名证书实测 CMS 约 1.8 KB，避免默认预留额外占用一个 16 KB 页。
+        # 其他证书链或不支持该参数的工具链仍按系统默认大小签名。
+        if [ "$SIGN_ID" != "MSnip Local Signer" ] || ! "${LOCAL_SIGN[@]}" --signature-size=2048 "$APP_BUNDLE"; then
+            "${LOCAL_SIGN[@]}" "$APP_BUNDLE"
+        fi
+        codesign --verify --strict "$APP_BUNDLE"
     else
         echo "  ✓ 未找到本机开发证书，回退 ad-hoc 签名"
         codesign --force --options runtime --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID" --sign - "$APP_BUNDLE"
@@ -334,7 +286,7 @@ fi
 ZIP_PATH=""
 if [ "$LOCAL_CERT" = "0" ]; then
     ZIP_PATH="$DIST_DIR/${APP_NAME}-v${VERSION}-macOS-${TARGET_ARCH}.zip"
-    ditto -c -k --keepParent "$APP_BUNDLE" "$ZIP_PATH"
+    ditto -c -k --zlibCompressionLevel 9 --keepParent "$APP_BUNDLE" "$ZIP_PATH"
 fi
 
 echo ""

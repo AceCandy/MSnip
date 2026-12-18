@@ -71,29 +71,23 @@ extension AppController {
                 || self.activeRecording != nil || self.isCapturing || self.isStatusMenuOpen
                 || (self.settingsSlot.loaded?.isRecordingHotKey == true)
         }
-        selectionBubbleController.onTranslateSelection = { [weak self] text, app, anchor in
+        selectionBubbleController.configuredActionsProvider = { [weak self] in self?.config.selectionBubbleActions ?? SelectionActionKind.defaultEnabled }
+        selectionBubbleController.searchEngineProvider = { [weak self] in self?.config.selectionSearchEngine ?? .bing }
+        selectionBubbleController.onOpenTranslateWindow = { [weak self] text, app, anchor, mode in
             guard let self, self.activeSession == nil, self.activeLongShot == nil, !self.isCapturing else { return }
-            self.textTranslateController.present(
-                initialText: text,
-                sourceApp: app,
-                needsAccessibilityHint: false,
-                anchorPoint: anchor
-            )
+            self.textTranslateController.present(initialText: text, sourceApp: app, needsAccessibilityHint: false, anchorPoint: anchor, initialMode: mode)
         }
-        selectionBubbleController.onOpenSettings = { [weak self] in
-            self?.translationSettings.show(tab: .ocrAndLatex)
-        }
+        selectionBubbleController.onPinText = { [weak self] text, anchor in self?.pinManager.pinText(text, near: anchor) }
+        selectionBubbleController.onPinColor = { [weak self] color, anchor in self?.pinManager.pinColor(color, near: anchor) }
+        selectionBubbleController.onPinImageFile = { [weak self] url, anchor in self?.pinManager.pinImageFile(url, near: anchor) }
+        selectionBubbleController.onOpenSettings = { [weak self] in self?.translationSettings.revealSelectionSettingsSection() }
         selectionBubbleController.onDisableBubble = { [weak self] in
             guard let self else { return }
-            self.config.selectionBubbleEnabled = false
-            self.config.save()
-            self.selectionBubbleController.syncEnabled(false)
-            self.settingsSlot.loaded?.refreshOCRAndLatexUI()
+            self.config.selectionBubbleEnabled = false; self.config.save()
+            self.selectionBubbleController.syncEnabled(false); self.settingsSlot.loaded?.refreshOCRAndLatexUI()
             let keyHint = self.config.hotKeysEnabled ? self.config.activeCombo(for: .textTranslate)?.displayString : nil
-            let msg = keyHint.map { L("已关闭悬浮译标 · 仍可按 %@ 划词翻译", $0) } ?? L("已关闭悬浮译标")
-            ToastHUD.show(message: msg, actionTitle: L("设置 ›")) { [weak self] in
-                self?.translationSettings.show(tab: .ocrAndLatex)
-            }
+            let msg = keyHint.map { L("已关闭划词工具条 · 仍可按 %@ 划词翻译", $0) } ?? L("已关闭划词工具条")
+            ToastHUD.show(message: msg, actionTitle: L("设置 ›")) { [weak self] in self?.translationSettings.show(tab: .ocrAndLatex) }
         }
         selectionBubbleController.syncEnabled(config.selectionBubbleEnabled)
     }
@@ -202,10 +196,10 @@ extension AppController {
             self.config.scheduleSave()
         }
         c.onCopyCollage = { [weak self] img, scale in
-            guard let self else { return }
-            ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale)
+            guard let self, ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale) else { return false }
             self.recordHistoryAndRefresh(img: img, scale: scale, isCollage: true)
             ToastHUD.show(message: L("✓ 已复制高清拼图到剪贴板 · %@ × %@ px", img.width, img.height), preview: img)
+            return true
         }
         c.onPinCollage = { [weak self] img, scale in
             guard let self else { return }
@@ -216,6 +210,7 @@ extension AppController {
             }
         }
         c.onSaveCollage = { [weak self] img, scale in self?.performInteractiveSave(img: img, scale: scale) }
+        c.onPreviewImages = { [weak self] sources, idx in self?.historyPreviewSlot.value.present(sources: sources, startIndex: idx) }
         return c
     }
 
@@ -233,17 +228,18 @@ extension AppController {
             ToastHUD.show(message: L("已复制暂存截图 · %@ × %@", entry.pixelWidth, entry.pixelHeight))
         }
         s.onEditHistory = { [weak self] entry in
-            guard let self, let cg = self.historyRing.loadCGImage(for: entry),
-                  let scr = MSnipUITheme.activeScreen else { NSSound.beep(); return }
+            guard let self, let cg = self.historyRing.loadCGImage(for: entry) else { NSSound.beep(); return }
             s.hide()
-            let win = self.pinManager.pin(cgImage: cg, scaleFactor: entry.scaleFactor, topLeftOnScreen: nil, screen: scr)
-            win.beginAnnotationEditing()
+            let tf = DateFormatter(); tf.dateFormat = "HH:mm:ss"
+            let title = entry.isCollage ? L("并排对比") : L("截图 %@", tf.string(from: entry.createdAt))
+            self.historyPreviewSlot.value.presentForEditing(
+                cgImage: cg, scaleFactor: entry.scaleFactor, title: title, fileURL: self.historyRing.fileURL(for: entry)
+            )
         }
-        s.onEditImage = { [weak self] cg, scale in
-            guard let self, let scr = MSnipUITheme.activeScreen else { return }
+        s.onEditImage = { [weak self] cg, scale, title, fileURL in
+            guard let self else { return }
             s.hide()
-            let win = self.pinManager.pin(cgImage: cg, scaleFactor: scale, topLeftOnScreen: nil, screen: scr)
-            win.beginAnnotationEditing()
+            self.historyPreviewSlot.value.presentForEditing(cgImage: cg, scaleFactor: scale, title: title, fileURL: fileURL)
         }
         s.onPinHistory = { [weak self] entry in
             guard let self, let cg = self.historyRing.loadCGImage(for: entry),
@@ -272,6 +268,7 @@ extension AppController {
             s.hide(); self.pinManager.pin(cgImage: img, scaleFactor: scale, topLeftOnScreen: nil, screen: scr)
         }
         s.onOpenCollageStudio = { [weak self] entries, imgs in self?.collageStudio.present(initialEntries: entries, initialImages: imgs) }
+        s.onPreviewImages = { [weak self] sources, idx in self?.historyPreviewSlot.value.present(sources: sources, startIndex: idx) }
         s.onOpenSettings = { [weak self] in self?.openGeneralPreferences() }
         s.onHistoryMutated = { [weak self] in self?.rebuildMenu() }
         s.configureTrigger(mode: config.topShelfTriggerMode, zone: config.topShelfTriggerZone)
@@ -766,10 +763,12 @@ extension AppController {
             case .pinned(let img, let scale, let origin, let targetScreen):
                 self.recordHistoryAndRefresh(img: img, scale: scale)
                 self.pinManager.pin(cgImage: img, scaleFactor: scale, topLeftOnScreen: origin, screen: targetScreen)
-            case .pinAndAnnotate(let img, let scale, let origin, let targetScreen):
-                self.recordHistoryAndRefresh(img: img, scale: scale)
-                let pinWin = self.pinManager.pin(cgImage: img, scaleFactor: scale, topLeftOnScreen: origin, screen: targetScreen)
-                pinWin.beginAnnotationEditing()
+            case .pinAndAnnotate(let img, let scale, _, _):
+                let entry = self.recordHistoryAndRefresh(img: img, scale: scale)
+                self.historyPreviewSlot.value.presentForEditing(
+                    cgImage: img, scaleFactor: scale, title: L("滚动长截图"),
+                    fileURL: entry.flatMap { self.historyRing.fileURL(for: $0) }
+                )
             case .extractText(let img, let scale, let targetScreen):
                 self.recordHistoryAndRefresh(img: img, scale: scale)
                 self.presentOCR(img: img, scale: scale, screen: targetScreen, isLongImage: true)

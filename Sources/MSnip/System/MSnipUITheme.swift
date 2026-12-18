@@ -728,6 +728,7 @@ extension NSScrollView {
     @inline(never)
     func configureOverlayScroll(vertical: Bool = true, horizontalElasticity: NSScrollView.Elasticity = .none) {
         drawsBackground = false; borderType = .noBorder
+        if vertical, !(verticalScroller is MSnipSlimScroller) { verticalScroller = MSnipSlimScroller() }
         hasVerticalScroller = vertical; hasHorizontalScroller = false
         autohidesScrollers = true; scrollerStyle = .overlay
         horizontalScrollElasticity = horizontalElasticity

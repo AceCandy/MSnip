@@ -25,7 +25,9 @@ extension OverlayView {
         case "c":
             if !shift, activeTool == nil, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
                 copiedAnnotation = doc.objects[idx]; pasteCascadeCount = 0; ToastHUD.show(message: L("已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）"))
-            } else { exportAndFinish(mode: shift ? .copyWithPath : .copy) }
+            } else if shift || !isExternalCopyAfterDrag(event) {
+                exportAndFinish(mode: shift ? .copyWithPath : .copy)
+            }
             return true
         case "v": pasteCopiedAnnotationIfAny(); return true
         case "d": duplicateSelectedAnnotationIfAny(); return true
@@ -36,6 +38,17 @@ extension OverlayView {
         case "z", "y": performUndoRedo(isRedo: (letter == "y") || shift); return true
         default: return false
         }
+    }
+
+    // 全局划词工具可能在框选松手后模拟 ⌘C。只消费外部复制，保留用户立即手动复制。
+    private func isExternalCopyAfterDrag(_ event: NSEvent) -> Bool {
+        guard let end = lastSelectionDragEnd else { return false }
+        // 合成按键可能没有时间戳，优先按事件发生时间判断，避免主线程排队造成误差。
+        let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
+        guard time >= end, time - end < 0.25,
+              let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
+              pid > 0, pid != Int64(getpid()) else { return false }
+        return !hardwareCommandDown()
     }
 
     override func flagsChanged(with event: NSEvent) {

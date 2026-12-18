@@ -194,6 +194,31 @@ enum DebugSettingsPersistenceAudit {
             expect(picker.tableView?.selectedRow == 1, "Models must show the engine picked on the OCR tab")
         } else { failures.append("Missing default translation engine picker") }
         picker.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: picker.window))
+
+        // 录入热键期间会临时挂起底层事件监听（tapActive = false），已获辅助功能权限时顶部不得误报「需要辅助功能权限」或弹出「去授权」
+        var recCfg = AppConfig()
+        recCfg.hotKeysEnabled = true
+        recCfg.forcePriorityHotKeys = true
+        var tapActive = true
+        let recWin = TranslationSettingsWindow()
+        recWin.persistence = settings.persistence
+        recWin.appConfigProvider = { recCfg }
+        recWin.isPriorityTapActiveProvider = { tapActive }
+        recWin.onBeginHotKeyRecording = { tapActive = false }
+        recWin.onEndHotKeyRecording = { tapActive = true }
+        recWin.prepareToShow(tab: .shortcuts)
+        recWin.hotKeyPills[.capture]?.onClick?()
+        recWin.refreshShortcutsPageUI(accessibilityGranted: true)
+        expect(recWin.isRecordingHotKey && !tapActive && recWin.shortcutAudit.priorityPermBtn?.isHidden == true,
+               "Pausing priority tap for hotkey recording must not show false Accessibility warning when already granted")
+        recWin.refreshShortcutsPageUI(accessibilityGranted: false)
+        if let permBtn = recWin.shortcutAudit.priorityPermBtn, let statusLbl = recWin.shortcutAudit.priorityStatusLabel {
+            expect(!permBtn.isHidden && statusLbl.frame.maxX <= permBtn.frame.minX,
+                   "Missing Accessibility must still show authorize button without overlapping status text")
+        } else { failures.append("Missing priority takeover status controls") }
+        recWin.cancelInlineHotKeyRecording(restoreHotKeys: true)
+        expect(!recWin.isRecordingHotKey && tapActive, "Cancelling hotkey recording must restore priority tap")
+        recWin.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: recWin.window))
         return failures
     }
 }

@@ -160,12 +160,13 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         )
     }
 
-    /// 呈现轻量翻译浮窗：`initialText` 非空时立即自动翻译（划词翻译），为空时聚焦原文输入框（输入翻译）
+    /// 呈现轻量翻译浮窗：`initialText` 非空时立即自动执行对应任务（划词翻译/润色/解释），为空时聚焦原文输入框
     func present(
         initialText: String? = nil,
         sourceApp: NSRunningApplication? = nil,
         needsAccessibilityHint: Bool = false,
-        anchorPoint: NSPoint? = nil
+        anchorPoint: NSPoint? = nil,
+        initialMode: TranslationTaskMode = .translate
     ) {
         translationTask?.cancel()
         dictionaryTask?.cancel()
@@ -179,6 +180,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         selectedEngineID = cfg.activeProfileID
         compareProfileIDs = cfg.compareProfileIDs
         autoMergeLines = cfg.autoMergeLineBreaks
+        // 普通划词快捷键复用置顶窗口时，不能沿用上一段文字的 AI 任务。
+        selectedMode = initialMode
         isPinned = ResultWindowKind.textTranslate.isAlwaysOnTop
         self.sourceApp = sourceApp
         self.needsAccessibilityBanner = needsAccessibilityHint && (initialText == nil)

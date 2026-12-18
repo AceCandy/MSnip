@@ -22,6 +22,8 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     var onHoverStart: ((ShelfCardView) -> Void)?
     var onToggleSelect: ((ShelfCardItem) -> Void)?
+    var onPreview: ((ShelfCardItem) -> Void)?
+    var onContextMenu: ((ShelfCardItem, NSEvent) -> Void)?
     var onCopy: ((ShelfCardItem) -> Void)?
     var onEdit: ((ShelfCardItem) -> Void)?
     var onPin: ((ShelfCardItem) -> Void)?
@@ -49,20 +51,39 @@ final class ShelfCardView: NSView, NSDraggingSource {
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    func clearHover() { overlayView.setHover(active: false, btnTag: nil); toolTip = nil }
+    func clearHover() {
+        overlayView.setHover(active: false, btnTag: nil)
+        FloatingTooltipHUD.hide(for: self)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { FloatingTooltipHUD.hide(for: self) }
+    }
 
     func updateHover(at localPoint: CGPoint) {
         guard bounds.contains(localPoint) else { clearHover(); return }
         onHoverStart?(self)
-        let hit = overlayView.actionSlots().slots.first(where: { $0.rect.contains(localPoint) })?.tag
-        overlayView.setHover(active: true, btnTag: hit)
-        switch hit {
-        case 3:  toolTip = L("标注与编辑")
-        case 0:  toolTip = isFileNonImage ? L("在访达中显示") : L("贴图到桌面")
-        case 1:  toolTip = L("提取文字 (OCR)")
-        case 2:  toolTip = L("从暂存架移除")
-        default: toolTip = isFileNonImage ? L("点击复制文件 · 拖拽直接分享") : L("点击复制 · 拖拽分享 · ⌘+点击多选拼图")
+        let hitSlot = overlayView.actionSlots().slots.first(where: { $0.rect.contains(localPoint) })
+        overlayView.setHover(active: true, btnTag: hitSlot?.tag)
+        let tip: String
+        let anchor: CGRect
+        if let slot = hitSlot {
+            switch slot.tag {
+            case 3:  tip = L("标注与编辑")
+            case 0:  tip = isFileNonImage ? L("在访达中显示") : L("贴图到桌面")
+            case 1:  tip = L("提取文字 (OCR)")
+            case 2:  tip = L("从暂存架移除")
+            default: tip = ""
+            }
+            anchor = CGRect(x: slot.rect.minX, y: 0, width: slot.rect.width, height: bounds.height)
+        } else {
+            tip = isFileNonImage
+                ? L("点击复制文件 · 右键更多")
+                : (canOCR ? L("点击复制 · 右键打开预览") : L("点击复制 · 右键更多"))
+            anchor = visibleRect.isEmpty ? bounds : visibleRect
         }
+        FloatingTooltipHUD.show(tip, anchorRectInView: anchor, of: self, preferBelow: true)
     }
 
     override func updateTrackingAreas() {
@@ -81,6 +102,12 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
+        FloatingTooltipHUD.hide(for: self)
+        if event.modifierFlags.intersection([.control, .command, .option]) == .control, canOCR {
+            dragStartPoint = nil
+            onPreview?(item)
+            return
+        }
         let p = convert(event.locationInWindow, from: nil)
         if let hit = overlayView.actionSlots().slots.first(where: { $0.rect.contains(p) }) {
             switch hit.tag {
@@ -99,6 +126,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard let start = dragStartPoint else { return }
         let cur = convert(event.locationInWindow, from: nil)
         guard hypot(cur.x - start.x, cur.y - start.y) >= 5.0 else { return }
+        FloatingTooltipHUD.hide(for: self)
         dragStartPoint = nil
         guard let writer = dragWriterProvider?(item) else { return }
         let di = NSDraggingItem(pasteboardWriter: writer)
@@ -114,13 +142,25 @@ final class ShelfCardView: NSView, NSDraggingSource {
         onCopy?(item)
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        FloatingTooltipHUD.hide(for: self)
+        dragStartPoint = nil
+        if canOCR {
+            onPreview?(item)
+        } else if let onContextMenu {
+            onContextMenu(item, event)
+        } else {
+            super.rightMouseDown(with: event)
+        }
+    }
+
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         [.copy, .generic]
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = GeekTheme.isDark
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let cardR = bounds.insetBy(dx: 0.5, dy: 0.5)
         ctx.saveGState()
         let bg: NSColor = (textSnippet != nil)
@@ -148,9 +188,28 @@ final class ShelfCardView: NSView, NSDraggingSource {
             ctx.interpolationQuality = .medium; ctx.draw(cg, in: dst)
             ctx.restoreGState()
         } else if let snippet = textSnippet {
-            (snippet as NSString).draw(in: mediaR.insetBy(dx: 4, dy: 3), withAttributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 9.0, weight: .regular),
-                .foregroundColor: isDark ? NSColor(white: 0.88, alpha: 1) : NSColor(white: 0.20, alpha: 1)
+            let accentTint = isDark ? MSnipUITheme.rgba(0xF0B24866) : MSnipUITheme.rgba(0xD98B1C6E)
+            ctx.setFillColor(accentTint.cgColor)
+            ctx.fill(CGRect(x: mediaR.minX, y: mediaR.minY, width: mediaR.width, height: 2.0))
+            let badgeInk = isDark ? MSnipUITheme.rgba(0xE8C27AE0) : MSnipUITheme.rgba(0x9A6616D9)
+            GeekTheme.drawSymbol("doc.text", pointSize: 8.5, weight: .semibold, in: CGRect(x: mediaR.minX + 4, y: mediaR.minY + 4.5, width: 10, height: 10), alpha: 0.9, tint: badgeInk)
+            GeekTheme.drawText(L("文本"), in: CGRect(x: mediaR.minX + 16, y: mediaR.minY + 4, width: mediaR.width - 20, height: 11),
+                               font: .systemFont(ofSize: 8.5, weight: .semibold), color: badgeInk)
+            let bodyR = CGRect(x: mediaR.minX + 5, y: mediaR.minY + 17, width: mediaR.width - 10, height: mediaR.height - 20)
+            let isShortSingle = snippet.count <= 16 && !snippet.contains("\n") && !snippet.contains("\r")
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingTail
+            para.alignment = isShortSingle ? .center : .left
+            let bodyFont = isShortSingle
+                ? NSFont.systemFont(ofSize: 12.0, weight: .semibold)
+                : NSFont.systemFont(ofSize: 9.2, weight: .regular)
+            let drawRect = isShortSingle
+                ? CGRect(x: bodyR.minX, y: round(bodyR.midY - 8.5), width: bodyR.width, height: 18)
+                : bodyR
+            (snippet as NSString).draw(in: drawRect, withAttributes: [
+                .font: bodyFont,
+                .foregroundColor: isDark ? NSColor(white: 0.92, alpha: 1) : NSColor(white: 0.16, alpha: 1),
+                .paragraphStyle: para
             ])
         } else if let sym = symbolName {
             GeekTheme.drawSymbol(sym, pointSize: 20, weight: .regular, in: mediaR, alpha: 0.82, tint: GeekTheme.inkSecondary)
@@ -258,6 +317,7 @@ final class ShelfHorizontalScrollView: NSScrollView {
         guard let doc = documentView else { super.scrollWheel(with: event); return }
         let maxX = max(0, doc.frame.width - contentView.bounds.width)
         guard maxX > 0.5 else { return }
+        FloatingTooltipHUD.hideAll()
         if event.hasPreciseScrollingDeltas && abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
             super.scrollWheel(with: event); onScrollOffsetChanged?(); return
         }
@@ -273,6 +333,7 @@ final class ShelfHorizontalScrollView: NSScrollView {
         guard let doc = documentView else { return }
         let maxX = max(0, doc.frame.width - contentView.bounds.width)
         guard maxX > 0.5 else { return }
+        FloatingTooltipHUD.hideAll()
         let targetX = min(max(0, contentView.bounds.origin.x + deltaX), maxX)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18; ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -329,7 +390,7 @@ final class ShelfEdgeArrowButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = GeekTheme.isDark
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let pill = CGRect(x: round(bounds.midX - 9.5), y: round(bounds.midY - 19), width: 19, height: 38)
 
         if isNavEnabled && (hovered || pressed) {
@@ -440,7 +501,7 @@ final class ShelfActionRailView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = GeekTheme.isDark
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
         // Row 1 左侧：精炼计数标签
         let countRect = CGRect(x: 1, y: 1, width: max(20, bounds.width - 50), height: 19)

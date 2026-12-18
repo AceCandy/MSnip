@@ -587,6 +587,155 @@ func testV031Features() {
         check(PinResizeEdge.hitTest(point: CGPoint(x: 150, y: 198), in: pinBounds, outerSlop: 4, cornerRadiusRatio: 0.6) == .top,
               "圆角贴图直边中段仍应命中 .top")
     }
+
+    // 22) 截图快捷键提示卡自适应避让布局（四角 + 选区外侧暗区 + 严格避让悬浮栏/手柄 + 无空位自动隐藏）
+    do {
+        let safe = CGRect(x: 20, y: 45, width: 1472, height: 901) // 1512×982 屏幕安全区
+        let card = CGSize(width: 232, height: 240)
+        let bl = CGPoint(x: safe.minX, y: safe.maxY - card.height)
+        let tl = CGPoint(x: safe.minX, y: safe.minY)
+        let tr = CGPoint(x: safe.maxX - card.width, y: safe.minY)
+        let br = CGPoint(x: safe.maxX - card.width, y: safe.maxY - card.height)
+
+        // 22a. 未锁定选区：默认停靠左下；光标进入左下时平滑让到左上，离开后回到左下
+        let p0 = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: nil, hardObstacles: [], cursorPoint: CGPoint(x: 750, y: 450), previousOrigin: nil
+        )
+        check(p0 == bl, "未选区且光标在画布中央时应默认停靠左下角，实际=\(String(describing: p0))")
+
+        let pHoverBL = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: nil, hardObstacles: [], cursorPoint: CGPoint(x: 100, y: 800), previousOrigin: bl
+        )
+        check(pHoverBL == tl, "未选区光标移入左下角时应避让至左上角，实际=\(String(describing: pHoverBL))")
+
+        let pLeaveBL = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: nil, hardObstacles: [], cursorPoint: CGPoint(x: 600, y: 500), previousOrigin: tl
+        )
+        check(pLeaveBL == bl, "未选区光标离开左下角后应自然回到默认左下位，实际=\(String(describing: pLeaveBL))")
+
+        // 22b. 选区偏右且工具栏在右下（实拍场景）：卡片应停在左侧暗区，绝不与工具栏/选区重叠
+        let rightSel = CGRect(x: 340, y: 120, width: 1100, height: 680)
+        let toolbar = CGRect(x: 820, y: 808, width: 620, height: 36)
+        let sidePills = CGRect(x: 1448, y: 415, width: 28, height: 82)
+        let hudPill = CGRect(x: 340, y: 86, width: 120, height: 24)
+        let pRightSel = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: rightSel,
+            hardObstacles: [toolbar, sidePills, hudPill],
+            cursorPoint: CGPoint(x: 900, y: 400), previousOrigin: nil
+        )
+        check(pRightSel == bl, "选区偏右且工具栏在右下时提示卡应自动移至左侧空区，实际=\(String(describing: pRightSel))")
+
+        // 22c. 选区偏左占据左半边：左下与左上均被选区占据，应自动切至右上角且零碰撞
+        let leftSel = CGRect(x: 40, y: 100, width: 1080, height: 700)
+        let leftToolbar = CGRect(x: 500, y: 808, width: 620, height: 36)
+        let leftPills = CGRect(x: 1128, y: 415, width: 28, height: 82)
+        let pLeftSel = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: leftSel,
+            hardObstacles: [leftToolbar, leftPills],
+            cursorPoint: CGPoint(x: 400, y: 400), previousOrigin: nil
+        )
+        check(pLeftSel == tr, "选区占据左侧时应自动切换至右上角，实际=\(String(describing: pLeftSel))")
+
+        // 22d. 手动把工具栏拖到当前提示卡上方：必须立刻避让到其它无碰撞空位
+        let draggedToolbarOnBL = CGRect(x: 20, y: 760, width: 620, height: 36)
+        let pDodgeDragged = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: rightSel,
+            hardObstacles: [draggedToolbarOnBL, sidePills, hudPill],
+            cursorPoint: CGPoint(x: 300, y: 780), previousOrigin: bl
+        )
+        check(pDodgeDragged == tl, "工具栏手动拖到左下提示卡上时应立刻避让至左上角，实际=\(String(describing: pDodgeDragged))")
+
+        // 22e. 四角均被阻挡但左侧中段有选区外侧暗区空档：应精准落入左侧空档
+        let topLeftMenu = CGRect(x: 20, y: 60, width: 220, height: 180)
+        let pSideStrip = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: rightSel,
+            hardObstacles: [draggedToolbarOnBL, topLeftMenu, sidePills, hudPill],
+            cursorPoint: CGPoint(x: 900, y: 400), previousOrigin: nil
+        )
+        if let p = pSideStrip {
+            let r = CGRect(origin: p, size: card)
+            check(r.intersection(rightSel.insetBy(dx: -6, dy: -6)).isNull, "左侧空档落点不应压到选区或手柄")
+            check(r.intersection(draggedToolbarOnBL.insetBy(dx: -8, dy: -8)).isNull, "左侧空档落点不应碰到底部工具栏")
+            check(r.intersection(topLeftMenu.insetBy(dx: -8, dy: -8)).isNull, "左侧空档落点不应碰到左上浮层")
+        } else {
+            check(false, "四角被挡但左侧中段仍有充足空档时应落入侧边空档而非隐藏")
+        }
+
+        // 22f. 滞回稳定：已停在右上且仍零碰撞时，即便左下空出也保持原位不乱跳
+        let smallCenterSel = CGRect(x: 420, y: 260, width: 520, height: 360)
+        let pStable = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: smallCenterSel,
+            hardObstacles: [], cursorPoint: CGPoint(x: 680, y: 440), previousOrigin: tr
+        )
+        check(pStable == tr, "选区锁定且当前右上角仍零碰撞时应滞回保持原位，实际=\(String(describing: pStable))")
+
+        // 22g. 选区逼近手柄 6pt 硬净空：仅差 2pt 间隙不算无碰撞，应另选他处或隐藏
+        let tightLeftSel = CGRect(x: safe.minX + card.width + 2, y: 60, width: 900, height: 860)
+        let pTight = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, selection: tightLeftSel,
+            hardObstacles: [], cursorPoint: CGPoint(x: 600, y: 400), previousOrigin: nil
+        )
+        check(pTight == tr || pTight == br, "左侧仅剩 2pt 间隙压到手柄时应改停右侧宽敞空区，实际=\(String(describing: pTight))")
+
+        // 22h. 近全屏大选区拖到右下角：四周虽放不下完整暗区，但不应消失也不跨蓝框，应贴选区左下内角留 12pt 与工具栏底边齐平
+        let innerSafe = CGRect(x: 12, y: 49, width: 1488, height: 921) // 1512×982 屏（Dock 隐藏，四边 12pt）
+        let almostFullBR = CGRect(x: 180, y: 120, width: 1332, height: 862)
+        let fullToolbar = CGRect(x: 880, y: 934, width: 620, height: 36) // 框内底边 970（距底 12pt）
+        let fullHudPill = CGRect(x: 180, y: 88, width: 120, height: 24)
+        let pAlmostFull = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, innerSafeBounds: innerSafe, selection: almostFullBR,
+            hardObstacles: [fullToolbar, fullHudPill], cursorPoint: CGPoint(x: 700, y: 450), previousOrigin: nil
+        )
+        let expectedInnerBL = CGPoint(x: almostFullBR.minX + 12, y: almostFullBR.maxY - card.height - 12)
+        check(pAlmostFull == expectedInnerBL,
+              "近全屏大选区拖到右下角时提示卡应贴选区左下内角 12pt（底边与工具栏齐平且不跨蓝框），实际=\(String(describing: pAlmostFull))")
+
+        // 22i. 选区缩小后一旦外侧暗区空出，应立刻从选区内部回落位跳回选区外暗区
+        let shrunkRightSel = CGRect(x: 400, y: 120, width: 1000, height: 680)
+        let pEscapeToOutside = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, innerSafeBounds: innerSafe, selection: shrunkRightSel,
+            hardObstacles: [toolbar], cursorPoint: CGPoint(x: 800, y: 400), previousOrigin: expectedInnerBL
+        )
+        check(pEscapeToOutside == bl, "大选区缩小腾出外侧暗区后应立刻从框内跳出到无重叠外侧，实际=\(String(describing: pEscapeToOutside))")
+
+        // 22j. 选区四角全部被悬浮控件（工具栏/菜单/面板）占据时返回 nil 隐藏
+        let allFourBlocked = [
+            CGRect(x: almostFullBR.minX + 12, y: almostFullBR.maxY - 48, width: 300, height: 36),
+            CGRect(x: almostFullBR.minX + 12, y: almostFullBR.minY + 12, width: 300, height: 36),
+            CGRect(x: almostFullBR.maxX - 312, y: almostFullBR.minY + 12, width: 300, height: 36),
+            CGRect(x: almostFullBR.maxX - 312, y: almostFullBR.maxY - 48, width: 300, height: 36)
+        ]
+        let pAllBlocked = OverlayShortcutTipsLayout.bestOrigin(
+            cardSize: card, safeBounds: safe, innerSafeBounds: innerSafe, selection: almostFullBR,
+            hardObstacles: allFourBlocked, cursorPoint: CGPoint(x: 700, y: 450), previousOrigin: expectedInnerBL
+        )
+        check(pAllBlocked == nil, "选区四角均被悬浮控件占满时应返回 nil 隐藏，实际=\(String(describing: pAllBlocked))")
+
+        let onlyTopLeft = [allFourBlocked[0], allFourBlocked[2], allFourBlocked[3]]
+        let cursor = CGPoint(x: 300, y: 200)
+        let hidden = OverlayShortcutTipsLayout.placement(
+            cardSize: card, safeBounds: safe, innerSafeBounds: innerSafe, selection: almostFullBR,
+            hardObstacles: onlyTopLeft, cursorPoint: cursor, previousOrigin: nil
+        )
+        check(hidden.origin == nil, "唯一空角正被光标占用时应暂时隐藏提示卡")
+        check(hidden.triggerZones.count == 1 && hidden.triggerZones[0].contains(cursor), "隐藏时应保留光标移出触发区域")
+        let restored = OverlayShortcutTipsLayout.placement(
+            cardSize: card, safeBounds: safe, innerSafeBounds: innerSafe, selection: almostFullBR,
+            hardObstacles: onlyTopLeft, cursorPoint: CGPoint(x: 600, y: 400), previousOrigin: nil
+        )
+        check(restored.origin == CGPoint(x: 192, y: 132), "光标移开后恢复到原来可用的角落")
+        check(restored.triggerZones == [CGRect(x: 182, y: 122, width: 252, height: 260)],
+              "恢复显示的提示卡必须继续监听光标进入")
+
+        // 22k. 安全区小于卡片尺寸：安全返回 nil 不崩溃
+        let tinySafe = CGRect(x: 20, y: 20, width: 180, height: 180)
+        check(
+            OverlayShortcutTipsLayout.bestOrigin(
+                cardSize: card, safeBounds: tinySafe, selection: nil, hardObstacles: [], cursorPoint: nil, previousOrigin: nil
+            ) == nil,
+            "安全区小于卡片尺寸时应安全返回 nil"
+        )
+    }
 }
 
 private func makeSolidTestImage(w: Int, h: Int, r: CGFloat, g: CGFloat, b: CGFloat) -> CGImage {

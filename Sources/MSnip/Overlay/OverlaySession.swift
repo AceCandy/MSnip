@@ -244,6 +244,7 @@ final class OverlaySession {
             if initialView.bounds.contains(localPt) {
                 initialView.lastMousePoint = localPt
                 initialView.updateAutoSnap(at: localPt, immediate: true, fastWindowOnly: !initialView.snapshot.isSamplerReady)
+                initialView.syncShortcutTipsView()
                 initialView.syncMagnifierView()
             }
         }

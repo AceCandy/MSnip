@@ -465,17 +465,18 @@ final class PinCropOverlayView: NSView {
         if event.keyCode == 36 || event.keyCode == 76 { commitCurrentCrop(); return }
     }
 
-    private func commitCurrentCrop() {
-        guard let r = cropRect, bounds.width > 2, bounds.height > 2, r.width >= 10, r.height >= 10 else {
-            onCancelCrop?()
-            return
-        }
-        let norm = CGRect(
+    var normalizedCropRect: CGRect? {
+        guard let r = cropRect, bounds.width > 2, bounds.height > 2, r.width >= 10, r.height >= 10 else { return nil }
+        return CGRect(
             x: max(0, min(1, r.minX / bounds.width)),
             y: max(0, min(1, r.minY / bounds.height)),
             width: max(0.02, min(1, r.width / bounds.width)),
             height: max(0.02, min(1, r.height / bounds.height))
         )
+    }
+
+    func commitCurrentCrop() {
+        guard let norm = normalizedCropRect else { onCancelCrop?(); return }
         onCommitCrop?(norm)
     }
 

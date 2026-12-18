@@ -90,10 +90,12 @@ final class GeekClickableTableView: NSTableView {
 }
 
 final class OptionPopoverTableView: NSTableView {
-    var onRowClicked: ((Int) -> Bool)?
+    var onRowClicked: ((Int, Bool) -> Bool)?
     var onReorder: ((Int, Int) -> Void)?
     var onMoveHighlight: ((Int, Bool) -> Void)?
-    var onConfirmHighlight: (() -> Void)?
+    var onExtendSelection: ((Int) -> Void)?
+    var onConfirmHighlight: ((Bool) -> Void)?
+    var onSelectAllToggle: (() -> Void)?
     var onCancel: (() -> Void)?
 
     var multiSelect = false
@@ -143,8 +145,10 @@ final class OptionPopoverTableView: NSTableView {
         let point = convert(event.locationInWindow, from: nil)
         let index = row(at: point)
         guard options.indices.contains(index), options[index].isEnabled else { return }
-        guard index < reorderableCount else {
-            _ = onRowClicked?(index)
+        let shift = multiSelect && event.modifierFlags.contains(.shift)
+        // 按住 Shift 点击直接触发范围连选/取消，不进入拖动排序
+        guard !shift, index < reorderableCount else {
+            _ = onRowClicked?(index, shift)
             return
         }
         press = (index, point)
@@ -180,7 +184,7 @@ final class OptionPopoverTableView: NSTableView {
         let frame = frameOfCell(atColumn: 0, row: press.row)
         guard row(at: point) == press.row, abs(point.x - press.start.x) < 5,
               max(press.start.x, point.x) < OptionRowView.gripFrame(in: frame).minX else { return }
-        _ = onRowClicked?(press.row)
+        _ = onRowClicked?(press.row, multiSelect && event.modifierFlags.contains(.shift))
     }
 
     func cancelReorder() {
@@ -199,14 +203,30 @@ final class OptionPopoverTableView: NSTableView {
         super.viewWillMove(toWindow: newWindow)
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if multiSelect, mods == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            onSelectAllToggle?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if press != nil {
             if event.keyCode == 53 { cancelReorder() }
             return
         }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch event.keyCode {
-        case 125, 126: onMoveHighlight?(event.keyCode == 125 ? 1 : -1, event.modifierFlags.contains(.option))
-        case 36, 76, 49: onConfirmHighlight?()
+        case 125, 126:
+            let delta = event.keyCode == 125 ? 1 : -1
+            if multiSelect, mods.contains(.shift) {
+                onExtendSelection?(delta)
+            } else {
+                onMoveHighlight?(delta, mods.contains(.option))
+            }
+        case 36, 76, 49: onConfirmHighlight?(multiSelect && mods.contains(.shift))
         case 53: onCancel?()
         default: super.keyDown(with: event)
         }
@@ -320,7 +340,7 @@ private final class OptionAXChoice: NSAccessibilityElement {
         guard item != nil, let table, let window = table.window else { return .zero }
         return window.convertToScreen(table.convert(table.rect(ofRow: row), to: nil))
     }
-    override func accessibilityPerformPress() -> Bool { isAccessibilityEnabled() && table?.onRowClicked?(row) == true }
+    override func accessibilityPerformPress() -> Bool { isAccessibilityEnabled() && table?.onRowClicked?(row, false) == true }
 }
 
 final class OptionRowView: NSView {

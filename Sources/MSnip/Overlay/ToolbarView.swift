@@ -92,7 +92,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     private var isDraggingBar = false
     private var dragMouseStart: NSPoint = .zero
     private var dragOriginStart: NSPoint = .zero
-    private let glassCompanion = MSnipGlassCompanion(role: .overlayBar, cornerRadius: 8.5)
+    private let glassCompanion: MSnipGlassCompanion?
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -100,12 +100,13 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     static let barHeight: CGFloat = 34
     static let gripWidth: CGFloat = 15
 
-    init() {
+    init(embedded: Bool = false) {
+        glassCompanion = embedded ? nil : MSnipGlassCompanion(role: .overlayBar, cornerRadius: 8.5)
         super.init(frame: NSRect(x: 0, y: 0, width: 540, height: Self.barHeight))
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = MSnipUITheme.rgba(0x0A1429FF).cgColor
-        layer?.shadowOpacity = 0.18
+        layer?.shadowOpacity = embedded ? 0 : 0.18
         layer?.shadowRadius = 12
         layer?.shadowOffset = CGSize(width: 0, height: 4)
         rebuildItems()
@@ -153,7 +154,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     override var isHidden: Bool {
         didSet {
             if isHidden { clearHover() }
-            _ = glassCompanion.sync(for: self)
+            _ = glassCompanion?.sync(for: self)
         }
     }
 
@@ -202,26 +203,26 @@ final class ToolbarView: NSView, SurfaceRefreshable {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { clearHover(); glassCompanion.detach() }
+        if newWindow == nil { clearHover(); glassCompanion?.detach() }
     }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        if superview == nil { glassCompanion.detach() } else { _ = glassCompanion.sync(for: self) }
+        if superview == nil { glassCompanion?.detach() } else { _ = glassCompanion?.sync(for: self) }
     }
 
     override func setFrameOrigin(_ newOrigin: NSPoint) {
         super.setFrameOrigin(newOrigin)
-        _ = glassCompanion.sync(for: self)
+        _ = glassCompanion?.sync(for: self)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        _ = glassCompanion.sync(for: self)
+        _ = glassCompanion?.sync(for: self)
     }
 
     func refreshSurfaceAppearance() {
-        _ = glassCompanion.sync(for: self)
+        _ = glassCompanion?.sync(for: self)
         needsDisplay = true
     }
 
@@ -283,7 +284,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         ctx.saveGState()
         ctx.clip(to: dirtyRect)
 
-        if !glassCompanion.sync(for: self) {
+        if glassCompanion?.sync(for: self) == false {
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: bounds, radius: 8.5)
         }
 

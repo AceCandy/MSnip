@@ -24,7 +24,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var manualToolbarOrigin: NSPoint?
     var appliedCursorKind: OverlayCursorKind?
     var lastMagnifierKey: String = ""
-    var cachedTipsTriggerZone: CGRect = .zero
+    var cachedTipsTriggerZones: [CGRect] = []
 
     // 外部会话回调
     var onSelectionActivated: ((OverlayView) -> Void)?
@@ -163,7 +163,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 hoveredBarcodeIndex = nil
                 hideAllQRBanners(clearItems: true)
             }
-            if selection != nil { stopSnapGlide() } else { manualToolbarOrigin = nil }
+            if selection != nil { stopSnapGlide() } else { manualToolbarOrigin = nil; lastSelectionDragEnd = nil }
             updateToolbarLayout()
             invalidateSelectionTransition(from: oldValue, to: selection)
             syncMagnifierView()
@@ -214,6 +214,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
     var dragOp: DragOperation?
     var doubleClickCopyGuard = OverlayDoubleClickCopyGuard()
+    var didDragSelection = false
+    var lastSelectionDragEnd: TimeInterval?
+    let hardwareCommandDown: () -> Bool
     var spacePressed = false
 
     // 文本输入框状态
@@ -232,10 +235,12 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         colorCopyFormat: ColorCopyFormat,
         showShortcutTips: Bool,
         lastHistorySelection: CGRect?,
-        pinHint: String
+        pinHint: String,
+        hardwareCommandDown: @escaping () -> Bool = { CGEventSource.flagsState(.hidSystemState).contains(.maskCommand) }
     ) {
         self.snapshot = snapshot
         self.regionDetector = regionDetector
+        self.hardwareCommandDown = hardwareCommandDown
         self.colorCopyFormat = colorCopyFormat
         self.showShortcutTips = showShortcutTips
         self.lastHistorySelection = lastHistorySelection
@@ -423,10 +428,13 @@ extension OverlayView {
             if let o = oldPt { setNeedsDisplay(CGRect(x: o.x - pad, y: o.y - pad, width: pad * 2, height: pad * 2)) }
             if let n = newPt { setNeedsDisplay(CGRect(x: n.x - pad, y: n.y - pad, width: pad * 2, height: pad * 2)) }
         }
-        if showShortcutTips, !cachedTipsTriggerZone.isEmpty {
-            let wasIn = oldPt.map { cachedTipsTriggerZone.contains($0) } ?? false
-            let nowIn = newPt.map { cachedTipsTriggerZone.contains($0) } ?? false
-            if wasIn != nowIn {
+        if showShortcutTips, !cachedTipsTriggerZones.isEmpty {
+            let changed = cachedTipsTriggerZones.contains { zone in
+                let wasIn = oldPt.map { zone.contains($0) } ?? false
+                let nowIn = newPt.map { zone.contains($0) } ?? false
+                return wasIn != nowIn
+            }
+            if changed {
                 syncShortcutTipsView()
             }
         }
@@ -481,6 +489,7 @@ extension OverlayView {
             hideAllQRBanners()
             isSaveMenuVisible = false
             saveMenu.isHidden = true
+            syncShortcutTipsView()
             return
         }
         let wasToolbarHidden = toolbar.isHidden
@@ -517,6 +526,7 @@ extension OverlayView {
             watermarkPanel.isHidden = true; hideAllQRBanners()
             isSaveMenuVisible = false; saveMenu.isHidden = true
             syncSnapOverlayLayersOnly()
+            syncShortcutTipsView()
             return
         }
 
@@ -632,8 +642,9 @@ extension OverlayView {
         let aboveY = tf.minY - sz.height - 5
         let belowY = tf.maxY + 5
         let barIsAboveSel = selection.map { tf.maxY <= $0.minY + 1 } ?? false
+        let barIsInsideSel = selection.map { tf.minY >= $0.minY && tf.maxY <= $0.maxY } ?? false
         let sy: CGFloat
-        if barIsAboveSel && aboveY >= safeTop {
+        if (barIsAboveSel || barIsInsideSel) && aboveY >= safeTop {
             sy = aboveY
         } else if belowY + sz.height <= safeBottom {
             sy = belowY
@@ -641,6 +652,6 @@ extension OverlayView {
             sy = max(safeTop, aboveY)
         }
         subbar.setFrameOrigin(NSPoint(x: round(sx), y: round(sy)))
-        if wasSubbarHidden { MSnipUITheme.animateFloatingReveal(subbar, dy: barIsAboveSel ? -2.0 : 2.0) }
+        if wasSubbarHidden { MSnipUITheme.animateFloatingReveal(subbar, dy: (barIsAboveSel || barIsInsideSel) ? -2.0 : 2.0) }
     }
 }

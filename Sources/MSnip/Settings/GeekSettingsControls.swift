@@ -9,9 +9,12 @@ final class GeekButton: NSView {
     var title: String { didSet { needsDisplay = true } }
     var symbolName: String? { didSet { needsDisplay = true } }
     var style: Style { didSet { needsDisplay = true } }
+    var ghostTint: NSColor? { didSet { needsDisplay = true } }
     var shortcutHint: String? { didSet { needsDisplay = true } }
     /// 仅结果窗口启用，设置和其他面板保持各自的尺寸。
     var usesCompactSpacing = false
+    /// 窄窗仅绘制图标，原始标题仍用于旁白和测量展开宽度。
+    var showsIconOnly = false { didSet { if oldValue != showsIconOnly { needsDisplay = true } } }
     private var iconTitleGap: CGFloat { usesCompactSpacing ? ResultControlSpacing.iconTitle : 5.5 }
     var mono: Bool = false
     var contentAlignment: NSTextAlignment = .center { didSet { needsDisplay = true } }
@@ -109,10 +112,14 @@ final class GeekButton: NSView {
             ctx.strokeRoundedRect(r, radius: 7.0, color: (lit ? GeekTheme.borderStrong : GeekTheme.border).cgColor)
             fg = GeekTheme.inkPrimary
         case .ghost:
-            if hovered && isEnabled { ctx.fillRoundedRect(r, radius: 7.0, color: GeekTheme.pillSubtle.cgColor) }
-            fg = (hovered && isEnabled) ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
+            if hovered && isEnabled {
+                let fill = ghostTint?.withAlphaComponent(0.13) ?? GeekTheme.pillSubtle
+                ctx.fillRoundedRect(r, radius: 7, color: fill.cgColor)
+            }
+            fg = ghostTint ?? ((hovered && isEnabled) ? GeekTheme.inkPrimary : GeekTheme.inkSecondary)
         }
 
+        let title = showsIconOnly ? "" : self.title
         if let drawer = customIconDrawer, title.isEmpty {
             drawer(ctx, bounds.insetBy(dx: 7.5, dy: 7.5), fg.withAlphaComponent(alpha * 0.94))
             ctx.restoreGState()

@@ -15,9 +15,10 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         (L("展示"), 28, 48, 18)
     ]
 
-    var onCopyCollage: ((CGImage, CGFloat) -> Void)?
+    var onCopyCollage: ((CGImage, CGFloat) -> Bool)?
     var onPinCollage: ((CGImage, CGFloat) -> Void)?
     var onSaveCollage: ((CGImage, CGFloat) -> Void)?
+    var onPreviewImages: (([HistoryPreviewController.Source], Int) -> Void)?
     var onOptionsChanged: ((CollageOptions) -> Void)?
     var historyRingProvider: (() -> CaptureHistoryRing?)?
 
@@ -73,8 +74,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     deinit { if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs) } }
 
     let colorPopover = CollageColorPickerPopover()
-    let inlineEditor = CollageInlineEditorView(frame: .zero)
-    let quickLook = CollageQuickLook()
+    let inlineEditor = ImageInlineEditorView(frame: .zero)
     var renderSeq: UInt64 = 0
     var isRenderingPreview = false
     var hasPendingPreviewRender = false
@@ -100,7 +100,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
 
     func windowWillClose(_ notification: Notification) {
         renderSeq &+= 1; isRenderingPreview = false; hasPendingPreviewRender = false; dragTargetIndex = nil
-        colorPopover.closeIfShown(); inlineEditor.dismissInline(); quickLook.close()
+        colorPopover.closeIfShown(); inlineEditor.dismissInline()
         resetCollageEdits(); clearDiscardedBackup(); items.removeAll()
         canvasView?.previewImage = nil
         stripDocView?.subviews.forEach { $0.removeFromSuperview() }
@@ -153,7 +153,6 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         win.title = L("拼图"); win.titleVisibility = .hidden; win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
         win.minSize = NSSize(width: 780, height: 504); win.isReleasedWhenClosed = false
-        win.quickLook = quickLook
         win.appearance = GeekTheme.windowAppearance; win.backgroundColor = GeekTheme.windowBg; win.delegate = self
         if appearanceObserver == nil {
             appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -177,6 +176,16 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
                 if case .stitchedCollage = self.inlineEditor.mode { self.inlineEditor.finishWithExport(.save) }
                 else { self.inlineEditor.commitPrimaryAction() }
             } else { self.exportCollage(action: .save) }
+        }
+        win.onZoomShortcut = { [weak self] kind in
+            guard let self, self.inlineEditor.isActive else { return false }
+            switch kind {
+            case .zoomIn:  self.inlineEditor.stepZoom(1)
+            case .zoomOut: self.inlineEditor.stepZoom(-1)
+            case .fit:     self.inlineEditor.resetZoomToFit()
+            case .actual:  self.inlineEditor.zoomToActualSize()
+            }
+            return true
         }
 
         let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: 920, height: 600))
@@ -325,17 +334,23 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
 
 /// 拼图工作室自定义浮窗（自动兼容内嵌标注画布的 Esc / ⌘Z / ⌘C / ⌘V / ⌘S 快捷键分发）
 final class CollageStudioWindow: NSWindow {
-    /// 看大图时接管系统快速查看面板（见 CollageQuickLook）
-    weak var quickLook: CollageQuickLook?
+    enum ZoomShortcut { case zoomIn, zoomOut, fit, actual }
     var onCopyShortcut: (() -> Void)?
     var onPasteShortcut: (() -> Void)?
     var onSaveShortcut: (() -> Void)?
     var onEscapeShortcut: (() -> Bool)?
+    var onZoomShortcut: ((ZoomShortcut) -> Bool)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command && ch == "w" { close(); return true }
+        if flags == .command || flags == [.command, .shift] {
+            if (ch == "=" || ch == "+"), onZoomShortcut?(.zoomIn) == true { return true }
+            if (ch == "-" || ch == "_"), onZoomShortcut?(.zoomOut) == true { return true }
+            if ch == "0", onZoomShortcut?(.fit) == true { return true }
+            if flags == .command && ch == "1", onZoomShortcut?(.actual) == true { return true }
+        }
         if firstResponder is NSTextView {
             if flags == .command && ch == "s" { onSaveShortcut?(); return true }
             if flags.isEmpty && event.keyCode == 53 && !(firstResponder?.nextResponder is PinAnnotationCanvasView) {
@@ -343,13 +358,13 @@ final class CollageStudioWindow: NSWindow {
             }
             return super.performKeyEquivalent(with: event)
         }
-        if firstResponder is PinCropOverlayView { return false }
         if let canvas = firstResponder as? PinAnnotationCanvasView {
             if flags == .command && ch == "s" { onSaveShortcut?(); return true }
             if flags == .command && ch == "c" && canvas.selectedIndex == nil { onCopyShortcut?(); return true }
             return canvas.performKeyEquivalent(with: event)
         }
         if flags == .command && ch == "c" { onCopyShortcut?(); return true }
+        if firstResponder is PinCropOverlayView { return false }
         if flags == .command && ch == "v" { onPasteShortcut?(); return true }
         if flags == .command && ch == "s" { onSaveShortcut?(); return true }
         if flags.isEmpty && event.keyCode == 53 {
@@ -366,16 +381,38 @@ final class CollageStudioWindow: NSWindow {
 extension CollageStudioController {
     enum ExportAction { case copy, pin, save }
 
-    /// 用系统快速查看看素材原图（多张时方向键翻页）
+    /// 用内置大图预览窗查看素材原图（支持缩放、实况划词、方向键翻页与同窗内嵌标注并回写拼图）
     func openSourcePreview(startIndex: Int) {
-        quickLook.show(items.map { .init(title: $0.title, cgImage: $0.cgImage, scaleFactor: $0.scaleFactor) }, startIndex: startIndex)
+        let sources = items.enumerated().map { idx, it in
+            let cg = it.cgImage, thumb = it.thumbnail
+            return HistoryPreviewController.Source(
+                title: it.title, pixelWidth: cg.width, pixelHeight: cg.height, scaleFactor: it.scaleFactor,
+                thumbnail: { thumb },
+                onApplyEditedImage: { [weak self] updated in
+                    guard let self else { return }
+                    self.applyEditedSourceItem(at: idx, cgImage: updated)
+                    self.window?.makeKeyAndOrderFront(nil)
+                },
+                loadImage: { cg }
+            )
+        }
+        onPreviewImages?(sources, startIndex)
     }
 
-    /// 用系统快速查看看合成后的高清拼图（已标注时看标注后的版本）
+    /// 用内置大图预览窗查看合成后的高清拼图（0 临时文件直读内存，按 E 直接在同窗内嵌标注并写回拼图）
     func openCollagePreview() {
         let refScale = items.last?.scaleFactor ?? 2.0
+        let applyCollage: (CGImage) -> Void = { [weak self] updated in
+            guard let self else { return }
+            self.applyEditedStitchedCollage(updated)
+            self.window?.makeKeyAndOrderFront(nil)
+        }
         if let edited = editedCollageOverride {
-            quickLook.show([.init(title: L("已标注拼图预览"), cgImage: edited, scaleFactor: refScale)], startIndex: 0)
+            let src = HistoryPreviewController.Source(
+                title: L("已标注拼图预览"), pixelWidth: edited.width, pixelHeight: edited.height,
+                scaleFactor: refScale, onApplyEditedImage: applyCollage, loadImage: { edited }
+            )
+            onPreviewImages?([src], 0)
             return
         }
         let imgs = items.map(\.cgImage), opts = options
@@ -383,7 +420,11 @@ extension CollageStudioController {
         Task { @MainActor [weak self] in
             let hd = await Task.detached(priority: .userInitiated) { ImageCollageStitcher.stitch(images: imgs, options: opts, maxRefSide: 2400) }.value
             guard let self, let hd else { return }
-            self.quickLook.show([.init(title: L("%@拼图预览", opts.layout.title), cgImage: hd, scaleFactor: refScale)], startIndex: 0)
+            let src = HistoryPreviewController.Source(
+                title: L("%@拼图预览", opts.layout.title), pixelWidth: hd.width, pixelHeight: hd.height,
+                scaleFactor: refScale, onApplyEditedImage: applyCollage, loadImage: { hd }
+            )
+            self.onPreviewImages?([src], 0)
         }
     }
 
@@ -422,6 +463,7 @@ extension CollageStudioController {
         let dark = GeekTheme.isDark
         rootView.fillColor = GeekTheme.usesGlassSurface ? nil : ResultTheme.canvasBg
         ResultWindowChrome.applyAppearance(to: window, dark: dark)
+        if inlineEditor.isActive { inlineEditor.configureHeaderButtons() }
         ResultWindowChrome.invalidateSubtree(rootView)
         if let stripCard { ResultWindowChrome.styleCardLayer(stripCard, dark: dark) }
         if let inspectorCard { ResultWindowChrome.styleCardLayer(inspectorCard, dark: dark) }
@@ -606,7 +648,10 @@ extension CollageStudioController {
 
     private func deliverSizedExport(_ hd: CGImage, scale: CGFloat, action: ExportAction) {
         switch action {
-        case .copy: onCopyCollage?(hd, scale)
+        case .copy:
+            let copied = onCopyCollage?(hd, scale) == true
+            if inlineEditor.isActive { inlineEditor.copyOutBtn?.showCopyFeedback(success: copied) }
+            else if !copied { NSSound.beep() }
         case .pin:  window?.close(); onPinCollage?(hd, scale)
         case .save: onSaveCollage?(hd, scale)
         }

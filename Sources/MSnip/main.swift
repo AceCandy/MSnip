@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import MSnipCore
 
@@ -13,10 +14,14 @@ if MainActor.assumeIsolated({ DebugSettingsSnapshot.runIfRequested() }) { exit(0
 #endif
 
 // 单实例快传：若 MSnip 已在菜单栏运行，带参数执行对应动作，无参数直接点击应用图标则呼出设置面板并 0.01s 退出
+// 同时校验 `!isTerminated` 与内核 `kill(pid, 0)`，防止重启瞬间被 LaunchServices 尚未注销的旧 PID 缓存误杀
 let myPID = ProcessInfo.processInfo.processIdentifier
 let bundleID = Bundle.main.bundleIdentifier ?? "top.xy.msnip"
-let alreadyRunning = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-    .contains { $0.processIdentifier != myPID }
+let alreadyRunning = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { app in
+    let pid = app.processIdentifier
+    guard pid != myPID, pid > 0, !app.isTerminated else { return false }
+    return Darwin.kill(pid, 0) == 0 || errno == EPERM
+}
 if alreadyRunning {
     let cmd = MSnipLaunchCommand.parse(arguments: CommandLine.arguments) ?? .settings
     if cmd != .tray {

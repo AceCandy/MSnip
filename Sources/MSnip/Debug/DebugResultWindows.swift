@@ -145,8 +145,27 @@ extension DebugSettingsSnapshot {
         snapshot("narrow")
         studio.inlineEditor.enter(title: L("素材 #%@", 1), cgImage: sample, scaleFactor: 2, mode: .sourceItem(index: 0, hasBackup: true))
         snapshot("editor")
+        let editor = studio.inlineEditor
+        _ = editor.rotateBtn?.accessibilityPerformPress()
+        _ = editor.primaryBtn?.accessibilityPerformPress()
+        if editor.isActive || studio.items.first?.cgImage.width != sample.height || studio.items.first?.originalBackup == nil {
+            failures.append("Collage: Done must update the source and return to the studio")
+        }
         studio.inlineEditor.enter(title: L("标注合成拼图"), cgImage: sample, scaleFactor: 2, mode: .stitchedCollage(hasRevert: true))
         snapshot("annotate")
+        studio.options.exportScale = 1
+        var copiedWidth = 0
+        studio.onCopyCollage = { image, _ in copiedWidth = image.width; return true }
+        _ = editor.rotateBtn?.accessibilityPerformPress()
+        _ = editor.copyOutBtn?.accessibilityPerformPress()
+        if !editor.isActive || copiedWidth != sample.height || editor.copyOutBtn?.symbolName != "checkmark" ||
+            studio.editedCollageOverride != nil {
+            failures.append("Collage: Copy should export the current draft without applying or dismissing it")
+        }
+        _ = editor.primaryBtn?.accessibilityPerformPress()
+        if editor.isActive || studio.editedCollageOverride?.width != sample.height {
+            failures.append("Collage: Done must apply the edited collage exactly once and leave the editor")
+        }
         return failures
     }
 }

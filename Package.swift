@@ -37,7 +37,6 @@ let package = Package(
             dependencies: ["MSnipCore"],
             path: "Sources/MSnip",
             linkerSettings: [
-                .linkedFramework("Quartz"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ServiceManagement"),

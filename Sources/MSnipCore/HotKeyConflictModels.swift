@@ -210,14 +210,46 @@ public enum HotKeyConflictCatalog {
     ) -> [HotKeyConflict] {
         var results: [HotKeyConflict] = []
 
-        for (action, bound) in ownBindings where action != slot && bound == combo {
-            results.append(HotKeyConflict(
-                severity: .blocking,
-                owner: "MSnip",
-                shortBadge: L("同「%@」冲突", action.title),
-                detailMessage: L("%@ 已被 MSnip「%@」占用", combo.displayString, action.title),
-                requiresDoublePressConfirm: false
-            ))
+        for (action, bound) in ownBindings where action != slot {
+            if bound == combo {
+                results.append(HotKeyConflict(
+                    severity: .blocking,
+                    owner: "MSnip",
+                    shortBadge: L("同「%@」冲突", action.title),
+                    detailMessage: L("%@ 已被 MSnip「%@」占用", combo.displayString, action.title),
+                    requiresDoublePressConfirm: false
+                ))
+            } else if !combo.isModifierOnly && !bound.isModifierOnly
+                        && bound.keyCode == combo.keyCode && bound.carbonModifiers == combo.carbonModifiers {
+                results.append(HotKeyConflict(
+                    severity: .blocking,
+                    owner: "MSnip",
+                    shortBadge: L("同「%@」冲突", action.title),
+                    detailMessage: L("%@ 与 MSnip「%@」共用同一按键，单击触发会抢占双击", combo.displayString, action.title),
+                    requiresDoublePressConfirm: false
+                ))
+            }
+        }
+
+        // 单修饰键双击（⌘⌘ / ⌥⌥ / ⌃⌃ / ⇧⇧）不拦截任何单次按键，无外部热键冲突
+        if combo.isModifierOnly {
+            return results.compactSorted { $0.severity > $1.severity }
+        }
+
+        // 双击组合键（如 ⌘C ×2）不注册 Carbon 独占热键、不拦截前台应用单次菜单快捷键，仅提示单次按下即会抢焦点的系统全局热键
+        if combo.isDoubleTap {
+            let base = combo.baseSingleCombo
+            if let sys = systemEntries.first(where: { $0.combo == base }) {
+                let short = sys.feature.count <= (MSnipL10n.usesEnglish ? 16 : 7) ? sys.feature : L("系统热键")
+                results.append(HotKeyConflict(
+                    severity: .warning,
+                    owner: "macOS",
+                    shortBadge: short,
+                    detailMessage: L("单次按下 %@ 会先触发 macOS「%@」", base.displayString, sys.feature),
+                    requiresDoublePressConfirm: false
+                ))
+            }
+            return results.compactSorted { $0.severity > $1.severity }
         }
 
         if let sys = systemEntries.first(where: { $0.combo == combo }) {

@@ -38,6 +38,15 @@ brew install --cask xy-tuoren/msnip/msnip
 
 <sub>Recommended — picks Apple silicon or Intel automatically and clears macOS quarantine. Prefer a ZIP? Download from <a href="https://github.com/xy-tuoren/MSnip/releases/latest">GitHub Releases</a> (upgrade via <code>brew upgrade --cask msnip</code> or in-app updater; see <a href="#install">direct download &amp; permissions</a>).</sub>
 
+<details>
+<summary>Seeing <code>untrusted tap</code> on Homebrew 7.0.0 or 7.0.1?</summary>
+
+[Homebrew 7.0.2](https://github.com/Homebrew/brew/releases/tag/7.0.2) fixed this issue. Run `brew update`, then retry both commands above.
+
+If you can’t update, run `brew trust --cask xy-tuoren/msnip/msnip` to trust only MSnip, then retry starting with `brew tap`.
+
+</details>
+
 <a id="how-it-compares"></a>
 ## How it compares
 
@@ -93,9 +102,9 @@ Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Visi
   <tr>
     <td width="50%" valign="top">
       <a id="selection-translation"></a><a id="editor-selection"></a>
-      <b>Floating selection translate button</b><br/>
-      <sub>Highlight text in Chrome or editors and click the floating icon for offline translation and <code>⌥↩</code> paste back. <a href="#selection-button-help">Help?</a></sub><br/><br/>
-      <a href="docs/showcase/selection-translate-browser.gif"><img src="docs/showcase/selection-translate-browser.gif" width="100%" alt="Floating selection translate button in Chrome"/></a>
+      <b>Selection action bar</b><br/>
+      <sub>Select text to translate, search, or pin a note. Press <code>⌥↩</code> to paste back a translation. <a href="#selection-button-help">Help?</a></sub><br/><br/>
+      <a href="docs/showcase/selection-translate-browser.gif"><img src="docs/showcase/selection-translate-browser.gif" width="100%" alt="Selection action bar in Chrome"/></a>
     </td>
     <td width="50%" valign="top">
       <a id="parallel-translation"></a>
@@ -213,7 +222,7 @@ Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Visi
 
 - **Context-aware paste for AI terminals**: `⌘V` pastes a temporary PNG path in Claude Code, Codex, Cursor, Ghostty, iTerm2, and IDE terminals — while pasting images or files normally in chat apps, browsers, and Finder.
 - **Smart capture, 12 markup tools & local redaction**: control/window/region snapping (`⌥A`), transparent window shadows (`⇧↩`), 1–60 s timer (`⌥W`), corner radius (`B`), quick watermarks (`J`), 12 editable markup tools with 100-step undo, and one-click offline redaction of API keys, emails, phones, and card numbers.
-- **Offline, in-place & multi-engine translation**: paint translations right over screenshots (`Y`), translate and replace directly inside any text field (`⌥⇧X`), or use the selection popup (`⌥X` / floating icon) with remembered fixed or cursor-following position, drag-to-reorder parallel providers, session caching across Translate / Polish / Fix / Explain, dictionary lookup, and system neural TTS. Supports Apple offline (macOS 15+), keyless Google, DeepL, Baidu, Tencent, Youdao, and OpenAI / Anthropic / Gemini / Ollama LLMs.
+- **Offline, in-place & multi-engine translation**: paint translations right over screenshots (`Y`), translate and replace directly inside any text field (`⌥⇧X`), or use the selection popup (`⌥X` / selection action bar) with remembered fixed or cursor-following position, drag-to-reorder parallel providers, session caching across Translate / Polish / Fix / Explain, dictionary lookup, and system neural TTS. Supports Apple offline (macOS 15+), keyless Google, DeepL, Baidu, Tencent, Youdao, and OpenAI / Anthropic / Gemini / Ollama LLMs.
 - **Bidirectional scrolling capture (`⌥F`)**: stitches up/down and left/right on one shared page canvas, supports adjustable selections before scrolling, context-band borrowing for short panes, trackpad bounce trimming, and auto-scroll with instant manual wheel takeover.
 - **Live-ink MP4 / GIF recording (`⌥R`)**: hardware H.264 60 fps MP4 (system audio + mic narration) and LZ4 disk-streamed GIF, with 8 live annotation tools (persistent or 2.6 s laser fade), click ripples, keystroke HUD, and lossless timeline trimming.
 - **Pins, Top Shelf, Collage & offline OCR / LaTeX**: floating Live Text pins (`P`) with in-place re-annotation and `⌘-drag` PNG export; notch-aware Top Shelf (`⌥Q`) and Collage Studio; offline Vision OCR with Table-to-Markdown, simultaneous multi-QR pills, and Math-to-LaTeX with offline MathML / online KaTeX preview.
@@ -232,7 +241,7 @@ Unzip and drag **MSnip.app** into Applications. Because browser-downloaded build
 > [!IMPORTANT]
 > Official distribution channels are GitHub Releases and Homebrew only. MSnip is free for personal use.
 
-**Requirements & permissions**: macOS 14 Sonoma or later (Apple offline translation requires macOS 15+). **Screen Recording** is required; **Accessibility** is optional (enables UI-control snapping, scrolling auto-scroll, floating selection translate button, in-place paste-back, IDE terminal detection, and hotkey conflict takeover).
+**Requirements & permissions**: macOS 14 Sonoma or later (Apple offline translation requires macOS 15+). **Screen Recording** is required; **Accessibility** is optional (enables UI-control snapping, scrolling auto-scroll, selection action bar, in-place paste-back, IDE terminal detection, and hotkey conflict takeover).
 
 <details>
 <summary><b>Build from source (optional)</b></summary>
@@ -268,18 +277,40 @@ Everyday updates and restarts preserve your permissions. If you rebuild from sou
 
 <a id="selection-button-help"></a>
 <details>
-<summary><strong>Why doesn’t the floating translate button appear in some apps or webpages?</strong></summary>
+<summary><strong>Why doesn’t the selection action bar appear in some apps or webpages?</strong></summary>
 
-1. Enable MSnip in **System Settings › Privacy & Security › Accessibility**, then turn on **Show floating button on text selection** in **Settings › OCR & Translate**.
-2. Drag across text or double-click a word, then release.
-3. The floating icon reads selections via Accessibility without touching your clipboard. In apps that don't expose selections to Accessibility, press `⌥X` instead (password fields, remote desktop, and VMs are intentionally skipped). For images or scanned pages, use `⌥D`.
+1. Enable MSnip in **System Settings › Privacy & Security › Accessibility**, then turn on **Show action bar on text selection** in **Settings › OCR & Translate**.
+2. Drag across text or double-click a word, then release. If you enabled only Open Link or Open Path, the bar appears only for matching selections.
+3. MSnip first tries Accessibility. It can also read text copied automatically by a terminal. In some apps, if the selection is unavailable, MSnip may temporarily copy the text and restore the clipboard. It skips password fields. If you still can't capture the selection, press `⌥X` and paste it into the translation window. For images or scans, use `⌥D`.
+
+While the bar is visible, press Control twice to focus it. Use the arrow keys, Tab, or Shift + Tab to choose an action, Return or Space to run it, and Esc to dismiss the bar.
+
+</details>
+
+<details>
+<summary><strong>How do I open relative paths?</strong></summary>
+
+Select `Sources/MSnip/main.swift:183`, `./scripts/bundle.sh`, or `README.md` and click **Find Local Path** (the folder with a magnifying glass) on the selection bar. Option-click to reveal a file in Finder. MSnip only reveals scripts, executables, and app bundles.
+
+If the file opens in Cursor, VS Code, or a supported JetBrains IDE by default, MSnip can jump to a line in both absolute and relative paths. `:4:35` goes to line 4, column 35. Both `:4-35` and `#L4-L35` go to line 4. Other apps open the file as usual.
+
+When you click, MSnip checks the document or working directory supplied by the source window and, when applicable, the project root. If the source provides no location or a plain path has no direct match, MSnip looks up the filename in the local Spotlight index for your home folder and checks each selected path component. A single matching folder opens in Finder. For multiple matches, choose a folder with the arrow keys and Return or press Esc to cancel. Screenshot shortcuts remain available. If the index matched only a filename or found a file outside the expected location, confirm the location in the notification. Paths starting with `../` require a known starting directory and must stay inside the project.
+
+No setup is required. MSnip does not scan the disk or upload paths. It keeps the last choice in memory to prioritize matching folders in that window. To disable this action, uncheck **Open Path** in **Settings › OCR & Translate › Selection › Selection bar actions**.
 
 </details>
 
 <details>
 <summary><strong>Does it go online, upload screenshots, or collect data?</strong></summary>
 
-No accounts, no analytics, and captures stay on your Mac. Network requests only happen in three cases: (1) when you actively invoke a configured cloud/LLM translation, OCR, or math endpoint (including built-in keyless Google Translate); (2) loading a pinned, integrity-checked KaTeX script from jsDelivr in the math window (nothing uploaded; falls back to offline MathML); (3) checking GitHub once for the latest version when you open Settings or expand the menu bar after a 10-minute cooldown (ETag reuse, zero idle polling). Local logs in `~/Library/Logs/MSnip` (~1 MB max, no screenshots/text/keys) never leave your Mac unless you click Copy Diagnostics.
+MSnip requires no account and collects no usage analytics. Captures stay on your Mac by default. These actions use the network.
+
+- Online translation (including built-in keyless Google Translate), AI Polish or Explain, cloud OCR, and cloud formula recognition send the text or image needed for the task to the selected service.
+- When you choose **Search** on the selection action bar, MSnip combines the selected text into one line and sends the first 300 characters through your default browser to Bing (default), Google, or Baidu. Selecting text alone never starts a search. To disable it, uncheck **Search** under **Settings › OCR & Translate › Selection › Selection bar actions**. **Open Link** visits the selected URL in your default browser.
+- The math window loads a pinned, integrity-checked version of KaTeX from jsDelivr. Loading the script does not upload the formula. Offline, MSnip uses MathML.
+- Opening Settings or expanding the menu bar can trigger a GitHub version check after a 10-minute cooldown. MSnip reuses the ETag and does not poll while idle.
+
+Local logs in `~/Library/Logs/MSnip` occupy about 1 MB or less and exclude screenshots, selected text, and keys. They are exported only when you click **Copy Diagnostics**.
 
 </details>
 

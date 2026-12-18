@@ -707,3 +707,56 @@ private final class GlassPolishOverlayView: NSView {
         }
     }
 }
+
+/// 极细半透明悬浮滚动条（无槽底色，常态 3.5pt 细胶囊，悬停展开至 5.5pt，深浅色自适应）
+final class MSnipSlimScroller: NSScroller {
+    private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
+
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+    override class func scrollerWidth(for controlSize: NSControl.ControlSize, scrollerStyle: NSScroller.Style) -> CGFloat {
+        9
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshBoundsTrackingArea()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        super.mouseEntered(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        super.mouseExited(with: event)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawKnob()
+    }
+
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+
+    override func drawKnob() {
+        let slot = rect(for: .knob)
+        let horiz = bounds.width > bounds.height
+        guard (horiz ? slot.width : slot.height) > 4, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let t: CGFloat = isHovered ? 5.5 : 3.5
+        let pad: CGFloat = isHovered ? 1.75 : 2.75
+        let pill: CGRect
+        if horiz {
+            let w = max(min(slot.width, 22), slot.width - 6)
+            pill = CGRect(x: slot.minX + (slot.width - w) * 0.5, y: bounds.maxY - pad - t, width: w, height: t)
+        } else {
+            let h = max(min(slot.height, 22), slot.height - 6)
+            pill = CGRect(x: bounds.maxX - pad - t, y: slot.minY + (slot.height - h) * 0.5, width: t, height: h)
+        }
+        let color = dark
+            ? NSColor(white: 1.0, alpha: isHovered ? 0.44 : 0.22)
+            : NSColor(srgbRed: 0.08, green: 0.12, blue: 0.20, alpha: isHovered ? 0.38 : 0.18)
+        ctx.fillRoundedRect(pill, radius: t * 0.5, color: color.cgColor)
+    }
+}
