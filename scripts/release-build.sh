@@ -133,9 +133,12 @@ release_flags() {
     else
         # arm64 共用函数序言、尾声及 ObjC 类消息桩，合并相同的机器码。
         # 对长截图的逐帧核验，限制重复内联并合并分支中的公共计算。保留运行时检查。
+        RELEASE_SWIFT_FLAGS+=(-Xllvm -homogeneous-prolog-epilog)
+        # macOS 15 运行机的 Swift 6.2 不识别这个 LLVM 选项。用空输入探测，兼容不同 Xcode 工具链。
+        if swiftc -parse -Xllvm -enable-global-merge-func - </dev/null >/dev/null 2>&1; then
+            RELEASE_SWIFT_FLAGS+=(-Xllvm -enable-global-merge-func)
+        fi
         RELEASE_SWIFT_FLAGS+=(
-            -Xllvm -homogeneous-prolog-epilog
-            -Xllvm -enable-global-merge-func
             -Xllvm -enable-misched=false
             -Xllvm -enable-gvn-hoist
             -Xllvm -machine-outliner-reruns=2
