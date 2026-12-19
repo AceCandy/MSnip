@@ -132,8 +132,24 @@ extension OverlayView {
         updateAutoSnap(at: p, previousPoint: prevPt)
     }
 
+    /// 统一记录覆盖层及其子视图内的左键拖拽结束时刻（窗口与画布共用，同一事件多次调用幂等）。
+    func noteLeftMouseEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            didDragLeftMouse = false
+        case .leftMouseDragged:
+            didDragLeftMouse = true
+        case .leftMouseUp:
+            lastDragEnd = didDragLeftMouse
+                ? (event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime)
+                : nil
+        default:
+            break
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
-        didDragSelection = false
+        noteLeftMouseEvent(event)
         autoSnap.clickSequence &+= 1
         if let win = window, !win.isKeyWindow { NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil) }
         window?.makeFirstResponder(self)
@@ -278,6 +294,7 @@ extension OverlayView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        noteLeftMouseEvent(event)
         guard let op = dragOp else { return }
         let prevPt = lastMousePoint ?? convert(event.locationInWindow, from: nil)
         let p = convert(event.locationInWindow, from: nil)
@@ -386,14 +403,12 @@ extension OverlayView {
             else { setNeedsDisplay(oldB); setNeedsDisplay(resized.bounds.insetBy(dx: -110, dy: -48)) }
             invalidateMagnifierMove(from: prevPt, to: p)
         }
-        // 单击选区内部也会进入 movingSelection，拖动后又可能回到原位，按实际拖拽事件判断。
-        if isDraggingSelectionBox { didDragSelection = true }
     }
 
     override func mouseUp(with event: NSEvent) {
+        noteLeftMouseEvent(event)
         guard let op = dragOp else { return }
         dragOp = nil
-        lastSelectionDragEnd = didDragSelection ? event.timestamp : nil
 
         switch op {
         case .pendingSnapOrCreate(let anchor, let snapRect):

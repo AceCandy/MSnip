@@ -23,9 +23,10 @@ extension OverlayView {
         let letter = ansiLetter(for: event.keyCode) ?? (event.charactersIgnoringModifiers?.lowercased() ?? "")
         switch letter {
         case "c":
+            if !shift, isExternalCopyAfterDrag(event) { return true }
             if !shift, activeTool == nil, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
                 copiedAnnotation = doc.objects[idx]; pasteCascadeCount = 0; ToastHUD.show(message: L("已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）"))
-            } else if shift || !isExternalCopyAfterDrag(event) {
+            } else {
                 exportAndFinish(mode: shift ? .copyWithPath : .copy)
             }
             return true
@@ -40,19 +41,32 @@ extension OverlayView {
         }
     }
 
-    // 全局划词工具可能在框选松手后模拟 ⌘C。只消费外部复制，保留用户立即手动复制。
+    /// 仅核对左右物理 Command 键位状态，避免第三方工具向 kCGHIDEventTap 注入带 .maskCommand 的按键时污染 flagsState(.hidSystemState)。
+    static func isHardwareCommandKeyDown() -> Bool {
+        CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Command))
+            || CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_RightCommand))
+    }
+
+    // 全局划词工具可能在框选、标注或拖动控件松手后模拟 ⌘C。只消费外部合成复制，保留用户立即手动复制。
     private func isExternalCopyAfterDrag(_ event: NSEvent) -> Bool {
-        guard let end = lastSelectionDragEnd else { return false }
+        guard let end = lastDragEnd else { return false }
         // 合成按键可能没有时间戳，优先按事件发生时间判断，避免主线程排队造成误差。
         let time = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
         guard time >= end, time - end < 0.25,
               let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
               pid > 0, pid != Int64(getpid()) else { return false }
+        if syntheticCommandSourcePID == pid { return true }
         return !hardwareCommandDown()
     }
 
     override func flagsChanged(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command) {
+            let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            syntheticCommandSourcePID = (pid > 0 && pid != Int64(getpid())) ? pid : nil
+        } else {
+            syntheticCommandSourcePID = nil
+        }
         optionPressed = flags.contains(.option)
 
         // 轻按并松开单独 Shift 键：循环切换放大镜色值格式（HEX / RGB / HSL / HSV）
