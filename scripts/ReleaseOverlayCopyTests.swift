@@ -121,19 +121,20 @@ enum ReleaseOverlayCopyTests {
         check(copied.isEmpty && view.isEditingText, "编辑文字时复制不应结束截图")
         view.cancelTextEditing()
 
-        // 私有事件源的外部合成 ⌘C 与先发合成 ⌘ 按下再发 C 的工具均应被拦截
+        // 私有事件源与未按物理 ⌘ 的外部合成 ⌘C 均应拦截；物理 ⌘ 按住时，同 PID 改键工具转发的 flagsChanged + ⌘C 必须放行
         drag(210, 200, to: 220, 210, ending: 17)
         check(view.performKeyEquivalent(with: copy(at: 17.04, source: external, privateSource: true)) && copied.isEmpty,
               "私有事件源的外部合成 ⌘C 应被拦截")
-        hardwareCommandDown = true
+        hardwareCommandDown = false
         view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 17.05, source: external))
         check(view.performKeyEquivalent(with: copy(at: 17.06, source: external)) && copied.isEmpty,
-              "外部工具合成按下 ⌘ 后紧跟 ⌘C 不应误判为物理按键")
+              "未按下物理 ⌘ 时，外部工具合成按下 ⌘ 后紧跟 ⌘C 应被拦截")
         view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 17.07, source: external))
-        view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 17.08, source: 0))
+        hardwareCommandDown = true
+        view.flagsChanged(with: flagsChanged(kVK_Command, flags: .maskCommand, at: 17.08, source: external))
         check(view.performKeyEquivalent(with: copy(at: 17.09, source: external)) && copied.count == 1,
-              "收到真实硬件 ⌘ 按下后，第三方转发的 ⌘C 应立即恢复放行")
-        view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 17.10, source: 0))
+              "物理 ⌘ 按住时，同 PID 改键工具转发的 flagsChanged 与 ⌘C 应立即放行")
+        view.flagsChanged(with: flagsChanged(kVK_Command, flags: [], at: 17.10, source: external))
         hardwareCommandDown = false
         copied.removeAll()
 

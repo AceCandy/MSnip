@@ -55,18 +55,11 @@ extension OverlayView {
         guard time >= end, time - end < 0.25,
               let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
               pid > 0, pid != Int64(getpid()) else { return false }
-        if syntheticCommandSourcePID == pid { return true }
         return !hardwareCommandDown()
     }
 
     override func flagsChanged(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.command) {
-            let pid = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
-            syntheticCommandSourcePID = (pid > 0 && pid != Int64(getpid())) ? pid : nil
-        } else {
-            syntheticCommandSourcePID = nil
-        }
         optionPressed = flags.contains(.option)
 
         // 轻按并松开单独 Shift 键：循环切换放大镜色值格式（HEX / RGB / HSL / HSV）

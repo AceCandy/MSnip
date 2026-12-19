@@ -216,7 +216,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var doubleClickCopyGuard = OverlayDoubleClickCopyGuard()
     var didDragLeftMouse = false
     var lastDragEnd: TimeInterval?
-    var syntheticCommandSourcePID: Int64?
     let hardwareCommandDown: () -> Bool
     var spacePressed = false
 
@@ -592,7 +591,6 @@ extension OverlayView {
         doubleClickCopyGuard.reset()
         didDragLeftMouse = false
         lastDragEnd = nil
-        syntheticCommandSourcePID = nil
         selection = nil
         lastMousePoint = nil
         syncMagnifierView()
