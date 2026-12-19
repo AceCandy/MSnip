@@ -137,17 +137,21 @@ enum AppleNativeTranslator {
         if let explicitSource = source.appleIdentifier {
             return (explicitSource, resolved.concreteTarget.appleIdentifier, explicitSource, 1.0)
         }
-        let normalized = TranslationTargetLang.normalizedForLanguageDetection(String(sample.prefix(600)))
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(normalized.isEmpty ? String(sample.prefix(600)) : normalized)
         var src = resolved.sourceApple
         var confidence: Double = 1.0
-        if let dom = recognizer.dominantLanguage, dom != .undetermined {
-            confidence = recognizer.languageHypotheses(withMaximum: 1)[dom] ?? 0.0
-            switch dom {
-            case .simplifiedChinese:  src = "zh-Hans"
-            case .traditionalChinese: src = "zh-Hant"
-            default:                  src = dom.rawValue
+        if let fast = TranslationTargetLang.fastDetectLanguage(sample) {
+            src = fast
+        } else {
+            let normalized = TranslationTargetLang.normalizedForLanguageDetection(String(sample.prefix(600)))
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(normalized.isEmpty ? String(sample.prefix(600)) : normalized)
+            if let dom = recognizer.dominantLanguage, dom != .undetermined {
+                confidence = recognizer.languageHypotheses(withMaximum: 1)[dom] ?? 0.0
+                switch dom {
+                case .simplifiedChinese:  src = "zh-Hans"
+                case .traditionalChinese: src = "zh-Hant"
+                default:                  src = dom.rawValue
+                }
             }
         }
         var dst = resolved.concreteTarget.appleIdentifier

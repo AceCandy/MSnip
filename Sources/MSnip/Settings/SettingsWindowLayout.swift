@@ -605,3 +605,23 @@ extension TranslationSettingsWindow {
         NSWorkspace.shared.open(url)
     }
 }
+
+/// 轻量输入框回调绑定（复用主设置窗的 `NSTextFieldDelegate`，免额外 NSObject 子类元数据）
+struct InlineFieldBinding {
+    var onChange: ((String) -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onCommit: (String) -> Void
+}
+
+extension TranslationSettingsWindow {
+    @inline(never)
+    func bindInlineField(
+        _ field: NSTextField,
+        onChange: ((String) -> Void)? = nil,
+        onStep: ((Int) -> Void)? = nil,
+        onCommit: @escaping (String) -> Void
+    ) {
+        field.delegate = self
+        inlineFieldBindings[ObjectIdentifier(field)] = InlineFieldBinding(onChange: onChange, onStep: onStep, onCommit: onCommit)
+    }
+}

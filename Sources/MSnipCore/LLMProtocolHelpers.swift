@@ -104,6 +104,7 @@ public enum LLMProtocolHelpers {
 
     /// 按协议族与模型名生成「关闭/最小化思考模式」的请求体补丁字段（供翻译与视觉 OCR 降低首字延迟）；
     /// 标准非思考模型（如 `gpt-4o`）返回空字典，避免无谓触发 400。
+    @inline(never)
     public static func disableThinkingBodyPatch(kind: TranslationProviderKind, model: String) -> [String: Any] {
         let leaf = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "/").last.map(String.init) ?? ""
         switch kind {
@@ -146,6 +147,7 @@ public enum LLMProtocolHelpers {
     }
 
     /// 判定是否为本机或私有局域网自建地址（支持无 API Key 直接就绪）
+    @inline(never)
     public static func isLocalOrPrivateEndpoint(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -168,6 +170,7 @@ public enum LLMProtocolHelpers {
     }
 
     /// 清洗思考类模型（DeepSeek-R1 / Qwen3 / vLLM 等）内联输出的 `<think>...</think>`、孤立 `</think>` 及 `<thought>...</thought>` 推理块
+    @inline(never)
     public static func stripThinkingTags(_ raw: String) -> String {
         var text = raw
         for (openTag, closeTag) in [("<think>", "</think>"), ("<thought>", "</thought>")] {
@@ -465,7 +468,7 @@ public extension LLMProtocolHelpers {
 
     /// 按字节上限截取响应体为可读文本片段：截断点落在多字节 UTF-8 字符中间时丢弃残缺尾字节，
     /// 避免 `String(data:encoding:)` 整体返回 nil 而吞掉中文服务商的错误信息（及依赖错误文案的自动降级重试）
-    static func utf8Snippet(_ data: Data, maxBytes: Int) -> String {
+    @inline(never) static func utf8Snippet(_ data: Data, maxBytes: Int) -> String {
         let slice = data.prefix(max(0, maxBytes))
         var text = String(decoding: slice, as: UTF8.self)
         if slice.count < data.count {
@@ -475,7 +478,7 @@ public extension LLMProtocolHelpers {
     }
 
     /// 提取四协议 JSON 响应中的服务端错误文案（兼容 `error.message` / `error.msg` / `error.type` / 顶层 `msg` 及 Responses API `response.error`）
-    static func extractErrorMessage(from data: Data) -> String? {
+    @inline(never) static func extractErrorMessage(from data: Data) -> String? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let root = (obj["response"] as? [String: Any]) ?? obj
         for container in [root["error"] as? [String: Any], obj["error"] as? [String: Any]].compactMap({ $0 }) {

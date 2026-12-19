@@ -13,35 +13,27 @@ extension TranslationSettingsWindow {
         let segW: CGFloat = 276, segX = cardW - insetX - segW
 
         // 1) 翻译（默认引擎 / 目标语言 / 截图与窗口展示）
-        let trHdr = NSTextField(labelWithString: L("翻译"))
-        trHdr.font = .systemFont(ofSize: 12.0, weight: .semibold); trHdr.textColor = GeekTheme.inkSecondary
-        GeekTheme.placeCentered(trHdr, x: headerX, width: 180, centerY: 0)
-        content.addSubview(trHdr); ocrLatex.transHeaderLabel = trHdr
+        let (trHdr, trCard) = addDynamicSectionCard(title: L("翻译"), rows: 5, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        ocrLatex.transHeaderLabel = trHdr; ocrLatex.transCard = trCard
 
-        let trCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 4))
-        trCard.autoresizingMask = [.width]
-        content.addSubview(trCard); ocrLatex.transCard = trCard
+        ocrLatex.transEnginePill = addCustomDropdownRow(
+            L("默认翻译引擎"), row: 0, width: segW, symbol: "apple.logo",
+            tip: L("从「模型与服务」池中挑选默认翻译引擎（同时用于截图翻译与划词 / 文本翻译）"), in: trCard
+        ) { [weak self] anchor in self?.presentTranslationEngineMenu(anchoredTo: anchor) }
 
-        let trEngTip = L("从「模型与服务」池中挑选默认翻译引擎（同时用于截图翻译与划词 / 文本翻译）")
-        addRowLabel(L("默认翻译引擎"), y: 0, height: rowH, in: trCard, toolTip: trEngTip)
-        let trEngPill = GeekDropdownPill(symbol: "apple.logo", items: [])
-        trEngPill.helpText = trEngTip
-        trEngPill.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
-        trEngPill.autoresizingMask = [.minXMargin]
-        trEngPill.onCustomClick = { [weak self] anchor in self?.presentTranslationEngineMenu(anchoredTo: anchor) }
-        ocrLatex.transEnginePill = trEngPill; trCard.addSubview(trEngPill)
+        targetLangPill = addCustomDropdownRow(
+            L("默认目标语言"), row: 1, width: segW, symbol: "globe",
+            displayTitle: draft.targetLang.displayName, in: trCard
+        ) { [weak self] anchor in self?.presentTargetLanguagePicker(from: anchor) }
 
-        trCard.addHairline(atY: rowH)
-        addRowLabel(L("默认目标语言"), y: rowH, height: rowH, in: trCard)
-        targetLangPill = GeekDropdownPill(symbol: "globe")
-        targetLangPill.customDisplayTitle = draft.targetLang.displayName
-        targetLangPill.frame = NSRect(x: segX, y: rowH + ctrlY, width: segW, height: ctrlH)
-        targetLangPill.autoresizingMask = [.minXMargin]
-        targetLangPill.onCustomClick = { [weak self] anchor in self?.presentTargetLanguagePicker(from: anchor) }
-        trCard.addSubview(targetLangPill)
+        replaceTargetLangPill = addCustomDropdownRow(
+            L("原地替换目标语言"), row: 2, width: segW, symbol: "globe",
+            displayTitle: draft.replaceTargetLang?.displayName ?? L("跟随默认目标语言"),
+            tip: L("仅用于「翻译并原地替换」快捷键，方便读消息翻中文、回消息直接替成外语；默认跟随上方目标语言"), in: trCard
+        ) { [weak self] anchor in self?.presentReplaceTargetLanguagePicker(from: anchor) }
 
         ocrLatex.transModeSegment = addSegmentRow(
-            L("截图翻译展示方式"), row: 2, width: segW, items: [L("原位译文"), L("双栏面板")],
+            L("截图翻译展示方式"), row: 3, width: segW, items: [L("原位译文"), L("双栏面板")],
             tip: L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板"),
             in: trCard
         ) { [weak self] idx in
@@ -50,7 +42,7 @@ extension TranslationSettingsWindow {
 
         // 划词与文本翻译偏好（并入翻译卡片，保持「翻译 / OCR / LaTeX」三卡片对齐）
         ocrLatex.textPlacementSegment = addSegmentRow(
-            L("翻译窗口显示位置"), row: 3, width: segW, items: TextTranslateWindowPlacement.allCases.map(\.title),
+            L("翻译窗口显示位置"), row: 4, width: segW, items: TextTranslateWindowPlacement.allCases.map(\.title),
             tip: L("跟随鼠标：在划词或光标附近弹出；固定位置：默认在屏幕中央显示，拖动或调宽后自动记忆位置，跨屏时自动居中到当前屏"),
             in: trCard
         ) { [weak self] idx in
@@ -60,20 +52,14 @@ extension TranslationSettingsWindow {
         }
 
         // 2) 划词（划词工具条、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
-        let selHdr = NSTextField(labelWithString: L("划词"))
-        selHdr.font = .systemFont(ofSize: 12.0, weight: .semibold); selHdr.textColor = GeekTheme.inkSecondary
-        GeekTheme.placeCentered(selHdr, x: headerX, width: 180, centerY: 0)
-        content.addSubview(selHdr); ocrLatex.selectionHeaderLabel = selHdr
+        let (selHdr, selCard) = addDynamicSectionCard(title: L("划词"), rows: 5, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        ocrLatex.selectionHeaderLabel = selHdr; ocrLatex.selectionCard = selCard
 
         let hkBtn = GeekButton(title: L("绑定快捷键 ›"), style: .ghost)
         hkBtn.toolTip = L("在任意应用中选中文字后按此快捷键直接划词翻译，未选中则打开输入翻译小窗（点击前往「快捷键」修改）")
         hkBtn.autoresizingMask = [.minXMargin]
         hkBtn.onClick = { [weak self] in self?.revealGlobalShortcuts(.textTranslate, .translateReplace) }
         content.addSubview(hkBtn); ocrLatex.textTransHotKeyBtn = hkBtn
-
-        let selCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 5))
-        selCard.autoresizingMask = [.width]
-        content.addSubview(selCard); ocrLatex.selectionCard = selCard
 
         ocrLatex.selectionBubbleSwitch = addSwitchRow(
             L("选中文字后显示划词工具条"), row: 0, isOn: true,
@@ -96,10 +82,12 @@ extension TranslationSettingsWindow {
         axBtn.autoresizingMask = [.minXMargin]
         axBtn.onClick = { [weak self] in self?.onOpenPermissionGuide?(.accessibility) }
         axRow.addSubview(axBtn)
-        let axDot = GeekDotLabel(frame: NSRect(x: insetX, y: 0, width: axBtn.frame.minX - insetX - 10, height: 40))
+        let axDot = GeekDotLabel.makeStaticRow(
+            frame: NSRect(x: insetX, y: 0, width: axBtn.frame.minX - insetX - 10, height: 40),
+            dotColor: GeekTheme.amber,
+            text: L("自动划词取词与划词工具条需要「辅助功能」权限")
+        )
         axDot.autoresizingMask = [.width]
-        axDot.dotColor = GeekTheme.amber
-        axDot.text = L("自动划词取词与划词工具条需要「辅助功能」权限")
         axRow.addSubview(axDot)
         selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
 
@@ -373,7 +361,7 @@ extension TranslationSettingsWindow {
             GeekTheme.placeCentered(hdr, x: trCard.frame.minX + 16, width: 180, centerY: startY + 8.0)
         }
         trCard.frame.origin.y = startY + 24
-        trCard.frame.size.height = 44 * 4
+        trCard.frame.size.height = 44 * 5
 
         let selHeaderY = trCard.frame.maxY + 20
         if let hdr = ocrLatex.selectionHeaderLabel {

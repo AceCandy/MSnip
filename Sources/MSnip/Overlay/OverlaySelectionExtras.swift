@@ -183,10 +183,6 @@ extension OverlayView {
         return ctx.makeImage() ?? image
     }
 
-    /// 兼容旧调用方（例如贴图或外部触发单条 Toast）
-    static func presentBarcodeToast(_ payload: String) {
-        BarcodeResultPresenter.presentSingle(ParsedBarcodePayload.parse(payload))
-    }
 
     /// 估算当前选区底图明暗（同一选区缓存复用，零重复采样）
     func selectionIsDarkForWatermark(sel: CGRect) -> Bool {
@@ -398,61 +394,33 @@ enum BarcodeResultPresenter {
         menu.addItem(header)
         menu.addItem(.separator())
 
+        func addProxyItem(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
+            menu.addActionItem(title, symbol: symbol, target: proxy, action: #selector(BarcodeMenuActionProxy.invoke(_:)), tag: proxy.register(action))
+        }
+
         for (i, parsed) in parsedList.enumerated() {
             let prefix = "\(i + 1). "
             if let url = parsed.openableURL, let openLabel = parsed.openActionLabel {
-                let openItem = NSMenuItem(
-                    title: "\(prefix)\(openLabel)：\(parsed.shortTitle)",
-                    action: #selector(BarcodeMenuActionProxy.invoke(_:)),
-                    keyEquivalent: ""
-                )
-                openItem.target = proxy
-                openItem.image = MSnipUITheme.menuSymbol(parsed.symbolName)
-                openItem.tag = proxy.register {
+                addProxyItem("\(prefix)\(openLabel)：\(parsed.shortTitle)", symbol: parsed.symbolName) {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
                     NSWorkspace.shared.open(url)
                 }
-                menu.addItem(openItem)
-
-                let copyItem = NSMenuItem(
-                    title: "    \(parsed.primaryCopyLabel)",
-                    action: #selector(BarcodeMenuActionProxy.invoke(_:)),
-                    keyEquivalent: ""
-                )
-                copyItem.target = proxy
-                copyItem.tag = proxy.register {
+                addProxyItem("    \(parsed.primaryCopyLabel)") {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
                     ToastHUD.show(message: parsed.copiedToastMessage, subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed), compact: true, logFailure: false)
                 }
-                menu.addItem(copyItem)
             } else {
-                let item = NSMenuItem(
-                    title: "\(prefix)\(parsed.primaryCopyLabel)：\(parsed.shortTitle)",
-                    action: #selector(BarcodeMenuActionProxy.invoke(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = proxy
-                item.image = MSnipUITheme.menuSymbol(parsed.symbolName)
-                item.tag = proxy.register {
+                addProxyItem("\(prefix)\(parsed.primaryCopyLabel)：\(parsed.shortTitle)", symbol: parsed.symbolName) {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
                     ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, compact: true, logFailure: false)
                 }
-                menu.addItem(item)
             }
         }
         menu.addItem(.separator())
-        let allItem = NSMenuItem(
-            title: L("复制全部码值"),
-            action: #selector(BarcodeMenuActionProxy.invoke(_:)),
-            keyEquivalent: ""
-        )
-        allItem.target = proxy
-        allItem.image = MSnipUITheme.menuSymbol("doc.on.doc")
-        allItem.tag = proxy.register {
+        addProxyItem(L("复制全部码值"), symbol: "doc.on.doc") {
             ClipboardAndSave.copyText(parsedList.map(\.rawPayload).joined(separator: "\n"))
             ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", parsedList.count), compact: true)
         }
-        menu.addItem(allItem)
 
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         activeMenuProxy = nil

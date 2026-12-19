@@ -347,14 +347,14 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
 
 // MARK: - 贴图二次标注控制条
 
-/// 贴图窗口伴随悬浮标注工具栏面板（自动吸附在贴图下方或上方，不受小尺寸贴图边框裁切）
-final class PinToolbarPanel: NSPanel {
+/// 贴图窗口伴随悬浮标注工具栏面板（复用 `RecordingDrawPanel`，自动吸附在贴图下方或上方，不受小尺寸贴图边框裁切）
+@MainActor
+struct PinToolbarPanel {
+    let panel: RecordingDrawPanel
     let barView = ToolbarView()
     let subbarView = ToolbarSubbarView()
     private let container = NSView()
     private var manualBarScreenOrigin: NSPoint?
-    private var lastPinFrame: NSRect = .zero
-    private weak var lastScreen: NSScreen?
 
     init() {
         barView.isPinEditorMode = true
@@ -368,39 +368,24 @@ final class PinToolbarPanel: NSPanel {
         let h = ToolbarView.barHeight + 6 + ToolbarSubbarView.subHeight
         container.frame = NSRect(x: 0, y: 0, width: w, height: h)
 
-        super.init(
-            contentRect: container.frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
         // 必须严格高于 PinWindow（.floating），否则大图内嵌底边停靠时会被贴图窗口盖住
-        self.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-        self.animationBehavior = .none
-        self.isFloatingPanel = true
-        self.hidesOnDeactivate = false
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        self.isOpaque = false
-        self.backgroundColor = .clear
-        self.hasShadow = GeekTheme.usesGlassSurface
-        self.acceptsMouseMovedEvents = true
-        AppAppearanceCoordinator.bindFloatingPanelAppearance(self)
+        let p = PinHoverBarPanel.makeOverlayPanel(contentRect: container.frame, hasShadow: GeekTheme.usesGlassSurface)
         container.addSubview(subbarView)
         container.addSubview(barView)
-        self.contentView = container
-        barView.onDraggedOrigin = { [weak self] barOrigin in
-            guard let self else { return }
-            self.manualBarScreenOrigin = barOrigin
-            self.reposition(anchoringTo: self.lastPinFrame, on: self.lastScreen)
-        }
+        p.contentView = container
+        panel = p
     }
 
-    override var canBecomeKey: Bool { false }
+    func orderFrontRegardless() { panel.orderFrontRegardless() }
+    func orderOut(_ sender: Any?) { panel.orderOut(sender) }
 
-    func reposition(anchoringTo pinFrame: NSRect, on screen: NSScreen?) {
-        self.hasShadow = GeekTheme.usesGlassSurface
-        lastPinFrame = pinFrame
-        lastScreen = screen
+    mutating func handleDraggedOrigin(_ barOrigin: NSPoint, anchoringTo pinFrame: NSRect, on screen: NSScreen?) {
+        manualBarScreenOrigin = barOrigin
+        reposition(anchoringTo: pinFrame, on: screen)
+    }
+
+    mutating func reposition(anchoringTo pinFrame: NSRect, on screen: NSScreen?) {
+        panel.hasShadow = GeekTheme.usesGlassSurface
         let oldUndoLead = barView.leadingUndoWidth
         barView.refreshState()
         let lead = barView.leadingUndoWidth
@@ -467,7 +452,7 @@ final class PinToolbarPanel: NSPanel {
             barView.setFrameOrigin(NSPoint(x: 0, y: totalH - barH))
             subbarView.setFrameOrigin(NSPoint(x: lead, y: 0))
         }
-        setFrame(NSRect(origin: NSPoint(x: round(panelX), y: round(panelY)), size: NSSize(width: totalW, height: totalH)), display: true)
+        panel.setFrame(NSRect(origin: NSPoint(x: round(panelX), y: round(panelY)), size: NSSize(width: totalW, height: totalH)), display: true)
     }
 }
 

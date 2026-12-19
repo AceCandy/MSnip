@@ -290,7 +290,7 @@ final class PinWindow: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if editorCanvas != nil { return super.performKeyEquivalent(with: event) }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if (flags == .command || flags == .control) && chars == "c" {
             if pinContentView.liveTextView.copySelectionIfActive() { ToastHUD.show(message: L("已复制贴图划选文字")); return true }
@@ -323,9 +323,15 @@ final class PinWindow: NSPanel {
     }
 
     private func handlePinKeyDown(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if event.keyCode == 53 { closePin(); return true }
+        if event.keyCode == 53 {
+            if pinContentView.liveTextView.hasSelection {
+                pinContentView.liveTextView.clearSelection()
+                return true
+            }
+            closePin(); return true
+        }
         if flags.contains(.command), chars == "s" {
             if flags.contains(.shift) { saveImage() } else { quickSaveImage() }
             return true
@@ -474,9 +480,13 @@ extension PinWindow {
         }
         canvas.onCancel = { [weak self] in self?.endAnnotationEditing(commit: false) }
 
-        let panel = PinToolbarPanel()
-        canvas.onDocStateChanged = { [weak self, weak panel, weak canvas] in
-            guard let self, let panel, let canvas else { return }
+        var panel = PinToolbarPanel()
+        panel.barView.onDraggedOrigin = { [weak self] barOrigin in
+            guard let self else { return }
+            self.toolbarPanel?.handleDraggedOrigin(barOrigin, anchoringTo: self.imageScreenFrame, on: self.screen)
+        }
+        canvas.onDocStateChanged = { [weak self, weak canvas] in
+            guard let self, let canvas, let panel = self.toolbarPanel else { return }
             panel.barView.activeTool = canvas.activeTool
             panel.barView.textCapsule = canvas.style.textCapsule
             panel.barView.canUndo = canvas.doc.canUndo
@@ -486,15 +496,15 @@ extension PinWindow {
             panel.subbarView.lineWidth = canvas.style.lineWidth
             panel.subbarView.colorIndex = canvas.colorIndex
             panel.subbarView.textCapsule = canvas.style.textCapsule
-            panel.reposition(anchoringTo: self.imageScreenFrame, on: self.screen)
+            self.toolbarPanel?.reposition(anchoringTo: self.imageScreenFrame, on: self.screen)
         }
-        let handleBarAct: (ToolbarView.Action) -> Void = { [weak self, weak canvas, weak panel] act in
-            guard let self, let canvas, let panel else { return }
+        let handleBarAct: (ToolbarView.Action) -> Void = { [weak self, weak canvas] act in
+            guard let self, let canvas, let panel = self.toolbarPanel else { return }
             canvas.commitTextField()
             switch act {
             case .selectTool(let t):
                 canvas.activeTool = t; panel.barView.activeTool = t; panel.subbarView.activeTool = t
-                panel.reposition(anchoringTo: self.imageScreenFrame, on: self.screen)
+                self.toolbarPanel?.reposition(anchoringTo: self.imageScreenFrame, on: self.screen)
             case .toggleTextCapsule: canvas.togglePinTextCapsule()
             case .selectColor(let c):
                 canvas.applyStyleColor(c); panel.barView.colorIndex = c; panel.subbarView.colorIndex = c
@@ -529,10 +539,10 @@ extension PinWindow {
 
         pinContentView.addSubview(canvas)
         editorCanvas = canvas
-        toolbarPanel = panel
         panel.reposition(anchoringTo: imageScreenFrame, on: screen)
+        toolbarPanel = panel
         makeKeyAndOrderFront(nil)
-        panel.orderFrontRegardless()
+        toolbarPanel?.orderFrontRegardless()
         makeFirstResponder(canvas)
         canvas.onDocStateChanged?()
     }

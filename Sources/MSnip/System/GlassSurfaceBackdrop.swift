@@ -76,7 +76,7 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
 
     private var effectView: NSVisualEffectView?
     private var nativeGlassHost: NSView?
-    private var polishOverlay: GlassPolishOverlayView?
+    private var polishOverlay: GeekCustomDrawView?
     private var renderedStyle: AppSurfaceStyle?
     private var renderedDark: Bool?
     private var renderedWithinWindow: Bool?
@@ -117,6 +117,11 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         syncStyle()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if renderedStyle == .frosted { polishOverlay?.needsDisplay = true }
+    }
+
     override func layout() {
         super.layout()
         effectView?.frame = bounds
@@ -128,6 +133,7 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         syncStyle()
     }
 
+    @inline(never)
     func syncStyle() {
         let style = GeekTheme.effectiveSurfaceStyle
         let dark = resolvedDark()
@@ -267,11 +273,24 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         effectView = ev
 
         if style != .classic {
-            let polish = GlassPolishOverlayView(frame: bounds, role: role, style: style, cornerRadius: cornerRadius, isDark: dark)
-            polish.autoresizingMask = [.width, .height]
-            addSubview(polish, positioned: .above, relativeTo: ev)
-            polishOverlay = polish
+            installPolishOverlay(above: ev, style: style, dark: dark)
         }
+    }
+
+    private func installPolishOverlay(above ev: NSView, style: AppSurfaceStyle, dark: Bool) {
+        let polish = GeekCustomDrawView(frame: bounds, flipped: true, passThrough: true, accessibilityVisible: false)
+        polish.autoresizingMask = [.width, .height]
+        configurePolishOverlay(polish, style: style, dark: dark)
+        addSubview(polish, positioned: .above, relativeTo: ev)
+        polishOverlay = polish
+    }
+
+    private func configurePolishOverlay(_ view: GeekCustomDrawView, style: AppSurfaceStyle, dark: Bool) {
+        let role = self.role, cr = self.cornerRadius
+        view.onDraw = { v, ctx, b in
+            Self.drawGlassPolish(in: v, ctx: ctx, bounds: b, role: role, style: style, cornerRadius: cr, isDark: dark)
+        }
+        view.needsDisplay = true
     }
 
     private func updateExistingChildren(style: AppSurfaceStyle, dark: Bool, withinWindow: Bool) {
@@ -290,12 +309,9 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
         if style == .classic {
             polishOverlay?.removeFromSuperview(); polishOverlay = nil
         } else if let polish = polishOverlay {
-            polish.update(style: style, cornerRadius: cornerRadius, isDark: dark)
+            configurePolishOverlay(polish, style: style, dark: dark)
         } else if let ev = effectView {
-            let polish = GlassPolishOverlayView(frame: bounds, role: role, style: style, cornerRadius: cornerRadius, isDark: dark)
-            polish.autoresizingMask = [.width, .height]
-            addSubview(polish, positioned: .above, relativeTo: ev)
-            polishOverlay = polish
+            installPolishOverlay(above: ev, style: style, dark: dark)
         }
     }
 
@@ -324,7 +340,7 @@ final class MSnipGlassBackdropView: NSView, SurfaceRefreshable {
     // MARK: - Window & Bar Helpers
 
     /// 在窗口 `contentView` 最底层按需挂载或同步整窗玻璃背板（关闭窗口自动随视图树销毁，零循环引用）
-    @discardableResult
+    @discardableResult @inline(never)
     static func syncWindowBackdrop(in root: NSView, active: Bool) -> MSnipGlassBackdropView? {
         let existing = root.subviews.first { $0.identifier == windowBackdropID } as? MSnipGlassBackdropView
         guard active else {
@@ -370,7 +386,7 @@ final class MSnipGlassCompanion {
     }
 
     /// 同步兄弟玻璃背板；返回 `true` 表示当前由玻璃背板承担底衬（调用方跳过不透明烤瓷填充）
-    @discardableResult
+    @discardableResult @inline(never)
     func sync(for host: NSView, insetRect: CGRect? = nil) -> Bool {
         guard GeekTheme.usesGlassSurface, let superview = host.superview, !host.isHidden else {
             detach()
@@ -418,6 +434,7 @@ final class MSnipGlassCompanion {
         return true
     }
 
+    @inline(never)
     func detach() {
         if let host = lastHost { Self.companionRegistry.removeObject(forKey: host) }
         restoreHostShadow()
@@ -595,44 +612,13 @@ class GlassOverlayBarView: NSView, SurfaceRefreshable {
     }
 }
 
-/// 磨砂亚克力 / 液态回退表面的半透润色、1px Retina 微颗粒噪点与双层光学描边层
-private final class GlassPolishOverlayView: NSView {
-    private let role: MSnipGlassRole
-    private var style: AppSurfaceStyle
-    private var cornerRadius: CGFloat
-    private var isDark: Bool
-
-    init(frame: NSRect, role: MSnipGlassRole, style: AppSurfaceStyle, cornerRadius: CGFloat, isDark: Bool) {
-        self.role = role
-        self.style = style
-        self.cornerRadius = cornerRadius
-        self.isDark = isDark
-        super.init(frame: frame)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-
-    func update(style: AppSurfaceStyle, cornerRadius: CGFloat, isDark: Bool) {
-        if self.style != style || abs(self.cornerRadius - cornerRadius) > 0.1 || self.isDark != isDark {
-            self.style = style
-            self.cornerRadius = cornerRadius
-            self.isDark = isDark
-            needsDisplay = true
-        }
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        if style == .frosted { needsDisplay = true }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, bounds.width > 2, bounds.height > 2 else { return }
+/// 磨砂亚克力 / 液态回退表面的半透润色、1px Retina 微颗粒噪点与双层光学描边绘制
+extension MSnipGlassBackdropView {
+    private static func drawGlassPolish(
+        in view: NSView, ctx: CGContext, bounds: CGRect,
+        role: MSnipGlassRole, style: AppSurfaceStyle, cornerRadius: CGFloat, isDark: Bool
+    ) {
+        guard bounds.width > 2, bounds.height > 2 else { return }
         let r = cornerRadius > 0 ? bounds.insetBy(dx: 0.5, dy: 0.5) : bounds
         let cr = cornerRadius > 0 ? min(cornerRadius, min(r.width, r.height) * 0.5) : 0
         let path = cr > 0 ? CGPath(roundedRect: r, cornerWidth: cr, cornerHeight: cr, transform: nil) : CGPath(rect: r, transform: nil)
@@ -653,7 +639,7 @@ private final class GlassPolishOverlayView: NSView {
             ctx.fill(r)
 
             // 1px 物理像素喷砂微颗粒（按当前窗口 backingScaleFactor 自适应，兼容 1× 外接屏与 2× Retina 屏）
-            let backingScale = max(1.0, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+            let backingScale = max(1.0, view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
             let noiseTile = 128.0 / backingScale
             ctx.saveGState()
             ctx.setAlpha(role == .window ? (isDark ? 0.50 : 0.40) : (isDark ? 0.56 : 0.46))

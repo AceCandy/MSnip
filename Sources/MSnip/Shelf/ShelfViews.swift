@@ -18,7 +18,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private let textSnippet: String?
     private let canOCR: Bool
     private let isFileNonImage: Bool
-    private let overlayView = ShelfCardOverlayView(frame: NSRect(origin: .zero, size: ShelfCardView.cardSize))
+    private let overlayView = GeekCustomDrawView(frame: NSRect(origin: .zero, size: ShelfCardView.cardSize), flipped: true, passThrough: true)
+    private var isCardHovered = false
+    private var hoveredBtnTag: Int?
 
     var onHoverStart: ((ShelfCardView) -> Void)?
     var onToggleSelect: ((ShelfCardItem) -> Void)?
@@ -31,7 +33,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     var onRemove: ((ShelfCardItem) -> Void)?
     var dragWriterProvider: ((ShelfCardItem) -> NSPasteboardWriting?)?
 
-    var selectionOrder: Int? { didSet { overlayView.selectionOrder = selectionOrder } }
+    var selectionOrder: Int? { didSet { if oldValue != selectionOrder { overlayView.needsDisplay = true } } }
     private var dragStartPoint: NSPoint?
 
     override var isFlipped: Bool { true }
@@ -44,20 +46,27 @@ final class ShelfCardView: NSView, NSDraggingSource {
         self.textSnippet = textSnippet; self.canOCR = canOCR; self.isFileNonImage = isFileNonImage
         super.init(frame: NSRect(origin: .zero, size: Self.cardSize))
         self.wantsLayer = true; self.layerContentsRedrawPolicy = .onSetNeedsDisplay
-        overlayView.canOCR = canOCR; overlayView.isFileNonImage = isFileNonImage
+        overlayView.wantsLayer = true; overlayView.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        overlayView.onDraw = { [weak self] _, ctx, b in self?.drawOverlay(in: ctx, bounds: b) }
         addSubview(overlayView)
     }
 
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    func clearHover() { overlayView.setHover(active: false, btnTag: nil); toolTip = nil }
+    private func setOverlayHover(active: Bool, btnTag: Int?) {
+        guard isCardHovered != active || hoveredBtnTag != btnTag else { return }
+        isCardHovered = active; hoveredBtnTag = btnTag
+        overlayView.needsDisplay = true
+    }
+
+    func clearHover() { setOverlayHover(active: false, btnTag: nil); toolTip = nil }
 
     func updateHover(at localPoint: CGPoint) {
         guard bounds.contains(localPoint) else { clearHover(); return }
         onHoverStart?(self)
-        let hit = overlayView.actionSlots().slots.first(where: { $0.rect.contains(localPoint) })?.tag
-        overlayView.setHover(active: true, btnTag: hit)
+        let hit = actionSlots().slots.first(where: { $0.rect.contains(localPoint) })?.tag
+        setOverlayHover(active: true, btnTag: hit)
         switch hit {
         case 3:  toolTip = L("标注与编辑")
         case 0:  toolTip = isFileNonImage ? L("在访达中显示") : L("贴图到桌面")
@@ -89,7 +98,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
             return
         }
         let p = convert(event.locationInWindow, from: nil)
-        if let hit = overlayView.actionSlots().slots.first(where: { $0.rect.contains(p) }) {
+        if let hit = actionSlots().slots.first(where: { $0.rect.contains(p) }) {
             switch hit.tag {
             case 3: onEdit?(item)
             case 0: onPin?(item)
@@ -206,33 +215,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         GeekTheme.drawText(titleText, in: CGRect(x: 5.5, y: footY - 0.5, width: titleW, height: 13), font: .systemFont(ofSize: 9.8, weight: .medium), color: GeekTheme.inkPrimary)
         GeekTheme.drawText(subtitleText, in: CGRect(x: bounds.width - 5.5 - metaW, y: footY, width: metaW, height: 12), font: metaFont, color: GeekTheme.inkMuted, align: .right)
     }
-}
-
-/// 卡片顶层轻量交互覆盖层（仅重绘悬停边框、选中角标与右上角微胶囊，零触碰底层缩略图）
-private final class ShelfCardOverlayView: NSView {
-    var canOCR: Bool = true
-    var isFileNonImage: Bool = false
-    var selectionOrder: Int? { didSet { if oldValue != selectionOrder { needsDisplay = true } } }
-    private(set) var hovered = false
-    private(set) var hoveredBtn: Int?
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    func setHover(active: Bool, btnTag: Int?) {
-        guard hovered != active || hoveredBtn != btnTag else { return }
-        hovered = active; hoveredBtn = btnTag
-        needsDisplay = true
-    }
-
-    func actionSlots() -> (pill: CGRect, slots: [(tag: Int, rect: CGRect, sym: String, danger: Bool)]) {
+    private func actionSlots() -> (pill: CGRect, slots: [(tag: Int, rect: CGRect, sym: String, danger: Bool)]) {
         var defs: [(Int, String, Bool)] = []
         if canOCR { defs.append((3, "pencil", false)) }
         defs.append((0, isFileNonImage ? "folder" : "pin", false))
@@ -250,13 +233,13 @@ private final class ShelfCardOverlayView: NSView {
         return (pill, slots)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard hovered || selectionOrder != nil, let ctx = NSGraphicsContext.current?.cgContext else { return }
+    private func drawOverlay(in ctx: CGContext, bounds: CGRect) {
+        guard isCardHovered || selectionOrder != nil else { return }
         let cardR = bounds.insetBy(dx: 0.7, dy: 0.7)
         ctx.saveGState()
         ctx.drawRoundedRect(
             cardR, radius: 8.5,
-            fill: hovered ? MSnipUITheme.rgba(GeekTheme.isDark ? 0xFFFFFF0B : 0xFFFFFF4C).cgColor : nil,
+            fill: isCardHovered ? MSnipUITheme.rgba(GeekTheme.isDark ? 0xFFFFFF0B : 0xFFFFFF4C).cgColor : nil,
             stroke: GeekTheme.accent.cgColor,
             lineWidth: selectionOrder != nil ? 1.8 : 1.45
         )
@@ -270,13 +253,13 @@ private final class ShelfCardOverlayView: NSView {
             ctx.restoreGState()
         }
 
-        if hovered {
+        if isCardHovered {
             let (pill, slots) = actionSlots()
             ctx.saveGState()
             ctx.drawRoundedRect(pill, radius: 6, fill: MSnipUITheme.rgba(0x14171FD1).cgColor,
                                 stroke: MSnipUITheme.rgba(0xFFFFFF33).cgColor, lineWidth: 0.6)
             for btn in slots {
-                if hoveredBtn == btn.tag {
+                if hoveredBtnTag == btn.tag {
                     ctx.fillRoundedRect(btn.rect.insetBy(dx: 0.5, dy: 0.5), radius: 4.5,
                                         color: (btn.danger ? NSColor.systemRed : GeekTheme.accent).withAlphaComponent(0.94).cgColor)
                 }
@@ -324,65 +307,6 @@ final class ShelfHorizontalScrollView: NSScrollView {
 }
 
 // MARK: - 暂存架顶栏与卡片操作控件
-
-/// 暂存条左右边缘极简透明翻页控件（静止时仅呈现优雅 SF Symbol 箭头，悬停才浮出柔光微胶囊，告别笨重白条）
-final class ShelfEdgeArrowButton: NSView {
-    let symbolName: String
-    var isNavEnabled: Bool = true { didSet { if oldValue != isNavEnabled { needsDisplay = true } } }
-    var onClick: (() -> Void)?
-
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    private var pressed = false { didSet { if oldValue != pressed { needsDisplay = true } } }
-
-    override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    init(symbolName: String, toolTip: String) {
-        self.symbolName = symbolName
-        super.init(frame: .zero)
-        self.toolTip = toolTip
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: isNavEnabled ? .pointingHand : .arrow)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
-    override func mouseDown(with event: NSEvent) { guard isNavEnabled else { return }; pressed = true }
-    override func mouseUp(with event: NSEvent) {
-        let fire = pressed && isNavEnabled && bounds.contains(convert(event.locationInWindow, from: nil))
-        pressed = false
-        if fire { onClick?() }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let pill = CGRect(x: round(bounds.midX - 9.5), y: round(bounds.midY - 19), width: 19, height: 38)
-
-        if isNavEnabled && (hovered || pressed) {
-            let p = CGPath(roundedRect: pill, cornerWidth: 7, cornerHeight: 7, transform: nil)
-            let fill = isDark
-                ? NSColor.white.withAlphaComponent(pressed ? 0.18 : 0.11)
-                : NSColor.black.withAlphaComponent(pressed ? 0.13 : 0.07)
-            ctx.setFillColor(fill.cgColor)
-            ctx.addPath(p); ctx.fillPath()
-        }
-
-        let alpha: CGFloat = !isNavEnabled ? 0.22 : (hovered ? 0.95 : 0.68)
-        let tint = isDark ? NSColor.white : NSColor(white: 0.16, alpha: 1)
-        GeekTheme.drawSymbol(symbolName, pointSize: 11.0, weight: .semibold, in: pill, alpha: alpha, tint: tint)
-    }
-}
 
 /// 顶部暂存条右侧精炼控制列（原生毛玻璃调和色调 + SF Symbols 图标，彻底取代刺眼白底按钮块）
 final class ShelfActionRailView: NSView {

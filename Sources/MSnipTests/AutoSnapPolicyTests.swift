@@ -4,6 +4,12 @@ import MSnipCore
 
 /// 自动吸附取舍规则：慢慢移到相邻元素时旧结果不能把高亮拉回去、缓存不能用祖先框或部分重叠框抢走已确认目标、缓存满了也要收新框
 func testAutoSnapPolicy() {
+    for preference in [AutoSnapMode.off, .windowOnly, .windowAndControls] {
+        check(preference.activeMode(enabled: false) == .off, "临时关闭时不得自动选框")
+        let expected: AutoSnapMode = preference == .off ? .windowAndControls : preference
+        check(preference.activeMode(enabled: true) == expected, "临时开启要恢复识别范围，原本关闭时启用完整识别")
+    }
+
     // 布局：面板 P 里并排两个按钮 A、B；窗口 W 包住一切
     let window = CGRect(x: 0, y: 0, width: 800, height: 600)
     let panel = CGRect(x: 100, y: 100, width: 400, height: 120)

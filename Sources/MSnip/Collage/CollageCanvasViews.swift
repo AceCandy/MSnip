@@ -79,10 +79,8 @@ final class CollagePreviewCanvasView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard previewImage != nil else { return nil }
         let m = NSMenu()
-        let editIt = NSMenuItem(title: L("编辑 / 标注合成拼图…"), action: #selector(triggerEditMenu), keyEquivalent: "")
-        let zoomIt = NSMenuItem(title: L("全尺寸大图预览"), action: #selector(triggerZoomMenu), keyEquivalent: "")
-        editIt.target = self; zoomIt.target = self
-        m.addItem(editIt); m.addItem(zoomIt)
+        m.addActionItem(L("编辑 / 标注合成拼图…"), target: self, action: #selector(triggerEditMenu))
+        m.addActionItem(L("全尺寸大图预览"), target: self, action: #selector(triggerZoomMenu))
         return m
     }
 
@@ -486,7 +484,7 @@ extension CollageStudioController {
             let quickW = quickFillRow?.fittingWidth ?? 140
             quickFillRow?.frame = NSRect(x: ix, y: y, width: quickW, height: 26)
             customFillBtn?.frame = NSRect(x: ix + quickW + 1, y: y + 1, width: 24, height: 24)
-            let shadowW = max(53, shadowPill?.fittingWidth ?? 53)
+            let shadowW = max(53, CollageMiniControlFactory.miniToggleWidth(title: L("柔影")))
             if ix + quickW + 31 + shadowW <= ix + inW {
                 shadowPill?.frame = NSRect(x: ix + inW - shadowW, y: y + 2.5, width: shadowW, height: 21); y += 26 + sp.row
             } else {
@@ -587,8 +585,9 @@ extension CollageStudioController {
             doc.addSubview(card)
         }
         let addX = CGFloat(items.count) * step
-        let addTile = CollageAddTileView(frame: NSRect(x: addX, y: 2, width: 50, height: CollageFilmstripCardView.cardSize.height))
-        addTile.onClick = { [weak self] in self?.pickImageFiles() }
+        let addTile = CollageMiniControlFactory.makeAddTileView(frame: NSRect(x: addX, y: 2, width: 50, height: CollageFilmstripCardView.cardSize.height)) { [weak self] in
+            self?.pickImageFiles()
+        }
         doc.addSubview(addTile)
         stripHint?.stringValue = hasItems ? L("点按预览 · 拖动排序") : L("添加图片后，可拖动缩略图调整顺序")
         layoutFilmstrip()

@@ -10,6 +10,7 @@ enum SelectionAXReader {
         var window: AXUIElement?
         var frame: CGRect?
         var element: AXUIElement?
+        var isEditable = false
 
         func sameWindow(as other: Probe) -> Bool {
             if let window, let previous = other.window, !CFEqual(window, previous) { return false }
@@ -104,6 +105,7 @@ enum SelectionAXReader {
             if case .text = reading {
                 probe.selection = reading
                 probe.element = node.element
+                probe.isEditable = isEditableElement(node.element, role: node.role)
                 return probe
             }
             // 网页、终端等常有空的子节点。只认正在操作的输入框确实报告了空选区。
@@ -170,6 +172,32 @@ enum SelectionAXReader {
         let current = await read(pid: pid, at: point)
         guard current.sameWindow(as: probe), probe.window == nil || current.window != nil else { return .blocked }
         return current.selection
+    }
+
+    /// 判断目标应用当前键盘焦点是否位于可编辑输入框（供翻译小窗区分「替换选中草稿」与普通「回填」）
+    static func isFocusedElementEditable(pid: pid_t) -> Bool {
+        guard pid > 0, AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, timeout)
+        var focused = asElement(attribute(kAXFocusedUIElementAttribute, of: app))
+        if focused == nil, let systemFocus = asElement(attribute(kAXFocusedUIElementAttribute, of: AXUIElementCreateSystemWide())) {
+            var owner: pid_t = 0
+            if AXUIElementGetPid(systemFocus, &owner) == .success, owner == pid { focused = systemFocus }
+        }
+        guard let el = focused else { return false }
+        AXUIElementSetMessagingTimeout(el, timeout)
+        let role = attribute(kAXRoleAttribute, of: el) as? String ?? ""
+        return isEditableElement(el, role: role)
+    }
+
+    private static func isEditableElement(_ element: AXUIElement, role: String) -> Bool {
+        if role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole {
+            var settable: DarwinBoolean = false
+            return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
+        }
+        if (attribute("AXEditable", of: element) as? NSNumber)?.boolValue == true { return true }
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
     }
 
     /// 鼠标位置下元素的 AX 角色（判断目标是不是本机的文字元素；远程桌面、虚拟机画面在本机只是像素，没有文字元素）

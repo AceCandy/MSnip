@@ -177,11 +177,8 @@ private final class PinResizeChromeView: NSView {
             let ns = badge as NSString, sz = ns.size(withAttributes: attrs)
             let pillW = ceil(sz.width + 16), pillH: CGFloat = 22
             let pill = CGRect(x: round(img.midX - pillW * 0.5), y: img.minY + 10, width: pillW, height: pillH)
-            let path = CGPath(roundedRect: pill, cornerWidth: 11, cornerHeight: 11, transform: nil)
-            ctx.setFillColor(MSnipUITheme.rgba(0x14171FCC).cgColor)
-            ctx.addPath(path); ctx.fillPath()
-            ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF2E).cgColor)
-            ctx.setLineWidth(0.8); ctx.addPath(path); ctx.strokePath()
+            ctx.drawRoundedRect(pill, radius: 11, fill: MSnipUITheme.rgba(0x14171FCC).cgColor,
+                                stroke: MSnipUITheme.rgba(0xFFFFFF2E).cgColor, lineWidth: 0.8)
             ns.draw(at: CGPoint(x: round(pill.midX - sz.width * 0.5), y: round(pill.midY - sz.height * 0.5 - 0.5)), withAttributes: attrs)
         }
     }
@@ -522,8 +519,7 @@ final class PinCropOverlayView: NSView {
             let bx = round((bounds.width - bw) * 0.5)
             let by = r.minY >= bh + 8 ? round(r.minY - bh - 5) : round(min(bounds.height - bh - 6, r.minY + 6))
             let bgR = CGRect(x: bx, y: by, width: bw, height: bh)
-            ctx.setFillColor(MSnipUITheme.rgba(0x000000C2).cgColor)
-            ctx.addPath(CGPath(roundedRect: bgR, cornerWidth: 6, cornerHeight: 6, transform: nil)); ctx.fillPath()
+            ctx.fillRoundedRect(bgR, radius: 6, color: MSnipUITheme.rgba(0x000000C2).cgColor)
             tip.draw(at: CGPoint(x: round(bgR.midX - sz.width * 0.5), y: round(bgR.midY - sz.height * 0.5)), withAttributes: attrs)
         } else {
             ctx.fill(bounds)

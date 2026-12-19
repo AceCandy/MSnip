@@ -398,9 +398,9 @@ final class UpdateChecker {
 
         // 若替换后为无证书 ad-hoc 签名，旧 CDHash 在系统设置里的授权记录已失效；顺手清掉僵尸记录避免出现「假开启开关」
         if UpdateCheck.isAdHocSigned(codesignOutput: stagedCodeInfo) {
-            _ = runTool("/usr/bin/tccutil", ["reset", "ScreenCapture", "top.xy.msnip"])
-            _ = runTool("/usr/bin/tccutil", ["reset", "Accessibility", "top.xy.msnip"])
-            _ = runTool("/usr/bin/tccutil", ["reset", "Microphone", "top.xy.msnip"])
+            for service in ["ScreenCapture", "Accessibility", "Microphone"] {
+                _ = runTool("/usr/bin/tccutil", ["reset", service, "top.xy.msnip"])
+            }
         }
     }
 
@@ -413,15 +413,7 @@ final class UpdateChecker {
             if chunk.isEmpty { break }
             hasher.update(data: chunk)
         }
-        let digest = hasher.finalize()
-        let hexChars = Array("0123456789abcdef".utf8)
-        var out: [UInt8] = []
-        out.reserveCapacity(64)
-        for byte in digest {
-            out.append(hexChars[Int(byte >> 4)])
-            out.append(hexChars[Int(byte & 0x0F)])
-        }
-        return String(decoding: out, as: UTF8.self)
+        return CloudRequestHelper.hexString(Data(hasher.finalize()))
     }
 
     private nonisolated static func runTool(_ path: String, _ args: [String]) -> (status: Int32, stderr: String) {
@@ -486,19 +478,15 @@ final class UpdateChecker {
     }
 
     private func clearCachedAsset() {
-        defaults.removeObject(forKey: Key.latestAssetName)
-        defaults.removeObject(forKey: Key.latestAssetURL)
-        defaults.removeObject(forKey: Key.latestAssetSHA256)
-        defaults.removeObject(forKey: Key.latestAssetSize)
+        for key in [Key.latestAssetName, Key.latestAssetURL, Key.latestAssetSHA256, Key.latestAssetSize] {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     private func clearCachedRelease() {
-        defaults.removeObject(forKey: Key.latestVersion)
-        defaults.removeObject(forKey: Key.latestPage)
-        defaults.removeObject(forKey: Key.latestNotes)
-        defaults.removeObject(forKey: Key.latestNotesChecked)
-        defaults.removeObject(forKey: Key.lastCheckedAt)
-        defaults.removeObject(forKey: Key.etag)
+        for key in [Key.latestVersion, Key.latestPage, Key.latestNotes, Key.latestNotesChecked, Key.lastCheckedAt, Key.etag] {
+            defaults.removeObject(forKey: key)
+        }
         clearCachedAsset()
     }
 

@@ -35,8 +35,8 @@ final class ShelfPanelController: NSObject {
     var scrollView: ShelfHorizontalScrollView?
     var stripView: GeekFlippedView?
     var railView: ShelfActionRailView?
-    var leftNavBtn: ShelfEdgeArrowButton?
-    var rightNavBtn: ShelfEdgeArrowButton?
+    var leftNavBtn: GeekCustomDrawView?
+    var rightNavBtn: GeekCustomDrawView?
     var emptyLabel: NSTextField?
     weak var activeHoveredCard: ShelfCardView?
     var selectedItemIDs: [UUID] = []
@@ -326,10 +326,25 @@ final class ShelfPanelController: NSObject {
         rail.onOpenCollage = { [weak self] in self?.triggerCollageStudio() }
         root.addSubview(rail)
 
-        let lBtn = ShelfEdgeArrowButton(symbolName: "chevron.left", toolTip: L("向左翻页"))
-        lBtn.onClick = { [weak self] in self?.scrollView?.scrollBy(deltaX: -340) }; root.addSubview(lBtn)
-        let rBtn = ShelfEdgeArrowButton(symbolName: "chevron.right", toolTip: L("向右翻页"))
-        rBtn.onClick = { [weak self] in self?.scrollView?.scrollBy(deltaX: 340) }; root.addSubview(rBtn)
+        func makeNavArrow(symbol: String, tip: String, deltaX: CGFloat) -> GeekCustomDrawView {
+            let b = GeekCustomDrawView(tracksHover: true, pointingHandCursor: true) { view, ctx, rect in
+                let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let pill = CGRect(x: round(rect.midX - 9.5), y: round(rect.midY - 19), width: 19, height: 38)
+                if view.isControlEnabled && (view.isHovered || view.isPressed) {
+                    let fill = isDark
+                        ? NSColor.white.withAlphaComponent(view.isPressed ? 0.18 : 0.11)
+                        : NSColor.black.withAlphaComponent(view.isPressed ? 0.13 : 0.07)
+                    ctx.fillRoundedRect(pill, radius: 7, color: fill.cgColor)
+                }
+                let alpha: CGFloat = !view.isControlEnabled ? 0.22 : (view.isHovered ? 0.95 : 0.68)
+                GeekTheme.drawSymbol(symbol, pointSize: 11.0, weight: .semibold, in: pill, alpha: alpha, tint: isDark ? .white : NSColor(white: 0.16, alpha: 1))
+            }
+            b.toolTip = tip
+            b.onClick = { [weak self] in self?.scrollView?.scrollBy(deltaX: deltaX) }
+            return b
+        }
+        let lBtn = makeNavArrow(symbol: "chevron.left", tip: L("向左翻页"), deltaX: -340); root.addSubview(lBtn)
+        let rBtn = makeNavArrow(symbol: "chevron.right", tip: L("向右翻页"), deltaX: 340); root.addSubview(rBtn)
 
         let empty = NSTextField(labelWithString: L("暂无条目 · 截图与录屏自动收录于此，或直接拖入文件 / 文字"))
         empty.font = .systemFont(ofSize: 11.5, weight: .regular); empty.alignment = .center; root.addSubview(empty)
@@ -360,7 +375,6 @@ private final class ShelfClotheslineView: NSView {
     var dividerX: CGFloat = 0 { didSet { if abs(oldValue - dividerX) > 0.5 { needsDisplay = true } } }
 
     private var isDragTargeted = false { didSet { if oldValue != isDragTargeted { needsDisplay = true } } }
-    private var hoverTrackingArea: NSTrackingArea?
 
     override var isFlipped: Bool { true }
 
@@ -371,9 +385,7 @@ private final class ShelfClotheslineView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let ta = hoverTrackingArea { removeTrackingArea(ta) }
-        let ta = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(ta); hoverTrackingArea = ta
+        refreshBoundsTrackingArea(mouseMoved: true)
     }
 
     override func mouseEntered(with event: NSEvent) { onPointerMoved?() }
@@ -473,8 +485,8 @@ extension ShelfPanelController {
         let curX = sv.contentView.bounds.origin.x
         leftNavBtn?.isHidden = !overflow
         rightNavBtn?.isHidden = !overflow
-        leftNavBtn?.isNavEnabled = curX > 2
-        rightNavBtn?.isNavEnabled = curX < maxX - 2
+        leftNavBtn?.isControlEnabled = curX > 2
+        rightNavBtn?.isControlEnabled = curX < maxX - 2
     }
 
     func setMenuTrackingPaused(_ paused: Bool) {

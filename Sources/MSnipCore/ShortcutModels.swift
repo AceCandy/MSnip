@@ -291,7 +291,7 @@ public enum CanvasAction: String, CaseIterable, Codable, Sendable {
         case .copyCoord: return L("复制光标坐标")
         case .toggleMagnifier: return L("显示 / 隐藏取色放大镜")
         case .toggleTips: return L("显示 / 隐藏快捷键提示面板")
-        case .toggleAutoSnap: return L("开 / 关自动识别窗口与控件（仅本次截图）")
+        case .toggleAutoSnap: return L("开 / 关自动识别（仅本次截图）")
         }
     }
 
@@ -647,5 +647,24 @@ public struct HotKeyDoubleTapDetector: Sendable {
         }
         pendingCombo = PendingComboTap(combo: base, at: now, pasteboardCount: pasteboardCount)
         return (nil, nil)
+    }
+}
+
+/// 覆盖层与录屏画板输入法层级策略（解决 #57 第三方输入法候选窗被高置顶层遮挡，同时不影响系统自带输入法与纯数字输入框）
+public enum IMEWindowLevelPolicy {
+    /// 标记需要输入法选字的文字框（截图文字工具、水印文字框、录屏文字框），排除圆角百分比等纯数字框
+    public static let imeTextFieldTag = 0x494D_4531
+    /// `NSWindow.Level.popUpMenu - 1`（100）：刚好低于 OpenVanilla(102) / IMKCandidates(101)，仍远高于菜单栏(24)、Dock(20) 与贴图(3)
+    public static let candidateSafeLevel = 100
+
+    /// 苹果自带输入法与键盘布局 ID 均以 `com.apple.` 开头，候选窗走系统特权层无需降级；其余为第三方输入法
+    public static func isThirdPartyInputSource(id: String?) -> Bool {
+        guard let raw = id?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
+        return !raw.hasPrefix("com.apple.")
+    }
+
+    public static func effectiveWindowLevel(baseLevel: Int, editingIMEField: Bool, thirdPartyIME: Bool) -> Int {
+        guard editingIMEField, thirdPartyIME, baseLevel > candidateSafeLevel else { return baseLevel }
+        return candidateSafeLevel
     }
 }

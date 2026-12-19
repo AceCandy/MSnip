@@ -17,57 +17,48 @@ enum PermissionPane {
     }
 }
 
-/// ChatGPT 风格的「系统设置」底部拖拽卡片主体视图（467 × 108）
-private final class SettingsAccessoryCardView: NSView {
-    var onBackClicked: (() -> Void)? { didSet { backButton.onClick = onBackClicked } }
-    var onCloseClicked: (() -> Void)? { didSet { closeButton.onClick = onCloseClicked } }
-    var onDragStateChanged: ((Bool) -> Void)? { didSet { appRow.onDragStateChanged = onDragStateChanged } }
-    var onAppDropped: ((NSPoint) -> Void)? { didSet { appRow.onDropped = onAppDropped } }
+/// 复刻 ChatGPT `SystemSettingsAccessoryWindow` + `ArrowWindow`：
+/// 自动吸附在「系统设置」右侧详情面板底部（录屏页精准停靠在「录屏与系统录音」列表正下方），配蓝白弹跳上指箭头。
+@MainActor
+final class SettingsDockOverlay {
+    var onBackRequested: (() -> Void)?
+    var onCloseRequested: (() -> Void)?
+    var onVisibilityChanged: ((Bool) -> Void)?
+    /// 用户把 MSnip 从卡片拖到了「系统设置」窗口上（参数为当前引导的权限）
+    var onAppDropped: ((PermissionPane) -> Void)?
 
-    private let backdrop = MSnipGlassBackdropView(frame: .zero, role: .floatingReadable, cornerRadius: 13, keepClassicVibrancy: true, isInteractiveGlass: false)
-    private let borderOverlay = GeekCustomDrawView(flipped: false, passThrough: true) { view, ctx, b in
-        guard !GeekTheme.usesGlassSurface else { return }
-        let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let stroke = isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0xD6D6DEF2)
-        ctx.strokeRoundedRect(b.insetBy(dx: 0.5, dy: 0.5), radius: 13, color: stroke.cgColor)
-    }
-    private let backButton = CircleIconButton(symbolName: "chevron.left", showRestingFill: true, toolTip: L("返回权限列表"))
-    private let closeButton = CircleIconButton(symbolName: "xmark", showRestingFill: false, toolTip: L("关闭提示"))
-    private let promptLabel = NSTextField(labelWithAttributedString: NSAttributedString())
-    private let appRow = DraggableAppRowView(frame: .zero)
-    override var isFlipped: Bool { true }
+    private var panel: NSPanel?
+    private var arrowPanel: NSPanel?
+    private var promptLabel: NSTextField?
+    private var arrowGlyph: GeekCustomDrawView?
+    private var trackTimer: Timer?
+    private var manuallyDismissed = false
+    private(set) var activePane: PermissionPane = .screenRecording
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
+    var isDockVisible: Bool { panel?.isVisible == true }
 
-        backdrop.frame = bounds
-        backdrop.autoresizingMask = [.width, .height]
-        addSubview(backdrop)
-
-        let w = frameRect.width, h = frameRect.height
-        backButton.frame = NSRect(x: 16, y: 13, width: 24, height: 24)
-        closeButton.frame = NSRect(x: w - 13 - 22, y: 14, width: 22, height: 22)
-        promptLabel.lineBreakMode = .byTruncatingTail
-        appRow.frame = NSRect(x: 16, y: h - 14 - 44, width: w - 32, height: 44)
-
-        addSubview(backButton)
-        addSubview(promptLabel)
-        addSubview(closeButton)
-        addSubview(appRow)
-
-        borderOverlay.frame = bounds
-        borderOverlay.autoresizingMask = [.width, .height]
-        addSubview(borderOverlay)
-
-        setPane(.screenRecording)
-        GeekTheme.placeCentered(promptLabel, x: 50, width: closeButton.frame.minX - 8 - 50, centerY: 25)
+    func startTracking(for pane: PermissionPane) {
+        activePane = pane
+        manuallyDismissed = false
+        ensurePanels()
+        updatePrompt(for: pane)
+        syncPosition()
+        guard trackTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncPosition() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        trackTimer = timer
     }
 
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
+    func stopAndHide() {
+        trackTimer?.invalidate()
+        trackTimer = nil
+        hidePanels()
+    }
 
-    func setPane(_ pane: PermissionPane) {
+    private func updatePrompt(for pane: PermissionPane) {
+        guard let promptLabel else { return }
         let reg: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.0, weight: .regular),
             .foregroundColor: NSColor.secondaryLabelColor
@@ -82,46 +73,69 @@ private final class SettingsAccessoryCardView: NSView {
         promptLabel.attributedStringValue = str
         promptLabel.toolTip = str.string
     }
-}
 
-/// 复刻 ChatGPT `SystemSettingsAccessoryWindow` + `ArrowWindow`：
-/// 自动吸附在「系统设置」右侧详情面板底部（录屏页精准停靠在「录屏与系统录音」列表正下方），配蓝白弹跳上指箭头。
-@MainActor
-final class SettingsDockOverlay {
-    var onBackRequested: (() -> Void)?
-    var onCloseRequested: (() -> Void)?
-    var onVisibilityChanged: ((Bool) -> Void)?
-    /// 用户把 MSnip 从卡片拖到了「系统设置」窗口上（参数为当前引导的权限）
-    var onAppDropped: ((PermissionPane) -> Void)?
-
-    private var panel: NSPanel?
-    private var arrowPanel: NSPanel?
-    private var cardView: SettingsAccessoryCardView?
-    private var arrowGlyph: GeekCustomDrawView?
-    private var trackTimer: Timer?
-    private var manuallyDismissed = false
-    private(set) var activePane: PermissionPane = .screenRecording
-
-    var isDockVisible: Bool { panel?.isVisible == true }
-
-    func startTracking(for pane: PermissionPane) {
-        activePane = pane
-        manuallyDismissed = false
-        ensurePanels()
-        cardView?.setPane(pane)
-        syncPosition()
-        guard trackTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncPosition() }
+    private static func makeCircleIconButton(symbolName: String, showRestingFill: Bool, toolTip: String) -> GeekCustomDrawView {
+        let v = GeekCustomDrawView(allowWindowDrag: false, tracksHover: true) { view, ctx, b in
+            let alpha: CGFloat = view.isPressed ? 0.18 : (view.isHovered ? 0.13 : (showRestingFill ? 0.08 : 0.0))
+            if alpha > 0 {
+                ctx.setFillColor(NSColor.labelColor.withAlphaComponent(alpha).cgColor)
+                ctx.fillEllipse(in: b)
+            }
+            GeekTheme.drawSymbol(symbolName, pointSize: 11, weight: .semibold, in: b, alpha: 1.0, tint: view.isHovered ? .labelColor : .secondaryLabelColor)
         }
-        RunLoop.main.add(timer, forMode: .common)
-        trackTimer = timer
+        v.toolTip = toolTip
+        v.exposeButton(toolTip)
+        return v
     }
 
-    func stopAndHide() {
-        trackTimer?.invalidate()
-        trackTimer = nil
-        hidePanels()
+    private func buildAccessoryCard(size: NSSize) -> GeekFlippedView {
+        let w = size.width, h = size.height
+        let card = GeekFlippedView(frame: NSRect(origin: .zero, size: size))
+        card.wantsLayer = true
+
+        let backdrop = MSnipGlassBackdropView(frame: card.bounds, role: .floatingReadable, cornerRadius: 13, keepClassicVibrancy: true, isInteractiveGlass: false)
+        backdrop.autoresizingMask = [.width, .height]
+        card.addSubview(backdrop)
+
+        let backButton = Self.makeCircleIconButton(symbolName: "chevron.left", showRestingFill: true, toolTip: L("返回权限列表"))
+        backButton.frame = NSRect(x: 16, y: 13, width: 24, height: 24)
+        backButton.onClick = { [weak self] in
+            self?.manuallyDismissed = true
+            self?.stopAndHide()
+            self?.onBackRequested?()
+        }
+        let closeButton = Self.makeCircleIconButton(symbolName: "xmark", showRestingFill: false, toolTip: L("关闭提示"))
+        closeButton.frame = NSRect(x: w - 13 - 22, y: 14, width: 22, height: 22)
+        closeButton.onClick = { [weak self] in
+            self?.manuallyDismissed = true
+            self?.stopAndHide()
+            self?.onCloseRequested?()
+        }
+        let prompt = NSTextField(labelWithAttributedString: NSAttributedString())
+        prompt.lineBreakMode = .byTruncatingTail
+        self.promptLabel = prompt
+        updatePrompt(for: .screenRecording)
+        GeekTheme.placeCentered(prompt, x: 50, width: closeButton.frame.minX - 8 - 50, centerY: 25)
+
+        let appRow = DraggableAppRowView(frame: NSRect(x: 16, y: h - 14 - 44, width: w - 32, height: 44))
+        appRow.onDragStateChanged = { [weak self] dragging in
+            self?.arrowPanel?.animator().alphaValue = dragging ? 0.0 : 1.0
+        }
+        appRow.onDropped = { [weak self] point in
+            guard let self, Self.systemSettingsWindowContains(point) else { return }
+            self.onAppDropped?(self.activePane)
+        }
+
+        let borderOverlay = GeekCustomDrawView(frame: card.bounds, flipped: false, passThrough: true) { view, ctx, b in
+            guard !GeekTheme.usesGlassSurface else { return }
+            let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let stroke = isDark ? MSnipUITheme.rgba(0xFFFFFF29) : MSnipUITheme.rgba(0xD6D6DEF2)
+            ctx.strokeRoundedRect(b.insetBy(dx: 0.5, dy: 0.5), radius: 13, color: stroke.cgColor)
+        }
+        borderOverlay.autoresizingMask = [.width, .height]
+
+        [backButton, prompt, closeButton, appRow, borderOverlay].forEach { card.addSubview($0) }
+        return card
     }
 
     private func ensurePanels() {
@@ -141,26 +155,7 @@ final class SettingsDockOverlay {
         p.backgroundColor = .clear
         p.hasShadow = true
         AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
-
-        let card = SettingsAccessoryCardView(frame: NSRect(origin: .zero, size: size))
-        card.onBackClicked = { [weak self] in
-            self?.manuallyDismissed = true
-            self?.stopAndHide()
-            self?.onBackRequested?()
-        }
-        card.onCloseClicked = { [weak self] in
-            self?.manuallyDismissed = true
-            self?.stopAndHide()
-            self?.onCloseRequested?()
-        }
-        card.onDragStateChanged = { [weak self] dragging in
-            self?.arrowPanel?.animator().alphaValue = dragging ? 0.0 : 1.0
-        }
-        card.onAppDropped = { [weak self] point in
-            guard let self, Self.systemSettingsWindowContains(point) else { return }
-            self.onAppDropped?(self.activePane)
-        }
-        p.contentView = card
+        p.contentView = buildAccessoryCard(size: size)
 
         let arrowSize = NSSize(width: 64, height: 56)
         let ap = NSPanel(
@@ -183,7 +178,6 @@ final class SettingsDockOverlay {
 
         self.panel = p
         self.arrowPanel = ap
-        self.cardView = card
         self.arrowGlyph = arrow.glyph
     }
 

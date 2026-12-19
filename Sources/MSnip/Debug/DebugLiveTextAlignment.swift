@@ -2,30 +2,28 @@
 import AppKit
 import Foundation
 import MSnipCore
-import VisionKit
 
-/// 仅 Debug（`--debug-render-settings` 的一部分）：识字窗口左栏的实况文本对位检查。
-/// 扁长截图按比例缩放进较高的栏位时上下会留白；系统图层若仍按「原图铺满」换算，高亮字块与拖选会整体偏到留白里。
+/// 仅 Debug（`--debug-render-settings` 的一部分）：识字窗口左栏与贴图的实况文本对位检查。
+/// 扁长截图按比例缩放进较高的栏位时上下会留白；若换算出错，高亮字块与拖选会偏进留白里。
 /// 用一张文字靠上的合成图放进与识字窗口同款的视图：文字真实所在的位置必须命中文字，按铺满换算的位置不能命中。
 @MainActor
 enum LiveTextAlignmentAudit {
-    private final class Box { var analysis: ImageAnalysis?; var done = false }
+    private final class Box { var doc: LiveTextDocument?; var done = false }
 
-    /// 返回 false 表示对位错误（调用方以退出码 4 结束）；系统不支持实况文本时跳过并返回 true
+    /// 返回 false 表示对位错误（调用方以退出码 4 结束）
     static func run(to dir: URL) -> Bool {
         let reportURL = dir.appendingPathComponent("livetext-report.txt")
-        guard ImageAnalyzer.isSupported, let image = sampleImage() else {
-            try? "SKIPPED: Live Text is not supported on this Mac.\n".write(to: reportURL, atomically: true, encoding: .utf8)
-            return true
+        guard let image = sampleImage() else {
+            try? "FAILED: Could not synthesize Live Text audit sample image.\n".write(to: reportURL, atomically: true, encoding: .utf8)
+            return false
         }
         let box = Box()
         Task { @MainActor in
-            var cfg = ImageAnalyzer.Configuration([.text])
-            cfg.locales = ["en-US"]
-            box.analysis = try? await SharedLiveAnalyzer.analyze(image, configuration: cfg)
+            let res = await VisionTextExtractor.analyzeLiveTextOffMain(cgImage: image, detectBarcodes: false)
+            box.doc = res.document
             box.done = true
         }
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(60)
         while !box.done && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
 
         // 与识字窗口左栏相同：按比例缩放、居中；栏位 460×300，图片 1200×200 像素（逻辑 600×100）
@@ -33,9 +31,8 @@ enum LiveTextAlignmentAudit {
         let view = LiveTextImageView(scaling: .scaleProportionallyUpOrDown)
         view.frame = NSRect(origin: .zero, size: paneSize)
         view.setPreviewImageOnly(cgImage: image, logicalSize: NSSize(width: 600, height: 100))
-        view.applyPrecomputedAnalysis(box.analysis, highlightBlocks: true)
+        view.applyDocument(box.doc, highlightBlocks: true)
         view.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
 
         // 文字竖直中心在图片顶部往下 45/200 处；以下坐标都从栏位顶部量起
         let shownHeight = paneSize.width / 1200 * 200
@@ -53,17 +50,18 @@ enum LiveTextAlignmentAudit {
         pinView.frame = NSRect(origin: .zero, size: pinSize)
         pinWin.contentView?.addSubview(pinView)
         pinView.setPreviewImageOnly(cgImage: image, logicalSize: NSSize(width: 600, height: 100))
-        pinView.applyPrecomputedAnalysis(box.analysis, highlightBlocks: false)
+        pinView.applyDocument(box.doc, highlightBlocks: false)
         pinWin.contentView?.layoutSubtreeIfNeeded()
         // 文字位于顶部 45/200 处，AppKit 窗口坐标（底部为 0）中位于 y = 200 - 45 = 155
         let pinHitsTop = pinView.hasInteractiveItem(atWindowPoint: NSPoint(x: 150, y: 155))
         let pinHitsMirror = pinView.hasInteractiveItem(atWindowPoint: NSPoint(x: 150, y: 45))
         pinView.clearAll()
 
-        let ok = box.analysis != nil && hitsReal && !hitsStretched && pinFailure == nil && pinHitsTop && !pinHitsMirror
+        let hasLines = (box.doc?.lines.isEmpty == false)
+        let ok = hasLines && hitsReal && !hitsStretched && pinFailure == nil && pinHitsTop && !pinHitsMirror
         let report: String
-        if box.analysis == nil {
-            report = "FAILED: Live Text analysis did not finish.\n"
+        if !hasLines {
+            report = "FAILED: Live Text worker analysis did not recognize sample text.\n"
         } else if let pinFailure {
             report = "FAILED: \(pinFailure)\n"
         } else if ok {
@@ -78,33 +76,28 @@ enum LiveTextAlignmentAudit {
         return ok
     }
 
-    /// 走贴图实际的异步识字路径，确认纯预览不会创建交互层，识字后能选字、关图后能回收。
+    /// 走贴图实际的异步识字路径，确认纯预览不会创建交互层，识字后能选字、关图后能彻底释放。
     private static func pinSelectionFailure(image: CGImage) -> String? {
         let size = NSSize(width: 600, height: 100)
-        let view = LiveTextImageView(scaling: .scaleAxesIndependently, reusesPinOverlay: true)
+        let view = LiveTextImageView(scaling: .scaleAxesIndependently)
         view.frame = NSRect(origin: .zero, size: size)
-        func overlay() -> ImageAnalysisOverlayView? { view.subviews.compactMap { $0 as? ImageAnalysisOverlayView }.first }
         view.setPreviewImageOnly(cgImage: image, logicalSize: size)
-        view.applyPrecomputedAnalysis(nil, highlightBlocks: false)
-        guard overlay() == nil else { return "Plain pin preview created a Live Text overlay." }
+        view.applyDocument(nil, highlightBlocks: false)
+        guard !view.debugHasOverlay else { return "Plain pin preview created a Live Text overlay." }
 
         view.configure(cgImage: image, logicalSize: size, highlightBlocks: true)
-        let deadline = Date().addingTimeInterval(20)
-        while overlay() == nil && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
-        guard let active = overlay(), active.selectableItemsHighlighted,
-              let word = active.text.range(of: "LAUNCH", options: .caseInsensitive) else { return "Pin did not recognize and highlight the sample text." }
-        active.selectedRanges = [word]
-        guard view.hasSelection, view.selectedText.uppercased() == "LAUNCH" else { return "Cannot select recognized pin text." }
-        let recognized = active.analysis
+        let deadline = Date().addingTimeInterval(60)
+        while !view.isAnalysisSettled && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        guard view.debugHasOverlay, view.highlightBlocks, view.debugSelect(substring: "LAUNCH") else {
+            return "Pin did not recognize and highlight the sample text."
+        }
+        guard view.hasSelection, view.selectedText.uppercased() == "LAUNCH" else {
+            return "Cannot select recognized pin text."
+        }
         view.clearAll()
-        guard overlay() == nil, active.analysis == nil, active.trackingImageView == nil,
-              !view.hasSelection, view.imageView.image == nil else { return "Pin retained its overlay, image or selection after closing." }
-        let next = LiveTextImageView(scaling: .scaleAxesIndependently, reusesPinOverlay: true)
-        next.setPreviewImageOnly(cgImage: image, logicalSize: size)
-        next.applyPrecomputedAnalysis(recognized, highlightBlocks: false)
-        defer { next.clearAll() }
-        guard active.superview === next, active.trackingImageView === next.imageView,
-              !active.selectableItemsHighlighted, !next.hasSelection, next.selectedText.isEmpty else { return "Reused pin overlay retained old state." }
+        guard !view.debugHasOverlay, !view.hasSelection, view.selectedText.isEmpty, view.imageView.image == nil else {
+            return "Pin retained its overlay, image or selection after closing."
+        }
         return nil
     }
 

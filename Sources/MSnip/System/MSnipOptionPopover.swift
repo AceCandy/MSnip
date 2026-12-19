@@ -103,7 +103,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     private var searchField: NSTextField?
     private var tableView: OptionPopoverTableView?
     private var emptyLabel: NSTextField?
-    private var footerRowView: OptionFooterRowView?
+    private var footerRowView: GeekCustomDrawView?
 
     private var isClosing = false
 
@@ -482,8 +482,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             fDiv.layer?.backgroundColor = dividerCG
             root.addSubview(fDiv)
 
-            let fRow = OptionFooterRowView(dark: isDark)
-            fRow.frame = NSRect(x: 0, y: fY + 3, width: W, height: 30)
+            let fRow = GeekCustomDrawView(frame: NSRect(x: 0, y: fY + 3, width: W, height: 30), allowWindowDrag: false, tracksHover: true, pointingHandCursor: true)
             fRow.onClick = { [weak self] in self?.triggerFooterAction() }
             root.addSubview(fRow)
             footerRowView = fRow
@@ -500,11 +499,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         }
         if let fRow = footerRowView {
             if let footer = currentFooter {
-                fRow.configure(
-                    title: footer.title,
-                    symbol: footer.symbol,
-                    isDestructive: footer.isDestructive,
-                    isEnabled: footer.isEnabled
+                MSnipOptionFooterRow.configure(
+                    fRow, dark: isDark, title: footer.title, symbol: footer.symbol,
+                    isDestructive: footer.isDestructive, isEnabled: footer.isEnabled
                 )
                 fRow.isHidden = false
             } else {

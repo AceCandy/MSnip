@@ -24,6 +24,8 @@ final class RegionDetector: @unchecked Sendable {
     private let selfPID: pid_t
     private let axTrusted: Bool
     let hasOpenPopupMenu: Bool
+    /// 所有屏幕共用抓屏时的设置。临时开关由各屏的覆盖层同步，不能改变冻结的窗口快照。
+    let initialSnapMode: AutoSnapMode
 
     private let detectQueue = DispatchQueue(label: "top.xy.msnip.region.detect", qos: .userInteractive)
     private let preindexQueue = DispatchQueue(label: "top.xy.msnip.region.preindex", qos: .userInitiated)
@@ -52,11 +54,13 @@ final class RegionDetector: @unchecked Sendable {
         windows: [WindowSnapshotItem],
         chrome: SystemChromeSnapshot,
         primaryScreenHeight: CGFloat,
+        snapMode: AutoSnapMode = .windowAndControls,
         hasOpenPopupMenu: Bool = false,
         initialSelfCandidatesByWindow: [CGWindowID: [AXCandidate]] = [:]
     ) {
         self.windows = windows; self.chrome = chrome
         self.primaryScreenHeight = primaryScreenHeight
+        self.initialSnapMode = snapMode
         self.selfPID = ProcessInfo.processInfo.processIdentifier
         self.axTrusted = AXIsProcessTrusted()
         self.hasOpenPopupMenu = hasOpenPopupMenu
@@ -68,7 +72,8 @@ final class RegionDetector: @unchecked Sendable {
     static func captureBeforeOverlay(
         primaryScreenHeight: CGFloat? = nil,
         frontmostPID: pid_t? = nil,
-        selfWindows: SelfWindowsSnapshot = .empty
+        selfWindows: SelfWindowsSnapshot = .empty,
+        snapMode: AutoSnapMode = .windowAndControls
     ) -> RegionDetector {
         let primaryH = primaryScreenHeight ?? (NSScreen.screens.first?.frame.height ?? 0)
         let selfPID = ProcessInfo.processInfo.processIdentifier
@@ -111,16 +116,19 @@ final class RegionDetector: @unchecked Sendable {
             if ignoredShellBundles.contains(bundleID) && rect.width > 400 && rect.height > 400 { continue }
             items.append(WindowSnapshotItem(windowID: winID, ownerPID: pid, ownerName: ownerName, globalBounds: rect, layer: layer))
         }
-        let chrome = RegionAXPreindexer.captureSystemChrome(menuBarRects: menuBarRects, frontmostPID: frontPID, skipMenuBarScan: hasOpenPopupMenu)
+        // 仅窗口直接查窗口快照。关闭时仍保留瞬时菜单栏信息，供本次按 U 临时启用控件识别。
+        let chrome: SystemChromeSnapshot = snapMode == .windowOnly ? .empty :
+            RegionAXPreindexer.captureSystemChrome(menuBarRects: menuBarRects, frontmostPID: frontPID, skipMenuBarScan: hasOpenPopupMenu)
         let detector = RegionDetector(
             windows: items,
             chrome: chrome,
             primaryScreenHeight: primaryH,
+            snapMode: snapMode,
             hasOpenPopupMenu: hasOpenPopupMenu,
             initialSelfCandidatesByWindow: selfWindows.subviewCandidatesByWindowID
         )
         // 不阻塞抓屏弹出：立刻在后台按前台优先顺序预索引顶层 3 个主要窗口（如飞书 + 后方终端），跨窗移动同样 0ms 命中
-        if !hasOpenPopupMenu {
+        if snapMode == .windowAndControls && !hasOpenPopupMenu {
             var seeded: [WindowSnapshotItem] = []
             if let frontPID, frontPID != selfPID,
                let frontWin = items.first(where: { $0.ownerPID == frontPID && $0.layer == 0 && $0.globalBounds.width >= 160 && $0.globalBounds.height >= 120 }) {

@@ -96,21 +96,19 @@ extension OCRResultController {
 
     func attachLiveTextOnly(for image: CGImage, token: UInt64) {
         Task { @MainActor [weak self] in
-            let live = await VisionTextExtractor.analyzeLiveTextOverlay(cgImage: image)
+            let res = await VisionTextExtractor.analyzeLiveTextOffMain(cgImage: image, detectBarcodes: false)
             guard let self, self.requestToken == token else { return }
-            self.liveImageView?.applyPrecomputedAnalysis(live, highlightBlocks: false)
+            self.liveImageView?.applyDocument(res.document, highlightBlocks: false)
         }
     }
 
     func attachLiveTextAndBarcodes(for image: CGImage, token: UInt64) {
         Task { @MainActor [weak self] in
-            async let liveObj = VisionTextExtractor.analyzeLiveTextOverlay(cgImage: image)
-            async let codes = VisionTextExtractor.detectBarcodesOffMain(cgImage: image)
-            let (live, qrList) = await (liveObj, codes)
+            let res = await VisionTextExtractor.analyzeLiveTextOffMain(cgImage: image, detectBarcodes: true)
             guard let self, self.requestToken == token else { return }
-            self.liveImageView?.applyPrecomputedAnalysis(live, highlightBlocks: false)
-            self.nonAppleQRPayloads = qrList
-            if let firstQR = qrList.first {
+            self.liveImageView?.applyDocument(res.document, highlightBlocks: false)
+            self.nonAppleQRPayloads = res.qrPayloads
+            if let firstQR = res.qrPayloads.first {
                 self.qrBannerBox.isHidden = false
                 self.qrValueLabel.stringValue = L("二维码：%@", firstQR)
                 self.qrValueLabel.toolTip = firstQR
@@ -164,20 +162,15 @@ extension OCRResultController {
         }
         setStatusBadge(L("正在离线识别…"), color: MSnipUITheme.inkSecondary)
         relayoutContent()
-        // 主 Vision 识字与左侧实况文本完全解耦：右栏原文秒出，不再被 VisionKit / mediaanalysisd 偶发卡顿拖死
+        // 单次 `--vision-worker` 推理同时产出右栏排版原文、二维码与左图逐字实况划词，零重复推理、主进程零模型驻留
         let exact = exactCodeMode
-        attachLiveTextOnly(for: image, token: token)
         visionOCRTask = Task { @MainActor [weak self] in
-            let output = await VisionTextExtractor.recognizeTextOnlyOffMain(cgImage: image, exactCodeMode: exact)
+            let output = await VisionTextExtractor.recognizeTextOnlyOffMain(
+                cgImage: image, exactCodeMode: exact, includeLiveDocument: true
+            )
             guard let self, !Task.isCancelled, self.requestToken == token else { return }
+            self.liveImageView?.applyDocument(output.liveDocument, highlightBlocks: false)
             self.applyRecognitionOutput(output)
-            // 主 Vision 没认出字（艺术字、竖排海报）时用实况文本补位。左图的实况文本与主识字谁先回来不确定，
-            // 所以这里在主识字之后再单独分析一次，只走这条少见的空结果路径
-            guard output.preservedText.isEmpty else { return }
-            let live = await VisionTextExtractor.analyzeLiveTextOverlay(cgImage: image)
-            guard !Task.isCancelled, self.requestToken == token,
-                  let fallback = VisionTextExtractor.fallbackOutput(from: live, existingQR: output.qrPayloads) else { return }
-            self.applyRecognitionOutput(fallback)
         }
     }
 
@@ -613,7 +606,6 @@ final class OCRPillButton: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let cornerR: CGFloat = pillHeight <= 20 ? 5.0 : (pillHeight <= 24 ? 5.5 : 7.0)
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
 
         ctx.saveGState()
         let fg: NSColor
@@ -627,22 +619,10 @@ final class OCRPillButton: NSView {
             MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: cornerR, hovered: hovered)
             fg = .white
         } else if isToggledOn {
-            ctx.setFillColor(ResultTheme.activeSoftFill.cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
-            ctx.setStrokeColor(ResultTheme.accent.withAlphaComponent(0.55).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(path)
-            ctx.strokePath()
+            ctx.drawRoundedRect(r, radius: cornerR, fill: ResultTheme.activeSoftFill.cgColor, stroke: ResultTheme.accent.withAlphaComponent(0.55).cgColor)
             fg = ResultTheme.accent
         } else {
-            ctx.setFillColor((hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
-            ctx.setStrokeColor(ResultTheme.borderStrong.cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(path)
-            ctx.strokePath()
+            ctx.drawRoundedRect(r, radius: cornerR, fill: (hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor, stroke: ResultTheme.borderStrong.cgColor)
             fg = ResultTheme.inkPrimary
         }
 

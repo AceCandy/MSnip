@@ -104,7 +104,7 @@ enum MSnipUITheme {
     }
 
     /// 浮层克制轻入场微动效（110ms 淡入 + 2.5pt 轻位移动画；纯 GPU 图层动画，不改变逻辑 frame、零命中延迟，尊重系统「减弱动态效果」）
-    @MainActor
+    @MainActor @inline(never)
     static func animateFloatingReveal(_ view: NSView, dy: CGFloat = 2.5) {
         guard view.window != nil,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
@@ -298,7 +298,7 @@ enum MSnipUITheme {
         return img
     }
 
-    static func drawStatusDot(ctx: CGContext, center: CGPoint, color: NSColor, halo: Bool = false) {
+    @inline(never) static func drawStatusDot(ctx: CGContext, center: CGPoint, color: NSColor, halo: Bool = false) {
         ctx.saveGState()
         if halo {
             ctx.setFillColor(color.withAlphaComponent(0.18).cgColor)
@@ -658,7 +658,7 @@ final class AppAppearanceCoordinator {
 
     private static let floatingPanelID = NSUserInterfaceItemIdentifier("MSnip.GeekThemedFloatingPanel")
 
-    @MainActor
+    @MainActor @inline(never)
     static func bindFloatingPanelAppearance(_ panel: NSWindow) {
         panel.identifier = floatingPanelID
         panel.appearance = GeekTheme.windowAppearance

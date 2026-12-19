@@ -440,14 +440,10 @@ enum VisionLLMOCRService {
         let key = profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let url: URL?
-        let authHeader: (String, String)?
-        let extraHeader: (String, String)?
         var body: [String: Any]
         switch profile.kind {
         case .openAICompatible:
             url = LLMProtocolHelpers.resolveOpenAIChatURL(profile.endpoint)
-            authHeader = key.isEmpty ? nil : ("Authorization", "Bearer \(key)")
-            extraHeader = nil
             var b: [String: Any] = [
                 "model": useModel,
                 "messages": [
@@ -462,8 +458,6 @@ enum VisionLLMOCRService {
             body = b
         case .openAIResponses:
             url = LLMProtocolHelpers.resolveOpenAIResponsesURL(profile.endpoint)
-            authHeader = key.isEmpty ? nil : ("Authorization", "Bearer \(key)")
-            extraHeader = nil
             var b: [String: Any] = [
                 "model": useModel, "instructions": systemPrompt, "stream": stream,
                 "input": [["type": "message", "role": "user", "content": [
@@ -475,8 +469,6 @@ enum VisionLLMOCRService {
             body = b
         case .anthropicCompatible:
             url = LLMProtocolHelpers.resolveAnthropicMessagesURL(profile.endpoint)
-            authHeader = key.isEmpty ? nil : ("x-api-key", key)
-            extraHeader = ("anthropic-version", "2023-06-01")
             body = [
                 "model": useModel,
                 "max_tokens": maxTokens, "system": systemPrompt,
@@ -487,8 +479,6 @@ enum VisionLLMOCRService {
             ]
         case .geminiNative:
             url = LLMProtocolHelpers.resolveGeminiGenerateURL(endpoint: profile.endpoint, model: useModel, stream: false)
-            authHeader = key.isEmpty ? nil : ("x-goog-api-key", key)
-            extraHeader = nil
             body = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
                 "contents": [["role": "user", "parts": [
@@ -506,14 +496,10 @@ enum VisionLLMOCRService {
         }
 
         guard let resolvedURL = url else { throw VisionError.invalidEndpoint(profile.endpoint) }
-        var req = URLRequest(url: resolvedURL, timeoutInterval: 50)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let (h, v) = authHeader { req.setValue(v, forHTTPHeaderField: h) }
-        if let (h, v) = extraHeader { req.setValue(v, forHTTPHeaderField: h) }
-        LLMTranslator.applyCustomHeaders(profile.customHeadersJSON, to: &req)
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return req
+        return try LLMTranslator.makeProtocolJSONRequest(
+            url: resolvedURL, kind: profile.kind, apiKey: key, customHeadersJSON: profile.customHeadersJSON,
+            timeout: 50, body: body
+        )
     }
 
     static func encodeForUpload(image: CGImage, maxLongSide: Int, maxBytes: Int = 2_800_000) -> EncodedUploadImage? {

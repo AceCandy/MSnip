@@ -562,7 +562,7 @@ final class LongShotSession {
 
     private func handleKey(_ event: NSEvent, local: Bool) -> Bool {
         if event.keyCode == 53 { cancel(); return true }
-        let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+        let command = event.shortcutModifiers == .command
         if (local || command) && (event.keyCode == 36 || event.keyCode == 76) {
             finishWithExport(mode: .copy)
         } else if command && event.charactersIgnoringModifiers?.lowercased() == "z" {

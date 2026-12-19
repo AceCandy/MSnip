@@ -287,14 +287,16 @@ extension RecordingTrimWindowController {
     }
 
     func updateTimeLabel() {
-        let fmtSec = { (v: Double) in String(format: "%.1fs", v) }
         let curOut = playheadTimelineSec / max(0.25, plan.speed.rawValue)
         let totalOut = plan.outputDuration
-        if plan.clips.count > 1 {
-            timeLabel?.stringValue = L("%@ / %@ · %@ 段", fmtSec(curOut), fmtSec(totalOut), plan.clips.count)
-        } else {
-            timeLabel?.stringValue = "\(fmtSec(curOut)) / \(fmtSec(totalOut))"
-        }
+        let clock = MediaClipEditPlan.displayDuration(totalOut) >= 60
+        let fmtSec: (Double) -> String = { RecordingControlBarView.formattedTrimDuration($0, forceClock: clock) }
+        let overGIF = plan.exceedsGIFDurationLimit
+        let base = plan.clips.count > 1
+            ? L("%@ / %@ · %@ 段", fmtSec(curOut), fmtSec(totalOut), plan.clips.count)
+            : "\(fmtSec(curOut)) / \(fmtSec(totalOut))"
+        timeLabel?.stringValue = overGIF ? base + L(" · 转 GIF 需 ≤ 60s") : base
+        timeLabel?.textColor = overGIF ? GeekTheme.amber : ResultTheme.inkMuted
     }
 
     func syncMediaInfo() {
@@ -323,6 +325,10 @@ extension RecordingTrimWindowController {
         guard !isExporting, let srcURL = sourceURL else { return }
         if isEditingCrop { exitCropMode(commit: true) }
         let outFormat = plan.outputFormat
+        if plan.exceedsGIFDurationLimit {
+            ToastHUD.show(message: L("转 GIF 最长支持 60 秒，请先裁切片段或加速至 60 秒内"), essential: true)
+            return
+        }
         if plan.isIdentityExport {
             deliverResult(mode: mode, url: srcURL, format: outFormat)
             return
@@ -628,6 +634,9 @@ extension RecordingTrimWindowController {
         layoutControlRows()
         syncEditingControlsState()
         syncTimelineAndReadouts()
+        if plan.exceedsGIFDurationLimit {
+            ToastHUD.show(message: L("转 GIF 最长支持 60 秒，请先裁切片段或加速至 60 秒内"))
+        }
     }
 
     func togglePlay() {

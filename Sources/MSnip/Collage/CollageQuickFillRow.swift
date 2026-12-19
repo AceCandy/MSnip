@@ -136,33 +136,13 @@ final class CollageQuickFillRow: NSView, GeekAXItemOwner {
     }
 }
 
-/// 色板末尾的「更多颜色」：彩虹外圈表示还有更多；当前底色是色板里没有的颜色或渐变时，显示它并高亮。
-/// 点击打开取色弹窗（色盘、#HEX、全部渐变与吸色）
-final class CollageCustomFillButton: NSView {
-    /// 色板里没有的当前底色；nil 表示当前底色就在色板里
-    var custom: CollageColorPickerPopover.Selection? { didSet { needsDisplay = true } }
-    var onClick: (() -> Void)?
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    private var dotRect: CGRect {
+/// 色板末尾的「更多颜色」自绘工厂（复用 `GeekCustomDrawView`，免独立类元数据）
+extension CollageQuickFillRow {
+    static func drawCustomFillButton(
+        custom: CollageColorPickerPopover.Selection?, hovered: Bool, ctx: CGContext, bounds: CGRect
+    ) {
         let d = CollageQuickFillRow.dot
-        return CGRect(x: round((bounds.width - d) * 0.5), y: round((bounds.height - d) * 0.5), width: d, height: d)
-    }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { onClick?() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = dotRect
+        let r = CGRect(x: round((bounds.width - d) * 0.5), y: round((bounds.height - d) * 0.5), width: d, height: d)
         ctx.saveGState(); ctx.addPath(CGPath(ellipseIn: r, transform: nil)); ctx.clip()
         switch custom {
         case .solid(let c)?:
@@ -189,17 +169,4 @@ final class CollageCustomFillButton: NSView {
             ctx.addPath(CGPath(ellipseIn: r.insetBy(dx: -3, dy: -3), transform: nil)); ctx.strokePath()
         }
     }
-
-    override var acceptsFirstResponder: Bool { GeekAccessibility.acceptsKeyboardFocus }
-    override var canBecomeKeyView: Bool { GeekAccessibility.canBecomeKeyView(self) }
-    override var focusRingMaskBounds: NSRect { dotRect.insetBy(dx: -4, dy: -4) }
-    override func drawFocusRingMask() { NSGraphicsContext.current?.cgContext.fillEllipse(in: focusRingMaskBounds) }
-    override func keyDown(with event: NSEvent) {
-        guard GeekAccessibility.isActivationKey(event) else { return super.keyDown(with: event) }
-        onClick?()
-    }
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { L("更多颜色") }
-    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
 }

@@ -73,9 +73,12 @@ extension AppController {
         }
         selectionBubbleController.configuredActionsProvider = { [weak self] in self?.config.selectionBubbleActions ?? SelectionActionKind.defaultEnabled }
         selectionBubbleController.searchEngineProvider = { [weak self] in self?.config.selectionSearchEngine ?? .bing }
-        selectionBubbleController.onOpenTranslateWindow = { [weak self] text, app, anchor, mode in
+        selectionBubbleController.onOpenTranslateWindow = { [weak self] text, app, anchor, mode, editable in
             guard let self, self.activeSession == nil, self.activeLongShot == nil, !self.isCapturing else { return }
-            self.textTranslateController.present(initialText: text, sourceApp: app, needsAccessibilityHint: false, anchorPoint: anchor, initialMode: mode)
+            self.textTranslateController.present(
+                initialText: text, sourceApp: app, needsAccessibilityHint: false,
+                anchorPoint: anchor, initialMode: mode, isEditableSelection: editable
+            )
         }
         selectionBubbleController.onPinText = { [weak self] text, anchor in self?.pinManager.pinText(text, near: anchor) }
         selectionBubbleController.onPinColor = { [weak self] color, anchor in self?.pinManager.pinColor(color, near: anchor) }
@@ -358,7 +361,7 @@ extension AppController {
         statusBarMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] ev in
             guard let self, NSApp.modalWindow == nil,
                   let btn = self.statusItem?.button, ev.window === btn.window,
-                  ev.modifierFlags.intersection(.deviceIndependentFlagsMask) == .option else { return ev }
+                  ev.shortcutModifiers == .option else { return ev }
             self.toggleTopShelf()
             return nil
         }
@@ -456,7 +459,8 @@ extension AppController {
                 initialText: grab.text,
                 sourceApp: grab.sourceApp,
                 needsAccessibilityHint: grab.needsAccessibilityHint,
-                anchorPoint: anchorPoint
+                anchorPoint: anchorPoint,
+                isEditableSelection: grab.isEditableSelection
             )
             if grab.copyBlocked {
                 ToastHUD.show(message: L("读不到选中的文字"), subtitle: L("远程桌面或虚拟机里请先复制，再粘贴到翻译小窗"))
@@ -704,31 +708,8 @@ extension AppController {
             self.activeRecording = nil
             self.updateMenuBarRecordingState(false)
             self.rebuildMenu()
-            switch outcome {
-            case .copiedFile(let url, let fmt):
-                self.shelfController.recordMediaFile(url)
-                if self.config.quickAccessMode.shouldShow(for: .fileOrRecording) {
-                    self.quickAccessOverlay.presentMediaFile(url: url, format: fmt, statusPrefix: L("已复制"))
-                } else {
-                    let kb = ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) / 1024
-                    ToastHUD.show(message: L("%@ 已复制到剪贴板 (%@ KB) · 可直接粘贴发送", fmt.badgeTitle, max(1, kb)))
-                }
-            case .savedFile(let url, let fmt, let dir):
-                self.config.recordSaveDirectory(dir); self.config.save()
-                self.shelfController.recordMediaFile(url)
-                if self.config.quickAccessMode.shouldShow(for: .fileOrRecording) {
-                    self.quickAccessOverlay.presentMediaFile(url: url, format: fmt, statusPrefix: L("已保存"))
-                } else {
-                    ToastHUD.show(
-                        message: L("✓ 已保存 %@ 录屏文件", fmt.badgeTitle),
-                        subtitle: url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"),
-                        actionTitle: L("在访达中显示 ›"),
-                        onAction: { ClipboardAndSave.revealInFinder(url) }
-                    )
-                }
-            case .cancelled:
-                break
-            }
+            guard case let .finished(url, format, destination, notice) = outcome else { return }
+            self.presentRecording(url, format: format, destination: destination, notice: notice)
         }
         rec.start(
             screen: screen,

@@ -21,7 +21,7 @@ final class QuickAccessOverlayController {
     var onOCRImage: ((CGImage, CGFloat) -> Void)?
     var onQuickSaveImage: ((CGImage, CGFloat) -> Void)?
 
-    private var activePanel: ToastPanel?
+    private var activePanel: RecordingDrawPanel?
     private var activeCard: QuickAccessCardView?
     private var activePayload: Payload?
     private var activeTargetFrame: NSRect = .zero
@@ -100,7 +100,7 @@ final class QuickAccessOverlayController {
         let target = NSRect(x: round(vf.maxX - sz.width - 14), y: round(vf.minY + 14), width: sz.width, height: sz.height)
         activeTargetFrame = target
 
-        let panel = ToastPanel(frame: target.offsetBy(dx: 24, dy: 0), interactive: true)
+        let panel = ToastHUD.makePanel(frame: target.offsetBy(dx: 24, dy: 0), interactive: true)
         card.isHostedOverGlassBackdrop = true
         let host = MSnipGlassPanelHostView(
             frame: NSRect(origin: .zero, size: sz),
@@ -147,7 +147,7 @@ final class QuickAccessOverlayController {
         }
     }
 
-    private func scheduleAutoDismiss(seconds: TimeInterval, for panel: ToastPanel, card: QuickAccessCardView) {
+    private func scheduleAutoDismiss(seconds: TimeInterval, for panel: RecordingDrawPanel, card: QuickAccessCardView) {
         dismissWork?.cancel(); dismissWork = nil
         guard !isHovering, !isDragging else { card.resetProgressFull(); return }
         card.startProgressAnimation(duration: seconds)

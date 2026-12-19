@@ -79,6 +79,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     private var activeSharingPicker: NSSharingServicePicker?
     private weak var activeSharingService: NSSharingService?
     private var isPresentingMenuOrPanel = false
+    private var liveTextDwellWork: DispatchWorkItem?
+    private var hasRequestedLiveText = false
     let autoClose = AppSwitchAutoClose()
     nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
 
@@ -462,8 +464,34 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             if canPanCanvas { sv.flashScrollers() }
         }
         filmstripView?.updateSelection(to: idx)
-        view.configure(cgImage: cg, logicalSize: logical, highlightBlocks: false)
+        cancelPendingLiveTextDwell()
+        hasRequestedLiveText = false
+        view.setPreviewImageOnly(cgImage: cg, logicalSize: logical, highlightBlocks: false)
+        if !editing && !isEditing { scheduleLazyLiveTextIfNeeded() }
         return true
+    }
+
+    func cancelPendingLiveTextDwell() {
+        liveTextDwellWork?.cancel()
+        liveTextDwellWork = nil
+    }
+
+    /// 预览窗按需懒启动实况划词：快速翻页或直接进编辑态时不触发子进程识别，停留 0.35s 后自动就绪
+    func scheduleLazyLiveTextIfNeeded() {
+        guard !isEditing, !hasRequestedLiveText, currentImage != nil else { return }
+        cancelPendingLiveTextDwell()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.ensureLiveTextAnalyzedIfNeeded() }
+        }
+        liveTextDwellWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    func ensureLiveTextAnalyzedIfNeeded() {
+        cancelPendingLiveTextDwell()
+        guard !hasRequestedLiveText, !isEditing, let img = currentImage, let view = liveImageView else { return }
+        hasRequestedLiveText = true
+        view.configure(cgImage: img, logicalSize: currentLogicalSize, highlightBlocks: false)
     }
 
     private func applyTransform(_ fn: (CGImage) -> CGImage?) {
@@ -481,8 +509,11 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         }
         let sameSize = currentImage?.width == next.width && currentImage?.height == next.height
         currentImage = next
+        cancelPendingLiveTextDwell()
+        hasRequestedLiveText = false
         if sameSize {
-            view.configure(cgImage: next, logicalSize: currentLogicalSize, highlightBlocks: false)
+            view.setPreviewImageOnly(cgImage: next, logicalSize: currentLogicalSize, highlightBlocks: false)
+            if !isEditing { scheduleLazyLiveTextIfNeeded() }
             resizePreview()
             return
         }
@@ -494,7 +525,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         layoutStage(preservingScrollOrigin: false)
         scrollView?.contentView.scroll(to: .zero)
         if let sv = scrollView { sv.reflectScrolledClipView(sv.contentView) }
-        view.configure(cgImage: next, logicalSize: logical, highlightBlocks: false)
+        view.setPreviewImageOnly(cgImage: next, logicalSize: logical, highlightBlocks: false)
+        if !isEditing { scheduleLazyLiveTextIfNeeded() }
     }
 
     func rotateCurrent(clockwise: Bool) {
@@ -617,6 +649,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
 
     func windowWillClose(_ notification: Notification) {
         autoClose.stop()
+        cancelPendingLiveTextDwell()
+        hasRequestedLiveText = false
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
         zoomHUD?.cancel()
         inlineEditor?.dismissInline()

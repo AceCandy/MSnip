@@ -115,43 +115,34 @@ enum HotKeyConflictScanner {
             var verifiedThisApp = HotKeyConflictProfiles.isAlwaysLiveVerifiedBundleID(bid)
 
             for (k, v) in domain {
+                var matched: (KeyCombo, String)?
                 if isEasydict {
                     if let feature = HotKeyConflictProfiles.easydictGlobalShortcutFeature(for: k),
                        let data = v as? Data,
                        let combo = HotKeyConflictProfiles.parseMagnetKeyComboData(data) {
-                        out.append(OccupiedHotKeyEntry(combo: combo, owner: appName, feature: feature, category: .runningApp, sourceKind: .appConfigLive))
+                        matched = (combo, feature)
                     }
-                    continue
-                }
-                if k.hasPrefix("KeyboardShortcuts_") {
+                } else if k.hasPrefix("KeyboardShortcuts_") {
                     verifiedThisApp = true
                     if let s = v as? String, let combo = HotKeyConflictProfiles.parseKeyboardShortcutsJSON(s) {
-                        out.append(OccupiedHotKeyEntry(
-                            combo: combo, owner: appName,
-                            feature: HotKeyConflictProfiles.humanizeShortcutKeyName(k),
-                            category: .runningApp, sourceKind: .appConfigLive
-                        ))
+                        matched = (combo, HotKeyConflictProfiles.humanizeShortcutKeyName(k))
                     }
                 } else if k == "raycastGlobalHotkey" {
                     verifiedThisApp = true
                     if let s = v as? String, let combo = HotKeyConflictProfiles.parseRaycastHotkeyString(s) {
-                        out.append(OccupiedHotKeyEntry(
-                            combo: combo, owner: appName, feature: L("主呼出热键"),
-                            category: .runningApp, sourceKind: .appConfigLive
-                        ))
+                        matched = (combo, L("主呼出热键"))
                     }
                 } else if let data = v as? Data {
                     let lk = k.lowercased()
-                    guard lk.contains("shortcut") || lk.contains("hotkey") else { continue }
-                    if let combo = HotKeyConflictProfiles.parseMASShortcutArchiveData(data)
+                    if lk.contains("shortcut") || lk.contains("hotkey"),
+                       let combo = HotKeyConflictProfiles.parseMASShortcutArchiveData(data)
                         ?? (k.hasSuffix("_keyHolder") ? HotKeyConflictProfiles.parseMagnetKeyComboData(data) : nil) {
                         verifiedThisApp = true
-                        out.append(OccupiedHotKeyEntry(
-                            combo: combo, owner: appName,
-                            feature: HotKeyConflictProfiles.humanizeShortcutKeyName(k),
-                            category: .runningApp, sourceKind: .appConfigLive
-                        ))
+                        matched = (combo, HotKeyConflictProfiles.humanizeShortcutKeyName(k))
                     }
+                }
+                if let (combo, feature) = matched {
+                    out.append(OccupiedHotKeyEntry(combo: combo, owner: appName, feature: feature, category: .runningApp, sourceKind: .appConfigLive))
                 }
             }
             if verifiedThisApp { verifiedBids.insert(bid) }

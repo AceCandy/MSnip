@@ -8,7 +8,10 @@ import QuartzCore
 @MainActor
 enum FloatingTooltipHUD {
     private static var panel: NSPanel?
-    private static var bubbleView: TooltipBubbleView?
+    private static var bubbleView: GeekCustomDrawView?
+    private static var bubbleText: String = ""
+    private static var bubbleMaxWidth: CGFloat = 560
+    private static var bubbleHostedOverGlass = false
     private static weak var ownerView: NSView?
     private static var pendingWork: DispatchWorkItem?
     private static var lastVisibleAt: TimeInterval = 0
@@ -88,14 +91,16 @@ enum FloatingTooltipHUD {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchorScreenRect.midX, y: anchorScreenRect.midY)) })
             ?? NSScreen.main ?? NSScreen.screens.first
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let pad = TooltipBubbleView.shadowPad
+        let pad = Self.shadowPad
         let gap: CGFloat = 6
 
-        let bv = bubbleView ?? TooltipBubbleView()
+        let bv = bubbleView ?? GeekCustomDrawView(flipped: true) { _, ctx, b in
+            Self.drawBubble(text: bubbleText, maxCardWidth: bubbleMaxWidth, overGlass: bubbleHostedOverGlass, in: ctx, bounds: b)
+        }
         bubbleView = bv
-        bv.text = text
-        bv.maxCardWidth = min(maxCardWidth ?? 560, max(240, vf.width - 24))
-        let sz = bv.fittingPanelSize
+        bubbleText = text
+        bubbleMaxWidth = min(maxCardWidth ?? 560, max(240, vf.width - 24))
+        let sz = Self.fittingPanelSize(for: bubbleText, maxCardWidth: bubbleMaxWidth, overGlass: bubbleHostedOverGlass)
 
         let cardW = sz.width - pad * 2
         let cardH = sz.height - pad * 2
@@ -137,14 +142,14 @@ enum FloatingTooltipHUD {
             np.hasShadow = false
             np.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             AppAppearanceCoordinator.bindFloatingPanelAppearance(np)
-            bv.isHostedOverGlassBackdrop = true
+            bubbleHostedOverGlass = true
             np.contentView = MSnipGlassPanelHostView(
                 frame: NSRect(origin: .zero, size: sz),
                 content: bv,
                 role: .floatingReadable,
                 isInteractiveGlass: false,
-                cardRectProvider: { [weak bv] in (bv?.bounds ?? .zero).insetBy(dx: TooltipBubbleView.shadowPad, dy: TooltipBubbleView.shadowPad) },
-                radiusProvider: { [weak bv] in (bv?.text.contains("\n\n") == true) ? 9.0 : 7.5 }
+                cardRectProvider: { [weak bv] in (bv?.bounds ?? .zero).insetBy(dx: Self.shadowPad, dy: Self.shadowPad) },
+                radiusProvider: { Self.bubbleText.contains("\n\n") ? 9.0 : 7.5 }
             )
             panel = np
             p = np
@@ -171,43 +176,29 @@ enum FloatingTooltipHUD {
 
     #if DEBUG
     static func debugMakeBubbleView(text: String, maxCardWidth: CGFloat = 560) -> NSView {
-        let bv = TooltipBubbleView()
-        bv.text = text
-        bv.maxCardWidth = maxCardWidth
-        bv.frame = NSRect(origin: .zero, size: bv.fittingPanelSize)
-        return bv
+        let sz = fittingPanelSize(for: text, maxCardWidth: maxCardWidth, overGlass: false)
+        return GeekCustomDrawView(frame: NSRect(origin: .zero, size: sz), flipped: true) { _, ctx, b in
+            Self.drawBubble(text: text, maxCardWidth: maxCardWidth, overGlass: false, in: ctx, bounds: b)
+        }
     }
     #endif
-}
 
-private final class TooltipBubbleView: NSView {
-    static let shadowPad: CGFloat = 8
+    private static let shadowPad: CGFloat = 8
     private static let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     private static let titleFont = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
     private static let bodyFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
     private static let textColor = MSnipUITheme.rgba(0xF5F7FCFF)
     private static let bodyColor = MSnipUITheme.rgba(0xD9E0F0FF)
 
-    var text: String = ""
-    var maxCardWidth: CGFloat = 560
-    var isHostedOverGlassBackdrop = false
-    override var isFlipped: Bool { true }
-
-    private var activePrimaryColor: NSColor {
-        if isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface {
-            return GeekTheme.isDark ? Self.textColor : MSnipUITheme.inkPrimary
-        }
-        return Self.textColor
+    private static func activePrimaryColor(overGlass: Bool) -> NSColor {
+        (overGlass && GeekTheme.usesGlassSurface && !GeekTheme.isDark) ? MSnipUITheme.inkPrimary : textColor
     }
 
-    private var activeBodyColor: NSColor {
-        if isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface {
-            return GeekTheme.isDark ? Self.bodyColor : MSnipUITheme.inkSecondary
-        }
-        return Self.bodyColor
+    private static func activeBodyColor(overGlass: Bool) -> NSColor {
+        (overGlass && GeekTheme.usesGlassSurface && !GeekTheme.isDark) ? MSnipUITheme.inkSecondary : bodyColor
     }
 
-    private func buildRichAttributedString() -> NSAttributedString {
+    private static func buildRichAttributedString(for text: String, overGlass: Bool) -> NSAttributedString {
         // 支持「首行标题 + 空行 + 多行更新要点」的层次排版
         if let split = text.range(of: "\n\n") {
             let head = String(text[..<split.lowerBound])
@@ -217,8 +208,8 @@ private final class TooltipBubbleView: NSView {
             headPara.lineBreakMode = .byWordWrapping
             headPara.paragraphSpacing = 5.5
             out.append(NSAttributedString(string: head + "\n", attributes: [
-                .font: Self.titleFont,
-                .foregroundColor: activePrimaryColor,
+                .font: titleFont,
+                .foregroundColor: activePrimaryColor(overGlass: overGlass),
                 .paragraphStyle: headPara
             ]))
             let bodyPara = NSMutableParagraphStyle()
@@ -227,8 +218,8 @@ private final class TooltipBubbleView: NSView {
             bodyPara.paragraphSpacing = 2.5
             bodyPara.headIndent = 9.0
             out.append(NSAttributedString(string: body, attributes: [
-                .font: Self.bodyFont,
-                .foregroundColor: activeBodyColor,
+                .font: bodyFont,
+                .foregroundColor: activeBodyColor(overGlass: overGlass),
                 .paragraphStyle: bodyPara
             ]))
             return out
@@ -237,19 +228,19 @@ private final class TooltipBubbleView: NSView {
         para.lineBreakMode = .byWordWrapping
         para.lineSpacing = 2.5
         return NSAttributedString(string: text, attributes: [
-            .font: Self.font,
-            .foregroundColor: activePrimaryColor,
+            .font: font,
+            .foregroundColor: activePrimaryColor(overGlass: overGlass),
             .paragraphStyle: para
         ])
     }
 
-    private func layoutMetrics() -> (cardSize: CGSize, isMultiline: Bool, textSize: CGSize, padX: CGFloat, padY: CGFloat, rich: NSAttributedString?) {
+    private static func layoutMetrics(for text: String, maxCardWidth: CGFloat, overGlass: Bool) -> (cardSize: CGSize, isMultiline: Bool, textSize: CGSize, padX: CGFloat, padY: CGFloat, rich: NSAttributedString?) {
         let singlePadX: CGFloat = 10, singlePadY: CGFloat = 5
         let maxSingleTextW = max(120, maxCardWidth - singlePadX * 2)
         if !text.contains("\n") {
-            let singleW = GeekTheme.measureTextWidth(text, font: Self.font)
+            let singleW = GeekTheme.measureTextWidth(text, font: font)
             if ceil(singleW) + 2 <= maxSingleTextW {
-                let lineH = ceil(Self.font.ascender - Self.font.descender)
+                let lineH = ceil(font.ascender - font.descender)
                 let cardW = ceil(singleW) + singlePadX * 2 + 2
                 let cardH = max(24, lineH + singlePadY * 2)
                 return (CGSize(width: cardW, height: cardH), false, CGSize(width: ceil(singleW), height: lineH), singlePadX, singlePadY, nil)
@@ -259,33 +250,26 @@ private final class TooltipBubbleView: NSView {
         let padX: CGFloat = hasSectionSplit ? 12 : 10
         let padY: CGFloat = hasSectionSplit ? 9 : 6
         let maxTextW = max(120, maxCardWidth - padX * 2)
-        let rich = buildRichAttributedString()
+        let rich = buildRichAttributedString(for: text, overGlass: overGlass)
         let br = rich.boundingRect(
             with: NSSize(width: maxTextW, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
         let textW = min(maxTextW, ceil(br.width) + 2)
         let textH = ceil(br.height)
-        return (
-            CGSize(width: textW + padX * 2, height: max(24, textH + padY * 2)),
-            true,
-            CGSize(width: textW, height: textH),
-            padX,
-            padY,
-            rich
-        )
+        return (CGSize(width: textW + padX * 2, height: max(24, textH + padY * 2)), true, CGSize(width: textW, height: textH), padX, padY, rich)
     }
 
-    var fittingPanelSize: NSSize {
-        let c = layoutMetrics().cardSize
-        return NSSize(width: c.width + Self.shadowPad * 2, height: c.height + Self.shadowPad * 2)
+    private static func fittingPanelSize(for text: String, maxCardWidth: CGFloat, overGlass: Bool) -> NSSize {
+        let c = layoutMetrics(for: text, maxCardWidth: maxCardWidth, overGlass: overGlass).cardSize
+        return NSSize(width: c.width + shadowPad * 2, height: c.height + shadowPad * 2)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, !text.isEmpty else { return }
-        let r = bounds.insetBy(dx: Self.shadowPad, dy: Self.shadowPad)
+    private static func drawBubble(text: String, maxCardWidth: CGFloat, overGlass: Bool, in ctx: CGContext, bounds: CGRect) {
+        guard !text.isEmpty else { return }
+        let r = bounds.insetBy(dx: shadowPad, dy: shadowPad)
         let corner: CGFloat = text.contains("\n\n") ? 9.0 : 7.5
-        if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
+        if !(overGlass && GeekTheme.usesGlassSurface) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: MSnipUITheme.rgba(0x00000047).cgColor)
             ctx.fillRoundedRect(r, radius: corner, color: MSnipUITheme.rgba(0x1A1F29F2).cgColor)
@@ -293,10 +277,10 @@ private final class TooltipBubbleView: NSView {
             ctx.strokeRoundedRect(r.insetBy(dx: 0.4, dy: 0.4), radius: corner, color: MSnipUITheme.rgba(0xFFFFFF29).cgColor, lineWidth: 0.75)
         }
 
-        let (_, isMultiline, textSz, padX, _, rich) = layoutMetrics()
+        let (_, isMultiline, textSz, padX, _, rich) = layoutMetrics(for: text, maxCardWidth: maxCardWidth, overGlass: overGlass)
         if !isMultiline {
             // 单行提示直绘 CTLine（绝不截断成省略号），水平与垂直均按字形真实光学中心对齐
-            let attrs: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: activePrimaryColor]
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: activePrimaryColor(overGlass: overGlass)]
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
             let drawW = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
             let drawX = GeekTheme.snap(r.midX - drawW * 0.5)
@@ -304,7 +288,7 @@ private final class TooltipBubbleView: NSView {
             ctx.textMatrix = .identity
             ctx.translateBy(x: 0, y: r.minY + r.maxY)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.textPosition = CGPoint(x: drawX, y: GeekTheme.snap(r.midY - Self.font.capHeight * 0.5))
+            ctx.textPosition = CGPoint(x: drawX, y: GeekTheme.snap(r.midY - font.capHeight * 0.5))
             CTLineDraw(line, ctx)
             ctx.restoreGState()
         } else if let rich {

@@ -165,7 +165,7 @@ public final class DiagnosticLogFile: @unchecked Sendable {
     }
 
     /// 清空当前与备份日志文件，下次写入时自动重建
-    public func clear() {
+    @inline(never) public func clear() {
         queue.sync {
             try? handle?.close()
             handle = nil
@@ -190,7 +190,7 @@ public final class DiagnosticLogFile: @unchecked Sendable {
         }
     }
 
-    private func write(_ line: String) {
+    @inline(never) private func write(_ line: String) {
         var data = line.data(using: .utf8) ?? Data()
         data.append(0x0A)
         // 若日志文件被外部删除（如访达手删或系统清理工具清理），关闭幽灵 fd 并自动重建
@@ -231,7 +231,7 @@ public final class DiagnosticLogFile: @unchecked Sendable {
         handle = h
     }
 
-    private func rotate() {
+    @inline(never) private func rotate() {
         try? handle?.close()
         handle = nil
         let fm = FileManager.default

@@ -71,6 +71,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
     // 会话状态
     let speechPronouncer = SpeechPronouncer()
     var sourceApp: NSRunningApplication?
+    var sourceSelectionIsEditable = false
     var rawSourceBeforeMerge: String?
     var currentDictEntry: SystemDictionaryEntry?
     var selectedMode: TranslationTaskMode = .translate
@@ -168,7 +169,8 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         sourceApp: NSRunningApplication? = nil,
         needsAccessibilityHint: Bool = false,
         anchorPoint: NSPoint? = nil,
-        initialMode: TranslationTaskMode = .translate
+        initialMode: TranslationTaskMode = .translate,
+        isEditableSelection: Bool = false
     ) {
         translationTask?.cancel()
         dictionaryTask?.cancel()
@@ -186,6 +188,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         selectedMode = initialMode
         isPinned = ResultWindowKind.textTranslate.isAlwaysOnTop
         self.sourceApp = sourceApp
+        self.sourceSelectionIsEditable = isEditableSelection && !(initialText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         self.needsAccessibilityBanner = needsAccessibilityHint && (initialText == nil)
         self.currentDictEntry = nil
         self.pendingAutoHeightAfterPopover = false
@@ -396,7 +399,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             if textView.hasMarkedText() { return false }
-            let mods = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+            let mods = NSApp.currentEvent?.shortcutModifiers ?? []
             if mods.contains(.shift) {
                 textView.insertNewlineIgnoringFieldEditor(nil)
                 return true

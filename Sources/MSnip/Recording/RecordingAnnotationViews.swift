@@ -7,8 +7,16 @@ import QuartzCore
 /// 录屏标注画布面板：通过 `.nonactivatingPanel` 在标注模式下接收快捷键与文字输入，不激活 MSnip 也不抢占被录制应用的激活态
 final class RecordingDrawPanel: NSPanel {
     var allowKey = false
+    private let imeLevelGuard = ThirdPartyIMELevelCoordinator()
     override var canBecomeKey: Bool { allowKey }
     override var canBecomeMain: Bool { false }
+
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        if allowKey { imeLevelGuard.sync(window: self) }
+        return accepted
+    }
 }
 
 /// 录屏实时多工具标注画布（画笔 / 荧光笔 / 箭头 / 矩形 / 椭圆 / 步骤序号 / 胶囊文字 / 聚光灯 + 渐隐激光 + 撤销重做）
@@ -311,6 +319,7 @@ final class RecordingDrawOverlayView: NSView, NSTextFieldDelegate {
         tf.layer?.cornerCurve = .continuous
         tf.layer?.borderWidth = 1.2
         tf.placeholderString = L("输入文字，回车确认…")
+        tf.tag = IMEWindowLevelPolicy.imeTextFieldTag
         tf.delegate = self
         addSubview(tf)
         inlineTextField = tf
@@ -763,9 +772,7 @@ final class RecordingAnnotationBarView: NSView {
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: MSnipUITheme.rgba(0x0000002E).cgColor)
-            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-            ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 11.0, cornerHeight: 11.0, transform: nil))
-            ctx.fillPath()
+            ctx.fillRoundedRect(barRect, radius: 11.0, color: MSnipUITheme.cardBg.cgColor)
             ctx.restoreGState()
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: barRect, radius: 11.0)
         }

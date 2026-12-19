@@ -302,15 +302,20 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public var fallbackProfileID: UUID?
     public var compareProfileIDs: [UUID]
     public var targetLang: TranslationTargetLang
+    /// 「翻译并原地替换」专用目标语言：`nil` 表示跟随 `targetLang`，方便读消息翻中文、回消息直接替成外语
+    public var replaceTargetLang: TranslationTargetLang?
     public var autoMergeLineBreaks: Bool
     public var preferKeychainStorage: Bool
     public var profiles: [TranslationProviderProfile]
+
+    public var effectiveReplaceTargetLang: TranslationTargetLang { replaceTargetLang ?? targetLang }
 
     public init(
         activeProfileID: UUID? = nil,
         fallbackProfileID: UUID? = nil,
         compareProfileIDs: [UUID] = [],
         targetLang: TranslationTargetLang = .autoZhEn,
+        replaceTargetLang: TranslationTargetLang? = nil,
         autoMergeLineBreaks: Bool = false,
         preferKeychainStorage: Bool = false,
         profiles: [TranslationProviderProfile] = Self.defaultStarterProfiles()
@@ -320,6 +325,7 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
         self.fallbackProfileID = fallbackProfileID ?? profiles.first(where: { $0.kind == .appleNative })?.id
         self.compareProfileIDs = compareProfileIDs
         self.targetLang = targetLang
+        self.replaceTargetLang = replaceTargetLang
         self.autoMergeLineBreaks = autoMergeLineBreaks
         self.preferKeychainStorage = preferKeychainStorage
     }
@@ -335,6 +341,7 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
             ?? list.first(where: { $0.kind == .appleNative })?.id
         self.compareProfileIDs = (try? c.decodeIfPresent([UUID].self, forKey: .compareProfileIDs)) ?? []
         self.targetLang = (try? c.decodeIfPresent(TranslationTargetLang.self, forKey: .targetLang)) ?? .autoZhEn
+        self.replaceTargetLang = try? c.decodeIfPresent(TranslationTargetLang.self, forKey: .replaceTargetLang)
         self.autoMergeLineBreaks = (try? c.decodeIfPresent(Bool.self, forKey: .autoMergeLineBreaks)) ?? false
         self.preferKeychainStorage = (try? c.decodeIfPresent(Bool.self, forKey: .preferKeychainStorage)) ?? false
     }

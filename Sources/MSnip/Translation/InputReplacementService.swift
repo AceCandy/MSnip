@@ -115,7 +115,7 @@ enum InputReplacementService {
             cancelActive()
         }
         defer { pending.dismiss() }
-        let targetLang = TranslationService.shared.settings.targetLang
+        let targetLang = TranslationService.shared.settings.effectiveReplaceTargetLang
         let res: TranslationService.RunResult
         do {
             res = try await TranslationService.shared.translateDocument(

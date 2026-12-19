@@ -14,8 +14,10 @@ struct ReleaseTranslationTests {
         app.setActivationPolicy(.prohibited)
         Task {
             do {
-                if !CommandLine.arguments.contains("--translation") { ReleaseOverlayCopyTests.run() }
-                if CommandLine.arguments.contains("--overlay-copy") { exit(0) }
+                let all = CommandLine.arguments.count == 1
+                if all || CommandLine.arguments.contains("--recording") { try await ReleaseRecordingTests.run() }
+                if all || CommandLine.arguments.contains("--overlay-copy") { ReleaseOverlayCopyTests.run() }
+                guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
                 if #available(macOS 15.0, *) { try await checkTranslation() }
                 else { print("跳过原生翻译，需 macOS 15+") }

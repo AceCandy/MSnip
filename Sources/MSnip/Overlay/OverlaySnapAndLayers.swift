@@ -19,8 +19,15 @@ extension OverlayView {
     /// 首帧、跨窗、系统栏及已预索引/已缓存的精确控件 0ms 直接上屏；未预索引区域低延迟并行精查补齐。
     func updateAutoSnap(at localPoint: CGPoint, previousPoint: CGPoint? = nil, immediate: Bool = false, fastWindowOnly: Bool? = nil) {
         guard selection == nil else { return }
-        guard autoSnapEnabled else {
-            if !autoSnap.stack.isEmpty || autoSnap.displayedRect != nil {
+        // 仅窗口与手动 F 共用冻结时的窗口顺序，前窗移出后立即命中后窗，不进入控件探测或全屏兜底。
+        guard autoSnapMode == .windowAndControls else {
+            if autoSnapEnabled, let frame = regionDetector.topWindow(at: localPoint, in: snapshot)?.localRect {
+                if hoveredAutoRect == frame && (autoSnap.isGliding || autoSnap.displayedRect == frame) { return }
+                autoSnap.activeWindowRect = frame
+                autoSnap.stack = [frame]
+                autoSnap.index = 0
+                glideDisplayedSnap(to: frame, kind: autoSnap.displayedRect == nil ? nil : .hover)
+            } else if !autoSnap.stack.isEmpty || autoSnap.displayedRect != nil {
                 autoSnap.clearTargets()
                 syncGPUChromeLayers()
             }
@@ -287,7 +294,7 @@ extension OverlayView {
             if !snapshot.isSamplerReady {
                 snapshot.preheatSamplerInBackground { [weak self] in
                     guard let self else { return }
-                    if self.selection == nil {
+                    if self.selection == nil && self.autoSnapMode == .windowAndControls {
                         self.regionDetector.prepareVisibleWindows(in: self.snapshot, onReady: self.makePreindexRefreshHandler())
                         self.refreshAutoSnapAtCurrentMouse()
                     }
@@ -509,12 +516,8 @@ enum AnnotationEditChrome {
         let pill = CGRect(x: x, y: y, width: w, height: h)
 
         ctx.saveGState()
-        let path = CGPath(roundedRect: pill, cornerWidth: 5.5 / z, cornerHeight: 5.5 / z, transform: nil)
-        ctx.setFillColor(MSnipUITheme.rgba(0x141A24DB).cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.setStrokeColor(MSnipUITheme.rgba(0xFFFFFF2E).cgColor)
-        ctx.setLineWidth(1.0 / z)
-        ctx.addPath(path); ctx.strokePath()
+        ctx.drawRoundedRect(pill, radius: 5.5 / z, fill: MSnipUITheme.rgba(0x141A24DB).cgColor,
+                            stroke: MSnipUITheme.rgba(0xFFFFFF2E).cgColor, lineWidth: 1.0 / z)
         let prev = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         (text as NSString).draw(at: CGPoint(x: pill.minX + padX, y: pill.minY + (h - textSz.height) * 0.5), withAttributes: attrs)
@@ -523,34 +526,29 @@ enum AnnotationEditChrome {
     }
 }
 
-/// 纯 GPU 硬件合成的四边暗化遮罩 + 四角圆角补片 + 自动吸附高亮框（零 CPU 全屏位图重绘、拖拽圆角选区无遮罩切换断层）
-final class OverlayDimAndSnapView: NSView {
-    private let dimTop = CALayer()
-    private let dimBottom = CALayer()
-    private let dimLeft = CALayer()
-    private let dimRight = CALayer()
-    private let dimCornerTL = CAShapeLayer()
-    private let dimCornerTR = CAShapeLayer()
-    private let dimCornerBL = CAShapeLayer()
-    private let dimCornerBR = CAShapeLayer()
+/// 纯 GPU 硬件合成的四边暗化遮罩 + 四角圆角补片 + 自动吸附高亮框（零 CPU 全屏位图重绘、复用 `GeekCustomDrawView` 免独立类元数据）
+@MainActor
+struct OverlayDimAndSnapLayers {
+    let view = GeekCustomDrawView(flipped: true, passThrough: true)
+    private let dims: [CALayer]
+    private let corners: [CAShapeLayer]
     private let snapBorder = CALayer()
     private var cachedCornerParams: (radius: CGFloat, box: CGFloat, scale: CGFloat)?
 
     private static let dimColor = MSnipUITheme.rgba(0x00000075).cgColor
 
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        guard let root = layer else { return }
+    init() {
+        dims = (0..<4).map { _ in CALayer() }
+        corners = (0..<4).map { _ in CAShapeLayer() }
+        view.wantsLayer = true
+        guard let root = view.layer else { return }
         root.isGeometryFlipped = true
-        for l in [dimTop, dimBottom, dimLeft, dimRight] {
+        for l in dims {
             l.backgroundColor = Self.dimColor
             l.isOpaque = false
             root.addSublayer(l)
         }
-        for c in [dimCornerTL, dimCornerTR, dimCornerBL, dimCornerBR] {
+        for c in corners {
             c.fillColor = Self.dimColor
             c.isOpaque = false
             c.isHidden = true
@@ -562,11 +560,6 @@ final class OverlayDimAndSnapView: NSView {
         root.addSublayer(snapBorder)
     }
 
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
     private static func makeCornerSpandrelPath(corner: CGPoint, p1: CGPoint, p2: CGPoint, radius: CGFloat) -> CGPath {
         let p = CGMutablePath()
         p.move(to: corner)
@@ -577,11 +570,10 @@ final class OverlayDimAndSnapView: NSView {
     }
 
     private func hideCorners() {
-        dimCornerTL.isHidden = true; dimCornerTR.isHidden = true
-        dimCornerBL.isHidden = true; dimCornerBR.isHidden = true
+        for c in corners { c.isHidden = true }
     }
 
-    private func updateCorners(in hl: CGRect, radius: CGFloat, scale s: CGFloat) {
+    private mutating func updateCorners(in hl: CGRect, radius: CGFloat, scale s: CGFloat) {
         let r = radius > 0.5 ? min(radius, min(hl.width, hl.height) * 0.5) : 0
         guard r > 0.5 else { hideCorners(); return }
         let b = min(ceil(r * s) / s, min(hl.width, hl.height))
@@ -590,19 +582,23 @@ final class OverlayDimAndSnapView: NSView {
         } ?? true
         if needsRebuild {
             cachedCornerParams = (r, b, s)
-            for c in [dimCornerTL, dimCornerTR, dimCornerBL, dimCornerBR] { c.contentsScale = s }
-            dimCornerTL.path = Self.makeCornerSpandrelPath(corner: .zero, p1: CGPoint(x: r, y: 0), p2: CGPoint(x: 0, y: r), radius: r)
-            dimCornerTR.path = Self.makeCornerSpandrelPath(corner: CGPoint(x: b, y: 0), p1: CGPoint(x: b - r, y: 0), p2: CGPoint(x: b, y: r), radius: r)
-            dimCornerBL.path = Self.makeCornerSpandrelPath(corner: CGPoint(x: 0, y: b), p1: CGPoint(x: r, y: b), p2: CGPoint(x: 0, y: b - r), radius: r)
-            dimCornerBR.path = Self.makeCornerSpandrelPath(corner: CGPoint(x: b, y: b), p1: CGPoint(x: b - r, y: b), p2: CGPoint(x: b, y: b - r), radius: r)
+            for c in corners { c.contentsScale = s }
+            corners[0].path = Self.makeCornerSpandrelPath(corner: .zero, p1: CGPoint(x: r, y: 0), p2: CGPoint(x: 0, y: r), radius: r)
+            corners[1].path = Self.makeCornerSpandrelPath(corner: CGPoint(x: b, y: 0), p1: CGPoint(x: b - r, y: 0), p2: CGPoint(x: b, y: r), radius: r)
+            corners[2].path = Self.makeCornerSpandrelPath(corner: CGPoint(x: 0, y: b), p1: CGPoint(x: r, y: b), p2: CGPoint(x: 0, y: b - r), radius: r)
+            corners[3].path = Self.makeCornerSpandrelPath(corner: CGPoint(x: b, y: b), p1: CGPoint(x: b - r, y: b), p2: CGPoint(x: b, y: b - r), radius: r)
         }
-        dimCornerTL.frame = CGRect(x: hl.minX, y: hl.minY, width: b, height: b); dimCornerTL.isHidden = false
-        dimCornerTR.frame = CGRect(x: hl.maxX - b, y: hl.minY, width: b, height: b); dimCornerTR.isHidden = false
-        dimCornerBL.frame = CGRect(x: hl.minX, y: hl.maxY - b, width: b, height: b); dimCornerBL.isHidden = false
-        dimCornerBR.frame = CGRect(x: hl.maxX - b, y: hl.maxY - b, width: b, height: b); dimCornerBR.isHidden = false
+        let frames = [
+            CGRect(x: hl.minX, y: hl.minY, width: b, height: b),
+            CGRect(x: hl.maxX - b, y: hl.minY, width: b, height: b),
+            CGRect(x: hl.minX, y: hl.maxY - b, width: b, height: b),
+            CGRect(x: hl.maxX - b, y: hl.maxY - b, width: b, height: b)
+        ]
+        for (i, c) in corners.enumerated() { c.frame = frames[i]; c.isHidden = false }
     }
 
-    func update(highlightRect: CGRect?, showDim: Bool, cornerRadius: CGFloat = 0, showSnapBorder: Bool, borderColor: CGColor, scale: CGFloat = 2.0) {
+    mutating func update(highlightRect: CGRect?, showDim: Bool, cornerRadius: CGFloat = 0, showSnapBorder: Bool, borderColor: CGColor, scale: CGFloat = 2.0) {
+        let bounds = view.bounds
         let w = bounds.width, h = bounds.height
         let s = max(1.0, scale)
         func snapPx(_ v: CGFloat) -> CGFloat { (v * s).rounded() / s }
@@ -621,20 +617,23 @@ final class OverlayDimAndSnapView: NSView {
         }
 
         if !showDim {
-            dimTop.isHidden = true; dimBottom.isHidden = true
-            dimLeft.isHidden = true; dimRight.isHidden = true
+            for l in dims { l.isHidden = true }
             hideCorners()
         } else if let hl = aligned {
-            let topH = max(0, hl.minY), botH = max(0, h - hl.maxY)
-            let leftW = max(0, hl.minX), rightW = max(0, w - hl.maxX)
-            dimTop.isHidden = topH <= 0; dimTop.frame = CGRect(x: 0, y: 0, width: w, height: topH)
-            dimBottom.isHidden = botH <= 0; dimBottom.frame = CGRect(x: 0, y: hl.maxY, width: w, height: botH)
-            dimLeft.isHidden = leftW <= 0; dimLeft.frame = CGRect(x: 0, y: hl.minY, width: leftW, height: hl.height)
-            dimRight.isHidden = rightW <= 0; dimRight.frame = CGRect(x: hl.maxX, y: hl.minY, width: rightW, height: hl.height)
+            let rects = [
+                CGRect(x: 0, y: 0, width: w, height: max(0, hl.minY)),
+                CGRect(x: 0, y: hl.maxY, width: w, height: max(0, h - hl.maxY)),
+                CGRect(x: 0, y: hl.minY, width: max(0, hl.minX), height: hl.height),
+                CGRect(x: hl.maxX, y: hl.minY, width: max(0, w - hl.maxX), height: hl.height)
+            ]
+            for (i, l) in dims.enumerated() {
+                l.isHidden = (i < 2 ? rects[i].height : rects[i].width) <= 0
+                l.frame = rects[i]
+            }
             updateCorners(in: hl, radius: cornerRadius, scale: s)
         } else {
-            dimTop.isHidden = false; dimTop.frame = bounds
-            dimBottom.isHidden = true; dimLeft.isHidden = true; dimRight.isHidden = true
+            dims[0].isHidden = false; dims[0].frame = bounds
+            for i in 1..<4 { dims[i].isHidden = true }
             hideCorners()
         }
 
@@ -664,10 +663,19 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
     ]
     private static var textSizeCache: [String: CGSize] = [:]
 
-    private var rows: [(key: String, desc: String)] = []
+    struct ContentState: Equatable {
+        let recording: Bool
+        let hasSelection: Bool
+        let translationReady: Bool
+        let snapMode: AutoSnapMode
+    }
+
+    private(set) var rows: [(key: String, desc: String)] = []
     private var hideKey: String = "H"
     private var maxKeyCapW: CGFloat = 0
-    private var contentSignature: String = ""
+    private var contentState: ContentState?
+
+    func invalidateContent() { contentState = nil }
 
     override var isFlipped: Bool { true }
 
@@ -695,11 +703,11 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
         return sz
     }
 
-    func updateContentIfNeeded(signature: String, rows: () -> [(key: String, desc: String)], hideKey: String) -> CGSize {
-        if signature == contentSignature, frame.width > 10, frame.height > 10 { return frame.size }
-        self.contentSignature = signature
+    func updateContentIfNeeded(state: ContentState, rows: () -> [(key: String, desc: String)], hideKey: @autoclosure () -> String) -> CGSize {
+        if state == contentState, frame.width > 10, frame.height > 10 { return frame.size }
+        contentState = state
         self.rows = rows()
-        self.hideKey = hideKey
+        self.hideKey = hideKey()
         let padX: CGFloat = 14, colGap: CGFloat = 10, rowStep: CGFloat = 28
         var maxCap: CGFloat = 0, maxDesc: CGFloat = 0
         for row in self.rows {
@@ -708,7 +716,7 @@ final class OverlayShortcutTipsView: GlassOverlayBarView {
         }
         self.maxKeyCapW = maxCap
         let hdrLeftW = ceil((L("快捷键操作") as NSString).size(withAttributes: [.font: Self.hdrTitleFont]).width)
-        let hdrRightW = ceil((L("按 %@ 隐藏", hideKey) as NSString).size(withAttributes: [.font: Self.hdrHintFont]).width)
+        let hdrRightW = ceil((L("按 %@ 隐藏", self.hideKey) as NSString).size(withAttributes: [.font: Self.hdrHintFont]).width)
         let hdrMinW = padX * 2 + hdrLeftW + 16 + hdrRightW
         let sz = CGSize(
             width: max(204, max(hdrMinW, ceil(padX * 2 + maxCap + colGap + maxDesc))),

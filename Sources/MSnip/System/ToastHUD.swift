@@ -4,41 +4,6 @@ import Foundation
 import MSnipCore
 import QuartzCore
 
-/// 高优先级非激活悬浮通知面板（四周预留真实投影边距，首击直达不吞事件）
-final class ToastPanel: NSPanel {
-    let interactive: Bool
-
-    init(frame: NSRect, interactive: Bool) {
-        self.interactive = interactive
-        super.init(
-            contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        self.animationBehavior = .none
-        self.isFloatingPanel = true
-        // 严格位于全屏覆盖层（CGShieldingWindowLevel）之上且低于光标层（kCGCursorWindowLevel）与系统最大保留层
-        let safeToastMax = Int(CGWindowLevelForKey(.maximumWindow)) - 2
-        self.level = NSWindow.Level(rawValue: min(safeToastMax, max(
-            NSWindow.Level.screenSaver.rawValue + 1,
-            Int(CGShieldingWindowLevel()) + 1
-        )))
-        self.becomesKeyOnlyIfNeeded = true
-        self.hidesOnDeactivate = false
-        self.acceptsMouseMovedEvents = interactive
-        self.ignoresMouseEvents = !interactive
-        self.isOpaque = false
-        self.backgroundColor = .clear
-        self.hasShadow = false
-        self.appearance = GeekTheme.windowAppearance
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-    }
-
-    override var canBecomeKey: Bool { interactive }
-    override var canBecomeMain: Bool { false }
-}
-
 /// 陶瓷白立体悬浮通知卡片 HUD：
 /// - 位于屏幕底部居中黄金视线区（Dock 上方），上滑回弹入场，不遮挡顶部标签栏与标题栏；
 /// - 快存通知内置真实截图缩略图预览、底部倒计时细进度条（悬停自动暂停）与首击直达访达按钮。
@@ -47,7 +12,37 @@ enum ToastHUD {
     /// 常规轻提示停留秒数（由 `AppConfig.toastDurationSeconds` 同步；为 0 时关闭常规轻提示）
     static var configuredDurationSeconds: Double = ToastDurationPolicy.defaultSeconds
 
-    private static var activePanel: ToastPanel?
+    private static var activePanel: RecordingDrawPanel?
+
+    /// 创建高优先级非激活悬浮通知面板（与 QuickAccess 共用，复用 `RecordingDrawPanel` 避免重复 NSPanel 子类）
+    @inline(never)
+    static func makePanel(frame: NSRect, interactive: Bool) -> RecordingDrawPanel {
+        let p = RecordingDrawPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.allowKey = interactive
+        p.animationBehavior = .none
+        p.isFloatingPanel = true
+        // 严格位于全屏覆盖层（CGShieldingWindowLevel）之上且低于光标层（kCGCursorWindowLevel）与系统最大保留层
+        let safeToastMax = Int(CGWindowLevelForKey(.maximumWindow)) - 2
+        p.level = NSWindow.Level(rawValue: min(safeToastMax, max(
+            NSWindow.Level.screenSaver.rawValue + 1,
+            Int(CGShieldingWindowLevel()) + 1
+        )))
+        p.becomesKeyOnlyIfNeeded = true
+        p.hidesOnDeactivate = false
+        p.acceptsMouseMovedEvents = interactive
+        p.ignoresMouseEvents = !interactive
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.appearance = GeekTheme.windowAppearance
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        return p
+    }
     // 面板的 contentView 是背板容器，判断提示身份和原地更新都用容器里的卡片。
     private static var activeCard: ToastCardView?
     private static var activeTargetFrame: NSRect = .zero
@@ -153,7 +148,7 @@ enum ToastHUD {
 
     /// 耗时任务进行中的提示：不自动消失，可原地改文字，带一个按钮；任务结束时用 `show` 替换或 `dismiss`。
     /// 常规轻提示已关闭（停留时间为 0）时延迟弹出，避免毫秒级离线识字/翻译闪现。
-    @discardableResult
+    @discardableResult @inline(never)
     static func showPending(message: String, actionTitle: String, onAction: @escaping () -> Void) -> PendingToast {
         dismissImmediate()
         let pending = PendingToast(message: message, actionTitle: actionTitle, onAction: onAction)
@@ -214,7 +209,7 @@ enum ToastHUD {
             if isVisible { view?.updateProgress(message: message, subtitle: subtitle, progress: nil) }
         }
 
-        func dismiss() {
+        @inline(never) func dismiss() {
             isDismissed = true
             if scheduledPending === self {
                 pendingPresentWorkItem?.cancel(); pendingPresentWorkItem = nil
@@ -253,6 +248,7 @@ enum ToastHUD {
         present(view: contentView, interactive: false, near: nil, holdSeconds: nil)
     }
 
+    @inline(never)
     private static func present(view contentView: ToastCardView, interactive: Bool, near screenPoint: NSPoint?, holdSeconds: TimeInterval?) {
         let size = contentView.panelSize
         contentView.frame = NSRect(origin: .zero, size: size)
@@ -277,7 +273,7 @@ enum ToastHUD {
         let startFrame = (screenPoint == nil) ? targetFrame.offsetBy(dx: 0, dy: -18) : targetFrame
         activeTargetFrame = targetFrame
         isHovering = false
-        let panel = ToastPanel(frame: startFrame, interactive: interactive)
+        let panel = makePanel(frame: startFrame, interactive: interactive)
         contentView.isHostedOverGlassBackdrop = true
         let host = MSnipGlassPanelHostView(
             frame: NSRect(origin: .zero, size: size),
@@ -310,7 +306,7 @@ enum ToastHUD {
         if let root = activePanel?.contentView { ResultWindowChrome.invalidateSubtree(root) }
     }
 
-    static func dismissImmediate() {
+    @inline(never) static func dismissImmediate() {
         pendingPresentWorkItem?.cancel(); pendingPresentWorkItem = nil
         scheduledPending?.isDismissed = true; scheduledPending = nil
         dismissWorkItem?.cancel(); dismissWorkItem = nil
@@ -331,7 +327,7 @@ enum ToastHUD {
         }
     }
 
-    private static func startCountdown(duration: TimeInterval, for panel: ToastPanel, view: ToastCardView) {
+    private static func startCountdown(duration: TimeInterval, for panel: RecordingDrawPanel, view: ToastCardView) {
         dismissWorkItem?.cancel(); dismissWorkItem = nil
         guard !isHovering else { view.resetProgressBarFull(); return }
         if view.hasAction { view.startProgressAnimation(duration: duration) }

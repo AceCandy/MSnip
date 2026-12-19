@@ -385,6 +385,7 @@ final class OverlayWatermarkPanelView: GlassOverlayBarView, NSTextFieldDelegate 
         textField.maximumNumberOfLines = 1
         textField.usesSingleLineMode = true
         textField.cell?.isScrollable = true
+        textField.tag = IMEWindowLevelPolicy.imeTextFieldTag
         textField.delegate = self
         refreshInputPlaceholderStyle()
         addSubview(textField)

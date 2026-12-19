@@ -170,7 +170,7 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
         let hintY = ctaY + 30 + 8
         let H = hintY + 28
 
-        let win = QuickTipsPanel(
+        let win = GeekSettingsWindowPanel(
             contentRect: NSRect(x: 0, y: 0, width: W, height: H),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
@@ -182,7 +182,16 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
         win.isReleasedWhenClosed = false
         win.level = .floating
         win.delegate = self
-        win.onEscapeOrReturn = { [weak self] in self?.close() }
+        win.onKeyDownIntercept = { [weak self] event in
+            guard event.type == .keyDown else { return false }
+            let flags = event.shortcutModifiers
+            if event.keyCode == 53 || event.keyCode == 36 || event.keyCode == 76 ||
+               (flags == .command && event.charactersIgnoringModifiers?.lowercased() == "w") {
+                self?.close()
+                return true
+            }
+            return false
+        }
         win.standardWindowButton(.miniaturizeButton)?.isHidden = true
         win.standardWindowButton(.zoomButton)?.isHidden = true
 
@@ -400,26 +409,5 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
                 detail: L("在「设置 › 通用」将「通知停留时间」设为 0 秒，可关闭 MSnip 日常提示。")
             )
         ]
-    }
-}
-
-private final class QuickTipsPanel: NSWindow {
-    var onEscapeOrReturn: (() -> Void)?
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 || event.keyCode == 36 || event.keyCode == 76 {
-            onEscapeOrReturn?()
-            return
-        }
-        super.keyDown(with: event)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "w" {
-            onEscapeOrReturn?()
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
     }
 }

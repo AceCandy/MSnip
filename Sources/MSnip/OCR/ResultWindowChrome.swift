@@ -2,6 +2,13 @@ import AppKit
 import Foundation
 import MSnipCore
 
+extension NSEvent {
+    /// 只保留 ⌘ / ⇧ / ⌥ / ⌃ 四枚修饰键，过滤方向键/小键盘自带的 `.numericPad / .function` 及 `.capsLock`。
+    var shortcutModifiers: ModifierFlags {
+        modifierFlags.intersection([.command, .shift, .option, .control])
+    }
+}
+
 /// 文本翻译、双栏识字、公式、最近截图和编辑器共用的结果窗口配色。
 enum ResultTheme {
     private static let palette: [NSColor] = {
@@ -90,7 +97,7 @@ enum ResultWindowKind: String {
     }
 
     /// 首次弹出按目标屏幕落位（同屏恢复记忆坐标，跨屏保留习惯尺寸并居中）；已打开但停在另一块屏幕时自动迁回当前焦点屏
-    @MainActor
+    @MainActor @inline(never)
     func place(_ window: NSWindow, defaultSize: NSSize, on screen: NSScreen) {
         if !window.isVisible {
             let frame = resolveInitialFrame(defaultSize: defaultSize, minSize: window.minSize, on: screen)
@@ -157,6 +164,7 @@ final class AppSwitchAutoClose {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
+    @inline(never)
     func observe(_ window: NSWindow, kind: ResultWindowKind? = nil, canClose: @escaping @MainActor () -> Bool) {
         stop()
         observers = ResultWindowChrome.observeAppActivation(of: window, kind: kind) { [weak self, weak window] active in
@@ -192,6 +200,7 @@ final class AppSwitchAutoClose {
         pending = nil
     }
 
+    @inline(never)
     func stop() {
         cancel()
         keepOpenUntil = 0
@@ -217,7 +226,7 @@ enum ResultWindowChrome {
         }
     }
 
-    @MainActor
+    @MainActor @inline(never)
     static func applyAppearance(to window: NSWindow, dark: Bool) {
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let glass = GeekTheme.usesGlassSurface
@@ -234,7 +243,7 @@ enum ResultWindowChrome {
 
     /// 置顶：始终浮在最上层。常规层级：MSnip 在前台时仍高于贴图（自己的贴图不该挡住刚打开的双栏），
     /// 切到别的 App 后回到普通层级，不压住其他 App。前后台切换由 `observeAppActivation` 重新套用
-    @MainActor
+    @MainActor @inline(never)
     static func applyWindowLevel(to window: NSWindow, alwaysOnTop: Bool) {
         window.hidesOnDeactivate = false
         if alwaysOnTop {
@@ -261,7 +270,7 @@ enum ResultWindowChrome {
         }
     }
 
-    @MainActor
+    @MainActor @inline(never)
     static func syncPinButton(_ button: OCRPillButton, alwaysOnTop: Bool) {
         button.isToggledOn = alwaysOnTop
         button.symbolName = alwaysOnTop ? "pin.fill" : "pin"
@@ -339,7 +348,7 @@ enum ResultWindowChrome {
         label.attributedStringValue = badge
     }
 
-    @MainActor
+    @MainActor @inline(never)
     static func invalidateSubtree(_ view: NSView) {
         (view as? SurfaceRefreshable)?.refreshSurfaceAppearance()
         view.needsDisplay = true
@@ -347,7 +356,7 @@ enum ResultWindowChrome {
     }
 
     /// 将无标题栏（`fullSizeContentView`）窗口的原生交通灯垂直居中到自定义顶栏高度 `barHeight`
-    @MainActor
+    @MainActor @inline(never)
     static func alignTrafficLights(in window: NSWindow?, barHeight: CGFloat, customX: [CGFloat]? = nil) {
         guard let window else { return }
         let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]

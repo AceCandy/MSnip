@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 
 /// 离线 Vision 子进程（`--vision-worker`）极简二进制管道协议：
@@ -19,14 +20,24 @@ public struct VisionWorkerRequestHeader: Equatable, Sendable {
     public let op: VisionWorkerOp
     public let exactCodeMode: Bool
     public let detectBarcodes: Bool
+    public let includeCharBoxes: Bool
     public let width: Int
     public let height: Int
     public let payloadLength: Int
 
-    public init(op: VisionWorkerOp, exactCodeMode: Bool = false, detectBarcodes: Bool = false, width: Int, height: Int, payloadLength: Int) {
+    public init(
+        op: VisionWorkerOp,
+        exactCodeMode: Bool = false,
+        detectBarcodes: Bool = false,
+        includeCharBoxes: Bool = false,
+        width: Int,
+        height: Int,
+        payloadLength: Int
+    ) {
         self.op = op
         self.exactCodeMode = exactCodeMode
         self.detectBarcodes = detectBarcodes
+        self.includeCharBoxes = includeCharBoxes
         self.width = width
         self.height = height
         self.payloadLength = payloadLength
@@ -36,7 +47,7 @@ public struct VisionWorkerRequestHeader: Equatable, Sendable {
         var out = Data(capacity: Self.byteSize)
         VisionWorkerCodec.appendU32(Self.magic, to: &out)
         out.append(op.rawValue)
-        let flags: UInt8 = (exactCodeMode ? 1 : 0) | (detectBarcodes ? 2 : 0)
+        let flags: UInt8 = (exactCodeMode ? 1 : 0) | (detectBarcodes ? 2 : 0) | (includeCharBoxes ? 4 : 0)
         out.append(flags)
         out.append(0)
         out.append(0)
@@ -64,6 +75,7 @@ public struct VisionWorkerRequestHeader: Equatable, Sendable {
             op: op,
             exactCodeMode: (flags & 1) != 0,
             detectBarcodes: (flags & 2) != 0,
+            includeCharBoxes: (flags & 4) != 0,
             width: wi,
             height: hi,
             payloadLength: li
@@ -99,6 +111,10 @@ public struct VisionWorkerResponse: Equatable, Sendable {
         for obs in observations {
             VisionWorkerCodec.appendRect(obs.box, to: &body)
             VisionWorkerCodec.appendString(obs.text, to: &body)
+            VisionWorkerCodec.appendU32(UInt32(obs.charEdges.count), to: &body)
+            for edge in obs.charEdges {
+                VisionWorkerCodec.appendU32(edge.bitPattern, to: &body)
+            }
         }
         VisionWorkerCodec.appendU32(UInt32(barcodes.count), to: &body)
         for code in barcodes {
@@ -142,8 +158,18 @@ public struct VisionWorkerResponse: Equatable, Sendable {
         obs.reserveCapacity(min(Int(obsCount), 4096))
         for _ in 0..<obsCount {
             guard let box = VisionWorkerCodec.readRect(data, &off),
-                  let text = VisionWorkerCodec.readString(data, &off) else { return nil }
-            obs.append(OCRLineObservation(box: box, text: text))
+                  let text = VisionWorkerCodec.readString(data, &off),
+                  let edgeCount = VisionWorkerCodec.readU32(data, &off),
+                  edgeCount <= 4096 else { return nil }
+            var edges: [Float] = []
+            if edgeCount > 0 {
+                edges.reserveCapacity(Int(edgeCount))
+                for _ in 0..<edgeCount {
+                    guard let bits = VisionWorkerCodec.readU32(data, &off) else { return nil }
+                    edges.append(Float(bitPattern: bits))
+                }
+            }
+            obs.append(OCRLineObservation(box: box, text: text, charEdges: edges))
         }
         guard let codeCount = VisionWorkerCodec.readU32(data, &off) else { return nil }
         var codes: [String] = []
@@ -177,22 +203,40 @@ public struct VisionWorkerResponse: Equatable, Sendable {
 public enum VisionWorkerCodec {
     private static let sRGB = ColorSpaces.sRGB
 
-    /// 将 `CGImage` 转为紧凑的 8-bit sRGB RGBA 原始像素（省去 PNG 编解码开销与临时文件）
+    /// 将 `CGImage` 转为紧凑的 8-bit sRGB RGBA 原始像素（省去 PNG 编解码开销与临时文件；
+    /// ≥ 256 KB 的临时像素缓冲直接走匿名 `mmap` + `munmap`，传完立刻 100% 归还内核，避免污染主进程 `Malloc Large (empty)`）
     public static func extractRGBA(from image: CGImage) -> (width: Int, height: Int, data: Data)? {
         let w = image.width, h = image.height
         guard w > 0, h > 0, w <= 16_384, h <= 16_384 else { return nil }
         let total = w * h * 4
         guard total <= VisionWorkerRequestHeader.maxPayloadBytes else { return nil }
-        var data = Data(count: total)
-        let ok: Bool = data.withUnsafeMutableBytes { buf in
-            guard let ptr = buf.baseAddress,
-                  let ctx = CGContext(
-                      data: ptr, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                      space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else { return false }
+
+        func draw(into ptr: UnsafeMutableRawPointer) -> Bool {
+            guard let ctx = CGContext(
+                data: ptr, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
             ctx.interpolationQuality = .none
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
+        }
+
+        if total >= 256 * 1024 {
+            let mapped = mmap(nil, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+            if mapped != MAP_FAILED, let ptr = mapped {
+                if draw(into: ptr) {
+                    let data = Data(bytesNoCopy: ptr, count: total, deallocator: .custom { p, n in _ = munmap(p, n) })
+                    return (w, h, data)
+                }
+                _ = munmap(ptr, total)
+                return nil
+            }
+        }
+
+        var data = Data(count: total)
+        let ok: Bool = data.withUnsafeMutableBytes { buf in
+            guard let ptr = buf.baseAddress else { return false }
+            return draw(into: ptr)
         }
         return ok ? (w, h, data) : nil
     }

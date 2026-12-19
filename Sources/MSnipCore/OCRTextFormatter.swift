@@ -1,14 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// 单条离线 OCR 识别文本块（`box` 为 Vision 归一化左下角坐标系 `0..1`）
+/// 单条离线 OCR 识别文本块（`box` 为 Vision 归一化左下角坐标系 `0..1`，可选附带逐字符 X 边界供实况划词使用）
 public struct OCRLineObservation: Equatable, Sendable {
     public let box: CGRect
     public let text: String
+    public let charEdges: [Float]
 
-    public init(box: CGRect, text: String) {
+    public init(box: CGRect, text: String, charEdges: [Float] = []) {
         self.box = box
         self.text = text
+        self.charEdges = charEdges
     }
 }
 
@@ -33,7 +35,9 @@ public enum OCRTextFormatter {
     public static func groupIntoVisualRows(_ items: [OCRLineObservation]) -> [[OCRLineObservation]] {
         let cleaned = items.compactMap { item -> OCRLineObservation? in
             let s = sanitizeLine(item.text)
-            return s.isEmpty ? nil : OCRLineObservation(box: item.box, text: s)
+            guard !s.isEmpty else { return nil }
+            let edges = (s == item.text) ? item.charEdges : []
+            return OCRLineObservation(box: item.box, text: s, charEdges: edges)
         }
         guard !cleaned.isEmpty else { return [] }
 
@@ -89,7 +93,9 @@ public enum OCRTextFormatter {
     public static func format(_ items: [OCRLineObservation], mode: OCRLayoutMode) -> String {
         let cleaned = items.compactMap { item -> OCRLineObservation? in
             let s = sanitizeLine(item.text)
-            return s.isEmpty ? nil : OCRLineObservation(box: item.box, text: s)
+            guard !s.isEmpty else { return nil }
+            let edges = (s == item.text) ? item.charEdges : []
+            return OCRLineObservation(box: item.box, text: s, charEdges: edges)
         }
         guard !cleaned.isEmpty else { return "" }
 

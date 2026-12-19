@@ -10,7 +10,7 @@ final class SelectionBubbleController: NSObject {
     var isSuppressed: (() -> Bool)?
     var configuredActionsProvider: (() -> [SelectionActionKind])?
     var searchEngineProvider: (() -> SelectionSearchEngine)?
-    var onOpenTranslateWindow: ((String, NSRunningApplication?, NSPoint, TranslationTaskMode) -> Void)?
+    var onOpenTranslateWindow: ((String, NSRunningApplication?, NSPoint, TranslationTaskMode, Bool) -> Void)?
     var onPinText: ((String, NSPoint) -> Void)?
     var onPinColor: ((RGBAColor, NSPoint) -> Void)?
     var onPinImageFile: ((URL, NSPoint) -> Void)?
@@ -46,6 +46,7 @@ final class SelectionBubbleController: NSObject {
     private var pendingLocalPath: SelectionLocalPath?
     private var pendingApp: NSRunningApplication?
     private var pendingAnchor: NSPoint = .zero
+    private var pendingIsEditable = false
     private var pendingActions: [SelectionResolvedAction] = []
     private var isContextMenuOpen = false
     private var quickSpeech: (text: String, speaker: SpeechPronouncer)?
@@ -164,6 +165,7 @@ final class SelectionBubbleController: NSObject {
                     let current = await SelectionAXReader.read(pid: start.pid, at: point)
                     guard current.sameWindow(as: prior), !Task.isCancelled else { return }
                     let reading: SelectionReading
+                    let isEditable: Bool
                     switch SelectionGestureFilter.bubbleStep(
                         before: prior.selection, after: current.selection, clickCount: clicks,
                         differentElement: current.differentElement(from: prior), final: delay == 120
@@ -174,6 +176,7 @@ final class SelectionBubbleController: NSObject {
                         continue
                     case .show:
                         reading = current.selection
+                        isEditable = current.isEditable
                     case .fallback:
                         guard allowFallback, !otherToolCopied, !SelectionTextGrabber.isBusy,
                               SelectionGestureFilter.allowsClipboardBubbleFallback(forBundleID: start.bundleID),
@@ -182,12 +185,13 @@ final class SelectionBubbleController: NSObject {
                               !otherToolCopied, case .text(let text, _, _) = fallback,
                               SelectionGestureFilter.isValidBubbleSelection(text) else { return }
                         reading = fallback
+                        isEditable = SelectionAXReader.isFocusedElementEditable(pid: start.pid)
                     }
                     guard let app = sourceApp(for: start.pid, allowOptionHeld: allowOpt),
                           case .text(let text, _, let bounds) = reading else { return }
                     let selection = bounds.map { CGRect(x: $0.minX, y: primaryTop - $0.maxY,
                                                         width: $0.width, height: $0.height) }
-                    await presentBubbleForSelection(text, sourceApp: app, near: anchor, selection: selection)
+                    await presentBubbleForSelection(text, sourceApp: app, near: anchor, selection: selection, isEditable: isEditable)
                     return
                 }
             }
@@ -242,7 +246,7 @@ final class SelectionBubbleController: NSObject {
     }
 
     private func presentBubbleForSelection(_ raw: String, sourceApp: NSRunningApplication, near anchor: NSPoint,
-                                           selection: CGRect? = nil) async {
+                                           selection: CGRect? = nil, isEditable: Bool = false) async {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let configured = configuredActionsProvider?() ?? SelectionActionKind.defaultEnabled
@@ -254,7 +258,7 @@ final class SelectionBubbleController: NSObject {
             localPath = nil
         }
         guard !Task.isCancelled, isFeatureEnabled, isSuppressed?() != true, sourceApp.isActive else { return }
-        showBubble(text: raw, localPath: localPath, sourceApp: sourceApp, near: anchor, selection: selection)
+        showBubble(text: raw, localPath: localPath, sourceApp: sourceApp, near: anchor, selection: selection, isEditable: isEditable)
     }
 
     static func makePanel(frame: NSRect) -> RecordingDrawPanel {
@@ -273,7 +277,7 @@ final class SelectionBubbleController: NSObject {
     }
 
     private func showBubble(text: String, localPath: SelectionLocalPath?, sourceApp: NSRunningApplication,
-                            near cursor: NSPoint, selection: CGRect?) {
+                            near cursor: NSPoint, selection: CGRect?, isEditable: Bool) {
         let configured = configuredActionsProvider?() ?? SelectionActionKind.defaultEnabled
         let resolved = SelectionActionResolver.resolvedActions(for: text, configured: configured, localPath: localPath)
         guard !resolved.isEmpty else { return }
@@ -281,6 +285,7 @@ final class SelectionBubbleController: NSObject {
         pendingLocalPath = localPath
         pendingApp = sourceApp
         pendingAnchor = cursor
+        pendingIsEditable = isEditable
         pendingActions = resolved
 
         let barSize = SelectionActionBarView.preferredSize(for: resolved)
@@ -343,6 +348,7 @@ final class SelectionBubbleController: NSObject {
         let localPath = pendingLocalPath
         let app = pendingApp
         let anchor = pendingAnchor
+        let editable = pendingIsEditable
         let reveal = NSEvent.modifierFlags.contains(.option)
         if case .openRelativePath(let input) = action, let app, let view = panel?.contentView {
             let lookup = fileLookup ?? SelectionFileLookup()
@@ -371,11 +377,11 @@ final class SelectionBubbleController: NSObject {
         case .pinColor(let color):
             onPinColor?(color, anchor)
         case .standard(.translate):
-            onOpenTranslateWindow?(text, app, anchor, .translate)
+            onOpenTranslateWindow?(text, app, anchor, .translate, editable)
         case .standard(.polish):
-            onOpenTranslateWindow?(text, app, anchor, .polish)
+            onOpenTranslateWindow?(text, app, anchor, .polish, editable)
         case .standard(.explain):
-            onOpenTranslateWindow?(text, app, anchor, .explain)
+            onOpenTranslateWindow?(text, app, anchor, .explain, editable)
         case .standard(.copy):
             ClipboardAndSave.copyText(raw)
             ToastHUD.show(message: L("已复制选中文字"))

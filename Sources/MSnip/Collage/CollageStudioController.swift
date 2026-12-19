@@ -44,7 +44,8 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     /// 最近一次合成（或标注后）在 1× 下的导出尺寸，拖动缩放滑条时据此即时更新尺寸，不必重新合成预览
     var lastRawExportSize: (width: Int, height: Int)?
     var quickFillRow: CollageQuickFillRow?
-    var customFillBtn: CollageCustomFillButton?
+    var customFillBtn: GeekCustomDrawView?
+    var customFillSelection: CollageColorPickerPopover.Selection?
     /// 选了「自定义」时展开间距 / 边距 / 圆角微调；当前数值不属于任何预设时也展开
     var customSpacingExpanded = false
     var showsSpacingSliders: Bool { customSpacingExpanded || Self.presets.firstIndex(where: matchesPreset) == nil }
@@ -54,7 +55,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
     var inspectorBody: GeekFlippedView?
     var presetBar: CollageInlinePresetBar?
     var gapRow, padRow, radiusRow: CollageFineSliderRow?
-    var shadowPill: CollageMiniTogglePill?
+    var shadowPill: GeekCustomDrawView?
     var watermarkField: NSTextField?
     var watermarkBox: GeekInputBox?
     var copyBtn, annotateBtn, pinBtn, saveBtn: GeekButton?
@@ -229,12 +230,17 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         let qFill = CollageQuickFillRow(frame: .zero)
         qFill.onPick = { [weak self] sel in self?.applyBackgroundSelection(sel) }
         iBody.addSubview(qFill)
-        let cFill = CollageCustomFillButton(frame: .zero)
+        let cFill = GeekCustomDrawView(frame: .zero, flipped: true, allowWindowDrag: false, tracksHover: true, pointingHandCursor: true)
+        cFill.exposeButton(L("更多颜色"))
         cFill.toolTip = L("更多颜色：色盘、#HEX、渐变与吸色")
         cFill.onClick = { [weak self] in self?.presentBgColorPopover() }
+        cFill.onDraw = { [weak self] v, ctx, b in
+            CollageQuickFillRow.drawCustomFillButton(custom: self?.customFillSelection, hovered: v.isHovered, ctx: ctx, bounds: b)
+        }
         iBody.addSubview(cFill)
-        let shPill = CollageMiniTogglePill(title: L("柔影"), isOn: options.cardShadow)
-        shPill.onToggle = { [weak self] on in self?.options.cardShadow = on; self?.invalidateCollageEditsAndRender() }
+        let shPill = CollageMiniControlFactory.makeMiniTogglePill(title: L("柔影"), isOn: options.cardShadow) { [weak self] on in
+            self?.options.cardShadow = on; self?.invalidateCollageEditsAndRender()
+        }
         iBody.addSubview(shPill); let d2 = addStudioDiv(in: iBody)
 
         let alLbl = addStudioLbl(in: iBody, L("对齐"))
@@ -315,26 +321,37 @@ final class CollageStudioWindow: NSWindow {
     var onPasteShortcut: (() -> Void)?
     var onSaveShortcut: (() -> Void)?
 
+    override func cancelOperation(_ sender: Any?) {
+        if inlineEditor?.isActive == true { inlineEditor?.cancelAndExit() }
+        else if firstResponder is NSTextView { makeFirstResponder(nil) }
+        else { close() }
+    }
+
     override func sendEvent(_ event: NSEvent) {
-        if inlineEditor?.handleZoomEvent(event) == true { return }
+        if inlineEditor?.handleEvent(event, in: self) == true { return }
+        if inlineEditor?.isActive != true, event.type == .keyDown, event.keyCode == 53, event.shortcutModifiers.isEmpty {
+            if let tv = firstResponder as? NSTextView {
+                if !tv.hasMarkedText() { makeFirstResponder(nil); return }
+            } else {
+                close(); return
+            }
+        }
         super.sendEvent(event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let handled = inlineEditor?.handleKeyEquivalent(event, in: self) { return handled }
         if inlineEditor?.isActive == true { return super.performKeyEquivalent(with: event) }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command && ch == "w" { close(); return true }
         if firstResponder is NSTextView {
             if flags == .command && ch == "s" { onSaveShortcut?(); return true }
-            if flags.isEmpty && event.keyCode == 53 { makeFirstResponder(nil); return true }
             return super.performKeyEquivalent(with: event)
         }
         if flags == .command && ch == "c" { onCopyShortcut?(); return true }
         if flags == .command && ch == "v" { onPasteShortcut?(); return true }
         if flags == .command && ch == "s" { onSaveShortcut?(); return true }
-        if flags.isEmpty && event.keyCode == 53 { close(); return true }
         return super.performKeyEquivalent(with: event)
     }
 }
@@ -439,7 +456,7 @@ extension CollageStudioController {
         if let lIdx = CollageLayoutMode.allCases.firstIndex(of: options.layout) { layoutSeg?.selectedIndex = lIdx }
         colsSeg?.selectedIndex = min(2, max(0, options.gridColumns - 2))
         gapRow?.intValue = options.gapPx; padRow?.intValue = options.padPx; radiusRow?.intValue = Int(options.cornerRadiusPx)
-        shadowPill?.isOn = options.cardShadow
+        shadowPill?.isToggledOn = options.cardShadow
         alignSeg?.selectedIndex = options.scaleAlignment.rawValue; aspectSeg?.selectedIndex = options.aspectPreset.rawValue
         badgeSeg?.selectedIndex = options.badge.rawValue
         watermarkSeg?.selectedIndex = options.watermark.rawValue; watermarkField?.stringValue = options.watermarkText
@@ -453,7 +470,8 @@ extension CollageStudioController {
         let current = currentBackgroundSelection
         quickFillRow?.current = current
         let inQuick = current.map { sel in quickFillRow?.visibleFills.contains { $0.selection == sel } ?? false } ?? false
-        customFillBtn?.custom = inQuick ? nil : current
+        customFillSelection = inQuick ? nil : current
+        customFillBtn?.needsDisplay = true
     }
 
     func presentBgColorPopover() {

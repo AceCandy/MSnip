@@ -39,6 +39,7 @@ enum GeekTheme {
         NSAppearance(named: isDark ? .darkAqua : .aqua)
     }
 
+    @inline(never)
     static func resolvedCGColor(_ color: NSColor, for view: NSView) -> CGColor {
         var resolved = color.cgColor
         view.effectiveAppearance.performAsCurrentDrawingAppearance { resolved = color.cgColor }
@@ -102,10 +103,21 @@ class GeekFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+typealias GeekCardView = GeekSurfaceView
+
 /// 自动响应深浅外观变化的图层背景/描边容器（消除切换主题时的静态 CGColor 残留）
 final class GeekSurfaceView: GeekFlippedView, SurfaceRefreshable {
     var fillColor: NSColor? { didSet { syncLayerColors() } }
     var borderColor: NSColor? { didSet { syncLayerColors() } }
+    var isSettingsCard = false
+
+    @inline(never)
+    static func card(frame: NSRect) -> GeekSurfaceView {
+        let v = GeekSurfaceView(frame: frame, fill: GeekTheme.cardBg, border: GeekTheme.border,
+                                cornerRadius: 11.5, borderWidth: 1.0, masksToBounds: true)
+        v.isSettingsCard = true
+        return v
+    }
 
     init(frame: NSRect, fill: NSColor? = nil, border: NSColor? = nil, cornerRadius: CGFloat = 0, borderWidth: CGFloat = 0, masksToBounds: Bool = false) {
         self.fillColor = fill
@@ -129,6 +141,14 @@ final class GeekSurfaceView: GeekFlippedView, SurfaceRefreshable {
     private func syncLayerColors() {
         layer?.backgroundColor = fillColor.map { GeekTheme.resolvedCGColor($0, for: self) }
         layer?.borderColor = borderColor.map { GeekTheme.resolvedCGColor($0, for: self) }
+    }
+
+    @discardableResult @inline(never)
+    func addHairline(atY y: CGFloat, insetX: CGFloat = 16) -> GeekSurfaceView {
+        let line = GeekSurfaceView(frame: NSRect(x: insetX, y: y, width: bounds.width - insetX * 2, height: 1), fill: GeekTheme.divider)
+        line.autoresizingMask = [.width]
+        addSubview(line)
+        return line
     }
 }
 
@@ -170,39 +190,6 @@ final class GeekHoverRowView: NSView {
     }
 }
 
-final class GeekCardView: NSView, SurfaceRefreshable {
-    override var isFlipped: Bool { true }
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 11.5
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1.0
-        layer?.masksToBounds = true
-        syncLayerColors()
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        syncLayerColors()
-    }
-    func refreshSurfaceAppearance() { syncLayerColors() }
-
-    private func syncLayerColors() {
-        layer?.backgroundColor = GeekTheme.resolvedCGColor(GeekTheme.cardBg, for: self)
-        layer?.borderColor = GeekTheme.resolvedCGColor(GeekTheme.border, for: self)
-    }
-
-    @discardableResult @inline(never)
-    func addHairline(atY y: CGFloat, insetX: CGFloat = 16) -> GeekSurfaceView {
-        let line = GeekSurfaceView(frame: NSRect(x: insetX, y: y, width: bounds.width - insetX * 2, height: 1), fill: GeekTheme.divider)
-        line.autoresizingMask = [.width]
-        addSubview(line)
-        return line
-    }
-}
-
 final class GeekSettingsWindowPanel: NSWindow {
     var onKeyDownIntercept: ((NSEvent) -> Bool)?
 
@@ -227,7 +214,7 @@ final class GeekSettingsWindowPanel: NSWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if onKeyDownIntercept?(event) == true { return true }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
             close()
             return true
@@ -274,13 +261,9 @@ final class GeekToggleSwitch: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let p = CGPath(roundedRect: r, cornerWidth: r.height * 0.5, cornerHeight: r.height * 0.5, transform: nil)
         ctx.saveGState()
         let trackFill: NSColor = isOn ? GeekTheme.accent : (hovered ? GeekTheme.borderStrong : GeekTheme.switchOffBg)
-        ctx.setFillColor(trackFill.cgColor)
-        ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor((isOn ? GeekTheme.accent : GeekTheme.border).cgColor)
-        ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
+        ctx.drawRoundedRect(r, radius: r.height * 0.5, fill: trackFill.cgColor, stroke: (isOn ? GeekTheme.accent : GeekTheme.border).cgColor)
 
         let d: CGFloat = 16
         let kx: CGFloat = isOn ? (bounds.width - d - 3) : 3
@@ -303,6 +286,7 @@ final class GeekHotKeyPill: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    @inline(never)
     func configure(
         label: String?,
         recording: Bool,
@@ -338,7 +322,6 @@ final class GeekHotKeyPill: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
         ctx.saveGState()
         let bgFill: NSColor
         let strokeCol: NSColor
@@ -352,10 +335,7 @@ final class GeekHotKeyPill: NSView {
             bgFill = hovered ? GeekTheme.controlHover : (isUnset ? GeekTheme.hoverSoft : GeekTheme.inputBg)
             strokeCol = hovered ? GeekTheme.borderStrong : (isModified ? GeekTheme.accent.withAlphaComponent(0.42) : GeekTheme.border)
         }
-        ctx.setFillColor(bgFill.cgColor)
-        ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor(strokeCol.cgColor)
-        ctx.setLineWidth(isRecording ? 1.5 : 1.0); ctx.addPath(p); ctx.strokePath()
+        ctx.drawRoundedRect(r, radius: 7.0, fill: bgFill.cgColor, stroke: strokeCol.cgColor, lineWidth: isRecording ? 1.5 : 1.0)
 
         let font: NSFont = (isRecording || isUnset)
             ? .systemFont(ofSize: 12.0, weight: isRecording ? .semibold : .medium)
@@ -469,7 +449,7 @@ extension GeekTheme {
     }
 
     /// 光栅化并裁剪 SF Symbol 的真实非透明墨迹边界（按实际屏幕倍率分档缓存 + 整像素对齐，消除 1x/2x 亚像素发虚）
-    @MainActor
+    @MainActor @inline(never)
     static func symbolEntry(
         _ name: String,
         pointSize: CGFloat = 12.0,

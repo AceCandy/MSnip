@@ -214,18 +214,44 @@ enum ScreenCapturer {
         return out
     }
 
+    private struct DisplayCaptureSpec: @unchecked Sendable {
+        let index: Int
+        let displayID: CGDirectDisplayID
+        let filter: SCContentFilter
+        let cfg: SCStreamConfiguration
+    }
+
+    @inline(never)
+    private static func captureDisplayBatch(_ batch: [DisplayCaptureSpec]) async -> [(Int, CGDirectDisplayID, CGImage)] {
+        if batch.count == 1, let s = batch.first {
+            do {
+                let img = try await SCScreenshotManager.captureImage(contentFilter: s.filter, configuration: s.cfg)
+                return [(s.index, s.displayID, img)]
+            } catch {
+                MSnipLog.warning(.capture, "SCScreenshotManager capture failed", error: error)
+                return []
+            }
+        }
+        return await withTaskGroup(of: (Int, CGDirectDisplayID, CGImage)?.self) { group in
+            for s in batch {
+                group.addTask {
+                    guard let img = try? await SCScreenshotManager.captureImage(contentFilter: s.filter, configuration: s.cfg) else {
+                        return nil
+                    }
+                    return (s.index, s.displayID, img)
+                }
+            }
+            var out: [(Int, CGDirectDisplayID, CGImage)] = []
+            for await item in group { if let item { out.append(item) } }
+            return out
+        }
+    }
+
     @MainActor
     private static func captureViaScreenCaptureKit(screens: [NSScreen]) async -> [ScreenSnapshot]? {
         guard let filterMap = await ensureDisplayFilters(for: screens) else { return nil }
 
-        struct CaptureSpec: @unchecked Sendable {
-            let index: Int
-            let displayID: CGDirectDisplayID
-            let filter: SCContentFilter
-            let cfg: SCStreamConfiguration
-        }
-
-        var specs: [CaptureSpec] = []
+        var specs: [DisplayCaptureSpec] = []
         for (idx, screen) in screens.enumerated() {
             guard let id = screenDisplayID(screen), let filter = filterMap[id] else { continue }
             let cfg = SCStreamConfiguration()
@@ -235,57 +261,23 @@ enum ScreenCapturer {
             cfg.pixelFormat = kCVPixelFormatType_32BGRA
             cfg.showsCursor = false
             cfg.capturesAudio = false
-            specs.append(CaptureSpec(index: idx, displayID: id, filter: filter, cfg: cfg))
+            specs.append(DisplayCaptureSpec(index: idx, displayID: id, filter: filter, cfg: cfg))
         }
         guard !specs.isEmpty else { return nil }
 
-        if specs.count == 1 {
-            let s = specs[0]
-            do {
-                let img = try await SCScreenshotManager.captureImage(contentFilter: s.filter, configuration: s.cfg)
-                return [ScreenSnapshot(screen: screens[s.index], displayID: s.displayID, cgImage: img)]
-            } catch {
-                MSnipLog.warning(.capture, "SCScreenshotManager capture failed; retrying with fresh filters", error: error)
-            }
-            // 若旧缓存 filter 因显示器状态变更失效，清理重试一次
-            cachedDisplayFilters.removeAll()
-            guard let fresh = await ensureDisplayFilters(for: screens), let f2 = fresh[s.displayID] else { return nil }
-            do {
-                let img2 = try await SCScreenshotManager.captureImage(contentFilter: f2, configuration: s.cfg)
-                return [ScreenSnapshot(screen: screens[s.index], displayID: s.displayID, cgImage: img2)]
-            } catch {
-                MSnipLog.error(.capture, "SCScreenshotManager retry failed", error: error)
-                return nil
-            }
-        }
-
-        let captureBatch: ([CaptureSpec]) async -> [(Int, CGDirectDisplayID, CGImage)] = { batch in
-            await withTaskGroup(of: (Int, CGDirectDisplayID, CGImage)?.self) { group in
-                for s in batch {
-                    group.addTask {
-                        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: s.filter, configuration: s.cfg) else {
-                            return nil
-                        }
-                        return (s.index, s.displayID, img)
-                    }
-                }
-                var out: [(Int, CGDirectDisplayID, CGImage)] = []
-                for await item in group { if let item { out.append(item) } }
-                return out
-            }
-        }
-        var capturedPairs = await captureBatch(specs)
+        var capturedPairs = await captureDisplayBatch(specs)
         if capturedPairs.count < specs.count {
-            MSnipLog.warning(.capture, "Multi-display capture got \(capturedPairs.count)/\(specs.count) displays; retrying with fresh filters")
+            MSnipLog.warning(.capture, "Display capture got \(capturedPairs.count)/\(specs.count) displays; retrying with fresh filters")
             cachedDisplayFilters.removeAll()
             if let fresh = await ensureDisplayFilters(for: screens) {
-                let refreshedSpecs = specs.compactMap { s -> CaptureSpec? in
+                let refreshedSpecs = specs.compactMap { s -> DisplayCaptureSpec? in
                     guard let f = fresh[s.displayID] else { return nil }
-                    return CaptureSpec(index: s.index, displayID: s.displayID, filter: f, cfg: s.cfg)
+                    return DisplayCaptureSpec(index: s.index, displayID: s.displayID, filter: f, cfg: s.cfg)
                 }
-                if !refreshedSpecs.isEmpty { capturedPairs = await captureBatch(refreshedSpecs) }
+                if !refreshedSpecs.isEmpty { capturedPairs = await captureDisplayBatch(refreshedSpecs) }
             }
         }
+        guard !capturedPairs.isEmpty else { return nil }
         return capturedPairs.compactSorted { $0.0 < $1.0 }.map { ScreenSnapshot(screen: screens[$0.0], displayID: $0.1, cgImage: $0.2) }
     }
 
@@ -370,6 +362,7 @@ final class RegionStreamSampler {
         onFrameBackground: @escaping @Sendable (CGImage) -> Void,
         onPixelBufferBackground: (@Sendable (CVPixelBuffer) -> Void)? = nil,
         onAudioSampleBackground: (@Sendable (CMSampleBuffer) -> Void)? = nil,
+        onStreamInterrupted: (@Sendable (Error) -> Void)? = nil,
         onError: @escaping @MainActor (String) -> Void
     ) {
         stopped = false
@@ -466,7 +459,8 @@ final class RegionStreamSampler {
                     cachesLastFrame: !losslessBGRA,
                     onFrame: onFrameBackground,
                     onPixelBuffer: onPixelBufferBackground,
-                    onAudioSample: wantAudio ? onAudioSampleBackground : nil
+                    onAudioSample: wantAudio ? onAudioSampleBackground : nil,
+                    onStreamInterrupted: onStreamInterrupted
                 )
                 let stream = SCStream(filter: filter, configuration: cfg, delegate: proxy)
                 try stream.addStreamOutput(proxy, type: .screen, sampleHandlerQueue: self.captureQueue)
@@ -488,7 +482,7 @@ final class RegionStreamSampler {
                 self.outputProxy = proxy
                 self.activeStream = stream
             } catch {
-                if !self.stopped {
+                if !self.stopped, self.sessionGen == myGen {
                     MSnipLog.error(.capture, "Region stream failed to start", error: error)
                     onError(L("启动实时画面采集流失败：%@", error.localizedDescription))
                 }
@@ -524,6 +518,7 @@ private final class StreamOutputProxy: NSObject, SCStreamOutput, SCStreamDelegat
     private let onFrame: @Sendable (CGImage) -> Void
     private let onPixelBuffer: (@Sendable (CVPixelBuffer) -> Void)?
     private let onAudioSample: (@Sendable (CMSampleBuffer) -> Void)?
+    private let onStreamInterrupted: (@Sendable (Error) -> Void)?
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastEmitMediaTime: TimeInterval = 0
     private var replayToken: UInt64 = 1
@@ -535,18 +530,25 @@ private final class StreamOutputProxy: NSObject, SCStreamOutput, SCStreamDelegat
         cachesLastFrame: Bool,
         onFrame: @escaping @Sendable (CGImage) -> Void,
         onPixelBuffer: (@Sendable (CVPixelBuffer) -> Void)?,
-        onAudioSample: (@Sendable (CMSampleBuffer) -> Void)?
+        onAudioSample: (@Sendable (CMSampleBuffer) -> Void)?,
+        onStreamInterrupted: (@Sendable (Error) -> Void)? = nil
     ) {
         self.captureQueue = captureQueue
         self.cachesLastFrame = cachesLastFrame
         self.onFrame = onFrame
         self.onPixelBuffer = onPixelBuffer
         self.onAudioSample = onAudioSample
+        self.onStreamInterrupted = onStreamInterrupted
     }
 
-    /// 系统中途终止采集流（权限被撤销、显示器断开等）时只记录日志，不改变既有会话行为
+    /// 系统中途终止采集流（权限被撤销、显示器断开、点击系统停止共享等）时记录日志，并按需通知长录屏抢救保存
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        MSnipLog.error(.capture, "Region stream stopped by system", error: error)
+        // 和视频帧、stopAndClear 串行，避免在委托线程读取采集队列的状态。
+        captureQueue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            MSnipLog.error(.capture, "Region stream stopped by system", error: error)
+            self.onStreamInterrupted?(error)
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {

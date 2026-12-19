@@ -8,12 +8,13 @@ func testVisionWorkerAndIdleGuards() {
 
     // 1. VisionWorkerRequestHeader 编解码与防越界校验
     let hdr = VisionWorkerRequestHeader(
-        op: .ocr, exactCodeMode: true, detectBarcodes: true,
+        op: .ocr, exactCodeMode: true, detectBarcodes: true, includeCharBoxes: true,
         width: 120, height: 80, payloadLength: 120 * 80 * 4
     )
     let encodedHdr = hdr.encode()
     check(encodedHdr.count == VisionWorkerRequestHeader.byteSize, "请求头固定 20 字节")
     check(VisionWorkerRequestHeader.decode(encodedHdr) == hdr, "请求头往返编解码一致")
+    check(VisionWorkerRequestHeader.decode(encodedHdr)?.includeCharBoxes == true, "逐字边界标志位往返一致")
 
     var badMagic = encodedHdr
     badMagic[0] ^= 0xFF
@@ -28,7 +29,11 @@ func testVisionWorkerAndIdleGuards() {
     // 2. VisionWorkerResponse 往返编解码（含中文文本、条码与隐私框）
     let resp = VisionWorkerResponse(
         observations: [
-            OCRLineObservation(box: CGRect(x: 0.125, y: 0.25, width: 0.5, height: 0.125), text: "你好 MSnip 🚀"),
+            OCRLineObservation(
+                box: CGRect(x: 0.125, y: 0.25, width: 0.5, height: 0.125),
+                text: "你好 MSnip 🚀",
+                charEdges: [0.125, 0.2, 0.275, 0.3, 0.35, 0.4, 0.45, 0.5, 0.54, 0.58, 0.625]
+            ),
             OCRLineObservation(box: CGRect(x: 0.0, y: 0.75, width: 1.0, height: 0.25), text: "key = 12345")
         ],
         barcodes: ["https://example.com/qr", "CODE-128"],
@@ -64,6 +69,17 @@ func testVisionWorkerAndIdleGuards() {
     check(rebuilt != nil && rebuilt?.width == w && rebuilt?.height == h, "makeCGImage 重建尺寸一致")
     let reExtracted = VisionWorkerCodec.extractRGBA(from: rebuilt!)
     check(reExtracted?.data == extracted?.data, "RGBA 往返像素零失真")
+
+    // 大图（≥ 256 KB）走匿名 mmap/munmap 通道往返校验
+    let lw = 512, lh = 256
+    let lCtx = CGContext(data: nil, width: lw, height: lh, bitsPerComponent: 8, bytesPerRow: lw * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    lCtx.setFillColor(CGColor(colorSpace: cs, components: [0.1, 0.4, 0.9, 1.0])!)
+    lCtx.fill(CGRect(x: 0, y: 0, width: lw, height: lh))
+    let largeImg = lCtx.makeImage()!
+    let largeRGBA = VisionWorkerCodec.extractRGBA(from: largeImg)
+    check(largeRGBA != nil && largeRGBA?.data.count == lw * lh * 4, "大图 mmap RGBA 字节数精确")
+    let largeRebuilt = VisionWorkerCodec.makeCGImage(rgba: largeRGBA!.data, width: lw, height: lh)
+    check(largeRebuilt?.width == lw && largeRebuilt?.height == lh, "大图 mmap RGBA 重建尺寸一致")
 
     // 4. ShelfTriggerGeometry 顶边 2pt 感应条几何与 hitsTopCenterTrigger 对齐
     for scr in [CGRect(x: 0, y: 0, width: 1440, height: 900), CGRect(x: -1920, y: 0, width: 1920, height: 1080), CGRect(x: 0, y: 0, width: 3440, height: 1440)] {

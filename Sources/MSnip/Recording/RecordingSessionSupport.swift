@@ -2,9 +2,193 @@ import AppKit
 import CoreGraphics
 import Foundation
 import MSnipCore
+import QuartzCore
 
-/// 选区录屏扩展：录前微调选区交互、麦克风旁白权限切换与 MP4/GIF 统一后期剪辑浮窗交接
+enum RecordingAutoStopReason {
+    case lowDisk
+    case systemSleep
+    case streamInterrupted
+
+    func savedNotice(for format: RecordingFormat) -> String {
+        switch self {
+        case .lowDisk:           return L("磁盘空间不足，已自动保存 %@", format.badgeTitle)
+        case .systemSleep:       return L("系统即将休眠，已自动保存 %@", format.badgeTitle)
+        case .streamInterrupted: return L("录屏中断，已自动保存 %@", format.badgeTitle)
+        }
+    }
+}
+
+struct RecordingGuardState {
+    var sleepActivity: NSObjectProtocol?
+    var willSleepObserver: NSObjectProtocol?
+    var lastDiskCheckAt: TimeInterval = 0
+    var activeFPSTag: String = ""
+}
+
+/// 选区录屏扩展：长录屏防休眠/磁盘守卫/异常抢救落盘、录前微调选区交互、麦克风权限切换与后期剪辑交接
 extension RegionRecordingSession {
+    func beginRecordingGuards(fpsTag: String) {
+        endRecordingGuards()
+        guardState.activeFPSTag = fpsTag
+        guardState.lastDiskCheckAt = CACurrentMediaTime()
+        guardState.sleepActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled, .userInitiated],
+            reason: "MSnip screen recording"
+        )
+        guardState.willSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.closed, self.controlBar.isRecording, !self.controlBar.isEncoding else { return }
+                MSnipLog.warning(.recording, "System will sleep during recording; auto-saving captured clip")
+                self.stopForAutoReason(.systemSleep)
+            }
+        }
+    }
+
+    func endRecordingGuards() {
+        if let act = guardState.sleepActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            guardState.sleepActivity = nil
+        }
+        if let obs = guardState.willSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            guardState.willSleepObserver = nil
+        }
+    }
+
+    func activeRecordingStatusText() -> String {
+        L("正在录制 %@%@ · 框内可直接点击操作", controlBar.format.badgeTitle, guardState.activeFPSTag)
+    }
+
+    func checkRecordingLimitsAndDisk(duration: TimeInterval) {
+        let fmt = controlBar.format
+        if let limit = recordingOptions.maxDurationSeconds(for: fmt), duration >= limit {
+            finalizeRecording(saveMode: .copy)
+            return
+        }
+        guard fmt == .mp4, let enc = encoder else { return }
+        let now = CACurrentMediaTime()
+        guard now - guardState.lastDiskCheckAt >= 5.0 else { return }
+        guardState.lastDiskCheckAt = now
+        let curBytes = Int64((try? FileManager.default.attributesOfItem(atPath: enc.outputURL.path)[.size] as? NSNumber)?.int64Value ?? 0)
+        let needsMix = enc.options.mp4AudioTrackMode == .mixed && enc.options.captureSystemAudio && enc.options.captureMicrophone
+        let tempDir = enc.outputURL.deletingLastPathComponent()
+        let saveDir = ClipboardAndSave.resolveQuickSaveDirectory(preferred: saveDirHint)
+        let lowTemp = RecordingDiskGuard.availableBytes(for: tempDir).map {
+            RecordingDiskGuard.shouldStopForLowDisk(availableBytes: $0, currentFileBytes: curBytes, needsMixRemux: needsMix)
+        } ?? false
+        var lowSave = false
+        let tempVol = (try? tempDir.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        let saveVol = (try? saveDir.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        if tempVol == nil || saveVol == nil || tempVol != saveVol {
+            lowSave = RecordingDiskGuard.availableBytes(for: saveDir).map {
+                RecordingDiskGuard.shouldStopForLowDisk(availableBytes: $0, currentFileBytes: curBytes, needsMixRemux: true)
+            } ?? false
+        }
+        if lowTemp || lowSave {
+            MSnipLog.warning(.recording, "Auto-stopping MP4 due to low disk space (cur=\(curBytes))")
+            stopForAutoReason(.lowDisk)
+        }
+    }
+
+    func handleStreamError(_ message: String) {
+        // 采集队列发出的错误到达主线程时，手动结束或系统休眠可能已开始封装。
+        guard !closed, controlBar.isRecording, !controlBar.isEncoding, let enc = encoder else { return }
+        if enc.capturedFrameCount > 0 {
+            stopForAutoReason(.streamInterrupted)
+            return
+        }
+        ToastHUD.show(message: message, logFailure: false, essential: true)
+        cancel()
+    }
+
+    func stopForAutoReason(_ reason: RecordingAutoStopReason) {
+        guard controlBar.isRecording else { return }
+        finalizeRecording(saveMode: .quickSave, autoStop: reason)
+    }
+
+    /// 只有目标写入成功后才生成自动保存通知。异常录屏保留在恢复目录，不覆盖剪贴板。
+    func deliverRecording(_ url: URL, format: RecordingFormat, mode: RecordingSaveMode,
+                          autoStop: RecordingAutoStopReason? = nil, mixResult: MP4AudioTrackMixer.Result = .notNeeded) {
+        let warning = mixResult == .keptOriginal ? L("混音失败，已保留独立音轨") : nil
+        func complete(_ file: URL, _ destination: Destination, _ message: String? = nil) {
+            var notice = message
+            if let warning {
+                let status = message ?? (destination == .copied ? L("已复制") : L("已保存"))
+                notice = status + " · " + warning
+            }
+            finishSession(.finished(file, format, destination, notice: notice))
+        }
+        switch mode {
+        case .trim:
+            presentTrimSheet(videoURL: url, format: format)
+            if let warning { ToastHUD.show(message: warning, essential: true) }
+            return
+        case .quickSave:
+            if let saved = quickSaveMedia(tempURL: url, format: format) {
+                complete(saved, .saved, autoStop?.savedNotice(for: format))
+                return
+            }
+            if autoStop != nil {
+                let recovered = recoverRecording(url)
+                let message = recovered == url
+                    ? L("自动保存失败，%@ 仍在临时目录，请尽快另存", format.badgeTitle)
+                    : L("自动保存失败，请另存 %@", format.badgeTitle)
+                complete(recovered, .recovered, message)
+                return
+            }
+        case .saveAs:
+            if let saved = Self.promptSaveMedia(tempURL: url, format: format, preferred: saveDirHint) {
+                complete(saved, .saved)
+                return
+            }
+        case .copy: break
+        }
+        ClipboardAndSave.copyMediaFileToClipboard(fileURL: url)
+        complete(url, .copied)
+    }
+
+    private static let retainedClipsKey = "MSnipRetainedTemporaryRecordings"
+
+    private func recoverRecording(_ url: URL) -> URL {
+        let fm = FileManager.default
+        let target = recoveryDirectory.appendingPathComponent(url.lastPathComponent)
+        do {
+            try fm.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
+            try fm.moveItem(at: url, to: target)
+            return target
+        } catch {
+            MSnipLog.warning(.recording, "Cannot move recording into recovery folder", error: error)
+            // 原目录也可能无法改名。只记下程序生成的文件名，重启后清理时仍跳过原片。
+            var retained = recoveryDefaults.stringArray(forKey: Self.retainedClipsKey) ?? []
+            retained.append(url.lastPathComponent)
+            recoveryDefaults.set(retained, forKey: Self.retainedClipsKey)
+            return url
+        }
+    }
+
+    /// 清理超过 2 小时的历史临时录屏文件，避免仅复制不另存的 GIF/MP4 长期堆积
+    func pruneStaleTempClips(in dir: URL, maxAgeSeconds: TimeInterval = 7200) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey]) else {
+            return
+        }
+        let retained = recoveryDefaults.stringArray(forKey: Self.retainedClipsKey) ?? []
+        let remaining = retained.filter { name in urls.contains { $0.lastPathComponent == name } }
+        if remaining.count != retained.count { recoveryDefaults.set(remaining, forKey: Self.retainedClipsKey) }
+        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
+        for url in urls {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("MSnip-") || name.hasPrefix(".msnip-"), !remaining.contains(name),
+                  let file = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  file.isRegularFile == true, let mtime = file.contentModificationDate, mtime < cutoff else { continue }
+            try? fm.removeItem(at: url)
+        }
+    }
+
     /// 暂停 3-2-1 倒计时进入「录前微调模式」：边框 8 向手柄可拖拽缩放/移动选区，同时可改 GIF/MP4 与开关麦克风
     func enterPreRecordAdjustMode() {
         guard !controlBar.isRecording, !controlBar.isEncoding, let screen = targetScreen else { return }
@@ -193,26 +377,47 @@ extension RegionRecordingSession {
             guard let self else { return }
             self.trimController = nil
             switch res {
-            case .copy(let u, let outFmt):
-                ClipboardAndSave.copyMediaFileToClipboard(fileURL: u)
-                self.finishSession(.copiedFile(u, outFmt))
-            case .quickSave(let u, let outFmt):
-                if let saved = self.quickSaveMedia(tempURL: u, format: outFmt) {
-                    self.finishSession(.savedFile(saved.url, outFmt, saved.dir))
-                } else {
-                    ClipboardAndSave.copyMediaFileToClipboard(fileURL: u)
-                    self.finishSession(.copiedFile(u, outFmt))
-                }
-            case .saveAs(let u, let outFmt):
-                if let saved = self.promptSaveMedia(tempURL: u, format: outFmt) {
-                    self.finishSession(.savedFile(saved.url, outFmt, saved.dir))
-                } else {
-                    ClipboardAndSave.copyMediaFileToClipboard(fileURL: u)
-                    self.finishSession(.copiedFile(u, outFmt))
-                }
+            case .copy(let u, let outFmt): self.deliverRecording(u, format: outFmt, mode: .copy)
+            case .quickSave(let u, let outFmt): self.deliverRecording(u, format: outFmt, mode: .quickSave)
+            case .saveAs(let u, let outFmt): self.deliverRecording(u, format: outFmt, mode: .saveAs)
             case .cancel:
                 try? FileManager.default.removeItem(at: videoURL)
                 self.finishSession(.cancelled)
+            }
+        }
+    }
+}
+
+extension AppController {
+    func presentRecording(_ url: URL, format: RecordingFormat, destination: RegionRecordingSession.Destination,
+                          notice: String? = nil) {
+        shelfController.recordMediaFile(url)
+        if destination == .saved {
+            config.recordSaveDirectory(url.deletingLastPathComponent().path)
+            config.save()
+        }
+        let copied = destination == .copied
+        if notice == nil, destination != .recovered, config.quickAccessMode.shouldShow(for: .fileOrRecording) {
+            quickAccessOverlay.presentMediaFile(url: url, format: format, statusPrefix: copied ? L("已复制") : L("已保存"))
+            return
+        }
+        if copied, notice == nil {
+            let kb = ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) / 1024
+            ToastHUD.show(message: L("%@ 已复制到剪贴板 (%@ KB) · 可直接粘贴发送", format.badgeTitle, max(1, kb)))
+            return
+        }
+        let recover = destination == .recovered
+        ToastHUD.show(
+            message: notice ?? L("✓ 已保存 %@ 录屏文件", format.badgeTitle),
+            subtitle: url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"),
+            actionTitle: recover ? L("另存为…") : L("在访达中显示 ›"),
+            logFailure: false, essential: notice != nil
+        ) { [weak self] in
+            guard recover, let self else { ClipboardAndSave.revealInFinder(url); return }
+            if let saved = RegionRecordingSession.promptSaveMedia(tempURL: url, format: format, preferred: nil) {
+                self.presentRecording(saved, format: format, destination: .saved)
+            } else {
+                ClipboardAndSave.revealInFinder(url)
             }
         }
     }
@@ -340,12 +545,7 @@ final class RecordingFrameAdjustView: NSView {
             ctx.setFillColor(MSnipUITheme.accent.withAlphaComponent(0.08).cgColor)
             ctx.fill(CGRect(x: round(c.x - 6), y: round(c.y - 6), width: 12, height: 12))
             let hr = CGRect(x: round(c.x - 4.5), y: round(c.y - 4.5), width: 9, height: 9)
-            let p = CGPath(roundedRect: hr, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil)
-            ctx.setFillColor(NSColor.white.cgColor)
-            ctx.addPath(p); ctx.fillPath()
-            ctx.setStrokeColor(MSnipUITheme.accent.cgColor)
-            ctx.setLineWidth(1.6)
-            ctx.addPath(p); ctx.strokePath()
+            ctx.drawRoundedRect(hr, radius: 2.5, fill: NSColor.white.cgColor, stroke: MSnipUITheme.accent.cgColor, lineWidth: 1.6)
         }
 
         // 3) 左下角实时物理像素尺寸微标
@@ -356,9 +556,7 @@ final class RecordingFrameAdjustView: NSView {
         let tw = ceil(GeekTheme.measureTextWidth(text, font: font)) + 14
         if r.width > tw + 20 && r.height > 40 {
             let badge = CGRect(x: r.minX + 8, y: r.maxY - 26, width: tw, height: 18)
-            let bp = CGPath(roundedRect: badge, cornerWidth: 5, cornerHeight: 5, transform: nil)
-            ctx.setFillColor(MSnipUITheme.rgba(0x141A26CC).cgColor)
-            ctx.addPath(bp); ctx.fillPath()
+            ctx.fillRoundedRect(badge, radius: 5, color: MSnipUITheme.rgba(0x141A26CC).cgColor)
             GeekTheme.drawText(text, in: badge, font: font, color: .white, align: .center)
         }
         ctx.restoreGState()

@@ -400,8 +400,8 @@ final class ImageInlineEditorView: NSView {
         setManualZoom(1.0, anchorInWindow: nil)
     }
 
-    /// 供宿主窗口在编辑态拦截 ⌘/⌃+滚轮 与双指捏合缩放
-    func handleZoomEvent(_ event: NSEvent) -> Bool {
+    /// 供宿主窗口在编辑态拦截 ⌘/⌃+滚轮、双指捏合缩放，以及失焦后的 Esc / ↩ 快捷操作
+    func handleEvent(_ event: NSEvent, in window: NSWindow) -> Bool {
         guard isActive else { return false }
         switch event.type {
         case .scrollWheel where !event.modifierFlags.intersection([.command, .control]).isEmpty:
@@ -411,15 +411,33 @@ final class ImageInlineEditorView: NSView {
         case .magnify:
             setManualZoom(currentZoom * max(0.25, 1.0 + event.magnification), anchorInWindow: event.locationInWindow)
             return true
+        case .keyDown where event.shortcutModifiers.isEmpty:
+            if let tv = window.firstResponder as? NSTextView {
+                guard event.keyCode == 53, annotationCanvas?.textField == nil, !tv.hasMarkedText() else { return false }
+                window.makeFirstResponder(nil)
+                return true
+            }
+            if window.firstResponder is PinAnnotationCanvasView || window.firstResponder is PinCropOverlayView {
+                return false
+            }
+            if event.keyCode == 53 {
+                if let crop = cropOverlay { crop.onCancelCrop?() } else { cancelAndExit() }
+                return true
+            }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                if let crop = cropOverlay { crop.commitCurrentCrop() } else { commitPrimaryAction() }
+                return true
+            }
+            return false
         default:
             return false
         }
     }
 
-    /// 供宿主窗口复用的编辑态快捷键路由；返回 `nil` 时交回 `super.performKeyEquivalent`
+    /// 供宿主窗口复用的编辑态 ⌘ 快捷键路由；返回 `nil` 时交回 `super.performKeyEquivalent`
     func handleKeyEquivalent(_ event: NSEvent, in window: NSWindow) -> Bool? {
         guard isActive else { return nil }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command && ch == "w" { window.close(); return true }
         if flags == .command || flags == [.command, .shift] {
@@ -441,9 +459,6 @@ final class ImageInlineEditorView: NSView {
         }
         if window.firstResponder is NSTextView {
             if isSave { triggerSave(); return true }
-            if flags.isEmpty && event.keyCode == 53 && !(window.firstResponder?.nextResponder is PinAnnotationCanvasView) {
-                window.makeFirstResponder(nil); return true
-            }
             return nil
         }
         if let canvas = window.firstResponder as? PinAnnotationCanvasView {
@@ -455,8 +470,6 @@ final class ImageInlineEditorView: NSView {
         if window.firstResponder is PinCropOverlayView { return false }
         if isSave { triggerSave(); return true }
         if flags == .command && ch == "v" { return true }
-        if flags.isEmpty && event.keyCode == 53 { cancelAndExit(); return true }
-        if flags.isEmpty && (event.keyCode == 36 || event.keyCode == 76) { commitPrimaryAction(); return true }
         return nil
     }
 }

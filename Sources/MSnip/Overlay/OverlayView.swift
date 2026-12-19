@@ -15,9 +15,10 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     let watermarkPanel = OverlayWatermarkPanelView()
     var qrBanners: [OverlayQRBannerView] = []
     let saveMenu = OverlaySaveMenuView()
-    let caliperView = OverlayCaliperLayerView()
+    let caliperView = GeekCustomDrawView(flipped: true, passThrough: true)
+    var caliperMeasurement: PixelCaliperResult?
     let magnifierView = OverlayMagnifierLayerView()
-    let dimSnapView = OverlayDimAndSnapView()
+    var dimSnapView = OverlayDimAndSnapLayers()
     let hudPillView = OverlayHudPillView()
     let shortcutTipsView = OverlayShortcutTipsView()
     var inPlaceTranslateView: InPlaceTranslationOverlayView?
@@ -58,8 +59,12 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onCornerRadiusChanged: ((CGFloat) -> Void)?
     var isRecordingMode: Bool { toolbar.isRecordingMode }
     var quickLaunchMode: OverlayQuickLaunchMode = .standard
-    var canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap
-    var activePinCombo: KeyCombo?
+    var canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap {
+        didSet { shortcutTipsView.invalidateContent() }
+    }
+    var activePinCombo: KeyCombo? {
+        didSet { shortcutTipsView.invalidateContent() }
+    }
     var ocrPresentation: OCRDefaultPresentation = .silentCopy
     var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
     var translateAutoOpenDualPane: Bool = false
@@ -97,8 +102,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var lastMousePoint: CGPoint?
     var colorCopyFormat: ColorCopyFormat { didSet { syncMagnifierView() } }
     var showShortcutTips: Bool { didSet { syncShortcutTipsView() } }
-    /// 悬停时自动高亮窗口与控件；关闭后只能拖拽框选，单击不会选中（设置里的默认值，截图中可按键临时切换）
-    var autoSnapEnabled = true
+    var autoSnapEnabled: Bool
+    var autoSnapMode: AutoSnapMode { regionDetector.initialSnapMode.activeMode(enabled: autoSnapEnabled) }
     var lastHistorySelection: CGRect?
     var activeSideSlider: OverlaySideSliderMode?
     var isSaveMenuVisible = false
@@ -240,6 +245,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     ) {
         self.snapshot = snapshot
         self.regionDetector = regionDetector
+        self.autoSnapEnabled = regionDetector.initialSnapMode != .off
         self.hardwareCommandDown = hardwareCommandDown
         self.colorCopyFormat = colorCopyFormat
         self.showShortcutTips = showShortcutTips
@@ -340,15 +346,6 @@ extension OverlayView {
         }
     }
 
-    func autoSnapDirtyBounds(for rect: CGRect) -> CGRect {
-        let minX = min(rect.minX - 10, max(0, bounds.width - 390))
-        return CGRect(
-            x: minX,
-            y: rect.minY - 38,
-            width: max(rect.maxX - minX + 12, 380),
-            height: rect.height + 48
-        ).intersection(bounds)
-    }
 
     func selectionDirtyBounds(for rect: CGRect) -> CGRect {
         let pad: CGFloat = 14.0

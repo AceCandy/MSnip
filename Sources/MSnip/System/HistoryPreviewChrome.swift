@@ -99,7 +99,7 @@ final class PreviewStageView: NSView, NSDraggingSource {
 // MARK: - 缩放比例中心轻提示浮标
 
 @MainActor
-final class PreviewZoomHUD {
+struct PreviewZoomHUD {
     let view: GeekCustomDrawView
     private let label = NSTextField(labelWithString: "100%")
     private var fadeWork: DispatchWorkItem?
@@ -117,7 +117,7 @@ final class PreviewZoomHUD {
         view = v
     }
 
-    func flash(_ text: String, in parentBounds: NSRect) {
+    mutating func flash(_ text: String, in parentBounds: NSRect) {
         fadeWork?.cancel()
         label.stringValue = text
         let cellW = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 400, height: 30)).width ?? 52
@@ -125,19 +125,20 @@ final class PreviewZoomHUD {
         view.frame = NSRect(x: round(parentBounds.midX - w * 0.5), y: round(parentBounds.midY - h * 0.5), width: w, height: h)
         label.frame = NSRect(x: 0, y: 7, width: w, height: 18)
         view.isHidden = false; view.alphaValue = 1; view.needsDisplay = true
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+        let v = view
+        let work = DispatchWorkItem { [weak v] in
+            guard let v else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.22; self.view.animator().alphaValue = 0
-            }, completionHandler: { [weak self] in
-                MainActor.assumeIsolated { if self?.view.alphaValue == 0 { self?.view.isHidden = true } }
+                ctx.duration = 0.22; v.animator().alphaValue = 0
+            }, completionHandler: { [weak v] in
+                MainActor.assumeIsolated { if v?.alphaValue == 0 { v?.isHidden = true } }
             })
         }
         fadeWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)
     }
 
-    func cancel() { fadeWork?.cancel(); fadeWork = nil; view.isHidden = true; view.alphaValue = 0 }
+    mutating func cancel() { fadeWork?.cancel(); fadeWork = nil; view.isHidden = true; view.alphaValue = 0 }
 }
 
 // MARK: - 多图底部迷你缩略图胶片带
@@ -150,7 +151,8 @@ final class PreviewFilmstripView: NSView {
     var onSelectIndex: ((Int) -> Void)?
     private let scrollView = NSScrollView(frame: .zero)
     private let docView = GeekFlippedView(frame: .zero)
-    private var cells: [PreviewFilmstripCell] = []
+    private var cells: [GeekCustomDrawView] = []
+    private var thumbCGs: [CGImage?] = []
     private var selectedIndex: Int = 0
 
     override init(frame frameRect: NSRect) {
@@ -171,10 +173,17 @@ final class PreviewFilmstripView: NSView {
         self.selectedIndex = selectedIndex
         docView.subviews.forEach { $0.removeFromSuperview() }
         cells.removeAll(keepingCapacity: true)
+        thumbCGs.removeAll(keepingCapacity: true)
         for i in 0..<count {
-            let cell = PreviewFilmstripCell(index: i, title: titleAt(i), thumbnail: thumbnailAt(i))
-            cell.isSelected = (i == selectedIndex)
-            cell.onSelect = { [weak self] idx in self?.onSelectIndex?(idx) }
+            let title = titleAt(i)
+            thumbCGs.append(thumbnailAt(i)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let cell = GeekCustomDrawView(flipped: false, allowWindowDrag: false, tracksHover: true, pointingHandCursor: true)
+            cell.wantsLayer = true
+            cell.toolTip = title
+            cell.exposeButton(title)
+            cell.isToggledOn = (i == selectedIndex)
+            cell.onClick = { [weak self] in self?.onSelectIndex?(i) }
+            cell.onDraw = { [weak self] view, ctx, b in self?.drawCell(at: i, view: view, ctx: ctx, bounds: b) }
             docView.addSubview(cell)
             cells.append(cell)
         }
@@ -184,13 +193,14 @@ final class PreviewFilmstripView: NSView {
 
     func updateSelection(to index: Int) {
         selectedIndex = index
-        for (i, c) in cells.enumerated() { c.isSelected = (i == index) }
+        for (i, c) in cells.enumerated() { c.isToggledOn = (i == index) }
         scrollToSelected(animated: true)
     }
 
     func updateThumbnail(_ image: NSImage?, at index: Int) {
         guard cells.indices.contains(index) else { return }
-        cells[index].setThumbnail(image)
+        thumbCGs[index] = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        cells[index].needsDisplay = true
     }
 
     func layoutStrip() {
@@ -225,57 +235,15 @@ final class PreviewFilmstripView: NSView {
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = isDarkAppearance
-        let bg = dark ? MSnipUITheme.rgba(0x191E28FF) : MSnipUITheme.rgba(0xF3F6FAFF)
-        ctx.setFillColor(bg.cgColor); ctx.fill(bounds)
-        let sep = dark ? MSnipUITheme.rgba(0xFFFFFF18) : MSnipUITheme.rgba(0x00000014)
-        ctx.setFillColor(sep.cgColor)
-        ctx.fill(CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
-    }
-}
-
-private final class PreviewFilmstripCell: NSView {
-    let index: Int
-    var onSelect: ((Int) -> Void)?
-    var isSelected: Bool = false { didSet { if oldValue != isSelected { needsDisplay = true } } }
-    private var thumbCG: CGImage?
-    private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
-
-    init(index: Int, title: String, thumbnail: NSImage?) {
-        self.index = index
-        self.thumbCG = thumbnail?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        super.init(frame: .zero)
-        wantsLayer = true; toolTip = title
-        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel(title)
-    }
-
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    func setThumbnail(_ image: NSImage?) {
-        thumbCG = image?.cgImage(forProposedRect: nil, context: nil, hints: nil); needsDisplay = true
-    }
-
-    override func updateTrackingAreas() { super.updateTrackingAreas(); refreshBoundsTrackingArea() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onSelect?(index) }
-    }
-    override func accessibilityPerformPress() -> Bool { onSelect?(index); return true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = isDarkAppearance
+    private func drawCell(at index: Int, view: GeekCustomDrawView, ctx: CGContext, bounds: CGRect) {
+        let dark = view.isDarkAppearance
         let r = bounds.insetBy(dx: 1.5, dy: 1.5)
         let path = CGPath(roundedRect: r, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
         ctx.saveGState()
         ctx.addPath(path); ctx.clip()
         ctx.setFillColor((dark ? MSnipUITheme.rgba(0x252B37FF) : MSnipUITheme.rgba(0xDDE3ECFF)).cgColor)
         ctx.fill(r)
-        if let cg = thumbCG {
+        if thumbCGs.indices.contains(index), let cg = thumbCGs[index] {
             let iw = max(1, CGFloat(cg.width)), ih = max(1, CGFloat(cg.height))
             let sc = max(r.width / iw, r.height / ih)
             let dw = iw * sc, dh = ih * sc
@@ -288,9 +256,9 @@ private final class PreviewFilmstripCell: NSView {
 
         let stroke: CGColor
         let lw: CGFloat
-        if isSelected {
+        if view.isToggledOn {
             stroke = GeekTheme.accent.cgColor; lw = 2.0
-        } else if isHovered {
+        } else if view.isHovered {
             stroke = (dark ? MSnipUITheme.rgba(0xFFFFFF66) : MSnipUITheme.rgba(0x00000044)).cgColor; lw = 1.0
         } else {
             stroke = (dark ? MSnipUITheme.rgba(0xFFFFFF1F) : MSnipUITheme.rgba(0x00000018)).cgColor; lw = 0.75
@@ -298,6 +266,16 @@ private final class PreviewFilmstripCell: NSView {
         ctx.saveGState()
         ctx.setStrokeColor(stroke); ctx.setLineWidth(lw); ctx.addPath(path); ctx.strokePath()
         ctx.restoreGState()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = isDarkAppearance
+        let bg = dark ? MSnipUITheme.rgba(0x191E28FF) : MSnipUITheme.rgba(0xF3F6FAFF)
+        ctx.setFillColor(bg.cgColor); ctx.fill(bounds)
+        let sep = dark ? MSnipUITheme.rgba(0xFFFFFF18) : MSnipUITheme.rgba(0x00000014)
+        ctx.setFillColor(sep.cgColor)
+        ctx.fill(CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
     }
 }
 
@@ -321,7 +299,7 @@ final class HistoryPreviewPanel: NSPanel {
             if case .panning = dragState { NSCursor.pop() }
             if middlePanStart != nil { NSCursor.pop(); middlePanStart = nil }
             dragState = .none
-            if owner?.inlineEditor?.handleZoomEvent(event) == true { return }
+            if owner?.inlineEditor?.handleEvent(event, in: self) == true { return }
             super.sendEvent(event)
             return
         }
@@ -414,7 +392,7 @@ final class HistoryPreviewPanel: NSPanel {
     }
 
     private func handleSingleKeyShortcut(_ event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let mods = event.shortcutModifiers
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods == .shift && ch == "r" { owner?.rotateCurrent(clockwise: false); return true }
         if mods == .shift && (ch == "=" || ch == "+") { owner?.stepZoom(1); return true }
@@ -423,7 +401,10 @@ final class HistoryPreviewPanel: NSPanel {
         if event.keyCode == 49, let focus = firstResponder as? NSView, let header = owner?.header,
            focus.isDescendant(of: header), !focus.isHiddenOrHasHiddenAncestor { return false }
         switch event.keyCode {
-        case 53, 49: close(); return true
+        case 53:
+            if owner?.liveImageView?.hasSelection == true { owner?.clearLiveTextSelection(); return true }
+            close(); return true
+        case 49: close(); return true
         case 123: owner?.handleHorizontalArrow(-1); return true
         case 124: owner?.handleHorizontalArrow(1); return true
         case 126: if owner?.canPanCanvas == true { owner?.scrollBy(dx: 0, dy: -140); return true }
@@ -453,9 +434,9 @@ final class HistoryPreviewPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let handled = owner?.inlineEditor?.handleKeyEquivalent(event, in: self) { return handled }
         if owner?.isEditing == true { return super.performKeyEquivalent(with: event) }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if flags.subtracting([.numericPad, .function]) == .command && (event.keyCode == 36 || event.keyCode == 76) {
+        if flags == .command && (event.keyCode == 36 || event.keyCode == 76) {
             if !event.isARepeat { owner?.copyCurrent(closeAfterCopy: true) }
             return true
         }

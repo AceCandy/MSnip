@@ -134,6 +134,9 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
             return bcp47ForSpeech(hint)
         }
         let sample = String(text.prefix(400))
+        if let fast = TranslationTargetLang.fastDetectLanguage(sample) {
+            return bcp47ForSpeech(fast)
+        }
         let normalized = TranslationTargetLang.normalizedForLanguageDetection(sample)
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(normalized.isEmpty ? sample : normalized)

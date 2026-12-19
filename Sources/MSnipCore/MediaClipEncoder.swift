@@ -63,6 +63,8 @@ public final class MediaClipEncoder: @unchecked Sendable {
     private var gifFrameCount = 0
     private var forceNextGIF = false
     private var mp4Stats = MP4FrameStatistics()
+    private var mixResult: MP4AudioTrackMixer.Result = .notNeeded
+    public var audioMixResult: MP4AudioTrackMixer.Result { lock.withLock { mixResult } }
     public var capturedFrameCount: Int { lock.withLock { format == .gif ? gifFrameCount : mp4Stats.written } }
     public var mp4FrameStatistics: MP4FrameStatistics { lock.withLock { mp4Stats } }
     public func allowImmediateNextFrame() { lock.withLock { forceNextGIF = true } }
@@ -181,7 +183,8 @@ public final class MediaClipEncoder: @unchecked Sendable {
         case .gif:
             guard gifSpooler.frameCount < maxGIFFrames else { return }
             let bypass = forceNextGIF; forceNextGIF = false
-            if !bypass, let prev = gifSpooler.lastFrameTime, (elapsed - prev) < gifMinInterval { return }
+            // 20 fps 的相邻时间戳相减可能比 0.05 秒略小，给单调时钟留 1 微秒舍入余量。
+            if !bypass, let prev = gifSpooler.lastFrameTime, elapsed - prev + 0.000_001 < gifMinInterval { return }
             if gifSpooler.append(cgImage, elapsed: elapsed) { gifFrameCount = gifSpooler.frameCount }
 
         case .mp4:
@@ -365,7 +368,10 @@ public final class MediaClipEncoder: @unchecked Sendable {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             writer.finishWriting { cont.resume() }
         }
-        let cancelled: Bool = { lock.lock(); defer { lock.unlock() }; return isCancelled }()
+        let (cancelled, hadSysAudio, hadMicAudio): (Bool, Bool, Bool) = {
+            lock.lock(); defer { lock.unlock() }
+            return (isCancelled, lastAudioPTS.isValid, lastMicAudioPTS.isValid)
+        }()
         if writer.status != .completed || cancelled {
             if !cancelled {
                 MSnipLog.error(.recording, "MP4 finishWriting failed (status=\(writer.status.rawValue))", error: writer.error)
@@ -373,7 +379,16 @@ public final class MediaClipEncoder: @unchecked Sendable {
             try? FileManager.default.removeItem(at: outputURL)
             return nil
         }
-        return outputURL
+        if options.mp4AudioTrackMode == .mixed, aInput != nil, mInput != nil {
+            var activeIndices: [Int] = []
+            if hadSysAudio { activeIndices.append(0) }
+            if hadMicAudio { activeIndices.append(1) }
+            if !activeIndices.isEmpty {
+                let result = await MP4AudioTrackMixer.mixToSingleTrackIfNeeded(sourceURL: outputURL, activeTrackIndices: activeIndices)
+                lock.withLock { mixResult = result }
+            }
+        }
+        return lock.withLock { isCancelled ? nil : outputURL }
     }
 }
 
@@ -472,6 +487,13 @@ final class GIFDiskSpooler: @unchecked Sendable {
         return true
     }
 
+    /// GIF 以百分之一秒计时。对齐相邻时间点再相减，避免 6 fps 的每帧都变成 0.17 秒。
+    static func frameTiming(from start: TimeInterval, to end: TimeInterval) -> CFDictionary {
+        let delay = ((end * 100).rounded() - (start * 100).rounded()) / 100
+        let timing = [kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay]
+        return [kCGImagePropertyGIFDictionary: timing] as CFDictionary
+    }
+
     func finalizeGIF(to outputURL: URL, totalElapsed: TimeInterval) -> URL? {
         let frames: [FrameMeta] = {
             lock.lock()
@@ -496,7 +518,7 @@ final class GIFDiskSpooler: @unchecked Sendable {
         defer { try? readHandle.close() }
         let cs = ColorSpaces.sRGB
         func cancelled() -> Bool { lock.withLock { isCancelled } }
-        func readFrame(_ i: Int) -> SparseGIF.Frame? {
+        @inline(never) func readFrame(_ i: Int) -> SparseGIF.Frame? {
             let m = frames[i]
             guard !cancelled(), (try? readHandle.seek(toOffset: m.offset)) != nil,
                   let chunk = try? readHandle.read(upToCount: m.byteCount), chunk.count == m.byteCount else { return nil }
@@ -507,10 +529,9 @@ final class GIFDiskSpooler: @unchecked Sendable {
                                       bytesPerRow: m.width * 4, space: cs,
                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-            let rawDelay = (i + 1 < frames.count) ? (frames[i + 1].time - m.time) : max(0.10, totalElapsed - m.time)
-            let delay = min(1.5, max(0.06, rawDelay))
-            let timing = [kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay]
-            return SparseGIF.Frame(rgba: raw, image: image, properties: [kCGImagePropertyGIFDictionary: timing] as CFDictionary)
+            let next = i + 1 < frames.count ? frames[i + 1].time : totalElapsed
+            let end = min(m.time + 1.5, max(m.time + 0.05, next))
+            return SparseGIF.Frame(rgba: raw, image: image, properties: Self.frameTiming(from: m.time, to: end))
         }
 
         let budget = 16 * 1024 * 1024
@@ -636,6 +657,19 @@ public enum MP4FrameRateMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// MP4 同时开启系统音频与麦克风时的音轨封装模式
+public enum MP4AudioTrackMode: String, CaseIterable, Codable, Sendable {
+    case mixed = "mixed"
+    case separate = "separate"
+
+    public var title: String {
+        switch self {
+        case .mixed:    return L("混音单轨")
+        case .separate: return L("独立双轨")
+        }
+    }
+}
+
 /// 选区录屏可调参数模型（支持持久化、旧配置无损迁移与跨会话生效）
 public struct RecordingOptions: Equatable, Codable, Sendable {
     public var gifFPS: Int = 12
@@ -643,6 +677,7 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
     public var mp4FPS: Int = 30
     public var mp4FPSMode: MP4FrameRateMode = .fps30
     public var mp4Resolution: MP4ResolutionPreset = .high
+    public var mp4AudioTrackMode: MP4AudioTrackMode = .mixed
     public var showsCursor: Bool = true
     public var captureSystemAudio: Bool = false
     public var captureMicrophone: Bool = false
@@ -653,6 +688,7 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
         mp4FPS: Int = 30,
         mp4FPSMode: MP4FrameRateMode = .fps30,
         mp4Resolution: MP4ResolutionPreset = .high,
+        mp4AudioTrackMode: MP4AudioTrackMode = .mixed,
         showsCursor: Bool = true,
         captureSystemAudio: Bool = false,
         captureMicrophone: Bool = false
@@ -662,13 +698,14 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
         self.mp4FPS = mp4FPS
         self.mp4FPSMode = mp4FPSMode
         self.mp4Resolution = mp4Resolution
+        self.mp4AudioTrackMode = mp4AudioTrackMode
         self.showsCursor = showsCursor
         self.captureSystemAudio = captureSystemAudio
         self.captureMicrophone = captureMicrophone
     }
 
     private enum CodingKeys: String, CodingKey {
-        case gifFPS, gifMaxLongSide, mp4FPS, mp4FPSMode, mp4Resolution, showsCursor, captureSystemAudio, captureMicrophone
+        case gifFPS, gifMaxLongSide, mp4FPS, mp4FPSMode, mp4Resolution, mp4AudioTrackMode, showsCursor, captureSystemAudio, captureMicrophone
     }
 
     public init(from decoder: Decoder) throws {
@@ -680,9 +717,16 @@ public struct RecordingOptions: Equatable, Codable, Sendable {
         mp4FPSMode = try c.decodeIfPresent(MP4FrameRateMode.self, forKey: .mp4FPSMode)
             ?? (legacyFPS >= 50 ? .fps60 : .fps30)
         mp4Resolution = try c.decodeIfPresent(MP4ResolutionPreset.self, forKey: .mp4Resolution) ?? .high
+        // 新版本的未知音轨模式只回退该字段，保留用户其余录制偏好。
+        mp4AudioTrackMode = (try? c.decode(MP4AudioTrackMode.self, forKey: .mp4AudioTrackMode)) ?? .mixed
         showsCursor = try c.decodeIfPresent(Bool.self, forKey: .showsCursor) ?? true
         captureSystemAudio = try c.decodeIfPresent(Bool.self, forKey: .captureSystemAudio) ?? false
         captureMicrophone = try c.decodeIfPresent(Bool.self, forKey: .captureMicrophone) ?? false
+    }
+
+    /// GIF 固定最长 30 秒防体积膨胀；MP4 默认不限时（由磁盘空间与休眠守卫后台兜底）
+    public func maxDurationSeconds(for format: RecordingFormat) -> TimeInterval? {
+        format == .gif ? RecordingFormat.gif.maxDurationSeconds : nil
     }
 
     public var clampedGifFPS: Int { min(20, max(6, gifFPS)) }

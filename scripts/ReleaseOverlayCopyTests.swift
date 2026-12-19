@@ -23,7 +23,9 @@ enum ReleaseOverlayCopyTests {
             showShortcutTips: false, lastHistorySelection: nil, pinHint: "",
             hardwareCommandDown: { hardwareCommandDown }
         )
-        view.autoSnapEnabled = false
+        checkAutoSnapModes(view.snapshot)
+        checkWindowShortcutRouting(sample: image)
+        view.setAutoSnapEnabled(false)
         var copied: [CGRect] = []
         var copiedWithPath = false
         view.onFinishCopy = { _, _, rect in copied.append(rect) }
@@ -114,5 +116,185 @@ enum ReleaseOverlayCopyTests {
         view.barcodeScanTask?.cancel()
         view.clearSessionCallbacks()
         print("  ✓ 区域截图拖拽后的外部复制保护")
+    }
+
+    private static func checkAutoSnapModes(_ snapshot: ScreenSnapshot) {
+        let oldDuration = ToastHUD.configuredDurationSeconds
+        ToastHUD.configuredDurationSeconds = 0
+        defer { ToastHUD.configuredDurationSeconds = oldDuration }
+        let screen = snapshot.screen.frame
+        let front = CGRect(x: 48, y: 48, width: 260, height: 160)
+        let back = CGRect(x: 150, y: 90, width: 270, height: 250)
+        let item = CGRect(x: 170, y: 112, width: 60, height: 32)
+        let point = CGPoint(x: item.midX, y: item.midY)
+        let blank = CGPoint(x: 12, y: 12)
+        let other = CGPoint(x: 360, y: 236)
+        func global(_ r: CGRect) -> CGRect { r.offsetBy(dx: screen.minX, dy: 0) }
+        let windows = [front, back].enumerated().map { index, frame in
+            WindowSnapshotItem(windowID: CGWindowID(index + 1), ownerPID: getpid(), ownerName: "Test", globalBounds: global(frame), layer: 0)
+        }
+        // 系统栏项目在完整模式下优先命中。用它模拟同一点上的控件，结果不依赖真实桌面或辅助功能权限。
+        let chrome = SystemChromeSnapshot(dockBarRect: nil, dockItemRects: [], menuBarRects: [global(front)], menuBarItemRects: [global(item)])
+        let toggle = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
+                                      context: nil, characters: "u", charactersIgnoringModifiers: "u", isARepeat: false, keyCode: 32)!
+        for mode in [AutoSnapMode.off, .windowOnly, .windowAndControls] {
+            let detector = RegionDetector(windows: windows, chrome: chrome, primaryScreenHeight: screen.maxY, snapMode: mode)
+            let view = OverlayView(snapshot: snapshot, regionDetector: detector, initialColorIndex: 0, initialLineWidth: 2,
+                                   colorCopyFormat: .hex, showShortcutTips: false, lastHistorySelection: nil, pinHint: "")
+            defer {
+                view.stopOverlayVSync()
+                detector.cancelBackgroundWork()
+                view.barcodeScanTask?.cancel()
+                view.clearSessionCallbacks()
+            }
+            func mouse(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 2,
+                                   windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            func click(_ p: CGPoint) {
+                view.mouseDown(with: mouse(.leftMouseDown, p))
+                view.mouseUp(with: mouse(.leftMouseUp, p))
+            }
+            func checkTips(_ expected: AutoSnapMode) {
+                view.syncShortcutTipsView()
+                let rows = view.shortcutTipsView.rows
+                let key = expected == .windowAndControls ? L("滚轮 / 方向键") : L("方向键")
+                check(rows.contains { $0.key == key }, "提示卡只在可切层时显示滚轮")
+                let action = expected == .off ? L("开启自动识别") : L("关闭自动识别")
+                check(rows.contains { $0.key == view.keyUpper(.toggleAutoSnap) && $0.desc == action }, "提示卡须跟随按键与开关状态")
+            }
+            view.showShortcutTips = true
+            checkTips(mode)
+            view.canvasKeyMap[.toggleAutoSnap] = "k"
+            checkTips(mode)
+            view.canvasKeyMap = CanvasAction.defaultMap
+            checkTips(mode)
+            let expected: CGRect? = mode == .off ? nil : (mode == .windowOnly ? front : item)
+            view.updateAutoSnap(at: point, immediate: true)
+            check(view.hoveredAutoRect == expected, "同一落点应按设置分别命中空、前窗、控件")
+            click(point)
+            check(view.selection == expected, "单击应与实际高亮一致")
+            view.clearSelectionFromSibling()
+            view.mouseDown(with: mouse(.leftMouseDown, point))
+            view.mouseDragged(with: mouse(.leftMouseDragged, other))
+            view.mouseUp(with: mouse(.leftMouseUp, other))
+            check(view.selection == Geometry.normalizedRect(from: point, to: other), "任意模式应能跨窗口手动框选")
+            view.clearSelectionFromSibling()
+            view.keyDown(with: toggle)
+            checkTips(mode == .off ? .windowAndControls : .off)
+            view.updateAutoSnap(at: point, immediate: true)
+            check(view.hoveredAutoRect == (mode == .off ? item : nil), "U 应临时切换识别")
+            view.keyDown(with: toggle)
+            checkTips(mode)
+            check(view.autoSnapMode == mode && detector.initialSnapMode == mode, "两次 U 应恢复原档位")
+            view.updateAutoSnap(at: point, immediate: true)
+            view.stepAutoSnapTier(by: 1)
+            check(view.hoveredAutoRect == (mode == .off ? nil : front), "只有完整模式能从控件切到外层窗口")
+            if mode == .windowOnly {
+                click(other)
+                check(view.selection == back, "悬停仍在前窗时，点击后窗必须以实际落点为准")
+                view.clearSelectionFromSibling()
+                view.setRecordingMode(true, notifySiblings: false)
+                view.updateAutoSnap(at: point, immediate: true)
+                check(view.hoveredAutoRect == front && view.autoSnap.stack.count == 1, "录屏选区也只能识别窗口")
+                view.updateAutoSnap(at: blank, immediate: true)
+                click(blank)
+                check(view.selection == nil && view.hoveredAutoRect == nil && view.autoSnap.displayedRect == nil,
+                      "离开窗口后应清除高亮，单击空白不能选中整屏")
+                view.mouseDown(with: mouse(.leftMouseDown, point))
+                view.keyDown(with: toggle)
+                view.mouseUp(with: mouse(.leftMouseUp, point))
+                check(view.selection == nil, "按下后关闭识别，松手不能提交旧窗口")
+            }
+        }
+        print("  ✓ 截图自动识别三档、跨窗点击、临时切换与录屏框选")
+        // 核对 Objective-C 运行时类表未被死代码裁剪：对自定义 NSWindow 子类挂 KVO 会触发 libobjc 类实现校验
+        let panel = GeekSettingsWindowPanel(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: true)
+        let obs = panel.observe(\.isVisible) { _, _ in }
+        obs.invalidate()
+        print("  ✓ ObjC 类注册表与 NSWindow KVO 完整")
+    }
+
+    private static func checkWindowShortcutRouting(sample: CGImage) {
+        func makeKey(_ win: NSWindow, code: UInt16, mods: NSEvent.ModifierFlags, ch: String = "") -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0,
+                             windowNumber: win.windowNumber, context: nil, characters: ch,
+                             charactersIgnoringModifiers: ch, isARepeat: false, keyCode: code)!
+        }
+
+        // 1. OCRFloatingWindow：⌥↩ 在窗口/输入框聚焦及小键盘/CapsLock 下均生效，组字中不误触；⌘+小键盘回车生效
+        let ocrWin = OCRFloatingWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+                                       styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        ocrWin.isReleasedWhenClosed = false
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+        ocrWin.contentView?.addSubview(tv)
+        var pasteCount = 0, copyCount = 0
+        ocrWin.onPasteBack = { pasteCount += 1 }
+        ocrWin.onQuickCopy = { copyCount += 1 }
+        ocrWin.makeFirstResponder(ocrWin)
+        ocrWin.sendEvent(makeKey(ocrWin, code: 36, mods: .option, ch: "\r"))
+        check(pasteCount == 1, "翻译窗聚焦时 ⌥↩ 应触发回填")
+        ocrWin.makeFirstResponder(tv)
+        ocrWin.sendEvent(makeKey(ocrWin, code: 36, mods: .option, ch: "\r"))
+        check(pasteCount == 2 && tv.string.isEmpty, "原文框聚焦时 ⌥↩ 应触发回填且不插入换行")
+        ocrWin.sendEvent(makeKey(ocrWin, code: 76, mods: [.option, .numericPad, .capsLock], ch: "\u{03}"))
+        check(pasteCount == 3, "小键盘 ⌥↩ 与 CapsLock 开启时应触发回填")
+        tv.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        ocrWin.sendEvent(makeKey(ocrWin, code: 36, mods: .option, ch: "\r"))
+        check(pasteCount == 3, "输入法组字中按 ⌥↩ 不应抢先触发回填")
+        tv.unmarkText()
+        check(ocrWin.performKeyEquivalent(with: makeKey(ocrWin, code: 76, mods: [.command, .numericPad, .capsLock], ch: "\u{03}")) && copyCount == 1,
+              "⌘ + 小键盘回车应触发快速复制")
+
+        // 2. TrimPanel：方向键（含 numericPad/function）、⇧方向键、⌦ 与小键盘回车
+        let trim = TrimPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        trim.isReleasedWhenClosed = false
+        var steps: [(Int, Bool)] = [], deletes = 0, returns = 0
+        trim.onStepFrame = { d, big in steps.append((d, big)) }
+        trim.onDeletePressed = { deletes += 1 }
+        trim.onReturnPressed = { returns += 1 }
+        trim.keyDown(with: makeKey(trim, code: 123, mods: [.numericPad, .function], ch: "\u{f702}"))
+        trim.keyDown(with: makeKey(trim, code: 124, mods: [.shift, .numericPad, .function], ch: "\u{f703}"))
+        trim.keyDown(with: makeKey(trim, code: 117, mods: [.function], ch: "\u{f728}"))
+        trim.keyDown(with: makeKey(trim, code: 76, mods: [.numericPad, .capsLock], ch: "\u{03}"))
+        check(steps.count == 2 && steps[0] == (-1, false) && steps[1] == (1, true), "剪辑窗 ←/⇧→ 应忽略 numericPad/function 标志")
+        check(deletes == 1 && returns == 1, "剪辑窗 ⌦ 与小键盘回车应正常触发")
+        check(trim.performKeyEquivalent(with: makeKey(trim, code: 76, mods: [.command, .numericPad], ch: "\u{03}")) && returns == 2,
+              "剪辑窗 ⌘+小键盘回车应正常触发")
+
+        // 3. CollageStudioWindow & ImageInlineEditorView：Esc 退焦/关窗，及内嵌编辑失焦后的 ↩/Esc
+        let collage = CollageStudioWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+                                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        collage.isReleasedWhenClosed = false
+        let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 120, height: 24))
+        let editor = ImageInlineEditorView(frame: NSRect(x: 0, y: 0, width: 480, height: 280))
+        collage.contentView?.addSubview(field)
+        collage.contentView?.addSubview(editor)
+        collage.inlineEditor = editor
+        var willCloseCount = 0
+        let closeToken = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: collage, queue: nil) { _ in
+            willCloseCount += 1
+        }
+        defer { NotificationCenter.default.removeObserver(closeToken) }
+        collage.makeFirstResponder(field)
+        check(collage.firstResponder is NSTextView, "输入框聚焦后应处于字段编辑器")
+        collage.sendEvent(makeKey(collage, code: 53, mods: [], ch: "\u{1b}"))
+        check(!(collage.firstResponder is NSTextView) && willCloseCount == 0, "拼图输入框按 Esc 应先退焦而不关窗")
+        collage.sendEvent(makeKey(collage, code: 53, mods: [], ch: "\u{1b}"))
+        check(willCloseCount == 1, "拼图窗按 Esc 应关闭窗口")
+
+        var committed = 0, backed = 0
+        editor.onCommit = { _ in committed += 1 }
+        editor.onBack = { backed += 1 }
+        editor.enter(title: "Test", cgImage: sample, scaleFactor: 2, mode: .sourceItem(index: 0, hasBackup: false), alreadyModifiedGeometry: true)
+        collage.makeFirstResponder(nil)
+        collage.sendEvent(makeKey(collage, code: 36, mods: [], ch: "\r"))
+        check(committed == 1 && !editor.isActive, "内嵌编辑失焦后按 ↩ 仍应提交修改")
+        editor.enter(title: "Test", cgImage: sample, scaleFactor: 2, mode: .sourceItem(index: 0, hasBackup: false))
+        collage.makeFirstResponder(nil)
+        collage.sendEvent(makeKey(collage, code: 53, mods: [], ch: "\u{1b}"))
+        check(backed == 1 && !editor.isActive, "内嵌编辑失焦后按 Esc 仍应退出编辑")
+        print("  ✓ 翻译窗 ⌥↩、剪辑方向键/⌦、拼图 Esc 与内嵌编辑 ↩/Esc 路由")
     }
 }

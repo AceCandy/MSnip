@@ -380,32 +380,39 @@ final class PinContentView: NSView, NSDraggingSource {
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 }
 
-/// 贴图外侧顶部独立悬浮控制条窗口（零遮挡贴图内部文字，贴顶时自动翻至贴图下方）
-final class PinHoverBarPanel: NSPanel {
+/// 贴图外侧顶部独立悬浮控制条窗口（复用 `RecordingDrawPanel` 免独立 `NSPanel` 子类元数据，贴顶时自动翻至贴图下方）
+@MainActor
+struct PinHoverBarPanel {
     enum Action {
         case annotate, ocr, translate, copy, save, close
     }
 
+    let panel: RecordingDrawPanel
     let barView = PinHoverBarView()
 
-    init() {
-        super.init(
-            contentRect: NSRect(origin: .zero, size: PinHoverBarView.barSize),
+    static func makeOverlayPanel(contentRect: NSRect, hasShadow: Bool) -> RecordingDrawPanel {
+        let p = RecordingDrawPanel(
+            contentRect: contentRect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        self.animationBehavior = .none
-        self.isFloatingPanel = true
-        self.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-        self.becomesKeyOnlyIfNeeded = true
-        self.hidesOnDeactivate = false
-        self.acceptsMouseMovedEvents = true
-        self.isOpaque = false
-        self.backgroundColor = .clear
-        self.hasShadow = true
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        AppAppearanceCoordinator.bindFloatingPanelAppearance(self)
+        p.animationBehavior = .none
+        p.isFloatingPanel = true
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        p.becomesKeyOnlyIfNeeded = true
+        p.hidesOnDeactivate = false
+        p.acceptsMouseMovedEvents = true
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = hasShadow
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
+        return p
+    }
+
+    init() {
+        let p = Self.makeOverlayPanel(contentRect: NSRect(origin: .zero, size: PinHoverBarView.barSize), hasShadow: true)
         barView.isHostedOverGlassBackdrop = true
         let container = NSView(frame: barView.bounds)
         let bg = MSnipGlassBackdropView(frame: barView.bounds, role: .floatingPanel, cornerRadius: 8.0)
@@ -413,15 +420,19 @@ final class PinHoverBarPanel: NSPanel {
         barView.autoresizingMask = [.width, .height]
         container.addSubview(bg)
         container.addSubview(barView)
-        self.contentView = container
+        p.contentView = container
+        panel = p
     }
 
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    var isVisible: Bool { panel.isVisible }
+    var isOnActiveSpace: Bool { panel.isOnActiveSpace }
+    var frame: NSRect { panel.frame }
+    var windowNumber: Int { panel.windowNumber }
+    func orderFrontRegardless() { panel.orderFrontRegardless() }
 
     func hideCleanly() {
         barView.resetHoverState()
-        orderOut(nil)
+        panel.orderOut(nil)
     }
 
     func reposition(anchoringTo pinFrame: NSRect, on screen: NSScreen?) {
@@ -433,7 +444,7 @@ final class PinHoverBarPanel: NSPanel {
             ?? NSScreen.screens.first
         let vf = scr?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let target = PinHoverGeometry.hoverBarFrame(anchoringTo: pinFrame, barSize: PinHoverBarView.barSize, visibleBounds: vf)
-        setFrame(target, display: true)
+        panel.setFrame(target, display: true)
     }
 }
 

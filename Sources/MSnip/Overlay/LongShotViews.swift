@@ -351,7 +351,7 @@ final class LongShotPreviewView: NSView {
 // MARK: - 长截图底部悬浮控制栏
 
 /// 长截图底部非抢焦悬浮操作栏（清爽浅色磨砂白底风 + 纵横切换/撤回上段/直达标注 + 蓝色主完成胶囊）
-final class LongShotControlBarView: NSView {
+final class LongShotControlBarView: NSView, GeekAXItemOwner {
     enum Action {
         case toggleAutoScroll
         case toggleAxis
@@ -378,37 +378,20 @@ final class LongShotControlBarView: NSView {
 
     private var slots: [ButtonSlot] = []
     private var hoveredIdx: Int?
-    private lazy var buttons = slots.indices.map { AccessibleButton(self, index: $0) }
+    private lazy var buttons = slots.indices.map { GeekActionAXItem(parent: self, role: .button, index: $0) }
     weak var captureGroup: LongShotBorderView?
 
-    /// 控制条和取景框分属两个不抢焦点的面板，旁白从同一个长截图组访问所有操作。
-    private final class AccessibleButton: NSAccessibilityElement {
-        weak var bar: LongShotControlBarView?
-        let index: Int
-
-        init(_ bar: LongShotControlBarView, index: Int) {
-            self.bar = bar
-            self.index = index
-            super.init()
-        }
-
-        override func isAccessibilityElement() -> Bool { true }
-        override func accessibilityRole() -> NSAccessibility.Role? { .button }
-        override func accessibilityParent() -> Any? { bar }
-        override func accessibilityLabel() -> String? { bar?.slots[index].tip }
-        override func isAccessibilityEnabled() -> Bool { bar?.enabled(index) == true }
-        override func accessibilityFrame() -> NSRect {
-            guard let bar, let window = bar.window else { return .zero }
-            return window.convertToScreen(bar.convert(bar.slots[index].rect, to: nil))
-        }
-        override func accessibilityPerformPress() -> Bool {
-            guard let bar, bar.enabled(index), let perform = bar.onAction else { return false }
-            perform(bar.slots[index].action)
-            return true
-        }
-    }
-
     private func enabled(_ index: Int) -> Bool { slots[index].action != .undoLast || canUndoLast }
+    func axLabel(at index: Int) -> String? { slots.indices.contains(index) ? slots[index].tip : nil }
+    func axEnabled(at index: Int) -> Bool { slots.indices.contains(index) && enabled(index) }
+    func axFrame(at index: Int) -> NSRect {
+        guard slots.indices.contains(index), let window else { return .zero }
+        return window.convertToScreen(convert(slots[index].rect, to: nil))
+    }
+    func axPress(at index: Int) -> Bool {
+        guard slots.indices.contains(index), enabled(index), let perform = onAction else { return false }
+        perform(slots[index].action); return true
+    }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .toolbar }
     override func accessibilityLabel() -> String? { L("滚动长截图") }

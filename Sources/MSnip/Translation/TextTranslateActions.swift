@@ -750,8 +750,11 @@ extension TextTranslateWindowController {
     func updatePasteBackButtonVisibility() {
         let canPasteBack = (sourceApp != nil && !(sourceApp?.isTerminated ?? true))
         pasteBackBtn.isHidden = !canPasteBack
+        pasteBackBtn.title = sourceSelectionIsEditable ? L("替换") : L("回填")
         if let appName = sourceApp?.localizedName, !appName.isEmpty {
-            pasteBackBtn.toolTip = L("将译文直接回填至「%@」的光标或选区处 (⌥↩)", appName)
+            pasteBackBtn.toolTip = sourceSelectionIsEditable
+                ? L("用当前译文替换「%@」中的选中文字 (⌥↩)", appName)
+                : L("将译文粘贴至「%@」的光标处或覆盖选中文字 (⌥↩)", appName)
         }
     }
 

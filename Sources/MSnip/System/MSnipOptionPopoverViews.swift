@@ -3,21 +3,82 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
-/// 轻量通用自绘视图：合并全应用多处仅需自定义 draw / 点击穿透 / 禁拖窗的微型 NSView 子类
+/// 轻量通用自绘视图：合并全应用多处仅需自定义 draw / 悬停点击 / 开关态 / 穿透的微型 NSView 子类
 final class GeekCustomDrawView: NSView {
     private let flippedFlag: Bool
     private let passThrough: Bool
     private let allowWindowDrag: Bool
+    private let tracksHover: Bool
+    private let pointingHandCursor: Bool
+    private let accessibilityVisible: Bool
+    var isControlEnabled: Bool = true { didSet { if oldValue != isControlEnabled { needsDisplay = true; window?.invalidateCursorRects(for: self) } } }
+    var isToggledOn: Bool = false { didSet { if oldValue != isToggledOn { needsDisplay = true } } }
+    private(set) var isHovered: Bool = false { didSet { if oldValue != isHovered { needsDisplay = true; onHoverChanged?(isHovered) } } }
+    private(set) var isPressed: Bool = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
     var onDraw: ((GeekCustomDrawView, CGContext, CGRect) -> Void)?
     var onMouseDown: (() -> Void)?
+    var onClick: (() -> Void)?
+    var onPointer: ((CGPoint, Bool) -> Void)?
+    var onHoverChanged: ((Bool) -> Void)?
+    var customCursor: NSCursor?
 
     override var isFlipped: Bool { flippedFlag }
     override var mouseDownCanMoveWindow: Bool { allowWindowDrag }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { tracksHover || onMouseDown != nil || onClick != nil || onPointer != nil }
     override func hitTest(_ point: NSPoint) -> NSView? { passThrough ? nil : super.hitTest(point) }
-    override func isAccessibilityElement() -> Bool { !passThrough && super.isAccessibilityElement() }
+    override func isAccessibilityElement() -> Bool { accessibilityVisible && !passThrough && super.isAccessibilityElement() }
     override func accessibilityChildren() -> [Any]? { passThrough ? [] : super.accessibilityChildren() }
+
+    override func resetCursorRects() {
+        if let cursor = customCursor ?? (pointingHandCursor ? .pointingHand : nil) {
+            addCursorRect(bounds, cursor: isControlEnabled ? cursor : .arrow)
+        } else {
+            super.resetCursorRects()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if tracksHover { refreshBoundsTrackingArea() }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if tracksHover { isHovered = true } else { super.mouseEntered(with: event) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if tracksHover { isHovered = false; isPressed = false } else { super.mouseExited(with: event) }
+    }
+
     override func mouseDown(with event: NSEvent) {
-        if let onMouseDown { onMouseDown() } else { super.mouseDown(with: event) }
+        if let onPointer {
+            guard isControlEnabled else { return }
+            onPointer(convert(event.locationInWindow, from: nil), false)
+        } else if let onMouseDown {
+            guard isControlEnabled else { return }
+            onMouseDown()
+        } else if onClick != nil {
+            guard isControlEnabled else { return }
+            isPressed = true
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let onPointer {
+            guard isControlEnabled else { return }
+            onPointer(convert(event.locationInWindow, from: nil), true)
+        } else {
+            super.mouseDragged(with: event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard onClick != nil else { return super.mouseUp(with: event) }
+        let fire = isPressed && isControlEnabled && bounds.contains(convert(event.locationInWindow, from: nil))
+        isPressed = false
+        if fire { onClick?() }
     }
 
     init(
@@ -25,11 +86,17 @@ final class GeekCustomDrawView: NSView {
         flipped: Bool = true,
         passThrough: Bool = false,
         allowWindowDrag: Bool = true,
+        tracksHover: Bool = false,
+        pointingHandCursor: Bool = false,
+        accessibilityVisible: Bool = true,
         onDraw: ((GeekCustomDrawView, CGContext, CGRect) -> Void)? = nil
     ) {
         self.flippedFlag = flipped
         self.passThrough = passThrough
         self.allowWindowDrag = allowWindowDrag
+        self.tracksHover = tracksHover
+        self.pointingHandCursor = pointingHandCursor
+        self.accessibilityVisible = accessibilityVisible
         self.onDraw = onDraw
         super.init(frame: frame)
     }
@@ -160,14 +227,14 @@ final class OptionPopoverTableView: NSTableView {
         if preview == nil {
             guard abs(dy) >= 4 else { return }
             let overlay = OptionReorderPreview(table: self, source: press.row)
+            overlay.view.onDraw = { [weak self] _, ctx, b in self?.preview?.draw(in: ctx, bounds: b) }
             preview = overlay
-            addSubview(overlay, positioned: .above, relativeTo: nil)
+            addSubview(overlay.view, positioned: .above, relativeTo: nil)
             NSCursor.closedHand.push()
         }
-        guard let preview else { return }
-        preview.update(offset: dy)
-        if !visibleRect.contains(rect(ofRow: preview.destination)) {
-            scrollRowToVisible(preview.destination)
+        preview?.update(offset: dy)
+        if let dest = preview?.destination, !visibleRect.contains(rect(ofRow: dest)) {
+            scrollRowToVisible(dest)
         }
     }
 
@@ -190,7 +257,7 @@ final class OptionPopoverTableView: NSTableView {
     func cancelReorder() {
         press = nil
         guard let preview else { return }
-        preview.removeFromSuperview()
+        preview.view.removeFromSuperview()
         self.preview = nil
         NSCursor.pop()
         for row in 0..<reorderableCount {
@@ -204,7 +271,7 @@ final class OptionPopoverTableView: NSTableView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let mods = event.shortcutModifiers
         if multiSelect, mods == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
             onSelectAllToggle?()
             return true
@@ -217,7 +284,7 @@ final class OptionPopoverTableView: NSTableView {
             if event.keyCode == 53 { cancelReorder() }
             return
         }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let mods = event.shortcutModifiers
         switch event.keyCode {
         case 125, 126:
             let delta = event.keyCode == 125 ? 1 : -1
@@ -234,7 +301,9 @@ final class OptionPopoverTableView: NSTableView {
 }
 
 /// 拖动中只挪动已选服务的临时行。松手前不重排数据源，也不触发翻译或写设置。
-private final class OptionReorderPreview: GeekFlippedView {
+@MainActor
+private struct OptionReorderPreview {
+    let view: GeekCustomDrawView
     private let source: Int
     private let step: CGFloat
     private let accent: NSColor
@@ -248,15 +317,15 @@ private final class OptionReorderPreview: GeekFlippedView {
         let first = table.rect(ofRow: 0)
         step = table.rect(ofRow: 1).minY - first.minY
         accent = table.isDark ? GeekTheme.accent : MSnipUITheme.accent
-        super.init(frame: first.union(table.rect(ofRow: count - 1)))
-        wantsLayer = true
+        view = GeekCustomDrawView(frame: first.union(table.rect(ofRow: count - 1)), flipped: true, passThrough: true)
+        view.wantsLayer = true
         for index in 0..<count {
             table.view(atColumn: 0, row: index, makeIfNecessary: true)?.isHidden = true
             let cell = OptionRowView(item: table.options[index], multiSelect: true, showLeadingGutter: true,
                                      keyboardFocused: false, dark: table.isDark, showsGrip: true, preview: true)
-            cell.frame = CGRect(x: 0, y: CGFloat(index) * step, width: bounds.width, height: first.height)
+            cell.frame = CGRect(x: 0, y: CGFloat(index) * step, width: view.bounds.width, height: first.height)
             cells.append(cell)
-            if index != source { addSubview(cell) }
+            if index != source { view.addSubview(cell) }
         }
         let lifted = cells[source]
         lifted.floatingPosition = source + 1
@@ -265,21 +334,18 @@ private final class OptionReorderPreview: GeekFlippedView {
         shadow.shadowBlurRadius = 5
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         lifted.shadow = shadow
-        addSubview(lifted)
+        view.addSubview(lifted)
     }
 
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func update(offset: CGFloat) {
+    mutating func update(offset: CGFloat) {
         let y = min(max(0, CGFloat(source) * step + offset), CGFloat(cells.count - 1) * step)
         cells[source].setFrameOrigin(NSPoint(x: 0, y: GeekTheme.snap(y)))
         let target = Int((y / step).rounded())
         guard target != destination else { return }
         destination = target
         cells[source].floatingPosition = target + 1
-        needsDisplay = true
-        let animate = window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        view.needsDisplay = true
+        let animate = view.window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -292,8 +358,7 @@ private final class OptionReorderPreview: GeekFlippedView {
         }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    func draw(in ctx: CGContext, bounds: CGRect) {
         let slot = CGRect(x: 6, y: CGFloat(destination) * step + 2, width: bounds.width - 12, height: step - 5)
         ctx.fillRoundedRect(slot, radius: 7, color: accent.withAlphaComponent(0.1).cgColor)
         ctx.setLineDash(phase: 0, lengths: [4, 3])
@@ -535,71 +600,46 @@ final class OptionRowView: NSView {
     }
 }
 
-final class OptionFooterRowView: NSView {
-    let dark: Bool
-    var onClick: (() -> Void)?
-    private var title: String = ""
-    private var symbol: String?
-    private var isDestructive = false
-    private var isEnabled = true
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-
-    init(dark: Bool) {
-        self.dark = dark
-        super.init(frame: .zero)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-    }
-
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    func configure(title: String, symbol: String?, isDestructive: Bool, isEnabled: Bool) {
-        self.title = title
-        self.symbol = symbol
-        self.isDestructive = isDestructive
-        self.isEnabled = isEnabled
-        if !isEnabled { hovered = false }
-        window?.invalidateCursorRects(for: self)
-        needsDisplay = true
-    }
-
-    override func resetCursorRects() { if isEnabled { addCursorRect(bounds, cursor: .pointingHand) } }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseEntered(with event: NSEvent) { if isEnabled { hovered = true } }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onClick?()
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        if isEnabled && hovered {
-            let r = bounds.insetBy(dx: 6, dy: 1.5)
-            let fill = isDestructive
-                ? (dark ? GeekTheme.danger : MSnipUITheme.danger).withAlphaComponent(0.12)
-                : (dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill)
-            ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
+enum MSnipOptionFooterRow {
+    @MainActor
+    static func configure(
+        _ view: GeekCustomDrawView,
+        dark: Bool,
+        title: String,
+        symbol: String?,
+        isDestructive: Bool,
+        isEnabled: Bool
+    ) {
+        view.isControlEnabled = isEnabled
+        view.onDraw = { v, ctx, b in
+            let hovered = v.isControlEnabled && v.isHovered
+            if hovered {
+                let r = b.insetBy(dx: 6, dy: 1.5)
+                let fill = isDestructive
+                    ? (dark ? GeekTheme.danger : MSnipUITheme.danger).withAlphaComponent(0.12)
+                    : (dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill)
+                ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
+            }
+            let fg: NSColor
+            if !isEnabled {
+                fg = dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
+            } else if isDestructive {
+                fg = hovered ? (dark ? GeekTheme.danger : MSnipUITheme.danger) : (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
+            } else {
+                fg = hovered ? (dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary) : (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
+            }
+            var leftX: CGFloat = 14
+            if let sym = symbol {
+                GeekTheme.drawSymbol(sym, pointSize: 11.0, weight: .medium, in: CGRect(x: 13, y: 0, width: 15, height: b.height), alpha: isEnabled ? 0.92 : 0.65, tint: fg)
+                leftX = 33
+            }
+            GeekTheme.drawText(
+                title,
+                in: CGRect(x: leftX, y: 0, width: max(40, b.width - leftX - 14), height: b.height),
+                font: .systemFont(ofSize: isEnabled ? 12.0 : 11.0, weight: isEnabled ? .medium : .regular),
+                color: fg
+            )
         }
-        let fg: NSColor
-        if !isEnabled {
-            fg = dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted
-        } else if isDestructive {
-            fg = hovered ? (dark ? GeekTheme.danger : MSnipUITheme.danger) : (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
-        } else {
-            fg = hovered ? (dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary) : (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary)
-        }
-        var leftX: CGFloat = 14
-        if let sym = symbol {
-            GeekTheme.drawSymbol(sym, pointSize: 11.0, weight: .medium, in: CGRect(x: 13, y: 0, width: 15, height: bounds.height), alpha: isEnabled ? 0.92 : 0.65, tint: fg)
-            leftX = 33
-        }
-        GeekTheme.drawText(
-            title,
-            in: CGRect(x: leftX, y: 0, width: max(40, bounds.width - leftX - 14), height: bounds.height),
-            font: .systemFont(ofSize: isEnabled ? 12.0 : 11.0, weight: isEnabled ? .medium : .regular),
-            color: fg
-        )
+        view.needsDisplay = true
     }
 }

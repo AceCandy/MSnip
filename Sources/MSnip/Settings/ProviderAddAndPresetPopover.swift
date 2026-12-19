@@ -283,59 +283,30 @@ final class ProviderAddAndPresetPopover: NSObject, NSTableViewDataSource, NSTabl
         case .header(let title):
             return GeekCustomDrawView.listHeader(title)
         case .option(let opt):
-            return ProviderPickerRowView(
-                title: opt.title, subtitle: opt.subtitle, symbol: opt.symbol,
-                badge: opt.isCurrent ? L("✓ 当前") : opt.badge,
-                badgeColor: opt.isCurrent ? GeekTheme.emerald : opt.badgeColor,
-                selected: opt.isCurrent
-            )
+            let badge = opt.isCurrent ? L("✓ 当前") : opt.badge
+            let badgeColor = opt.isCurrent ? GeekTheme.emerald : opt.badgeColor
+            let selected = opt.isCurrent
+            let v = GeekCustomDrawView(tracksHover: true, pointingHandCursor: true) { view, ctx, b in
+                let r = b.insetBy(dx: 6, dy: 1.5)
+                if selected || view.isHovered {
+                    ctx.fillRoundedRect(r, radius: 8.0, color: (selected ? GeekTheme.accentSoft : GeekTheme.controlHover).cgColor)
+                }
+                let iconBox = CGRect(x: 14, y: GeekTheme.snap((b.height - 28) * 0.5), width: 28, height: 28)
+                ctx.drawRoundedRect(iconBox, radius: 7.0, fill: GeekTheme.controlBg.cgColor, stroke: GeekTheme.border.cgColor)
+                GeekTheme.drawSymbol(opt.symbol, pointSize: 12.0, weight: .medium, in: iconBox, alpha: 0.94, tint: selected ? GeekTheme.accent : GeekTheme.inkPrimary)
+
+                let badgeFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+                let bw = max(46, ceil(GeekTheme.measureTextWidth(badge, font: badgeFont) + 12))
+                let br = CGRect(x: b.width - bw - 14, y: GeekTheme.snap((b.height - 20) * 0.5), width: bw, height: 20)
+                ctx.fillRoundedRect(br, radius: 5.0, color: badgeColor.withAlphaComponent(0.14).cgColor)
+                GeekTheme.drawText(badge, in: br, font: badgeFont, color: badgeColor, align: .center)
+
+                let textW = max(60, br.minX - 58)
+                GeekTheme.drawText(opt.title, in: CGRect(x: 50, y: 6, width: textW, height: 18), font: .systemFont(ofSize: 13.0, weight: .semibold), color: GeekTheme.inkPrimary)
+                GeekTheme.drawText(opt.subtitle, in: CGRect(x: 50, y: 24, width: textW, height: 15), font: .systemFont(ofSize: 11.0, weight: .regular), color: GeekTheme.inkSecondary)
+            }
+            v.toolTip = "\(opt.title)\n\(opt.subtitle)"
+            return v
         }
-    }
-}
-
-// MARK: - 预设渠道选择器行视图
-
-/// 服务添加 / 预设选择浮窗内的双行富选项卡片
-private final class ProviderPickerRowView: NSView {
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let badge: String
-    let badgeColor: NSColor
-    let selected: Bool
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-
-    init(title: String, subtitle: String, symbol: String, badge: String, badgeColor: NSColor, selected: Bool) {
-        self.title = title; self.subtitle = subtitle; self.symbol = symbol
-        self.badge = badge; self.badgeColor = badgeColor; self.selected = selected
-        super.init(frame: .zero)
-        self.toolTip = "\(title)\n\(subtitle)"
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 6, dy: 1.5)
-        if selected || hovered {
-            ctx.fillRoundedRect(r, radius: 8.0, color: (selected ? GeekTheme.accentSoft : GeekTheme.controlHover).cgColor)
-        }
-        let iconBox = CGRect(x: 14, y: GeekTheme.snap((bounds.height - 28) * 0.5), width: 28, height: 28)
-        ctx.drawRoundedRect(iconBox, radius: 7.0, fill: GeekTheme.controlBg.cgColor, stroke: GeekTheme.border.cgColor)
-        GeekTheme.drawSymbol(symbol, pointSize: 12.0, weight: .medium, in: iconBox, alpha: 0.94, tint: selected ? GeekTheme.accent : GeekTheme.inkPrimary)
-
-        let badgeFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        let bw = max(46, ceil(GeekTheme.measureTextWidth(badge, font: badgeFont) + 12))
-        let br = CGRect(x: bounds.width - bw - 14, y: GeekTheme.snap((bounds.height - 20) * 0.5), width: bw, height: 20)
-        ctx.fillRoundedRect(br, radius: 5.0, color: badgeColor.withAlphaComponent(0.14).cgColor)
-        GeekTheme.drawText(badge, in: br, font: badgeFont, color: badgeColor, align: .center)
-
-        let textW = max(60, br.minX - 58)
-        GeekTheme.drawText(title, in: CGRect(x: 50, y: 6, width: textW, height: 18), font: .systemFont(ofSize: 13.0, weight: .semibold), color: GeekTheme.inkPrimary)
-        GeekTheme.drawText(subtitle, in: CGRect(x: 50, y: 24, width: textW, height: 15), font: .systemFont(ofSize: 11.0, weight: .regular), color: GeekTheme.inkSecondary)
     }
 }

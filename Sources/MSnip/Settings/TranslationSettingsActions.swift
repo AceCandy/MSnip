@@ -6,6 +6,7 @@ import MSnipCore
 extension TranslationSettingsWindow {
     func refreshTopBarPopups() {
         targetLangPill?.customDisplayTitle = draft.targetLang.displayName
+        replaceTargetLangPill?.customDisplayTitle = draft.replaceTargetLang?.displayName ?? L("跟随默认目标语言")
         ocrLatex.transModeSegment?.selectedIndex = (appConfigProvider?().translateAutoOpenDualPane ?? false) ? 1 : 0
         removeBtn?.isEnabled = draft.profiles.count > 1
         refreshTranslationEnginePill()
@@ -14,10 +15,16 @@ extension TranslationSettingsWindow {
     func presentTargetLanguagePicker(from anchor: NSView) {
         LanguagePickerPopover.shared.show(anchoredTo: anchor, current: draft.targetLang, dark: GeekTheme.isDark) { [weak self] picked in
             guard let self else { return }
-            self.commitCurrentFormEdits()
-            self.draft.targetLang = picked
-            self.targetLangPill.customDisplayTitle = picked.displayName
-            self.persistDraft()
+            self.commitCurrentFormEdits(); self.draft.targetLang = picked
+            self.targetLangPill.customDisplayTitle = picked.displayName; self.persistDraft()
+        }
+    }
+
+    func presentReplaceTargetLanguagePicker(from anchor: NSView) {
+        LanguagePickerPopover.shared.showReplaceTarget(anchoredTo: anchor, current: draft.replaceTargetLang, defaultLang: draft.targetLang, dark: GeekTheme.isDark) { [weak self] picked in
+            guard let self else { return }
+            self.commitCurrentFormEdits(); self.draft.replaceTargetLang = picked
+            self.replaceTargetLangPill.customDisplayTitle = picked?.displayName ?? L("跟随默认目标语言"); self.persistDraft()
         }
     }
 
@@ -737,6 +744,7 @@ extension TranslationSettingsWindow {
     }
 
     func controlTextDidChange(_ obj: Notification) {
+        if let tf = obj.object as? NSTextField, let b = inlineFieldBindings[ObjectIdentifier(tf)] { b.onChange?(tf.stringValue); return }
         guard let endpointField, (obj.object as? NSTextField) === endpointField,
               draft.profiles.indices.contains(selectedIndex),
               draft.profiles[selectedIndex].kind.isLLMProtocol else { return }
@@ -751,6 +759,10 @@ extension TranslationSettingsWindow {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard !textView.hasMarkedText() else { return false }
+        if let step = inlineFieldBindings[ObjectIdentifier(control)]?.onStep {
+            if commandSelector == #selector(NSResponder.moveUp(_:)) { step(1); return true }
+            if commandSelector == #selector(NSResponder.moveDown(_:)) { step(-1); return true }
+        }
         if commandSelector == #selector(NSResponder.insertNewline(_:))
             || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             control.window?.makeFirstResponder(nil)
@@ -760,6 +772,7 @@ extension TranslationSettingsWindow {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
+        if let tf = obj.object as? NSTextField, let b = inlineFieldBindings[ObjectIdentifier(tf)] { b.onCommit(tf.stringValue); return }
         if activeTab == .ocrAndLatex {
             commitOCRAndLatexEdits(); saveOCRAndLatexConfigs()
         } else if activeTab == .translation {

@@ -617,8 +617,10 @@ final class ShelfEdgeWatcher {
                 p.ignoresMouseEvents = true
                 p.sharingType = .none
 
-                let v = ShelfEdgeSensorView(frame: NSRect(origin: .zero, size: rect.size))
-                v.watcher = self
+                let v = GeekCustomDrawView(frame: NSRect(origin: .zero, size: rect.size), tracksHover: true, accessibilityVisible: false)
+                v.onHoverChanged = { [weak self] inside in
+                    if inside { self?.handleSensorEntered() } else { self?.handleSensorExited() }
+                }
                 p.contentView = v
                 p.orderFrontRegardless()
                 sensorPanels.append(p)
@@ -753,27 +755,4 @@ final class ShelfEdgeWatcher {
         baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
         hoverShowTimer?.invalidate(); hoverShowTimer = nil
     }
-}
-
-/// 顶边 2pt 透明穿透悬停感应视图（仅依赖系统 `NSTrackingArea` 的进出事件，彻底替代全局 `.mouseMoved` 监听）
-private final class ShelfEdgeSensorView: NSView {
-    weak var watcher: ShelfEdgeWatcher?
-    private var area: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let area { removeTrackingArea(area) }
-        let ta = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(ta)
-        area = ta
-    }
-
-    override func mouseEntered(with event: NSEvent) { watcher?.handleSensorEntered() }
-    override func mouseExited(with event: NSEvent) { watcher?.handleSensorExited() }
-    override func isAccessibilityElement() -> Bool { false }
 }

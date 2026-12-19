@@ -55,11 +55,11 @@ enum DebugSettingsSnapshot {
             settings.debugRender(to: outDir, suffix: suffix)
             accessibilityFailures = (settings.window?.contentView.map { GeekAccessibility.audit(in: $0) } ?? ["Settings window unavailable"])
                 + GeekAccessibility.selfTest()
-            let axReport = settings.window?.contentView.map { GeekAccessibility.report(in: $0) } ?? []
-            try? (axReport.joined(separator: "\n") + "\n").write(to: outDir.appendingPathComponent("a11y-report-\(suffix).txt"), atomically: true, encoding: .utf8)
+            var axReport = settings.window?.contentView.map { GeekAccessibility.report(in: $0) } ?? []
             formFailures = settings.debugCheckFormBindings() + DebugSettingsPersistenceAudit.run()
             let guide = PermissionGuideController(); guideProbe = guide
-            guide.debugRender(to: outDir, suffix: suffix)
+            accessibilityFailures += guide.debugRender(to: outDir, suffix: suffix, report: &axReport)
+            try? (axReport.joined(separator: "\n") + "\n").write(to: outDir.appendingPathComponent("a11y-report-\(suffix).txt"), atomically: true, encoding: .utf8)
             let ocr = OCRResultController(); ocrProbe = ocr
             let ocrSample = sampleOCRImage()
             ocr.debugPrepareForAudit(withTranslation: false, sampleImage: ocrSample)
@@ -447,6 +447,8 @@ enum DebugSettingsSnapshot {
 
         LanguagePickerPopover.shared.show(anchoredTo: anchor, current: .autoZhEn, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "language")
+        LanguagePickerPopover.shared.showReplaceTarget(anchoredTo: anchor, current: nil, defaultLang: .zhHans, dark: true, onPick: { _ in })
+        render(LanguagePickerPopover.shared.debugContentView, "replace-language")
         LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: .auto, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "source-language")
 

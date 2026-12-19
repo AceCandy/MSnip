@@ -170,6 +170,7 @@ public enum MediaClipExporter {
         gifMaxLongSide: Int? = nil,
         gifFPS: Int? = nil
     ) async -> URL? {
+        guard !plan.exceedsGIFDurationLimit else { return nil }
         try? FileManager.default.removeItem(at: outputURL)
         let resolvedLongSide = gifMaxLongSide ?? plan.gifQuality.maxLongSide
         let resolvedFPS = gifFPS ?? plan.gifQuality.targetFPS
@@ -197,54 +198,73 @@ public enum MediaClipExporter {
         guard !kept.isEmpty else { return nil }
 
         // 纯首尾无损裁切：直接走 AVAssetExportPresetPassthrough 毫秒级直通
-        if plan.isLosslessPassthroughEligible, let only = kept.first {
-            if let exp = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)
-                ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) {
-                exp.outputURL = outputURL
-                exp.outputFileType = .mp4
-                exp.timeRange = CMTimeRange(
-                    start: CMTime(seconds: only.start, preferredTimescale: 600),
-                    end: CMTime(seconds: only.end, preferredTimescale: 600)
-                )
-                await exp.export()
-                if exp.status == .completed, FileManager.default.fileExists(atPath: outputURL.path) {
-                    return outputURL
-                }
-                try? FileManager.default.removeItem(at: outputURL)
-            }
+        if plan.isLosslessPassthroughEligible, let only = kept.first,
+           let exp = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)
+               ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) {
+            exp.outputURL = outputURL
+            exp.outputFileType = .mp4
+            exp.timeRange = CMTimeRange(
+                start: CMTime(seconds: only.start, preferredTimescale: 600),
+                end: CMTime(seconds: only.end, preferredTimescale: 600)
+            )
+            if let done = await runExportSession(exp, outputURL: outputURL, logFailure: false) { return done }
         }
 
-        // 多段拼接 / 倍速 / 静音：构建 AVMutableComposition 并走硬件编码导出
-        let composition = AVMutableComposition()
-        guard let srcVideo = try? await asset.loadTracks(withMediaType: .video).first,
-              let dstVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+        guard let allTracks = try? await asset.load(.tracks),
+              let srcVideo = allTracks.first(where: { $0.mediaType == .video }) else {
             MSnipLog.error(.recording, "MP4 edit export failed: missing video track")
             return nil
         }
-        let srcNatural = (try? await srcVideo.load(.naturalSize)) ?? CGSize(width: 640, height: 360)
-        let srcTransform = (try? await srcVideo.load(.preferredTransform)) ?? .identity
-        let srcFPS = (try? await srcVideo.load(.nominalFrameRate)) ?? 30.0
-        dstVideo.preferredTransform = srcTransform
+        let srcAudios = plan.muteAudio ? [] : allTracks.filter { $0.mediaType == .audio }
+        let (srcNatural, srcTransform, srcFPS) = (try? await srcVideo.load(.naturalSize, .preferredTransform, .nominalFrameRate))
+            ?? (CGSize(width: 640, height: 360), .identity, Float(30.0))
+        guard let exp = buildEditedExportSession(
+            srcVideo: srcVideo, srcAudios: srcAudios,
+            srcNatural: srcNatural, srcTransform: srcTransform, srcFPS: srcFPS,
+            kept: kept, plan: plan, outputURL: outputURL
+        ) else { return nil }
+        return await runExportSession(exp, outputURL: outputURL, logFailure: true)
+    }
 
-        let srcAudios = plan.muteAudio ? [] : ((try? await asset.loadTracks(withMediaType: .audio)) ?? [])
-        var dstAudios: [(AVAssetTrack, AVMutableCompositionTrack)] = []
-        for srcAudio in srcAudios {
-            if let dstAudio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                dstAudios.append((srcAudio, dstAudio))
-            }
+    @inline(never)
+    private static func runExportSession(_ exp: AVAssetExportSession, outputURL: URL, logFailure: Bool) async -> URL? {
+        await exp.export()
+        if exp.status == .completed, FileManager.default.fileExists(atPath: outputURL.path) { return outputURL }
+        if logFailure { MSnipLog.error(.recording, "MP4 edit export failed (status=\(exp.status.rawValue))", error: exp.error) }
+        try? FileManager.default.removeItem(at: outputURL)
+        return nil
+    }
+
+    @inline(never)
+    private static func buildEditedExportSession(
+        srcVideo: AVAssetTrack,
+        srcAudios: [AVAssetTrack],
+        srcNatural: CGSize,
+        srcTransform: CGAffineTransform,
+        srcFPS: Float,
+        kept: [MediaTimeRange],
+        plan: MediaClipEditPlan,
+        outputURL: URL
+    ) -> AVAssetExportSession? {
+        let composition = AVMutableComposition()
+        guard let dstVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            return nil
+        }
+        dstVideo.preferredTransform = srcTransform
+        let dstAudios: [(AVAssetTrack, AVMutableCompositionTrack)] = srcAudios.compactMap { srcA in
+            composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid).map { (srcA, $0) }
         }
 
         var cursor = CMTime.zero
         for seg in kept {
-            let start = CMTime(seconds: seg.start, preferredTimescale: 600)
-            let end = CMTime(seconds: seg.end, preferredTimescale: 600)
-            let range = CMTimeRange(start: start, end: end)
+            let range = CMTimeRange(
+                start: CMTime(seconds: seg.start, preferredTimescale: 600),
+                end: CMTime(seconds: seg.end, preferredTimescale: 600)
+            )
             guard range.duration.seconds > 0.01 else { continue }
             do {
                 try dstVideo.insertTimeRange(range, of: srcVideo, at: cursor)
-                for (srcA, dstA) in dstAudios {
-                    try? dstA.insertTimeRange(range, of: srcA, at: cursor)
-                }
+                for (srcA, dstA) in dstAudios { try? dstA.insertTimeRange(range, of: srcA, at: cursor) }
                 cursor = CMTimeAdd(cursor, range.duration)
             } catch {
                 MSnipLog.error(.recording, "MP4 edit composition insert failed", error: error)
@@ -254,31 +274,8 @@ public enum MediaClipExporter {
         guard cursor.seconds > 0.02 else { return nil }
 
         if plan.speed != .normal {
-            let full = CMTimeRange(start: .zero, duration: cursor)
             let scaled = CMTime(seconds: max(0.05, cursor.seconds / plan.speed.rawValue), preferredTimescale: 600)
-            composition.scaleTimeRange(full, toDuration: scaled)
-        }
-
-        var videoComp: AVMutableVideoComposition?
-        if plan.hasCrop {
-            let displayRect = CGRect(origin: .zero, size: srcNatural).applying(srcTransform)
-            let displaySize = CGSize(width: abs(displayRect.width), height: abs(displayRect.height))
-            let cropPx = plan.pixelCropRect(for: displaySize, evenAligned: true)
-            let normTx = srcTransform.concatenating(CGAffineTransform(translationX: -displayRect.minX, y: -displayRect.minY))
-            let croppedTx = normTx.concatenating(CGAffineTransform(translationX: -cropPx.minX, y: -cropPx.minY))
-
-            let comp = AVMutableVideoComposition()
-            let clampedFPS = Int32(max(24, min(60, Int((Double(srcFPS) * plan.speed.rawValue).rounded()))))
-            comp.frameDuration = CMTime(value: 1, timescale: clampedFPS)
-            comp.renderSize = cropPx.size
-
-            let layerInst = AVMutableVideoCompositionLayerInstruction(assetTrack: dstVideo)
-            layerInst.setTransform(croppedTx, at: .zero)
-            let inst = AVMutableVideoCompositionInstruction()
-            inst.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
-            inst.layerInstructions = [layerInst]
-            comp.instructions = [inst]
-            videoComp = comp
+            composition.scaleTimeRange(CMTimeRange(start: .zero, duration: cursor), toDuration: scaled)
         }
 
         guard let exp = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
@@ -288,15 +285,28 @@ public enum MediaClipExporter {
         exp.outputURL = outputURL
         exp.outputFileType = .mp4
         exp.shouldOptimizeForNetworkUse = true
-        if let videoComp { exp.videoComposition = videoComp }
-        await exp.export()
-        if exp.status == .completed, FileManager.default.fileExists(atPath: outputURL.path) {
-            return outputURL
+        if plan.hasCrop {
+            let displayRect = CGRect(origin: .zero, size: srcNatural).applying(srcTransform)
+            let cropPx = plan.pixelCropRect(for: CGSize(width: abs(displayRect.width), height: abs(displayRect.height)), evenAligned: true)
+            let croppedTx = srcTransform
+                .concatenating(CGAffineTransform(translationX: -displayRect.minX - cropPx.minX, y: -displayRect.minY - cropPx.minY))
+
+            let comp = AVMutableVideoComposition()
+            comp.frameDuration = CMTime(value: 1, timescale: Int32(max(24, min(60, Int((Double(srcFPS) * plan.speed.rawValue).rounded())))))
+            comp.renderSize = cropPx.size
+            let layerInst = AVMutableVideoCompositionLayerInstruction(assetTrack: dstVideo)
+            layerInst.setTransform(croppedTx, at: .zero)
+            let inst = AVMutableVideoCompositionInstruction()
+            inst.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
+            inst.layerInstructions = [layerInst]
+            comp.instructions = [inst]
+            exp.videoComposition = comp
         }
-        MSnipLog.error(.recording, "MP4 edit export failed (status=\(exp.status.rawValue))", error: exp.error)
-        try? FileManager.default.removeItem(at: outputURL)
-        return nil
+        return exp
     }
+
+    /// MP4 转 GIF 允许导出的最长成品时长（对应 360 帧下限 6fps，兼顾流畅度、体积与剪辑抽帧耗时）
+    public static let maxGIFOutputDuration: TimeInterval = 60.0
 
     // MARK: - MP4 → GIF 互转（复用原生 LZ4 暂存池与 SparseGIF 变化矩形压缩）
 
@@ -311,28 +321,10 @@ public enum MediaClipExporter {
         guard !kept.isEmpty else { return nil }
 
         let targetFPS = Double(min(15, max(6, gifFPS)))
-        let maxFrames = 360
-        let estFrames = Int(ceil(plan.outputDuration * targetFPS))
-        let effectiveFPS = estFrames > maxFrames
-            ? max(4.0, Double(maxFrames) / max(0.2, plan.outputDuration))
-            : targetFPS
-        let outStep = 1.0 / effectiveFPS
-        let srcStep = outStep * plan.speed.rawValue
-
-        // 按输出时钟均匀映射至各个保留片段内的源时间戳
-        var sampleTimes: [(sourceSec: Double, outputSec: Double)] = []
-        var outClock = 0.0
-        for seg in kept {
-            var srcT = seg.start
-            while srcT < seg.end - 0.005 && sampleTimes.count < maxFrames {
-                sampleTimes.append((srcT, outClock))
-                srcT += srcStep
-                outClock += outStep
-            }
-        }
-        if sampleTimes.isEmpty, let first = kept.first {
-            sampleTimes.append((first.start, 0.0))
-        }
+        let totalOut = min(maxGIFOutputDuration, plan.outputDuration)
+        let count = max(1, min(360, Int((totalOut * targetFPS).rounded())))
+        let outStep = totalOut / Double(count)
+        let srcStep = plan.sourceKeptDuration / Double(count)
 
         let clampedLongSide = min(1280, max(480, gifMaxLongSide))
         let spoolURL = outputURL.deletingLastPathComponent()
@@ -350,19 +342,27 @@ public enum MediaClipExporter {
         gen.requestedTimeToleranceBefore = tol
         gen.requestedTimeToleranceAfter = tol
 
-        for sample in sampleTimes {
+        // 所有片段共用成品时间轴，切点不额外补一帧，也不挤掉最后一段。
+        var segment = 0
+        var segmentStart = 0.0
+        for i in 0..<count {
             if Task.isCancelled { return nil }
-            let cm = CMTime(seconds: sample.sourceSec, preferredTimescale: 600)
+            let t = Double(i) * srcStep
+            while segment + 1 < kept.count, t >= segmentStart + kept[segment].duration - 1e-9 {
+                segmentStart += kept[segment].duration
+                segment += 1
+            }
+            let source = kept[segment].start + max(0, t - segmentStart)
+            let cm = CMTime(seconds: source, preferredTimescale: 600)
             if let frame = try? await gen.image(at: cm).image {
                 let cropped = cropImageIfNeeded(frame, normalizedCropRect: plan.normalizedCropRect)
-                _ = spooler.append(cropped, elapsed: sample.outputSec)
+                _ = spooler.append(cropped, elapsed: Double(i) * outStep)
             }
         }
         guard spooler.frameCount > 0 else {
             MSnipLog.error(.recording, "MP4 to GIF produced zero frames")
             return nil
         }
-        let totalOut = max(0.12, plan.outputDuration)
         return await Task.detached(priority: .userInitiated) {
             spooler.finalizeGIF(to: outputURL, totalElapsed: totalOut)
         }.value
@@ -409,6 +409,7 @@ public enum MediaClipExporter {
             CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: gifProps] as CFDictionary)
 
             var written = 0
+            var elapsed = 0.0
             for item in framePlans {
                 if Task.isCancelled {
                     try? FileManager.default.removeItem(at: outputURL)
@@ -418,11 +419,9 @@ public enum MediaClipExporter {
                     guard let raw = decodeGIFFrame(from: src, at: item.sourceIndex) else { return false }
                     let cropped = cropImageIfNeeded(raw, normalizedCropRect: plan.normalizedCropRect)
                     let finalImg = scaleImageIfNeeded(cropped, maxLongSide: maxLongSide)
-                    let timing: [CFString: Any] = [
-                        kCGImagePropertyGIFDelayTime: item.delay,
-                        kCGImagePropertyGIFUnclampedDelayTime: item.delay
-                    ]
-                    CGImageDestinationAddImage(dest, finalImg, [kCGImagePropertyGIFDictionary: timing] as CFDictionary)
+                    let next = elapsed + item.delay
+                    CGImageDestinationAddImage(dest, finalImg, GIFDiskSpooler.frameTiming(from: elapsed, to: next))
+                    elapsed = next
                     return true
                 }
                 if ok { written += 1 }

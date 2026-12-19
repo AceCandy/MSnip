@@ -20,9 +20,21 @@ final class OCRFloatingWindow: NSPanel {
         onEscape?()
     }
 
+    override func sendEvent(_ event: NSEvent) {
+        // AppKit 不会把不带 ⌘ 的 ⌥↩ 派发到 performKeyEquivalent，且原文框会把它当换行吃掉，需在此先拦截。
+        if event.type == .keyDown,
+           (event.keyCode == 36 || event.keyCode == 76),
+           event.shortcutModifiers == .option,
+           let onPasteBack,
+           !((firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false) {
+            onPasteBack()
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override func keyDown(with event: NSEvent) {
-        // 方向键本身会带 numericPad / function 标志。
-        if event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty {
+        if event.shortcutModifiers.isEmpty {
             if closeOnSpace && (event.keyCode == 53 || event.keyCode == 49) { onEscape?(); return }
             if event.keyCode == 123, let onStep { onStep(-1); return }
             if event.keyCode == 124, let onStep { onStep(1); return }
@@ -31,10 +43,10 @@ final class OCRFloatingWindow: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == 36 || event.keyCode == 76 {
-            if flags == .command { onQuickCopy?(); return true }
-            if flags == .option, let onPasteBack { onPasteBack(); return true }
+        let flags = event.shortcutModifiers
+        if (event.keyCode == 36 || event.keyCode == 76), flags == .command {
+            onQuickCopy?()
+            return true
         }
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command {
@@ -226,8 +238,8 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         }
         if let output = seed.appleOutput {
             applyRecognitionOutput(output, fallbackWarning: seed.fallbackWarning, alreadyCopied: true)
-            if let live = output.liveAnalysisObject {
-                liveImageView?.applyPrecomputedAnalysis(live, highlightBlocks: false)
+            if let doc = output.liveDocument {
+                liveImageView?.applyDocument(doc, highlightBlocks: false)
             } else {
                 attachLiveTextOnly(for: image, token: token)
             }

@@ -19,7 +19,6 @@ final class OCRLatexSettingsControls {
     var ocrAutoTableRow: GeekFlippedView?; var ocrAutoTableSwitch: GeekToggleSwitch?
     var ocrAutoLargeRegionRow: GeekFlippedView?; var ocrAutoLargeRegionSwitch: GeekToggleSwitch?
     var currentPresentation: OCRDefaultPresentation = .auto
-    var inlineFieldDelegates: [InlineGeekFieldDelegate] = []
     var ocrVisionModelRow: GeekFlippedView?; var ocrVisionModelBox: GeekInputBox?; var ocrVisionModelField: NSTextField?
     var ocrVisionPickBtn: GeekButton?
     var baiduKeyRow: GeekFlippedView?; var baiduKeyField: NSTextField?
@@ -75,7 +74,7 @@ final class OCRLatexSettingsControls {
 extension TranslationSettingsWindow {
     func buildOCRAndLatexPage(in page: GeekFlippedView) {
         let cardX: CGFloat = 28, cardW = page.bounds.width - 56, insetX: CGFloat = 16, headerX = cardX + insetX
-        let rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
+        let ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
         let ctrlW: CGFloat = 276, ctrlX = cardW - insetX - ctrlW
 
         let scroll = NSScrollView(frame: page.bounds)
@@ -87,20 +86,13 @@ extension TranslationSettingsWindow {
         ocrLatex.scrollView = scroll; ocrLatex.contentView = content
 
         // 2) 文字识别 (OCR) —— 按所选引擎动态联动展开对应接口/厂商凭据/通用 HTTP 适配项
-        let ocrHdr = NSTextField.msnipLabel(L("文字识别 (OCR)"), size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
-        GeekTheme.placeCentered(ocrHdr, x: headerX, width: 180, centerY: 0)
-        content.addSubview(ocrHdr); ocrLatex.ocrHeaderLabel = ocrHdr
-        let ocrCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 3))
-        ocrCard.autoresizingMask = [.width]
-        content.addSubview(ocrCard); ocrLatex.ocrCard = ocrCard
+        let (ocrHdr, ocrCard) = addDynamicSectionCard(title: L("文字识别 (OCR)"), rows: 3, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        ocrLatex.ocrHeaderLabel = ocrHdr; ocrLatex.ocrCard = ocrCard
 
-        let engTip = L("支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置")
-        addRowLabel(L("默认识字引擎"), y: 0, height: rowH, in: ocrCard, toolTip: engTip)
-        let ocrEngPill = GeekDropdownPill(symbol: "text.viewfinder", items: [])
-        ocrEngPill.helpText = engTip; ocrEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
-        ocrEngPill.autoresizingMask = [.minXMargin]
-        ocrEngPill.onCustomClick = { [weak self] anchor in self?.presentOCREngineMenu(anchoredTo: anchor) }
-        ocrCard.addSubview(ocrEngPill); ocrLatex.ocrEnginePill = ocrEngPill
+        ocrLatex.ocrEnginePill = addCustomDropdownRow(
+            L("默认识字引擎"), row: 0, width: ctrlW, symbol: "text.viewfinder",
+            tip: L("支持 Apple 离线 Vision、视觉大模型、百度/腾讯/有道云 OCR 及自定义 HTTP 通用接口；切换后自动展开对应配置"), in: ocrCard
+        ) { [weak self] anchor in self?.presentOCREngineMenu(anchoredTo: anchor) }
 
         // 视觉大模型覆写行（一级下拉已直接选中对应大模型服务，这里仅按需覆盖视觉模型名）
         (ocrLatex.ocrVisionModelRow, ocrLatex.ocrVisionModelBox, ocrLatex.ocrVisionModelField, ocrLatex.ocrVisionPickBtn) = makeVisionModelDynRow(
@@ -321,9 +313,7 @@ extension TranslationSettingsWindow {
         field.alignment = .center
         field.setAccessibilityLabel(inputA11yLabel)
         box.hintToolTip = inputHint
-        let del = InlineGeekFieldDelegate(onCommit: onCommitRaw)
-        field.delegate = del
-        ocrLatex.inlineFieldDelegates.append(del)
+        bindInlineField(field, onCommit: onCommitRaw)
         row.addSubview(box)
 
         let unitLbl = NSTextField.msnipLabel(unit, size: 12.5, color: GeekTheme.inkSecondary, align: .right)
@@ -458,23 +448,15 @@ extension TranslationSettingsWindow {
         in content: GeekFlippedView, cardX: CGFloat, cardW: CGFloat, headerX: CGFloat,
         ctrlX: CGFloat, ctrlW: CGFloat
     ) {
-        let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
+        let insetX: CGFloat = 16, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
 
         // 2) LaTeX 公式识别（按所选引擎动态展开对应接口/凭据行）
-        let lxHdr = NSTextField.msnipLabel(L("LaTeX 公式识别"), size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
-        GeekTheme.placeCentered(lxHdr, x: headerX, width: 180, centerY: 0)
-        content.addSubview(lxHdr); ocrLatex.latexHeaderLabel = lxHdr
+        let (lxHdr, lxCard) = addDynamicSectionCard(title: L("LaTeX 公式识别"), rows: 4, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        ocrLatex.latexHeaderLabel = lxHdr; ocrLatex.latexCard = lxCard
 
-        let lxCard = GeekCardView(frame: NSRect(x: cardX, y: 0, width: cardW, height: rowH * 4))
-        lxCard.autoresizingMask = [.width]
-        content.addSubview(lxCard); ocrLatex.latexCard = lxCard
-
-        addRowLabel(L("公式识别引擎"), y: 0, height: rowH, in: lxCard)
-        let lxEngPill = GeekDropdownPill(symbol: "function", items: [])
-        lxEngPill.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
-        lxEngPill.autoresizingMask = [.minXMargin]
-        lxEngPill.onCustomClick = { [weak self] anchor in self?.presentLatexEngineMenu(anchoredTo: anchor) }
-        ocrLatex.latexEnginePill = lxEngPill; lxCard.addSubview(lxEngPill)
+        ocrLatex.latexEnginePill = addCustomDropdownRow(
+            L("公式识别引擎"), row: 0, width: ctrlW, symbol: "function", in: lxCard
+        ) { [weak self] anchor in self?.presentLatexEngineMenu(anchoredTo: anchor) }
 
         (ocrLatex.latexVisionModelRow, ocrLatex.latexVisionModelBox, ocrLatex.latexVisionModelField, ocrLatex.latexVisionPickBtn) = makeVisionModelDynRow(
             L("视觉模型名"), placeholder: L("选填，留空沿用接口默认模型"),

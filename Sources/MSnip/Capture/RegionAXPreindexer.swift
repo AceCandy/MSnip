@@ -446,7 +446,7 @@ enum RegionAXPreindexer {
 
     /// 在 `@MainActor` 抓屏瞬间直接提取 MSnip 自身可见窗口（如设置窗、拼图窗、OCR 窗、贴图窗）及内部有界控件（0.02ms 纯内存，免自进程 AX 死锁）
     @MainActor
-    static func captureSelfWindows(primaryScreenHeight: CGFloat) -> SelfWindowsSnapshot {
+    static func captureSelfWindows(primaryScreenHeight: CGFloat, includeControls: Bool) -> SelfWindowsSnapshot {
         var winMap: [CGWindowID: CGRect] = [:]
         var candsByWin: [CGWindowID: [AXCandidate]] = [:]
         func toQuartz(_ sr: NSRect) -> CGRect {
@@ -459,7 +459,7 @@ enum RegionAXPreindexer {
             guard screenWinFrame.width >= 24, screenWinFrame.height >= 24 else { continue }
             let qWin = toQuartz(screenWinFrame)
             winMap[winID] = qWin
-            guard !(win is PinWindow), let root = win.contentView else { continue }
+            guard includeControls, !(win is PinWindow), let root = win.contentView else { continue }
             var cands: [AXCandidate] = []
             collectVisualSubviewRects(in: root, window: win, windowQuartz: qWin, toQuartz: toQuartz, into: &cands)
             if !cands.isEmpty { candsByWin[winID] = cands }

@@ -26,10 +26,12 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
     private var lastScreenGranted = false
     private var lastAXGranted = false
 
-    private var screenActionPill: PillControl!
-    private var axActionPill: PillControl!
-    private var relaunchPill: PillControl!
-    private var donePill: PillControl!
+    private enum PillStyle { case subtleButton, primaryButton, grantedBadge }
+
+    private var screenActionPill: GeekCustomDrawView!
+    private var axActionPill: GeekCustomDrawView!
+    private var relaunchPill: GeekCustomDrawView!
+    private var donePill: GeekCustomDrawView!
 
     override init() {
         super.init()
@@ -138,12 +140,12 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
         ) { [weak self] in self?.openPane(.screenRecording) }
         let (axRow, axPill) = makePermissionRow(
             frame: NSRect(x: 18, y: 140, width: rowW, height: 54), isScreenRecording: false,
-            title: L("辅助功能"), subtitle: L("智能识别窗口与多层控件矩阵边界")
+            title: L("辅助功能"), subtitle: L("自动识别窗口与控件边界")
         ) { [weak self] in self?.openPane(.accessibility) }
         screenActionPill = screenPill
         axActionPill = axPill
-        relaunchPill = PillControl(frame: NSRect(x: 18, y: 206, width: 68, height: 24), title: L("重启生效"), style: .subtleButton) { [weak self] in self?.relaunchApp() }
-        donePill = PillControl(frame: NSRect(x: w - 18 - 62, y: 206, width: 62, height: 24), title: L("完成"), style: .subtleButton) { [weak self] in self?.closeAll() }
+        relaunchPill = Self.makePill(frame: NSRect(x: 18, y: 206, width: 68, height: 24), title: L("重启生效"), style: .subtleButton) { [weak self] in self?.relaunchApp() }
+        donePill = Self.makePill(frame: NSRect(x: w - 18 - 62, y: 206, width: 62, height: 24), title: L("完成"), style: .subtleButton) { [weak self] in self?.closeAll() }
         [header, screenRow, axRow, relaunchPill, donePill].forEach { root.addSubview($0) }
 
         self.panel = p
@@ -152,7 +154,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
 
     private func makePermissionRow(
         frame: NSRect, isScreenRecording: Bool, title: String, subtitle: String, onAction: @escaping () -> Void
-    ) -> (GeekCustomDrawView, PillControl) {
+    ) -> (GeekCustomDrawView, GeekCustomDrawView) {
         let row = GeekCustomDrawView(frame: frame) { view, ctx, b in
             let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ctx.drawRoundedRect(
@@ -161,7 +163,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
                 stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x00000017)).cgColor
             )
         }
-        let actionPill = PillControl(
+        let actionPill = Self.makePill(
             frame: NSRect(x: frame.width - 12 - 66, y: round((frame.height - 25) * 0.5), width: 66, height: 25),
             title: L("允许"), style: .primaryButton, onClick: onAction
         )
@@ -190,7 +192,6 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
 
         let titleLabel = NSTextField.msnipLabel(title, size: 13, weight: .semibold, color: .labelColor)
         let subLabel = NSTextField.msnipLabel(subtitle, size: 11, color: .secondaryLabelColor, truncate: .byTruncatingTail)
-        subLabel.toolTip = subtitle
         GeekTheme.placeTwoLineStack(titleLabel, subLabel, x: 52, width: actionPill.frame.minX - 8 - 52, centerY: frame.height * 0.5, gap: 1.5)
         row.addSubview(badge); row.addSubview(titleLabel); row.addSubview(subLabel); row.addSubview(actionPill)
         return (row, actionPill)
@@ -279,14 +280,12 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
     }
 
     private func updateUI(screenOK: Bool, axOK: Bool) {
-        screenActionPill.title = screenOK ? L("✓ 已开启") : L("允许")
-        screenActionPill.style = screenOK ? .grantedBadge : .primaryButton
-
-        axActionPill.title = axOK ? L("✓ 已开启") : L("允许")
-        axActionPill.style = axOK ? .grantedBadge : (screenOK ? .primaryButton : .subtleButton)
-
+        Self.configurePill(screenActionPill, title: screenOK ? L("✓ 已开启") : L("允许"),
+                           style: screenOK ? .grantedBadge : .primaryButton, permission: L("屏幕录制"))
+        Self.configurePill(axActionPill, title: axOK ? L("✓ 已开启") : L("允许"),
+                           style: axOK ? .grantedBadge : (screenOK ? .primaryButton : .subtleButton), permission: L("辅助功能"))
         relaunchPill.isHidden = screenOK
-        donePill.style = (screenOK && axOK) ? .primaryButton : .subtleButton
+        Self.configurePill(donePill, title: L("完成"), style: (screenOK && axOK) ? .primaryButton : .subtleButton)
     }
 
     private func openPane(_ pane: PermissionPane) {
@@ -402,170 +401,110 @@ final class PermissionGuideController: NSObject, NSWindowDelegate, ReleasableWin
     }
 }
 
-// MARK: - 权限引导行与状态徽章控件
+// MARK: - 权限引导胶囊按钮与状态徽章（复用 GeekCustomDrawView）
 
-/// 零外边距的圆角胶囊按钮与状态签（消除原生 NSButton 隐形边距导致的错位）
-private final class PillControl: NSView {
-    enum Style {
-        case subtleButton
-        case primaryButton
-        case grantedBadge
+extension PermissionGuideController {
+    private static func makePill(frame: NSRect, title: String, style: PillStyle, onClick: (() -> Void)? = nil) -> GeekCustomDrawView {
+        let v = GeekCustomDrawView(frame: frame, allowWindowDrag: false, tracksHover: true)
+        v.onClick = onClick
+        configurePill(v, title: title, style: style)
+        return v
     }
 
-    var title: String { didSet { labelField.stringValue = title; refreshAppearance() } }
-    var style: Style { didSet { updateTrackingAreas(); refreshAppearance() } }
-    var onClick: (() -> Void)?
-
-    private let labelField = NSTextField.msnipLabel(size: 12, weight: .medium, color: .labelColor, align: .center)
-    private var isHovered = false { didSet { if oldValue != isHovered { refreshAppearance() } } }
-    private var isPressed = false { didSet { if oldValue != isPressed { refreshAppearance() } } }
-    override var isFlipped: Bool { true }
-
-    init(frame: NSRect, title: String, style: Style, onClick: (() -> Void)? = nil) {
-        self.title = title
-        self.style = style
-        self.onClick = onClick
-        super.init(frame: frame)
-        labelField.stringValue = title
-        addSubview(labelField)
-        refreshAppearance()
-    }
-
-    override func layout() {
-        super.layout()
-        GeekTheme.placeCentered(labelField, x: 2, width: max(10, bounds.width - 4), centerY: bounds.midY)
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        guard style != .grantedBadge else { isHovered = false; isPressed = false; return }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; isPressed = false }
-    override func mouseDown(with event: NSEvent) {
-        guard style != .grantedBadge else { return }
-        isPressed = true
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard isPressed else { return }
-        isPressed = false
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
-    }
-
-    private func refreshAppearance() {
-        labelField.font = .systemFont(ofSize: 12, weight: style == .primaryButton ? .semibold : .medium)
-        switch style {
-        case .subtleButton:
-            labelField.textColor = .labelColor
-        case .primaryButton:
-            labelField.textColor = .white
-        case .grantedBadge:
-            labelField.textColor = .systemGreen
+    private static func configurePill(_ view: GeekCustomDrawView, title: String, style: PillStyle, permission: String? = nil) {
+        view.isControlEnabled = (style != .grantedBadge)
+        if style == .grantedBadge {
+            view.setAccessibilityElement(true)
+            view.setAccessibilityRole(.staticText)
+            view.setAccessibilityLabel(permission)
+            view.setAccessibilityValue(title)
+        } else {
+            view.exposeButton(permission.map { L("允许%@", $0) } ?? title)
         }
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let bgColor: NSColor
-        switch style {
-        case .subtleButton:
-            let alpha: CGFloat = isPressed ? 0.20 : (isHovered ? 0.14 : 0.09)
-            bgColor = NSColor.labelColor.withAlphaComponent(alpha)
-        case .primaryButton:
-            let base = NSColor.controlAccentColor
-            bgColor = isPressed ? (base.blended(withFraction: 0.18, of: .black) ?? base)
-                : (isHovered ? (base.blended(withFraction: 0.10, of: .white) ?? base) : base)
-        case .grantedBadge:
-            bgColor = NSColor.systemGreen.withAlphaComponent(0.15)
+        view.onDraw = { v, ctx, b in
+            let activeHover = v.isControlEnabled && v.isHovered
+            let activePress = v.isControlEnabled && v.isPressed
+            let bgColor: NSColor
+            let textColor: NSColor
+            switch style {
+            case .subtleButton:
+                bgColor = NSColor.labelColor.withAlphaComponent(activePress ? 0.20 : (activeHover ? 0.14 : 0.09))
+                textColor = .labelColor
+            case .primaryButton:
+                let base = NSColor.controlAccentColor
+                bgColor = activePress ? (base.blended(withFraction: 0.18, of: .black) ?? base)
+                    : (activeHover ? (base.blended(withFraction: 0.10, of: .white) ?? base) : base)
+                textColor = .white
+            case .grantedBadge:
+                bgColor = NSColor.systemGreen.withAlphaComponent(0.15)
+                textColor = .systemGreen
+            }
+            ctx.fillRoundedRect(b, radius: 7, color: bgColor.cgColor)
+            GeekTheme.drawText(
+                title, in: CGRect(x: 2, y: 0, width: max(10, b.width - 4), height: b.height),
+                font: .systemFont(ofSize: 12, weight: style == .primaryButton ? .semibold : .medium),
+                color: textColor, align: .center
+            )
         }
-        ctx.fillRoundedRect(bounds, radius: 7, color: bgColor.cgColor)
-    }
-}
-
-/// 圆形返回 / 关闭图标小按钮（NSImageView 矢量着色，零上下文污染）
-final class CircleIconButton: NSView {
-    private let showRestingFill: Bool
-    private let iconView = NSImageView()
-    var onClick: (() -> Void)?
-
-    private var isHovered = false { didSet { if oldValue != isHovered { syncTint(); needsDisplay = true } } }
-    private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
-
-    init(frame: NSRect = .zero, symbolName: String, showRestingFill: Bool = true, toolTip: String? = nil, onClick: (() -> Void)? = nil) {
-        self.showRestingFill = showRestingFill
-        self.onClick = onClick
-        super.init(frame: frame)
-        self.toolTip = toolTip
-
-        iconView.frame = bounds
-        iconView.autoresizingMask = [.width, .height]
-        iconView.imageAlignment = .alignCenter
-        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: toolTip)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        addSubview(iconView)
-        syncTint()
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; isPressed = false }
-    override func mouseDown(with event: NSEvent) { isPressed = true }
-    override func mouseUp(with event: NSEvent) {
-        guard isPressed else { return }
-        isPressed = false
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
-    }
-
-    private func syncTint() {
-        iconView.contentTintColor = isHovered ? .labelColor : .secondaryLabelColor
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let alpha: CGFloat = isPressed ? 0.18 : (isHovered ? 0.13 : (showRestingFill ? 0.08 : 0.0))
-        if alpha > 0, let ctx = NSGraphicsContext.current?.cgContext {
-            ctx.setFillColor(NSColor.labelColor.withAlphaComponent(alpha).cgColor)
-            ctx.fillEllipse(in: bounds)
-        }
+        view.needsDisplay = true
     }
 }
 
 #if DEBUG
 extension PermissionGuideController {
     /// 仅 Debug：离屏渲染权限引导面板（未授权 / 已授权两种状态），不显示窗口、不轮询权限
-    func debugRender(to dir: URL, suffix: String) {
+    func debugRender(to dir: URL, suffix: String, report: inout [String]) -> [String] {
         let p = ensureWindow()
         p.delegate = nil
-        guard let root = p.contentView else { return }
+        guard let root = p.contentView else { return ["Permission window unavailable"] }
+        var failures: [String] = []
+        func check(_ view: GeekCustomDrawView, _ name: String, granted: Bool = false) {
+            let role: NSAccessibility.Role = granted ? .staticText : .button
+            let original = view.onClick
+            var clicks = 0
+            view.onClick = { clicks += 1 }
+            defer { view.onClick = original }
+            guard original != nil, !view.isHiddenOrHasHiddenAncestor,
+                  NSAccessibility.unignoredChildren(from: [view]).count == 1,
+                  view.accessibilityRole() == role, view.accessibilityLabel() == name else {
+                failures.append("Permission guide: missing \(role.rawValue) for \(name)")
+                return
+            }
+            let value = view.accessibilityValue() as? String ?? ""
+            report.append("\(role.rawValue) | \(name) | \(value)")
+            if granted {
+                if value != L("✓ 已开启") || view.canBecomeKeyView
+                    || view.accessibilityPerformPress() || clicks != 0 {
+                    failures.append("Permission guide: \(name) must be read-only when granted")
+                }
+                return
+            }
+            for (code, text) in [(UInt16(49), " "), (36, "\r")] {
+                if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) {
+                    view.keyDown(with: key)
+                }
+            }
+            if !view.accessibilityPerformPress() || clicks != 3 || view.canBecomeKeyView != NSApp.isFullKeyboardAccessEnabled {
+                failures.append("Permission guide: keyboard or VoiceOver failed for \(name)")
+            }
+        }
         updateUI(screenOK: false, axOK: false)
+        check(screenActionPill, L("允许%@", L("屏幕录制")))
+        check(axActionPill, L("允许%@", L("辅助功能")))
+        check(relaunchPill, L("重启生效"))
+        check(donePill, L("完成"))
         DebugSettingsSnapshot.writePNG(root, named: "\(suffix)-perm-missing", to: dir, background: .windowBackgroundColor)
         updateUI(screenOK: true, axOK: false)
+        check(screenActionPill, L("屏幕录制"), granted: true)
+        check(axActionPill, L("允许%@", L("辅助功能")))
         DebugSettingsSnapshot.writePNG(root, named: "\(suffix)-perm-partial", to: dir, background: .windowBackgroundColor)
+        updateUI(screenOK: true, axOK: true)
+        check(axActionPill, L("辅助功能"), granted: true)
+        check(donePill, L("完成"))
+        updateUI(screenOK: false, axOK: false)
+        check(screenActionPill, L("允许%@", L("屏幕录制")))
+        return failures
     }
 }
 #endif

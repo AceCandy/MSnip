@@ -11,10 +11,18 @@ import UniformTypeIdentifiers
 /// 选区动图 / 视频录制会话控制器（复用镂空鼠标穿透取景框与 `SCStream` 局部采样流）
 @MainActor
 final class RegionRecordingSession {
+    enum Destination { case copied, saved, recovered }
     enum Outcome {
-        case copiedFile(URL, RecordingFormat)
-        case savedFile(URL, RecordingFormat, String)
+        case finished(URL, RecordingFormat, Destination, notice: String? = nil)
         case cancelled
+    }
+
+    let recoveryDirectory: URL
+    let recoveryDefaults: UserDefaults
+    init(recoveryDirectory: URL = AppConfig.configURL.deletingLastPathComponent()
+        .appendingPathComponent("Recovered Recordings", isDirectory: true), recoveryDefaults: UserDefaults = .standard) {
+        self.recoveryDirectory = recoveryDirectory
+        self.recoveryDefaults = recoveryDefaults
     }
 
     var onFormatChanged: ((RecordingFormat) -> Void)?
@@ -61,6 +69,7 @@ final class RegionRecordingSession {
     var paused = false
     var closed = false
 
+    var guardState = RecordingGuardState()
     private var clockBox: RecordingClockBox?
 
     func start(
@@ -153,7 +162,7 @@ final class RegionRecordingSession {
         activeOptions.captureMicrophone = wantMic
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MSnipClips", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        Self.pruneStaleTempClips(in: dir)
+        pruneStaleTempClips(in: dir)
         let stamp = Int(Date().timeIntervalSince1970 * 1000)
         let outURL = dir.appendingPathComponent("MSnip-\(stamp).\(fmt.rawValue)")
 
@@ -173,7 +182,8 @@ final class RegionRecordingSession {
         controlBar.isRecording = true; controlBar.isPaused = false; controlBar.elapsedSeconds = 0
         borderView.statusStyle = .recording
         let fpsTag = fmt == .mp4 ? " \(resolvedMP4FPS)fps" : " \(activeOptions.clampedGifFPS)fps"
-        borderView.statusText = L("正在录制 %@%@ · 框内可直接点击操作", fmt.badgeTitle, fpsTag)
+        beginRecordingGuards(fpsTag: fpsTag)
+        borderView.statusText = activeRecordingStatusText()
         repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
 
         let clock = RecordingClockBox(offset: accumulatedActiveTime, segStart: now)
@@ -214,11 +224,10 @@ final class RegionRecordingSession {
             },
             onPixelBufferBackground: mp4FrameCallback,
             onAudioSampleBackground: audioCB,
-            onError: { [weak self] msg in
-                MSnipLog.error(.recording, "Recording aborted by capture error")
-                ToastHUD.show(message: msg)
-                self?.cancel()
-            }
+            onStreamInterrupted: { [weak self] err in
+                Task { @MainActor [weak self] in self?.handleStreamError(err.localizedDescription) }
+            },
+            onError: { [weak self] msg in self?.handleStreamError(msg) }
         )
 
         guard !closed else { return }
@@ -253,7 +262,7 @@ final class RegionRecordingSession {
             if controlBar.isDrawingActive {
                 refreshDrawingStatusTextIfActive()
             } else {
-                borderView.statusText = L("正在录制 %@ · 框内可直接点击操作", controlBar.format.badgeTitle)
+                borderView.statusText = activeRecordingStatusText()
             }
         }
     }
@@ -262,18 +271,22 @@ final class RegionRecordingSession {
 
     private func onTick() {
         let dur = currentActiveDuration()
+        let prevW = controlBar.frame.width
         controlBar.elapsedSeconds = dur
+        if controlBar.frame.width != prevW, let scr = targetScreen {
+            repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: scr), on: scr)
+        }
         if !paused, overlayCompositor.pollTransientHUD(at: dur) {
             clockBox?.markOverlayDirty()
             requestOverlayReplay()
         }
-        if dur >= controlBar.format.maxDurationSeconds {
-            finalizeRecording(saveMode: .copy)
-        }
+        checkRecordingLimitsAndDisk(duration: dur)
     }
 
-    func finalizeRecording(saveMode: RecordingSaveMode) {
-        guard let enc = encoder, !controlBar.isEncoding else { return }
+    func finalizeRecording(saveMode: RecordingSaveMode, autoStop: RecordingAutoStopReason? = nil) {
+        guard !closed, let enc = encoder, !controlBar.isEncoding else { return }
+        // 在停止采集及任何可能重入的 UI 操作前取得封装权。
+        controlBar.isEncoding = true
         drawOverlayView.prepareForExitDrawingMode()
         if controlBar.isDrawingActive {
             controlBar.isDrawingActive = false
@@ -287,7 +300,7 @@ final class RegionRecordingSession {
         let flushOverlay = clockBox?.takeNeedsFinalFlush() ?? false
         if flushOverlay { enc.allowImmediateNextFrame() }
         tickTimer?.invalidate(); tickTimer = nil
-        controlBar.isEncoding = true
+        endRecordingGuards()
         borderView.statusStyle = .stitching
         borderView.statusText = L("正在封装 %@…", controlBar.format.badgeTitle)
 
@@ -310,14 +323,8 @@ final class RegionRecordingSession {
                     self.finishSession(.cancelled)
                     return
                 }
-                switch saveMode {
-                case .trim:      self.presentTrimSheet(videoURL: url, format: fmt); return
-                case .quickSave: if let s = self.quickSaveMedia(tempURL: url, format: fmt) { self.finishSession(.savedFile(s.url, fmt, s.dir)); return }
-                case .saveAs:    if let s = self.promptSaveMedia(tempURL: url, format: fmt) { self.finishSession(.savedFile(s.url, fmt, s.dir)); return }
-                case .copy:      break
-                }
-                ClipboardAndSave.copyMediaFileToClipboard(fileURL: url)
-                self.finishSession(.copiedFile(url, fmt))
+                self.deliverRecording(url, format: fmt, mode: saveMode, autoStop: autoStop,
+                                      mixResult: enc.audioMixResult)
             }
         }
     }
@@ -400,6 +407,7 @@ extension RegionRecordingSession {
         closed = true
         countdownTimer?.invalidate(); countdownTimer = nil
         tickTimer?.invalidate(); tickTimer = nil
+        endRecordingGuards()
         exitPreRecordAdjustMode()
         microphoneCapture.stop()
         streamSampler.stop()
@@ -498,7 +506,7 @@ extension RegionRecordingSession {
             annotationBarWindow?.orderOut(nil)
             borderView.statusText = paused
                 ? L("录制已暂停 · 点击继续或完成导出")
-                : L("正在录制 %@ · 框内可直接点击操作", controlBar.format.badgeTitle)
+                : activeRecordingStatusText()
         }
         if let scr = targetScreen {
             let sr = Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: scr)
@@ -510,33 +518,38 @@ extension RegionRecordingSession {
         }
     }
 
-    func quickSaveMedia(tempURL: URL, format: RecordingFormat) -> (url: URL, dir: String)? {
+    func quickSaveMedia(tempURL: URL, format: RecordingFormat) -> URL? {
         let dirURL = ClipboardAndSave.resolveQuickSaveDirectory(preferred: saveDirHint)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss-SSS"
         let dst = dirURL.appendingPathComponent("MSnip-\(df.string(from: Date())).\(format.rawValue)")
         do {
-            try FileManager.default.copyItem(at: tempURL, to: dst)
+            try FileManager.default.moveItem(at: tempURL, to: dst)
         } catch {
-            MSnipLog.error(.recording, "Quick save \(format.rawValue) failed", error: error)
-            return nil
+            do {
+                try FileManager.default.copyItem(at: tempURL, to: dst)
+                try? FileManager.default.removeItem(at: tempURL)
+            } catch {
+                MSnipLog.error(.recording, "Quick save \(format.rawValue) failed", error: error)
+                return nil
+            }
         }
-        try? FileManager.default.removeItem(at: tempURL)
-        return (dst, dirURL.standardizedFileURL.path)
+        return dst
     }
 
-    func promptSaveMedia(tempURL: URL, format: RecordingFormat) -> (url: URL, dir: String)? {
+    static func promptSaveMedia(tempURL: URL, format: RecordingFormat, preferred: String?) -> URL? {
         let panel = NSSavePanel()
         let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss"
         panel.nameFieldStringValue = "MSnip-\(df.string(from: Date())).\(format.rawValue)"
         panel.allowedContentTypes = [format == .gif ? .gif : .mpeg4Movie]
         panel.canCreateDirectories = true
         panel.level = .modalPanel
-        if let dir = saveDirHint, FileManager.default.fileExists(atPath: dir) {
+        if let dir = preferred, FileManager.default.fileExists(atPath: dir) {
             panel.directoryURL = URL(fileURLWithPath: dir, isDirectory: true)
         }
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let dst = panel.url else { return nil }
+        if dst.standardizedFileURL == tempURL.standardizedFileURL { return dst }
         // 先复制为目标同目录隐藏副本再原子替换：复制失败时用户原有同名文件不受影响，临时录屏也仍保留给剪贴板兜底
         let fm = FileManager.default
         let staging = dst.deletingLastPathComponent()
@@ -549,32 +562,17 @@ extension RegionRecordingSession {
                 try fm.moveItem(at: staging, to: dst)
             }
         } catch {
-            MSnipLog.error(.recording, "Save-as \(format.rawValue) failed; temp clip kept for clipboard", error: error)
+            MSnipLog.error(.recording, "Save-as \(format.rawValue) failed; original clip kept", error: error)
             try? fm.removeItem(at: staging)
             return nil
         }
         try? fm.removeItem(at: tempURL)
-        return (dst, dst.deletingLastPathComponent().path)
-    }
-
-    /// 清理超过 2 小时的历史临时录屏文件，避免仅复制不另存的 GIF/MP4 长期堆积
-    static func pruneStaleTempClips(in dir: URL, maxAgeSeconds: TimeInterval = 7200) {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return
-        }
-        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
-        for u in urls {
-            if let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-               mtime < cutoff {
-                try? fm.removeItem(at: u)
-            }
-        }
+        return dst
     }
 
     func installKeyMonitors() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
-            guard let self else { return ev }
+            guard let self, !self.controlBar.isEncoding else { return ev }
             if self.drawOverlayView.isEditingText { return ev }
             if ev.keyCode == 53 {
                 if self.controlBar.isDrawingActive { self.toggleLiveDrawingMode() }
@@ -594,7 +592,7 @@ extension RegionRecordingSession {
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             if ev.keyCode == 53 {
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.controlBar.isEncoding else { return }
                     if self.drawOverlayView.isEditingText { self.drawOverlayView.cancelInlineText(); return }
                     if self.controlBar.isDrawingActive { self.toggleLiveDrawingMode() }
                     else { self.cancel() }
@@ -635,7 +633,7 @@ extension RegionRecordingSession {
     }
 
     private func handleDrawingKeyEvent(_ ev: NSEvent) -> Bool {
-        let flags = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = ev.shortcutModifiers
         let ch = ev.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command && ch == "z" {
             drawOverlayView.undo(); return true

@@ -40,6 +40,22 @@ enum CloudAPITranslator {
 
     // MARK: - 同步请求构造（零 async 状态机开销）
 
+    @inline(never)
+    private static func makeJSONPostRequest(
+        _ rawURL: String,
+        timeout: TimeInterval = 20,
+        headers: [(String, String)] = [],
+        jsonBody: Any? = nil
+    ) throws -> URLRequest {
+        guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let jsonBody { req.httpBody = try JSONSerialization.data(withJSONObject: jsonBody) }
+        return req
+    }
+
     private static func buildPreparedRequest(
         lines: [String],
         source: TranslationSourceLang,
@@ -51,11 +67,15 @@ enum CloudAPITranslator {
         let appId = profile.appIdOrSecretId.trimmingCharacters(in: .whitespacesAndNewlines)
         let joined = lines.joined(separator: "\n")
 
+        var req: URLRequest
+        var isOfficialDeepL = false
+        var webhookPath = ""
+
         switch profile.kind {
         case .googleFree:
             let rawURL = ep.isEmpty ? "https://translate.google.com/translate_a/single" : ep
             guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
-            var req = CloudRequestHelper.makeFormPostRequest(
+            req = CloudRequestHelper.makeFormPostRequest(
                 url: url,
                 pairs: [("q", joined), ("sl", source.googleCode), ("tl", target.googleCode),
                         ("dt", "t"), ("dj", "1"), ("ie", "UTF-8"), ("client", "gtx")],
@@ -63,7 +83,6 @@ enum CloudAPITranslator {
             )
             req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
             req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
 
         case .microsoft:
             guard !key.isEmpty else { throw CloudError.badConfig(L("请填写微软 Azure Translator 密钥")) }
@@ -71,29 +90,24 @@ enum CloudAPITranslator {
             let sep = base.contains("?") ? "&" : "?"
             let fromQ = source.microsoftCode.map { "&from=\(CloudRequestHelper.formEncode($0))" } ?? ""
             let fullURL = "\(base)\(sep)api-version=3.0&to=\(CloudRequestHelper.formEncode(target.microsoftCode))\(fromQ)"
-            guard let url = URL(string: fullURL) else { throw CloudError.badConfig(base) }
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.httpMethod = "POST"
-            req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-            req.setValue(key, forHTTPHeaderField: "Ocp-Apim-Subscription-Key")
+            var hdrs = [("Ocp-Apim-Subscription-Key", key)]
             let region = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !region.isEmpty { req.setValue(region, forHTTPHeaderField: "Ocp-Apim-Subscription-Region") }
-            req.httpBody = try JSONSerialization.data(withJSONObject: lines.map { ["Text": $0] })
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
+            if !region.isEmpty { hdrs.append(("Ocp-Apim-Subscription-Region", region)) }
+            guard URL(string: fullURL) != nil else { throw CloudError.badConfig(base) }
+            req = try makeJSONPostRequest(fullURL, headers: hdrs, jsonBody: lines.map { ["Text": $0] })
 
         case .tencent:
             guard !appId.isEmpty, !key.isEmpty else { throw CloudError.badConfig(L("请填写腾讯云 SecretId 与 SecretKey")) }
             let customHost = URL(string: ep)?.host ?? ep
             let host = (!customHost.isEmpty && !customHost.contains("/")) ? customHost : "tmt.tencentcloudapi.com"
             let trimmedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
-            let req = try CloudRequestHelper.makeTencentTC3Request(
+            req = try CloudRequestHelper.makeTencentTC3Request(
                 host: host, service: "tmt", action: "TextTranslateBatch", version: "2018-03-21",
                 region: trimmedModel.isEmpty ? "ap-guangzhou" : trimmedModel,
                 secretID: appId, secretKey: key,
                 payload: ["Source": source.tencentCode, "Target": target.tencentCode, "ProjectId": 0, "SourceTextList": lines],
                 timeout: 20
             )
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
 
         case .baidu:
             guard !appId.isEmpty, !key.isEmpty else { throw CloudError.badConfig(L("请填写百度翻译 AppID 与密钥")) }
@@ -101,87 +115,67 @@ enum CloudAPITranslator {
             let sign = CloudRequestHelper.md5Hex(appId + joined + salt + key)
             let rawURL = ep.isEmpty ? "https://fanyi-api.baidu.com/api/trans/vip/translate" : ep
             guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
-            let req = CloudRequestHelper.makeFormPostRequest(
+            req = CloudRequestHelper.makeFormPostRequest(
                 url: url,
                 pairs: [("q", joined), ("from", source.baiduCode), ("to", target.baiduCode), ("appid", appId), ("salt", salt), ("sign", sign)],
                 timeout: 20
             )
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
 
         case .youdao:
             guard !appId.isEmpty, !key.isEmpty else { throw CloudError.badConfig(L("请填写有道智云应用 ID 与应用密钥")) }
             let rawURL = ep.isEmpty ? "https://openapi.youdao.com/api" : ep
             guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
-            let req = CloudRequestHelper.makeYoudaoV3Request(
+            req = CloudRequestHelper.makeYoudaoV3Request(
                 url: url, appKey: appId, appSecret: key, signSource: joined,
                 extraPairs: [("q", joined), ("from", source.youdaoCode), ("to", target.youdaoCode)],
                 timeout: 20
             )
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
 
         case .caiyun:
             guard !key.isEmpty else { throw CloudError.badConfig(L("请填写彩云小译 Token")) }
             let rawURL = ep.isEmpty ? "https://api.interpreter.caiyunai.com/v1/translator" : ep
-            guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("token \(key)", forHTTPHeaderField: "x-authorization")
-            req.httpBody = try JSONSerialization.data(withJSONObject: [
+            req = try makeJSONPostRequest(rawURL, headers: [("x-authorization", "token \(key)")], jsonBody: [
                 "source": lines, "trans_type": "\(source.caiyunCode)2\(target.caiyunCode)", "request_id": "msnip", "detect": true
             ])
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
 
         case .niutrans:
             guard !key.isEmpty else { throw CloudError.badConfig(L("请填写小牛翻译 API Key")) }
             let rawURL = ep.isEmpty ? "https://api.niutrans.com/NiuTransServer/translation" : ep
-            guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: [
+            req = try makeJSONPostRequest(rawURL, jsonBody: [
                 "from": source.niutransCode, "to": target.niutransCode, "apikey": key, "src_text": joined
             ])
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: "")
 
         case .deepl:
             let rawURL = ep.isEmpty ? (key.hasSuffix(":fx") ? "https://api-free.deepl.com/v2/translate" : "https://api.deepl.com/v2/translate") : ep
-            guard let url = URL(string: rawURL) else { throw CloudError.badConfig(rawURL) }
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let isOfficial = rawURL.lowercased().contains("deepl.com")
-            if isOfficial {
-                req.setValue("DeepL-Auth-Key \(key)", forHTTPHeaderField: "Authorization")
-                var body: [String: Any] = ["text": lines, "target_lang": target.deeplCode]
+            isOfficialDeepL = rawURL.lowercased().contains("deepl.com")
+            var hdrs: [(String, String)] = []
+            var body: [String: Any]
+            if isOfficialDeepL {
+                hdrs.append(("Authorization", "DeepL-Auth-Key \(key)"))
+                body = ["text": lines, "target_lang": target.deeplCode]
                 if let srcCode = source.deeplSourceCode { body["source_lang"] = srcCode }
-                req.httpBody = try JSONSerialization.data(withJSONObject: body)
             } else {
-                if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+                if !key.isEmpty { hdrs.append(("Authorization", "Bearer \(key)")) }
                 let dlxTarget = target.deeplCode.hasPrefix("ZH") ? "ZH" : target.deeplCode
-                req.httpBody = try JSONSerialization.data(withJSONObject: [
-                    "text": joined, "source_lang": source.deeplXSourceCode, "target_lang": dlxTarget
-                ])
+                body = ["text": joined, "source_lang": source.deeplXSourceCode, "target_lang": dlxTarget]
             }
-            return PreparedRequest(request: req, isOfficialDeepL: isOfficial, webhookPath: "")
+            req = try makeJSONPostRequest(rawURL, headers: hdrs, jsonBody: body)
 
         case .customWebhook:
-            guard let url = URL(string: ep) else { throw CloudError.badConfig(profile.endpoint) }
-            var req = URLRequest(url: url, timeoutInterval: 25)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+            guard URL(string: ep) != nil else { throw CloudError.badConfig(profile.endpoint) }
+            req = try makeJSONPostRequest(ep, timeout: 25, headers: key.isEmpty ? [] : [("Authorization", "Bearer \(key)")])
             LLMTranslator.applyCustomHeaders(profile.customHeadersJSON, to: &req)
             let bodyStr = profile.customBodyTemplate
                 .replacingOccurrences(of: "{{text}}", with: jsonEscape(joined))
                 .replacingOccurrences(of: "{{to}}", with: target.tencentCode)
                 .replacingOccurrences(of: "{{from}}", with: source.tencentCode)
             req.httpBody = bodyStr.data(using: .utf8)
-            return PreparedRequest(request: req, isOfficialDeepL: false, webhookPath: profile.customResponsePath.trimmingCharacters(in: .whitespacesAndNewlines))
+            webhookPath = profile.customResponsePath.trimmingCharacters(in: .whitespacesAndNewlines)
 
         default:
             throw CloudError.badConfig(profile.kind.displayName)
         }
+        return PreparedRequest(request: req, isOfficialDeepL: isOfficialDeepL, webhookPath: webhookPath)
     }
 
     // MARK: - 同步响应解析
@@ -281,6 +275,7 @@ enum CloudAPITranslator {
         }
     }
 
+    @inline(never)
     static func splitPreservingCount(_ text: String, expected: [String]) -> [String] {
         if expected.count <= 1 { return [text.trimmingCharacters(in: .whitespacesAndNewlines)] }
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -307,15 +302,15 @@ enum CloudRequestHelper {
     }()
 
     static func utf8Data(_ s: String) -> Data { s.data(using: .utf8) ?? Data() }
-    static func formEncode(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: formAllowed) ?? s }
-    static func formBody(_ pairs: [(String, String)]) -> String { pairs.map { "\($0.0)=\(formEncode($0.1))" }.joined(separator: "&") }
-    static func md5Hex(_ s: String) -> String { Insecure.MD5.hash(data: utf8Data(s)).withUnsafeBytes { hexString(Data($0)) } }
-    static func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).withUnsafeBytes { hexString(Data($0)) } }
-    static func hmacSHA256(key: Data, msg: Data) -> Data {
+    @inline(never) static func formEncode(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: formAllowed) ?? s }
+    @inline(never) static func formBody(_ pairs: [(String, String)]) -> String { pairs.map { "\($0.0)=\(formEncode($0.1))" }.joined(separator: "&") }
+    @inline(never) static func md5Hex(_ s: String) -> String { Insecure.MD5.hash(data: utf8Data(s)).withUnsafeBytes { hexString(Data($0)) } }
+    @inline(never) static func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).withUnsafeBytes { hexString(Data($0)) } }
+    @inline(never) static func hmacSHA256(key: Data, msg: Data) -> Data {
         HMAC<SHA256>.authenticationCode(for: msg, using: SymmetricKey(data: key)).withUnsafeBytes { Data($0) }
     }
 
-    static func hexString(_ data: Data) -> String {
+    @inline(never) static func hexString(_ data: Data) -> String {
         let hex = Array("0123456789abcdef".utf8)
         var out: [UInt8] = []
         out.reserveCapacity(data.count * 2)
@@ -323,7 +318,7 @@ enum CloudRequestHelper {
         return String(decoding: out, as: UTF8.self)
     }
 
-    static func makeFormPostRequest(url: URL, pairs: [(String, String)], timeout: TimeInterval) -> URLRequest {
+    @inline(never) static func makeFormPostRequest(url: URL, pairs: [(String, String)], timeout: TimeInterval) -> URLRequest {
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -331,7 +326,7 @@ enum CloudRequestHelper {
         return req
     }
 
-    static func makeTencentTC3Request(
+    @inline(never) static func makeTencentTC3Request(
         host: String, service: String, action: String, version: String, region: String,
         secretID: String, secretKey: String, payload: [String: Any], timeout: TimeInterval
     ) throws -> URLRequest {
@@ -368,7 +363,7 @@ enum CloudRequestHelper {
         return req
     }
 
-    static func makeYoudaoV3Request(
+    @inline(never) static func makeYoudaoV3Request(
         url: URL, appKey: String, appSecret: String, signSource: String,
         extraPairs: [(String, String)], timeout: TimeInterval
     ) -> URLRequest {

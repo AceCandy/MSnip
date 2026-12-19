@@ -123,6 +123,11 @@ if [[ ! "$SOURCE_SECTION" =~ ^(0x[0-9a-fA-F]+)[[:space:]]+([0-9]+)$ ]] ||
     echo "  ❌ 主程序未完整嵌入简中文案" >&2
     exit 1
 fi
+# 防止 LTO/死代码裁剪误删 Objective-C 类注册表，导致运行时 NSWindow/NSView KVO 触发 _objc_fatal
+if ! otool -l "$MACOS_DIR/$APP_NAME" | grep -q "sectname __objc_classlist"; then
+    echo "  ❌ 主程序缺失 __objc_classlist 段（ObjC 类未被注册，运行时将崩溃）" >&2
+    exit 1
+fi
 
 echo "==> [3/5] 生成纯矢量调色板 PNG 应用图标 AppIcon.icns 并编译本地化文案..."
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RES_DIR/AppIcon.icns"

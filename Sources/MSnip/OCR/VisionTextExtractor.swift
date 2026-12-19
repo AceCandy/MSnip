@@ -3,21 +3,25 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MSnipCore
-import CoreML
 import Vision
-import VisionKit
 
-/// 离线识别结构化输出（含多语种文本、二维码/条码载荷、表格结构、双模式排版文本及可复用的系统实况分析句柄）
+/// 离线识别结构化输出（含多语种文本、二维码/条码载荷、表格结构、双模式排版文本及零驻留实况划词布局）
 final class OCRRecognitionOutput: @unchecked Sendable {
     let qrPayloads: [String]
     let preservedText: String
     let mergedText: String
     let tableResult: OCRTableResult?
-    let liveAnalysisObject: AnyObject?
+    let liveDocument: LiveTextDocument?
 
-    init(qrPayloads: [String], preservedText: String, mergedText: String, tableResult: OCRTableResult?, liveAnalysisObject: AnyObject?) {
+    init(
+        qrPayloads: [String],
+        preservedText: String,
+        mergedText: String,
+        tableResult: OCRTableResult?,
+        liveDocument: LiveTextDocument? = nil
+    ) {
         self.qrPayloads = qrPayloads; self.preservedText = preservedText; self.mergedText = mergedText
-        self.tableResult = tableResult; self.liveAnalysisObject = liveAnalysisObject
+        self.tableResult = tableResult; self.liveDocument = liveDocument
     }
 
     var isEmpty: Bool {
@@ -37,45 +41,9 @@ final class OCRRecognitionOutput: @unchecked Sendable {
     }
 }
 
-@MainActor
-enum SharedLiveAnalyzer {
-    private static var cached: ImageAnalyzer?
-    private static var inFlightCount: Int = 0
-    private static var releaseWork: DispatchWorkItem?
-
-    /// 按需懒加载并在闲置 60s 后自动释放 VisionKit / Neural Engine 神经缓冲（减少重复冷连接卡顿，同时兼顾低待机内存）
-    static var instance: ImageAnalyzer {
-        let inst = cached ?? { let a = ImageAnalyzer(); cached = a; return a }()
-        scheduleIdleRelease()
-        return inst
-    }
-
-    static func analyze(_ image: CGImage, configuration: ImageAnalyzer.Configuration) async throws -> ImageAnalysis {
-        inFlightCount += 1
-        releaseWork?.cancel()
-        defer {
-            inFlightCount = max(0, inFlightCount - 1)
-            if inFlightCount == 0 { scheduleIdleRelease() }
-        }
-        return try await instance.analyze(image, orientation: .up, configuration: configuration)
-    }
-
-    private static func scheduleIdleRelease() {
-        releaseWork?.cancel()
-        let work = DispatchWorkItem {
-            MainActor.assumeIsolated {
-                if inFlightCount == 0 { cached = nil }
-            }
-        }
-        releaseWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60.0, execute: work)
-    }
-}
-
-/// 高精度离线文字与二维码双管线并行提取引擎：
-/// 1. 文本主干：对 @1x / 小图执行自适应 1.5×~2.5× 超分放大、同色安全留白与 SIMD 温和锐化，再调用
-///    `VNRecognizeTextRequest`（锁定 `Revision3` + `.accurate` + 自动语种检测），配合空间重排与双栏/缩进还原；
-/// 2. 实况图层：并发运行 `VisionKit.ImageAnalyzer` 驱动左侧原图划词交互，同时作为特殊艺术字兜底。
+/// 高精度离线文字、二维码与实况划词统一提取引擎（全部经 `--vision-worker` 独立子进程执行，主进程零神经网络内存驻留）：
+/// - 对 @1x / 小图执行自适应 1.5×~2.5× 超分放大、同色安全留白与 SIMD 温和锐化，调用 `VNRecognizeTextRequest`（`Revision3` + `.accurate`）；
+/// - 需要原图划词时在同一轮推理中提取逐字符归一化边界，直接驱动自绘 `LiveTextImageView`，彻底摆脱主进程 `VisionKit` 堆碎片。
 enum VisionTextExtractor {
     private static let ocrLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"]
 
@@ -86,10 +54,6 @@ enum VisionTextExtractor {
         return resp.barcodes.map { DetectedBarcode(payload: $0) }
     }
 
-    /// 轻量后台二维码/条形码快速扫描（仅载荷字符串，兼容既有调用方）
-    static func detectBarcodesOffMain(cgImage: CGImage) async -> [String] {
-        (await detectBarcodeItemsOffMain(cgImage: cgImage)).map(\.payload)
-    }
 
     /// 离线扫描选区中的隐私敏感子串（API Key / 邮箱 / 手机号 / 身份证 / IP / 银行卡），返回精确局部归一化边界框（左下角 `0..1`）。
     /// 识字偶尔会整行漏掉（如已经很清晰的 2x 截图再放大锐化后）或把 @ 认成 0：增强图与原图各识别一遍，结果取并集；
@@ -108,76 +72,51 @@ enum VisionTextExtractor {
         .qr, .ean13, .ean8, .code128, .code39, .upce, .aztec, .pdf417, .dataMatrix
     ]
 
-    /// 提取带精确归一化边界框 (`0..1` 左下角原点) 的视觉合并行，供页内原位覆盖翻译渲染
-    static func recognizeVisualLinesOffMain(cgImage: CGImage) async -> [OCRLineObservation] {
-        let (observations, _) = await performAccurateVisionOCR(cgImage: cgImage, exactCodeMode: false, detectBarcodes: false)
-        let grouped = OCRTextFormatter.groupIntoVisualRows(observations)
-        return grouped.map { segs in
-            var txt = ""
-            for (i, seg) in segs.enumerated() {
-                txt += (i == 0) ? seg.text : (OCRTextFormatter.smartInlineJoiner(left: txt, right: seg.text) + seg.text)
-            }
-            let minX = segs.map(\.box.minX).min() ?? 0
-            let maxX = segs.map(\.box.maxX).max() ?? 1
-            let minY = segs.map(\.box.minY).min() ?? 0
-            let maxY = segs.map(\.box.maxY).max() ?? 0
-            return OCRLineObservation(
-                box: CGRect(x: minX, y: minY, width: max(0.01, maxX - minX), height: max(0.01, maxY - minY)),
-                text: txt
-            )
-        }
-    }
 
-    /// 仅跑纯 Vision 文字 + 二维码管线（不启动 80–120 MB 的 VisionKit Live Text 引擎，供静默识字 / 公式离线回退 / 测试连接使用）
-    static func recognizeTextOnlyOffMain(cgImage: CGImage, exactCodeMode: Bool = false) async -> OCRRecognitionOutput {
-        let (observations, qrList) = await performAccurateVisionOCR(cgImage: cgImage, exactCodeMode: exactCodeMode)
+    /// 纯子进程离线文字 + 二维码识字（`includeLiveDocument == true` 时顺带返回逐字实况划词文档，免跑两遍推理）
+    static func recognizeTextOnlyOffMain(
+        cgImage: CGImage,
+        exactCodeMode: Bool = false,
+        includeLiveDocument: Bool = false
+    ) async -> OCRRecognitionOutput {
+        let resp = await VisionWorkerClient.shared.request(
+            op: .ocr,
+            image: cgImage,
+            exactCodeMode: exactCodeMode,
+            detectBarcodes: true,
+            includeCharBoxes: includeLiveDocument
+        )
+        let observations = resp.observations
+        let qrList = resp.barcodes
         let preserved = OCRTextFormatter.format(observations, mode: .preserveLines)
         let merged = OCRTextFormatter.format(observations, mode: .mergeParagraphs)
         let table = OCRTableFormatter.extractTable(from: observations, imageSize: CGSize(width: cgImage.width, height: cgImage.height))
-        return OCRRecognitionOutput(qrPayloads: qrList, preservedText: preserved, mergedText: merged, tableResult: table, liveAnalysisObject: nil)
-    }
-
-    // MARK: - Live Text & Vision Pipelines
-
-    /// 将 VisionKit `ImageAnalysis` 转成兜底识字结果（仅在主 Vision 引擎未识别出艺术字/竖排文字时补位）
-    static func fallbackOutput(from liveAnalysis: AnyObject?, existingQR: [String] = []) -> OCRRecognitionOutput? {
-        guard let analysis = liveAnalysis as? ImageAnalysis else { return nil }
-        let fallback = OCRTextFormatter.sanitizeLine(analysis.transcript)
-        guard !fallback.isEmpty else { return nil }
-        let merged = OCRTextFormatter.mergeTranscriptLines(fallback)
+        let doc: LiveTextDocument? = includeLiveDocument
+            ? LiveTextDocument(observations: observations, barcodes: resp.barcodeItems)
+            : nil
         return OCRRecognitionOutput(
-            qrPayloads: existingQR,
-            preservedText: fallback,
+            qrPayloads: qrList,
+            preservedText: preserved,
             mergedText: merged,
-            tableResult: nil,
-            liveAnalysisObject: liveAnalysis
+            tableResult: table,
+            liveDocument: doc
         )
     }
 
-    @MainActor
-    static func analyzeLiveTextOverlay(cgImage: CGImage, timeoutSeconds: Double = 12.0) async -> AnyObject? {
-        guard ImageAnalyzer.isSupported else { return nil }
-        var cfg = ImageAnalyzer.Configuration([.text, .machineReadableCode])
-        cfg.locales = ["zh-Hans", "zh-Hant", "en-US", "ja-JP"]
-        // 不用 withTaskGroup：VisionKit 的 ImageAnalyzer.analyze 不响应 Swift 取消，
-        // 若 mediaanalysisd 挂起，withTaskGroup 退出作用域仍会死等；改用单次续体保证超时立返。
-        return await withCheckedContinuation { cont in
-            var resumed = false
-            let finish: @MainActor (AnyObject?) -> Void = { obj in
-                guard !resumed else { return }
-                resumed = true
-                cont.resume(returning: obj)
-            }
-            let work = Task { @MainActor in
-                let obj = (try? await SharedLiveAnalyzer.analyze(cgImage, configuration: cfg)) as AnyObject?
-                finish(obj)
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(max(1.0, timeoutSeconds) * 1_000_000_000))
-                work.cancel()
-                finish(nil)
-            }
-        }
+    /// 子进程实况划词 + 二维码分析（供贴图窗、历史预览窗与云端识字左图按需挂载）
+    static func analyzeLiveTextOffMain(
+        cgImage: CGImage,
+        detectBarcodes: Bool = true
+    ) async -> (document: LiveTextDocument, qrPayloads: [String]) {
+        let resp = await VisionWorkerClient.shared.request(
+            op: .ocr,
+            image: cgImage,
+            exactCodeMode: false,
+            detectBarcodes: detectBarcodes,
+            includeCharBoxes: true
+        )
+        let doc = LiveTextDocument(observations: resp.observations, barcodes: resp.barcodeItems)
+        return (doc, resp.barcodes)
     }
 
     private static func performAccurateVisionOCR(
@@ -200,21 +139,26 @@ enum VisionTextExtractor {
         cgImage: CGImage,
         exactCodeMode: Bool = false,
         detectBarcodes: Bool = false,
+        includeCharBoxes: Bool = false,
         cpuFallback: Bool = false
     ) -> VisionWorkerResponse {
         switch op {
         case .ocr:
-            let (obs, codes) = runAccurateVisionOCRInProcess(
-                cgImage: cgImage, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes, cpuFallback: cpuFallback
+            let (obs, barcodeItems) = runAccurateVisionOCRInProcess(
+                cgImage: cgImage,
+                exactCodeMode: exactCodeMode,
+                detectBarcodes: detectBarcodes,
+                includeCharBoxes: includeCharBoxes,
+                cpuFallback: cpuFallback
             )
             let repaired = cpuFallback ? obs : recoveringTableCells(in: cgImage, observations: obs)
-            return VisionWorkerResponse(observations: repaired, barcodes: codes)
+            return VisionWorkerResponse(observations: repaired, barcodeItems: barcodeItems)
         case .formula:
             if !cpuFallback, let line = recognizeInlineFormula(in: cgImage) {
                 return VisionWorkerResponse(observations: [line])
             }
             let (obs, _) = runAccurateVisionOCRInProcess(
-                cgImage: cgImage, exactCodeMode: false, detectBarcodes: false, cpuFallback: cpuFallback
+                cgImage: cgImage, exactCodeMode: false, detectBarcodes: false, includeCharBoxes: false, cpuFallback: cpuFallback
             )
             return VisionWorkerResponse(observations: obs)
         case .barcodes:
@@ -274,40 +218,56 @@ enum VisionTextExtractor {
         cgImage: CGImage,
         exactCodeMode: Bool,
         detectBarcodes: Bool = true,
+        includeCharBoxes: Bool = false,
         cpuFallback: Bool = false
-    ) -> ([OCRLineObservation], [String]) {
+    ) -> ([OCRLineObservation], [DetectedBarcode]) {
         // 超长图分段识别（见 OCRStripPlanner）：整张交给 Vision 会一个字都认不出
         let vertical = cgImage.height >= cgImage.width
         let longLength = vertical ? cgImage.height : cgImage.width
         let strips = OCRStripPlanner.strips(longLength: longLength, crossLength: vertical ? cgImage.width : cgImage.height)
         guard strips.count > 1 else {
-            return recognizeSingleImage(cgImage, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes, cpuFallback: cpuFallback)
+            return recognizeSingleImage(
+                cgImage, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes,
+                includeCharBoxes: includeCharBoxes, cpuFallback: cpuFallback
+            )
         }
         var observations: [OCRLineObservation] = []
-        var codes: [String] = []
+        var barcodes: [DetectedBarcode] = []
+        let total = CGFloat(max(1, longLength))
         for strip in strips {
             let r = strip.range
             let crop = vertical
                 ? CGRect(x: 0, y: r.lowerBound, width: cgImage.width, height: r.count)
                 : CGRect(x: r.lowerBound, y: 0, width: r.count, height: cgImage.height)
             guard let piece = cgImage.cropping(to: crop) else { continue }
-            let (obs, found) = recognizeSingleImage(piece, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes, cpuFallback: cpuFallback)
+            let (obs, found) = recognizeSingleImage(
+                piece, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes,
+                includeCharBoxes: includeCharBoxes, cpuFallback: cpuFallback
+            )
+            let span = CGFloat(r.count)
             for o in obs {
                 let box = OCRStripPlanner.mapBox(o.box, strip: r, longLength: longLength, vertical: vertical)
                 guard strip.owned.contains(OCRStripPlanner.centerPosition(of: box, longLength: longLength, vertical: vertical)) else { continue }
-                observations.append(OCRLineObservation(box: box, text: o.text))
+                let mappedEdges: [Float] = vertical || o.charEdges.isEmpty
+                    ? o.charEdges
+                    : o.charEdges.map { Float((CGFloat(r.lowerBound) + CGFloat($0) * span) / total) }
+                observations.append(OCRLineObservation(box: box, text: o.text, charEdges: mappedEdges))
             }
-            for c in found where !codes.contains(c) { codes.append(c) }
+            for bc in found {
+                let mappedBox = OCRStripPlanner.mapBox(bc.box, strip: r, longLength: longLength, vertical: vertical)
+                barcodes.append(DetectedBarcode(payload: bc.payload, box: mappedBox, isQRCode: bc.isQRCode))
+            }
         }
-        return (observations, codes)
+        return (observations, DetectedBarcode.deduplicated(barcodes))
     }
 
     static func recognizeSingleImage(
         _ cgImage: CGImage,
         exactCodeMode: Bool,
         detectBarcodes: Bool,
+        includeCharBoxes: Bool = false,
         cpuFallback: Bool = false
-    ) -> ([OCRLineObservation], [String]) {
+    ) -> ([OCRLineObservation], [DetectedBarcode]) {
         let prepared = OCRImagePreprocessor.prepare(cgImage)
         let textReq = makeAccurateTextRequest(exactCodeMode: exactCodeMode, imageHeight: prepared.cgImage.height, cpuFallback: cpuFallback)
         var requests: [VNRequest] = [textReq]
@@ -328,17 +288,67 @@ enum VisionTextExtractor {
             guard !text.isEmpty else { continue }
             // 过滤极低置信度单字符随机噪点（防止图片纹理/图标被误识为孤立杂符）
             if text.count == 1 && best.confidence < 0.28 { continue }
-            observations.append(OCRLineObservation(box: prepared.mapBoxBack(item.boundingBox), text: text))
+            let mappedLineBox = prepared.mapBoxBack(item.boundingBox)
+            let charEdges: [Float] = includeCharBoxes
+                ? extractCharEdges(from: best, sanitizedText: text, lineBox: mappedLineBox, prepared: prepared)
+                : []
+            observations.append(OCRLineObservation(box: mappedLineBox, text: text, charEdges: charEdges))
         }
 
-        var qrPayloads: [String] = []
+        var rawBarcodes: [DetectedBarcode] = []
         for item in barcodeReq?.results ?? [] {
-            if let s = item.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !s.isEmpty, !qrPayloads.contains(s) {
-                qrPayloads.append(s)
+            if let s = item.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                rawBarcodes.append(DetectedBarcode(
+                    payload: s,
+                    box: prepared.mapBoxBack(item.boundingBox),
+                    isQRCode: item.symbology == .qr
+                ))
             }
         }
-        return (observations, qrPayloads)
+        return (observations, DetectedBarcode.deduplicated(rawBarcodes))
+    }
+
+    /// 通过 `VNRecognizedText.boundingBox(for:)` 提取逐字归一化水平边界（与 `OCRTextFormatter.sanitizeLine` 一一对齐）
+    private static func extractCharEdges(
+        from candidate: VNRecognizedText,
+        sanitizedText: String,
+        lineBox: CGRect,
+        prepared: OCRPreprocessedImage
+    ) -> [Float] {
+        let raw = candidate.string
+        let targetChars = Array(sanitizedText)
+        guard !targetChars.isEmpty else { return [] }
+        // 找出原始字符串中每个在清理后保留下来的字符范围
+        var rawRanges: [Range<String.Index>] = []
+        rawRanges.reserveCapacity(targetChars.count)
+        var idx = raw.startIndex
+        var matchPos = 0
+        while idx < raw.endIndex && matchPos < targetChars.count {
+            let next = raw.index(after: idx)
+            let stripped = String(raw[idx].unicodeScalars.filter {
+                let v = $0.value
+                return !((v >= 0x200B && v <= 0x200D) || v == 0xFEFF)
+            })
+            if stripped.count == 1, let ch = stripped.first, ch == targetChars[matchPos] {
+                rawRanges.append(idx..<next)
+                matchPos += 1
+            }
+            idx = next
+        }
+        guard rawRanges.count == targetChars.count else {
+            return LiveTextLine.uniformCharEdges(lineBox: lineBox, count: targetChars.count)
+        }
+        var bounds: [(minX: CGFloat, maxX: CGFloat)?] = []
+        bounds.reserveCapacity(rawRanges.count)
+        for range in rawRanges {
+            if let rect = (try? candidate.boundingBox(for: range))?.boundingBox {
+                let mapped = prepared.mapBoxBack(rect)
+                bounds.append((mapped.minX, mapped.maxX))
+            } else {
+                bounds.append(nil)
+            }
+        }
+        return LiveTextLine.buildCharEdges(lineBox: lineBox, charBounds: bounds)
     }
 
     static func makeAccurateTextRequest(

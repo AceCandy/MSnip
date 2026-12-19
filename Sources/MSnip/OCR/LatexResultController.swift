@@ -6,7 +6,7 @@ import WebKit
 
 /// 商业级双栏 LaTeX 数学公式识别与实时预览浮窗控制器
 @MainActor
-final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegate, ReleasableWindowOwner {
+final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegate, WKNavigationDelegate, ReleasableWindowOwner {
     var onWindowClosed: (() -> Void)?
     var isWindowVisible: Bool { window?.isVisible ?? false }
     var onPinImage: ((CGImage, CGFloat, NSScreen) -> Void)?
@@ -29,7 +29,11 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
 
     var previewCard: NSView!
     var previewTitleLabel: NSTextField!
-    var previewView: LatexPreviewWebView!
+    var previewView: NSView!
+    private var previewWebView: WKWebView?
+    private var isPreviewPageLoaded = false
+    private var pendingPreviewLatex: String = ""
+    private var isPreviewDarkMode = false
     var noticeBanner: NSView!
     var noticeLabel: NSTextField!
     var noticeActionBtn: OCRPillButton!
@@ -75,7 +79,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         syncFormatPills()
         noticeBanner.isHidden = true
         codeTextView.string = ""
-        previewView.render(latex: "")
+        previewRender(latex: "")
         updateStatsLabel()
         relayout()
 
@@ -108,7 +112,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
                 let res = try await LatexRecognitionService.recognize(image: img, config: cfg, activeProfileID: activeID, visionProfiles: profiles)
                 guard !Task.isCancelled else { return }
                 self.codeTextView.string = res.rawLatex
-                self.previewView.render(latex: res.rawLatex)
+                self.previewRender(latex: res.rawLatex)
                 self.updateStatsLabel()
 
                 if let note = res.notice {
@@ -199,7 +203,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         if let obs = configObserver { NotificationCenter.default.removeObserver(obs); configObserver = nil }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
         activationObservers.forEach { NotificationCenter.default.removeObserver($0) }; activationObservers = []
-        previewView?.teardown()
+        teardownPreviewWebView()
         previewView = nil
         imageView?.image = nil
         imageView = nil
@@ -218,7 +222,7 @@ final class LatexResultController: NSObject, NSWindowDelegate, NSTextViewDelegat
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let tv = self.codeTextView else { return }
-                self.previewView?.render(latex: tv.string)
+                self.previewRender(latex: tv.string)
             }
         }
         renderDebounceWork = work
@@ -282,7 +286,7 @@ extension LatexResultController {
         imgWell.layer?.backgroundColor = fill
         noticeBanner.layer?.backgroundColor = ResultTheme.cgColor(ResultTheme.activeSoftFill, dark: dark)
         codeScrollView.layer?.backgroundColor = fill
-        previewView?.setDarkMode(dark)
+        setPreviewDarkMode(dark)
         ResultWindowChrome.invalidateSubtree(root)
     }
 
@@ -333,7 +337,7 @@ extension LatexResultController {
         previewCard = NSView()
         previewTitleLabel = ResultWindowChrome.makeLabel(L("公式预览"), size: 11.5, weight: .semibold, color: ResultTheme.selectedInk)
         previewCard.addSubview(previewTitleLabel)
-        previewView = LatexPreviewWebView(frame: .zero)
+        previewView = makePreviewHostView()
         previewCard.addSubview(previewView)
 
         noticeBanner = NSView(); noticeBanner.styleRoundedLayer(radius: 7)
@@ -460,66 +464,57 @@ extension LatexResultController {
     }
 }
 
-// MARK: - 实时公式渲染预览视图
+// MARK: - 实时公式渲染预览视图（离线 MathML + 在线渐进增强 KaTeX）
 
-/// 基于 Apple 原生 `WKWebView` 的实时 LaTeX 数学公式预览视图：
-/// - 离线零等待直出 macOS WebKit 原生 C++ MathML 排版（支持分式、根号、上下标、积分求和、矩阵/方程组、希腊字母）；
-/// - 在线环境下自动渐进增强为 KaTeX 出版级精排（固定版本 + SRI 完整性校验，CDN 文件被篡改时拒绝执行并保留 MathML）。
-final class LatexPreviewWebView: NSView, WKNavigationDelegate {
-    private var webView: WKWebView?
-    private var isPageLoaded = false
-    private var pendingLatex: String = ""
-    private var isDarkMode = false
-
-    override init(frame frameRect: NSRect) {
+extension LatexResultController {
+    func makePreviewHostView() -> NSView {
+        let host = NSView(frame: .zero)
+        host.styleRoundedLayer(radius: 8, borderWidth: 0)
+        host.layer?.masksToBounds = true
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         let wv = WKWebView(frame: .zero, configuration: cfg)
-        self.webView = wv
-        super.init(frame: frameRect)
-        styleRoundedLayer(radius: 8, borderWidth: 0)
-        layer?.masksToBounds = true
-
         wv.setValue(false, forKey: "drawsBackground")
         wv.navigationDelegate = self
         wv.autoresizingMask = [.width, .height]
-        wv.frame = bounds
-        addSubview(wv)
+        wv.frame = host.bounds
+        host.addSubview(wv)
+        previewWebView = wv
+        isPreviewPageLoaded = false
+        pendingPreviewLatex = ""
         #if DEBUG
         // 离屏界面审计只检查原生布局，避免为示例公式加载在线资源。
-        if CommandLine.arguments.contains("--debug-render-settings") { return }
+        if CommandLine.arguments.contains("--debug-render-settings") { return host }
         #endif
-        wv.loadHTMLString(Self.shellHTML, baseURL: nil)
+        wv.loadHTMLString(Self.previewShellHTML, baseURL: nil)
+        return host
     }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        isPageLoaded = true
-        setDarkMode(isDarkMode)
-        render(latex: pendingLatex)
+        isPreviewPageLoaded = true
+        setPreviewDarkMode(isPreviewDarkMode)
+        previewRender(latex: pendingPreviewLatex)
     }
 
-    func setDarkMode(_ dark: Bool) {
-        isDarkMode = dark
-        if isPageLoaded { webView?.evaluateJavaScript("document.documentElement.dataset.theme='\(dark ? "dark" : "light")';", completionHandler: nil) }
+    func setPreviewDarkMode(_ dark: Bool) {
+        isPreviewDarkMode = dark
+        if isPreviewPageLoaded { previewWebView?.evaluateJavaScript("document.documentElement.dataset.theme='\(dark ? "dark" : "light")';", completionHandler: nil) }
     }
 
     /// 彻底销毁 WKWebView 渲染内容并断开代理，触发系统立即回收 WebKit XPC 子进程
-    func teardown() {
-        isPageLoaded = false
-        pendingLatex = ""
-        webView?.stopLoading()
-        webView?.navigationDelegate = nil
-        webView?.loadHTMLString("", baseURL: nil)
-        webView?.removeFromSuperview()
-        webView = nil
+    func teardownPreviewWebView() {
+        isPreviewPageLoaded = false
+        pendingPreviewLatex = ""
+        previewWebView?.stopLoading()
+        previewWebView?.navigationDelegate = nil
+        previewWebView?.loadHTMLString("", baseURL: nil)
+        previewWebView?.removeFromSuperview()
+        previewWebView = nil
     }
 
-    func render(latex: String) {
-        pendingLatex = latex
-        guard isPageLoaded, let webView else { return }
+    func previewRender(latex: String) {
+        pendingPreviewLatex = latex
+        guard isPreviewPageLoaded, let webView = previewWebView else { return }
         let clean = LatexPostProcessor.stripFencesAndDelimiters(latex)
         guard let jsonData = try? JSONSerialization.data(withJSONObject: [clean]),
               let arrStr = String(data: jsonData, encoding: .utf8),
@@ -529,7 +524,7 @@ final class LatexPreviewWebView: NSView, WKNavigationDelegate {
     }
 
     /// 预览网页：占位文字随界面语言（模板里写的是中文原文）
-    private static var shellHTML: String {
+    private static var previewShellHTML: String {
         let placeholder = L("公式渲染预览")
             .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "'", with: "&#39;")

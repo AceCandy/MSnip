@@ -7,8 +7,10 @@ import MSnipCore
 final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     static let shared = LanguagePickerPopover()
 
+    private static let followDefaultRaw = "__follow_default__"
+
     private enum PickerMode {
-        case target(current: TranslationTargetLang, onPick: (TranslationTargetLang) -> Void)
+        case target(current: TranslationTargetLang?, defaultTitle: String?, onPick: (TranslationTargetLang?) -> Void)
         case source(current: TranslationSourceLang, onPick: (TranslationSourceLang) -> Void)
     }
 
@@ -26,7 +28,7 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
     private var searchField: NSTextField!
     private var tableView: NSTableView!
     private var rows: [RowItem] = []
-    private var mode: PickerMode = .target(current: .autoZhEn, onPick: { _ in })
+    private var mode: PickerMode = .target(current: .autoZhEn, defaultTitle: nil, onPick: { _ in })
     private var isDark = true
 
     private override init() {
@@ -47,7 +49,17 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         dark: Bool,
         onPick: @escaping (TranslationTargetLang) -> Void
     ) {
-        present(anchoredTo: anchorView, mode: .target(current: current, onPick: onPick), dark: dark)
+        present(anchoredTo: anchorView, mode: .target(current: current, defaultTitle: nil, onPick: { if let lang = $0 { onPick(lang) } }), dark: dark)
+    }
+
+    func showReplaceTarget(
+        anchoredTo anchorView: NSView,
+        current: TranslationTargetLang?,
+        defaultLang: TranslationTargetLang,
+        dark: Bool,
+        onPick: @escaping (TranslationTargetLang?) -> Void
+    ) {
+        present(anchoredTo: anchorView, mode: .target(current: current, defaultTitle: defaultLang.displayName, onPick: onPick), dark: dark)
     }
 
     func showSource(
@@ -149,54 +161,54 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         sf.window?.makeFirstResponder(sf)
     }
 
+    @inline(never)
+    private func appendCatalogRows(query q: String, into built: inout [RowItem]) {
+        if q.isEmpty {
+            built.append(.header(L("常用语种")))
+            for e in TranslationLanguageCatalog.allEntries where e.isCommon {
+                built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+            }
+            built.append(.header(L("全部世界语种 (%@)", TranslationLanguageCatalog.allEntries.count)))
+            for e in TranslationLanguageCatalog.allEntries where !e.isCommon {
+                built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName.isEmpty || e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
+            }
+        } else {
+            let useEn = MSnipL10n.usesEnglish
+            for e in TranslationLanguageCatalog.allEntries where e.matches(q) {
+                built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: "\(useEn ? e.zhName : e.enName) · \(e.code)", isCustomAction: false))
+            }
+        }
+    }
+
     private func rebuildRows(query: String) {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var built: [RowItem] = []
 
         switch mode {
-        case .target(let currentLang, _):
+        case .target(let currentLang, let defaultTitle, _):
+            if let defaultTitle {
+                let low = q.lowercased()
+                if q.isEmpty || "default".contains(low) || "follow".contains(low) || "默认".contains(low) || "跟随".contains(low) {
+                    built.append(.option(rawValue: Self.followDefaultRaw, title: L("跟随默认目标语言"), subtitle: defaultTitle, isCustomAction: false))
+                }
+            }
             if q.isEmpty {
                 built.append(.option(rawValue: TranslationTargetLang.autoZhEn.rawValue, title: L("自动互译（外→中 / 中→英）"), subtitle: L("智能识别原文语种"), isCustomAction: false))
-                if let custom = currentLang.customText {
-                    built.append(.option(rawValue: currentLang.rawValue, title: L("自定义：%@", custom), subtitle: L("当前自定义目标"), isCustomAction: false))
+                if let custom = currentLang?.customText {
+                    built.append(.option(rawValue: currentLang!.rawValue, title: L("自定义：%@", custom), subtitle: L("当前自定义目标"), isCustomAction: false))
                 }
-                built.append(.header(L("常用语种")))
-                for e in TranslationLanguageCatalog.allEntries where e.isCommon {
-                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
-                }
-                built.append(.header(L("全部世界语种 (%@)", TranslationLanguageCatalog.allEntries.count)))
-                for e in TranslationLanguageCatalog.allEntries where !e.isCommon {
-                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName.isEmpty || e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
-                }
-            } else {
-                let matched = TranslationLanguageCatalog.allEntries.filter { $0.matches(q) }
-                for e in matched {
-                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: "\(MSnipL10n.usesEnglish ? e.zhName : e.enName) · \(e.code)", isCustomAction: false))
-                }
+            }
+            appendCatalogRows(query: q, into: &built)
+            if !q.isEmpty {
                 built.append(.option(rawValue: "custom:\(q)", title: L("使用自定义目标：「%@」", q), subtitle: L("按 ↩ 回车或点击直接生效"), isCustomAction: true))
             }
 
         case .source:
-            if q.isEmpty {
+            let low = q.lowercased()
+            if q.isEmpty || "auto".contains(low) || "自动".contains(low) || "detect".contains(low) {
                 built.append(.option(rawValue: TranslationSourceLang.auto.rawValue, title: L("自动检测"), subtitle: L("智能识别原文语种"), isCustomAction: false))
-                built.append(.header(L("常用语种")))
-                for e in TranslationLanguageCatalog.allEntries where e.isCommon {
-                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
-                }
-                built.append(.header(L("全部世界语种 (%@)", TranslationLanguageCatalog.allEntries.count)))
-                for e in TranslationLanguageCatalog.allEntries where !e.isCommon {
-                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: e.nativeName.isEmpty || e.nativeName == e.localizedName ? e.code : e.nativeName, isCustomAction: false))
-                }
-            } else {
-                let low = q.lowercased()
-                if "auto".contains(low) || "自动".contains(low) || "detect".contains(low) {
-                    built.append(.option(rawValue: TranslationSourceLang.auto.rawValue, title: L("自动检测"), subtitle: L("智能识别原文语种"), isCustomAction: false))
-                }
-                let matched = TranslationLanguageCatalog.allEntries.filter { $0.matches(q) }
-                for e in matched {
-                    built.append(.option(rawValue: e.code, title: e.localizedName, subtitle: "\(MSnipL10n.usesEnglish ? e.zhName : e.enName) · \(e.code)", isCustomAction: false))
-                }
             }
+            appendCatalogRows(query: q, into: &built)
         }
         rows = built
         tableView?.reloadData()
@@ -240,8 +252,8 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         let currentMode = mode
         popover.performClose(nil)
         switch currentMode {
-        case .target(_, let onPick):
-            onPick(TranslationTargetLang(rawValue: rawValue))
+        case .target(_, _, let onPick):
+            onPick(rawValue == Self.followDefaultRaw ? nil : TranslationTargetLang(rawValue: rawValue))
         case .source(_, let onPick):
             onPick(TranslationSourceLang(rawValue: rawValue))
         }
@@ -265,60 +277,42 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
         case .option(let raw, let title, let sub, let isCustomAct):
             let currentRaw: String
             switch mode {
-            case .target(let lang, _): currentRaw = lang.rawValue
+            case .target(let lang, _, _): currentRaw = lang?.rawValue ?? Self.followDefaultRaw
             case .source(let lang, _): currentRaw = lang.rawValue
             }
             let selected = (!isCustomAct && raw == currentRaw)
-            return LangRowView(title: title, subtitle: sub, selected: selected, highlightAccent: isCustomAct, dark: isDark)
-        }
-    }
-}
-
-private final class LangRowView: NSView {
-    let title: String; let subtitle: String?; let selected: Bool; let highlightAccent: Bool; let dark: Bool
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-
-    init(title: String, subtitle: String?, selected: Bool, highlightAccent: Bool, dark: Bool) {
-        self.title = title; self.subtitle = subtitle; self.selected = selected; self.highlightAccent = highlightAccent; self.dark = dark
-        super.init(frame: .zero)
-        self.toolTip = subtitle.map { "\($0.isEmpty ? title : "\(title) · \($0)")" } ?? title
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 6, dy: 1.5)
-        if selected || hovered || highlightAccent {
-            let p = CGPath(roundedRect: r, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
-            let fill: NSColor = selected
-                ? (dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill)
-                : (hovered ? (dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill) : (dark ? NSColor(white: 1, alpha: 0.03) : MSnipUITheme.subtleFill))
-            ctx.setFillColor(fill.cgColor); ctx.addPath(p); ctx.fillPath()
-        }
-        let accent = dark ? GeekTheme.accent : MSnipUITheme.accent
-        let fg = (selected || highlightAccent) ? accent : (dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary)
-        if selected {
-            GeekTheme.drawSymbol("checkmark", pointSize: 11.5, weight: .bold, in: CGRect(x: 14, y: 0, width: 14, height: bounds.height), alpha: 1.0, tint: accent)
-        } else if highlightAccent {
-            GeekTheme.drawSymbol("sparkles", pointSize: 11.5, weight: .semibold, in: CGRect(x: 14, y: 0, width: 14, height: bounds.height), alpha: 1.0, tint: accent)
-        }
-        let leftX: CGFloat = (selected || highlightAccent) ? 32 : 16
-        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: (selected || highlightAccent) ? .semibold : .medium)
-        var maxTitleRight = bounds.width - 16
-        if let sub = subtitle, !sub.isEmpty {
-            let subFont = NSFont.systemFont(ofSize: 11.0, weight: .regular)
-            let subW = GeekTheme.measureTextWidth(sub, font: subFont)
-            let titleW = GeekTheme.measureTextWidth(title, font: titleFont)
-            if leftX + min(titleW, 180) + 12 + subW <= bounds.width - 14 {
-                GeekTheme.drawText(sub, in: CGRect(x: bounds.width - subW - 16, y: 0, width: subW + 2, height: bounds.height), font: subFont, color: dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, align: .right)
-                maxTitleRight = bounds.width - subW - 24
+            let highlightAccent = isCustomAct, dark = isDark
+            let v = GeekCustomDrawView(tracksHover: true, pointingHandCursor: true) { view, ctx, b in
+                let r = b.insetBy(dx: 6, dy: 1.5)
+                if selected || view.isHovered || highlightAccent {
+                    let fill: NSColor = selected
+                        ? (dark ? GeekTheme.accentSoft : MSnipUITheme.activeSoftFill)
+                        : (view.isHovered ? (dark ? GeekTheme.controlHover : MSnipUITheme.hoverFill) : (dark ? NSColor(white: 1, alpha: 0.03) : MSnipUITheme.subtleFill))
+                    ctx.fillRoundedRect(r, radius: 7.0, color: fill.cgColor)
+                }
+                let accent = dark ? GeekTheme.accent : MSnipUITheme.accent
+                let fg = (selected || highlightAccent) ? accent : (dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary)
+                if selected {
+                    GeekTheme.drawSymbol("checkmark", pointSize: 11.5, weight: .bold, in: CGRect(x: 14, y: 0, width: 14, height: b.height), alpha: 1.0, tint: accent)
+                } else if highlightAccent {
+                    GeekTheme.drawSymbol("sparkles", pointSize: 11.5, weight: .semibold, in: CGRect(x: 14, y: 0, width: 14, height: b.height), alpha: 1.0, tint: accent)
+                }
+                let leftX: CGFloat = (selected || highlightAccent) ? 32 : 16
+                let titleFont = NSFont.systemFont(ofSize: 12.5, weight: (selected || highlightAccent) ? .semibold : .medium)
+                var maxTitleRight = b.width - 16
+                if let sub, !sub.isEmpty {
+                    let subFont = NSFont.systemFont(ofSize: 11.0, weight: .regular)
+                    let subW = GeekTheme.measureTextWidth(sub, font: subFont)
+                    let titleW = GeekTheme.measureTextWidth(title, font: titleFont)
+                    if leftX + min(titleW, 180) + 12 + subW <= b.width - 14 {
+                        GeekTheme.drawText(sub, in: CGRect(x: b.width - subW - 16, y: 0, width: subW + 2, height: b.height), font: subFont, color: dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted, align: .right)
+                        maxTitleRight = b.width - subW - 24
+                    }
+                }
+                GeekTheme.drawText(title, in: CGRect(x: leftX, y: 0, width: max(40, maxTitleRight - leftX), height: b.height), font: titleFont, color: fg)
             }
+            v.toolTip = sub.map { $0.isEmpty ? title : "\(title) · \($0)" } ?? title
+            return v
         }
-        GeekTheme.drawText(title, in: CGRect(x: leftX, y: 0, width: max(40, maxTitleRight - leftX), height: bounds.height), font: titleFont, color: fg)
     }
 }

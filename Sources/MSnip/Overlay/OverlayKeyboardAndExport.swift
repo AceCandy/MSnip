@@ -52,7 +52,7 @@ extension OverlayView {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         optionPressed = flags.contains(.option)
 
         // 轻按并松开单独 Shift 键：循环切换放大镜色值格式（HEX / RGB / HSL / HSV）
@@ -252,6 +252,10 @@ extension OverlayView {
         if on {
             if selection == nil { refreshAutoSnapAtCurrentMouse() }
         } else {
+            // 按住鼠标时关掉自动识别，松手不再选中按下时记住的框，拖拽仍可继续。
+            if !caliperActive, case .pendingSnapOrCreate(let point, _) = dragOp {
+                dragOp = .pendingSnapOrCreate(anchor: point, snapRect: nil)
+            }
             autoSnap.clearTargets()
             syncGPUChromeLayers()
         }

@@ -38,6 +38,7 @@ extension HistoryPreviewController {
         previewReverted = false
         copyButton.resetCopyFeedback()
         zoomHUD?.cancel()
+        cancelPendingLiveTextDwell()
         liveImageView?.clearSelection()
 
         let src = sources.indices.contains(currentIndex) ? sources[currentIndex] : nil
@@ -81,6 +82,7 @@ extension HistoryPreviewController {
     private func handleEditorBackButton() {
         syncPreviewEditorChromeVisibility()
         resizePreview()
+        scheduleLazyLiveTextIfNeeded()
     }
 
     private func handleEditorCommit(baked: CGImage, changed: Bool) {

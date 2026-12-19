@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Foundation
 import MSnipCore
@@ -64,7 +65,6 @@ final class OverlaySession {
         lineWidth: CGFloat,
         colorCopyFormat: ColorCopyFormat,
         showShortcutTips: Bool,
-        autoSnapEnabled: Bool = true,
         textCapsule: Bool = false,
         pinHint: String,
         saveFolderOptions: [QuickSaveFolder] = [],
@@ -97,7 +97,6 @@ final class OverlaySession {
                 lastHistorySelection: Self.lastSelectionByDisplay[snap.displayID],
                 pinHint: pinHint
             )
-            view.autoSnapEnabled = autoSnapEnabled
             view.style.textCapsule = textCapsule
             view.toolbar.textCapsule = textCapsule
             view.toolbar.recordingFormat = recordingFormat
@@ -445,6 +444,8 @@ final class OverlayAutoSnapState {
 
 /// 覆盖整个物理屏幕的无边框置顶窗口（禁用系统窗口弹出缩放动画与焦点抢占，实现 0ms 无抖动静默冻结）
 final class OverlayWindow: NSPanel {
+    private let imeLevelGuard = ThirdPartyIMELevelCoordinator()
+
     init(screen: NSScreen, contentView: OverlayView, activateForMenu: Bool = false) {
         super.init(
             contentRect: screen.frame,
@@ -475,8 +476,8 @@ final class OverlayWindow: NSPanel {
         host.layer?.contentsGravity = .resize
         host.layer?.magnificationFilter = .nearest
         host.layer?.contentsScale = max(1.0, contentView.snapshot.scaleFactor)
-        contentView.dimSnapView.frame = host.bounds
-        host.addSubview(contentView.dimSnapView)
+        contentView.dimSnapView.view.frame = host.bounds
+        host.addSubview(contentView.dimSnapView.view)
         contentView.frame = host.bounds
         contentView.wantsLayer = true
         contentView.layer?.isOpaque = false
@@ -487,6 +488,92 @@ final class OverlayWindow: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        imeLevelGuard.sync(window: self)
+        return accepted
+    }
+}
+
+/// 仅在标记文字框获得焦点且当前激活第三方输入法（非 `com.apple.`）时，临时把高置顶面板降到候选窗下方（100），
+/// 切回系统输入法或退出文字框后立即恢复原层级；不新增 `NSPanel` 子类，圆角数字框与系统输入法零受影响。
+@MainActor
+final class ThirdPartyIMELevelCoordinator {
+    private var savedLevel: NSWindow.Level?
+    private weak var observedWindow: NSWindow?
+    nonisolated(unsafe) private var inputSourceObserver: NSObjectProtocol?
+
+    deinit {
+        if let obs = inputSourceObserver {
+            DistributedNotificationCenter.default().removeObserver(obs)
+        }
+    }
+
+    func sync(window: NSWindow) {
+        observedWindow = window
+        let editingIME = Self.isEditingIMEField(in: window)
+        guard editingIME else {
+            stopObservingInputSource()
+            restoreLevelIfNeeded(in: window)
+            return
+        }
+        startObservingInputSourceIfNeeded()
+        let base = savedLevel ?? window.level
+        let targetRaw = IMEWindowLevelPolicy.effectiveWindowLevel(
+            baseLevel: base.rawValue,
+            editingIMEField: true,
+            thirdPartyIME: IMEWindowLevelPolicy.isThirdPartyInputSource(id: Self.currentInputSourceID())
+        )
+        if targetRaw != base.rawValue {
+            savedLevel = base
+            let target = NSWindow.Level(rawValue: targetRaw)
+            if window.level != target { window.level = target }
+        } else {
+            restoreLevelIfNeeded(in: window)
+        }
+    }
+
+    private func restoreLevelIfNeeded(in window: NSWindow) {
+        guard let saved = savedLevel else { return }
+        savedLevel = nil
+        if window.level != saved { window.level = saved }
+    }
+
+    private func startObservingInputSourceIfNeeded() {
+        guard inputSourceObserver == nil else { return }
+        let name = Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)
+        inputSourceObserver = DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let win = self.observedWindow else { return }
+                self.sync(window: win)
+            }
+        }
+    }
+
+    private func stopObservingInputSource() {
+        guard let obs = inputSourceObserver else { return }
+        DistributedNotificationCenter.default().removeObserver(obs)
+        inputSourceObserver = nil
+    }
+
+    private static func isEditingIMEField(in window: NSWindow) -> Bool {
+        if let tv = window.firstResponder as? NSTextView,
+           let tf = tv.delegate as? NSTextField {
+            return tf.tag == IMEWindowLevelPolicy.imeTextFieldTag
+        }
+        if let tf = window.firstResponder as? NSTextField {
+            return tf.tag == IMEWindowLevelPolicy.imeTextFieldTag
+        }
+        return false
+    }
+
+    private static func currentInputSourceID() -> String? {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+    }
 }
 
 // MARK: - 系统菜单焦点与事件防穿透守卫

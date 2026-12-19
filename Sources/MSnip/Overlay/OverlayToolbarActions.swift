@@ -397,8 +397,13 @@ extension OverlayView {
             }
         }
 
-        caliperView.ownerOverlay = self
+        caliperView.wantsLayer = true
+        caliperView.isHidden = true
         caliperView.frame = bounds
+        caliperView.onDraw = { [weak self] _, ctx, b in
+            guard let self, let m = self.caliperMeasurement else { return }
+            OverlayCaliperRenderer.draw(measurement: m, scale: self.snapshot.scaleFactor, in: ctx, bounds: b)
+        }
 
         addSubview(hudPillView)
         addSubview(shortcutTipsView)

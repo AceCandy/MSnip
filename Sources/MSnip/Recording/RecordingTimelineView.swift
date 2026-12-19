@@ -193,7 +193,7 @@ final class RecordingTimelineView: NSView {
             if clips.indices.contains(idx) {
                 let rects = clipCardRects()
                 let rx = rects.indices.contains(idx) ? rects[idx].minX : x
-                activeEdgeCallout = (rx, L("入点 %@", String(format: "%.1fs", clips[idx].start)))
+                activeEdgeCallout = (rx, L("入点 %@", RecordingControlBarView.formattedTrimDuration(clips[idx].start)))
             }
         case .clipEnd(let idx, let anchorX, let anchorEnd, let secPerPt):
             let rawSec = anchorEnd + Double(x - anchorX) * secPerPt
@@ -201,7 +201,7 @@ final class RecordingTimelineView: NSView {
             if clips.indices.contains(idx) {
                 let rects = clipCardRects()
                 let rx = rects.indices.contains(idx) ? rects[idx].maxX : x
-                activeEdgeCallout = (rx, L("出点 %@", String(format: "%.1fs", clips[idx].end)))
+                activeEdgeCallout = (rx, L("出点 %@", RecordingControlBarView.formattedTrimDuration(clips[idx].end)))
             }
         case .playhead:
             let hit = timelinePosition(forX: x)
@@ -262,7 +262,7 @@ final class RecordingTimelineView: NSView {
             }
 
             // 片段左上角微型时长标签（卡片够宽时展示）
-            let durLabel = String(format: "%.1fs", clip.duration / max(0.25, speedMultiplier))
+            let durLabel = RecordingControlBarView.formattedTrimDuration(clip.duration / max(0.25, speedMultiplier))
             let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
             let bw = ceil(GeekTheme.measureTextWidth(durLabel, font: badgeFont)) + 8
             if card.width >= bw + 22 {
@@ -305,7 +305,7 @@ final class RecordingTimelineView: NSView {
             if let edge = activeEdgeCallout { return edge }
             if case .playhead = dragging {
                 let outSec = playheadTimelineSec / max(0.25, speedMultiplier)
-                return (px, String(format: "%.1fs", outSec))
+                return (px, RecordingControlBarView.formattedTrimDuration(outSec))
             }
             return nil
         }()
@@ -344,7 +344,7 @@ final class TrimPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command && ch == "w" { performClose(nil); return true }
         if flags == .command && ch == "z" { onUndoPressed?(); return true }
@@ -355,7 +355,7 @@ final class TrimPanel: NSPanel {
     }
 
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags.isEmpty || flags == .shift {
             if event.keyCode == 123 { onStepFrame?(-1, flags == .shift); return }

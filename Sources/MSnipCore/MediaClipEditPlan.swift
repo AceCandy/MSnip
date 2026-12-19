@@ -226,6 +226,16 @@ public struct MediaClipEditPlan: Equatable, Sendable {
         max(0.08, sourceKeptDuration / speed.rawValue)
     }
 
+    /// 界面与导出按相同的 0.1 秒精度判断，避免倍速与片段相加的舍入误差。
+    public static func displayDuration(_ seconds: Double) -> Double {
+        (max(0, seconds) * 10).rounded() / 10
+    }
+
+    public var exceedsGIFDurationLimit: Bool {
+        sourceFormat == .mp4 && outputFormat == .gif
+            && Self.displayDuration(outputDuration) > MediaClipExporter.maxGIFOutputDuration
+    }
+
     /// 各片段在磁吸轨道上的起止时间（单位：源保留秒数）
     public func timelineRanges() -> [MediaTimeRange] {
         var acc = 0.0

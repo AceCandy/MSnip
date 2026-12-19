@@ -9,7 +9,7 @@ extension TranslationSettingsWindow {
     @discardableResult
     func buildHotKeyAdvancedCard(in content: GeekFlippedView, cardX: CGFloat, cardW: CGFloat, topY: CGFloat) -> CGFloat {
         let rowH: CGFloat = 44
-        let card = GeekCardView(frame: NSRect(x: cardX, y: topY, width: cardW, height: rowH * 2))
+        let card = GeekSurfaceView.card(frame: NSRect(x: cardX, y: topY, width: cardW, height: rowH * 2))
         shortcutAudit.advancedBar = card
         content.addSubview(card)
 
@@ -173,7 +173,7 @@ final class ShortcutConflictUIState {
     var advancedBar: GeekCardView?
     var priorityTitleLabel: NSTextField?
     var auditButton: GeekButton?
-    var rowBadges: [GlobalHotKeyAction: HotKeyConflictBadgeView] = [:]
+    var rowBadges: [GlobalHotKeyAction: GeekCustomDrawView] = [:]
     var rowTitleLabels: [GlobalHotKeyAction: NSTextField] = [:]
     var prioritySwitch: GeekToggleSwitch?
     var priorityStatusLabel: NSTextField?
@@ -206,57 +206,46 @@ final class ShortcutConflictUIState {
     }
 }
 
-/// 快捷键列表行内冲突/接管微胶囊（冲突时红/橙预警，开启强制接管后转为清爽蓝色「已优先接管」）
-final class HotKeyConflictBadgeView: NSView {
-    var onClick: (() -> Void)?
-    private var text: String = ""
-    private var severity: HotKeyConflictSeverity = .warning
-    private var isOverridden = false
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
+/// 快捷键列表行内冲突/接管微胶囊工厂（复用 `GeekCustomDrawView`，免独立类元数据）
+@MainActor
+enum HotKeyConflictBadge {
+    static func make(frame: NSRect, onClick: @escaping () -> Void) -> GeekCustomDrawView {
+        let v = GeekCustomDrawView(frame: frame, flipped: true, allowWindowDrag: false, tracksHover: true, pointingHandCursor: true)
+        v.autoresizingMask = [.minXMargin]
+        v.isHidden = true
+        v.onMouseDown = onClick
+        return v
+    }
 
-    func configure(conflict: HotKeyConflict?, overridden: Bool = false) {
+    static func configure(_ view: GeekCustomDrawView, conflict: HotKeyConflict?, overridden: Bool = false) {
         guard let c = conflict else {
-            isHidden = true; text = ""; isOverridden = false; toolTip = nil; return
+            view.isHidden = true; view.toolTip = nil; view.onDraw = nil; return
         }
-        isHidden = false
-        isOverridden = overridden && (c.owner != "MSnip")
-        text = isOverridden ? L("已优先接管") : c.shortBadge
-        severity = c.severity
-        toolTip = isOverridden
+        view.isHidden = false
+        let isOverridden = overridden && (c.owner != "MSnip")
+        let text = isOverridden ? L("已优先接管") : c.shortBadge
+        let severity = c.severity
+        view.toolTip = isOverridden
             ? L("已开启头部优先接管，将压过冲突：%@", c.detailMessage)
             : (c.detailMessage + L("（点击查看冲突体检或开启强制优先接管）"))
-        needsDisplay = true
-    }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { onClick?() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard !isHidden, !text.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let fg: NSColor = isOverridden ? GeekTheme.accent : ((severity == .blocking) ? GeekTheme.danger : GeekTheme.amber)
-        let symName = isOverridden ? "bolt.fill" : "exclamationmark.triangle.fill"
-        let bgAlpha: CGFloat = hovered ? 0.24 : 0.14
-        let font = NSFont.systemFont(ofSize: 11.0, weight: .semibold)
-        let tw = GeekTheme.measureTextWidth(text, font: font)
-        let symW = GeekTheme.symbolEntry(symName, pointSize: 10.0, weight: .semibold)?.pointSize.width ?? 11
-        let pillW = min(bounds.width, ceil(symW + 4 + tw + 14))
-        let pillH: CGFloat = 22
-        let r = CGRect(x: bounds.width - pillW, y: GeekTheme.snap((bounds.height - pillH) * 0.5), width: pillW, height: pillH)
-        let p = CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
-        ctx.saveGState()
-        ctx.setFillColor(fg.withAlphaComponent(bgAlpha).cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor(fg.withAlphaComponent(0.45).cgColor); ctx.setLineWidth(1.0); ctx.addPath(p); ctx.strokePath()
-        let sx = r.minX + 7
-        GeekTheme.drawSymbol(symName, pointSize: 10.0, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.96, tint: fg)
-        GeekTheme.drawText(text, in: CGRect(x: sx + symW + 4, y: r.minY, width: max(12, r.maxX - (sx + symW + 10)), height: r.height), font: font, color: fg)
-        ctx.restoreGState()
+        view.onDraw = { v, ctx, bounds in
+            guard !v.isHidden, !text.isEmpty else { return }
+            let fg: NSColor = isOverridden ? GeekTheme.accent : ((severity == .blocking) ? GeekTheme.danger : GeekTheme.amber)
+            let symName = isOverridden ? "bolt.fill" : "exclamationmark.triangle.fill"
+            let bgAlpha: CGFloat = v.isHovered ? 0.24 : 0.14
+            let font = NSFont.systemFont(ofSize: 11.0, weight: .semibold)
+            let tw = GeekTheme.measureTextWidth(text, font: font)
+            let symW = GeekTheme.symbolEntry(symName, pointSize: 10.0, weight: .semibold)?.pointSize.width ?? 11
+            let pillW = min(bounds.width, ceil(symW + 4 + tw + 14))
+            let pillH: CGFloat = 22
+            let r = CGRect(x: bounds.width - pillW, y: GeekTheme.snap((bounds.height - pillH) * 0.5), width: pillW, height: pillH)
+            ctx.saveGState()
+            ctx.drawRoundedRect(r.insetBy(dx: 0.5, dy: 0.5), radius: 6.0, fill: fg.withAlphaComponent(bgAlpha).cgColor, stroke: fg.withAlphaComponent(0.45).cgColor)
+            let sx = r.minX + 7
+            GeekTheme.drawSymbol(symName, pointSize: 10.0, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.96, tint: fg)
+            GeekTheme.drawText(text, in: CGRect(x: sx + symW + 4, y: r.minY, width: max(12, r.maxX - (sx + symW + 10)), height: r.height), font: font, color: fg)
+            ctx.restoreGState()
+        }
+        view.needsDisplay = true
     }
 }

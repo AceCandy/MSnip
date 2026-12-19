@@ -62,13 +62,14 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
 
     // 通用页控件
     var loginSwitch: GeekToggleSwitch!; var tipsSwitch: GeekToggleSwitch!; var keychainSwitch: GeekToggleSwitch!
-    var autoSnapSwitch: GeekToggleSwitch!
+    var autoSnapSegment: GeekSegmentControl!
     var menuBarIconSwitch: GeekToggleSwitch?
     var saveDirPathLabel: NSTextField!
-    var screenPermRow: GeekDotLabel!; var axPermRow: GeekDotLabel!
+    var screenPermRow: GeekCustomDrawView!; var axPermRow: GeekCustomDrawView!
     var screenPermBtn: GeekButton!; var axPermBtn: GeekButton!
     var modeControls = GeneralModeControls()
     var ocrLatex = OCRLatexSettingsControls()
+    var inlineFieldBindings: [ObjectIdentifier: InlineFieldBinding] = [:]
 
     // 快捷键页控件（双子模式：全局热键 + 截图内按键）
     var shortcutSubMode: Int = 0
@@ -99,6 +100,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var isAPIKeyRevealed = false
     var isAdvancedExpanded = false
     var targetLangPill: GeekDropdownPill!
+    var replaceTargetLangPill: GeekDropdownPill!
 
     var tableView: NSTableView!
     var addBtn: GeekButton!
@@ -528,7 +530,7 @@ extension TranslationSettingsWindow {
         // 1) 左侧服务列表（256px 宽敞栏宽，完整显示服务全称 + 底部添加/删除操作栏）
         let listW: CGFloat = 256
         let listH = pageH - 74 // 446
-        let listCard = GeekCardView(frame: NSRect(x: 28, y: 16, width: listW, height: listH))
+        let listCard = GeekSurfaceView.card(frame: NSRect(x: 28, y: 16, width: listW, height: listH))
         self.translationListCard = listCard
         page.addSubview(listCard)
 
@@ -559,7 +561,7 @@ extension TranslationSettingsWindow {
 
         // 2) 右侧详情配置卡片（514 × 488，宽敞零拥挤）
         let detailW = cardW - listW - 14 // 514
-        let formCard = GeekCardView(frame: NSRect(x: 28 + listW + 14, y: 16, width: detailW, height: pageH - 32))
+        let formCard = GeekSurfaceView.card(frame: NSRect(x: 28 + listW + 14, y: 16, width: detailW, height: pageH - 32))
         page.addSubview(formCard)
         self.detailContainer = formCard
         buildDetailCard(in: formCard)

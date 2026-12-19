@@ -2,12 +2,9 @@ import AppKit
 import Foundation
 import MSnipCore
 
-/// 识字与翻译双栏面板默认行为控件盒（跨「通用」与「翻译」双标签页实时同步）
+/// 通用设置页控件盒
 @MainActor
 final class GeneralModeControls {
-    var ocrModeSegment: GeekSegmentControl?
-    var translateModeSegment: GeekSegmentControl?
-    var transTabDualSwitch: GeekToggleSwitch?
     var exportFmtPill: GeekDropdownPill?
     var export1xSwitch: GeekToggleSwitch?
     var terminalAdaptSwitch: GeekToggleSwitch?
@@ -18,6 +15,7 @@ final class GeneralModeControls {
     var gifPresetSegment: GeekSegmentControl?
     var mp4ResSegment: GeekSegmentControl?
     var mp4FpsSegment: GeekSegmentControl?
+    var mp4AudioModeSegment: GeekSegmentControl?
     var recordCursorSwitch: GeekToggleSwitch?
     var recordAudioSwitch: GeekToggleSwitch?
     var recordMicSwitch: GeekToggleSwitch?
@@ -41,7 +39,7 @@ extension TranslationSettingsWindow {
         // 1) 系统权限（2 行，置顶方便一眼确认录屏与辅助功能状态）
         let permCard = makeSettingsCard(title: L("系统权限"), rows: 2, y: y, cardX: cardX, cardW: cardW, in: content)
 
-        screenPermRow = GeekDotLabel(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: rowH))
+        screenPermRow = GeekCustomDrawView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: rowH), flipped: true)
         screenPermRow.autoresizingMask = [.width]
         permCard.addSubview(screenPermRow)
         screenPermBtn = GeekButton(title: L("前往开启"), style: .accent)
@@ -51,7 +49,7 @@ extension TranslationSettingsWindow {
         permCard.addSubview(screenPermBtn)
 
         permCard.addHairline(atY: rowH)
-        axPermRow = GeekDotLabel(frame: NSRect(x: insetX, y: rowH, width: cardW - insetX * 2, height: rowH))
+        axPermRow = GeekCustomDrawView(frame: NSRect(x: insetX, y: rowH, width: cardW - insetX * 2, height: rowH), flipped: true)
         axPermRow.autoresizingMask = [.width]
         axPermRow.toolTip = L("用于窗口与控件自动吸附、选区读取与划词工具条、译文一键回填，以及编辑器内置终端粘贴适配")
         permCard.addSubview(axPermRow)
@@ -97,11 +95,15 @@ extension TranslationSettingsWindow {
             tip: L("隐藏后快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置"), in: baseCard, \.showMenuBarIcon
         )
         tipsSwitch = addBoolSwitchRow(L("截图时显示快捷键提示"), row: 5, in: baseCard, \.showShortcutTips)
-        autoSnapSwitch = addBoolSwitchRow(
-            L("截图时自动识别窗口与控件"), row: 6, isOn: true,
-            tip: L("开启时，鼠标移到窗口、按钮或面板上会自动高亮，单击即可选中；关闭后只能拖拽框选。截图时按「开 / 关自动识别」的单键（默认 U）可临时切换，只对本次截图生效"),
-            in: baseCard, \.autoSnapEnabled
-        )
+        autoSnapSegment = addSegmentRow(
+            L("截图时自动识别"), row: 6, width: 276, items: [L("关闭"), L("仅窗口"), L("窗口与控件")],
+            selectedIndex: AutoSnapMode.windowAndControls.rawValue,
+            tip: L("「仅窗口」忽略窗口内的按钮和面板。三种模式都能拖拽框选。截图时按「开 / 关自动识别」（默认 U）可临时切换。"),
+            in: baseCard
+        ) { [weak self] index in
+            guard let self, let mode = AutoSnapMode(rawValue: index), self.appConfigProvider?().autoSnapMode != mode else { return }
+            self.onAppConfigMutated? { $0.autoSnapMode = mode }
+        }
 
         baseCard.addHairline(atY: rowH * 7)
         addRowLabel(L("截图保存位置"), y: rowH * 7, height: rowH, in: baseCard)
@@ -176,7 +178,7 @@ extension TranslationSettingsWindow {
         loginSwitch.isOn = LaunchAtLoginManager.isEnabled
         menuBarIconSwitch?.isOn = cfg.showMenuBarIcon
         tipsSwitch.isOn = cfg.showShortcutTips
-        autoSnapSwitch.isOn = cfg.autoSnapEnabled
+        autoSnapSegment.selectedIndex = cfg.autoSnapMode.rawValue
         modeControls.languagePill?.selectedIndex = MSnipInterfaceLanguage.allCases.firstIndex(of: .current()) ?? 0
         keychainSwitch?.isOn = draft.preferKeychainStorage
         let supportedFmts = CaptureExportFormat.supportedFormats
@@ -199,12 +201,10 @@ extension TranslationSettingsWindow {
         retryPriorityHotKeysIfNeeded(with: appConfigProvider?() ?? AppConfig(), accessibilityGranted: accessibilityGranted)
         guard activeTab == .general, screenPermRow != nil else { return }
         let scrOK = ScreenCapturer.runtimeVerifiedAccess || CGPreflightScreenCaptureAccess()
-        screenPermRow.dotColor = scrOK ? GeekTheme.emerald : GeekTheme.amber
-        screenPermRow.text = L("屏幕录制"); screenPermRow.detail = scrOK ? L("已授权") : ""
+        GeekDotLabel.update(screenPermRow, dotColor: scrOK ? GeekTheme.emerald : GeekTheme.amber, text: L("屏幕录制"), detail: scrOK ? L("已授权") : "")
         screenPermBtn.isHidden = scrOK
 
-        axPermRow.dotColor = accessibilityGranted ? GeekTheme.emerald : GeekTheme.inkMuted
-        axPermRow.text = L("辅助功能"); axPermRow.detail = accessibilityGranted ? L("已授权") : ""
+        GeekDotLabel.update(axPermRow, dotColor: accessibilityGranted ? GeekTheme.emerald : GeekTheme.inkMuted, text: L("辅助功能"), detail: accessibilityGranted ? L("已授权") : "")
         axPermBtn.isHidden = accessibilityGranted
     }
 
@@ -238,10 +238,42 @@ extension TranslationSettingsWindow {
     @inline(never)
     func makeSettingsCard(title: String, rows: Int, y: CGFloat, cardX: CGFloat, cardW: CGFloat, in content: NSView) -> GeekCardView {
         addSectionHeader(title, x: cardX + 16, y: y, in: content)
-        let card = GeekCardView(frame: NSRect(x: cardX, y: y + 24, width: cardW, height: 44 * CGFloat(rows)))
+        let card = GeekSurfaceView.card(frame: NSRect(x: cardX, y: y + 24, width: cardW, height: 44 * CGFloat(rows)))
         card.autoresizingMask = [.width]
         content.addSubview(card)
         return card
+    }
+
+    @inline(never)
+    func addDynamicSectionCard(
+        title: String, rows: Int, cardX: CGFloat, cardW: CGFloat, headerX: CGFloat, in content: NSView
+    ) -> (NSTextField, GeekCardView) {
+        let hdr = NSTextField.msnipLabel(title, size: 12.0, weight: .semibold, color: GeekTheme.inkSecondary)
+        GeekTheme.placeCentered(hdr, x: headerX, width: 180, centerY: 0)
+        content.addSubview(hdr)
+        let card = GeekSurfaceView.card(frame: NSRect(x: cardX, y: 0, width: cardW, height: 44 * CGFloat(rows)))
+        card.autoresizingMask = [.width]
+        content.addSubview(card)
+        return (hdr, card)
+    }
+
+    @inline(never)
+    func addCustomDropdownRow(
+        _ title: String, row: Int, width: CGFloat, symbol: String? = nil,
+        displayTitle: String? = nil, tip: String? = nil, in card: GeekCardView,
+        onCustomClick: @escaping (NSView) -> Void
+    ) -> GeekDropdownPill {
+        let y = 44 * CGFloat(row)
+        if row > 0 { card.addHairline(atY: y) }
+        addRowLabel(title, y: y, height: 44, in: card, toolTip: tip)
+        let pill = GeekDropdownPill(symbol: symbol, items: [])
+        pill.helpText = tip
+        if let displayTitle { pill.customDisplayTitle = displayTitle }
+        pill.frame = NSRect(x: card.bounds.width - 16 - width, y: y + 8, width: width, height: 28)
+        pill.autoresizingMask = [.minXMargin]
+        pill.onCustomClick = onCustomClick
+        card.addSubview(pill)
+        return pill
     }
 
     @inline(never)
@@ -381,44 +413,6 @@ struct GeneralExtraControls {
     var pinGlowSlider: GeekProgressSlider?
     var shelfTriggerSeg: GeekSegmentControl?
     var shelfTriggerZoneSeg: GeekSegmentControl?
-    var fieldDelegates: [InlineGeekFieldDelegate] = []
-}
-
-/// 轻量输入框代理：实时更新预览、支持 ↑/↓ 步进，并在失焦或回车时自动保存（无需手动记着按回车）
-@MainActor
-final class InlineGeekFieldDelegate: NSObject, NSTextFieldDelegate {
-    let onChange: ((String) -> Void)?
-    let onStep: ((Int) -> Void)?
-    let onCommit: (String) -> Void
-
-    init(onChange: ((String) -> Void)? = nil, onStep: ((Int) -> Void)? = nil, onCommit: @escaping (String) -> Void) {
-        self.onChange = onChange
-        self.onStep = onStep
-        self.onCommit = onCommit
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        if let tf = obj.object as? NSTextField { onChange?(tf.stringValue) }
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard !textView.hasMarkedText() else { return false }
-        if let onStep {
-            if commandSelector == #selector(NSResponder.moveUp(_:)) { onStep(1); return true }
-            if commandSelector == #selector(NSResponder.moveDown(_:)) { onStep(-1); return true }
-        }
-        if commandSelector == #selector(NSResponder.insertNewline(_:))
-            || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            // 先结束编辑释放 field editor（自动触发一次 controlTextDidEndEditing 提交与钳位），避免回车后重新全选文本
-            control.window?.makeFirstResponder(nil)
-            return true
-        }
-        return false
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) {
-        if let tf = obj.object as? NSTextField { onCommit(tf.stringValue) }
-    }
 }
 
 /// 设置「通用」页扩展：录屏参数卡片 + 导出美化/命名/反馈卡片 + 配置迁移与诊断卡片
@@ -426,10 +420,8 @@ extension TranslationSettingsWindow {
     func appendRecordingAndBackupCards(in content: GeekFlippedView, startY: CGFloat, cardX: CGFloat, cardW: CGFloat) -> CGFloat {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, segH: CGFloat = 28, segY: CGFloat = 8, sectionGap: CGFloat = 20
 
-        modeControls.extra.fieldDelegates.removeAll()
-
-        // 1) 录屏参数（6 行）
-        let recCard = makeSettingsCard(title: L("录屏参数"), rows: 6, y: startY, cardX: cardX, cardW: cardW, in: content)
+        // 1) 录屏参数（7 行）
+        let recCard = makeSettingsCard(title: L("录屏参数"), rows: 7, y: startY, cardX: cardX, cardW: cardW, in: content)
 
         modeControls.gifPresetSegment = addSegmentRow(
             L("GIF 清晰度与帧率"), row: 0, width: 276,
@@ -463,10 +455,13 @@ extension TranslationSettingsWindow {
             }
         }
         modeControls.recordCursorSwitch = addBoolSwitchRow(L("录屏显示鼠标光标"), row: 3, isOn: true, in: recCard, \.recordingOptions.showsCursor)
-        modeControls.recordAudioSwitch = addBoolSwitchRow(
+        modeControls.recordAudioSwitch = addSwitchRow(
             L("MP4 录制系统音频"), row: 4,
-            tip: L("仅对 MP4 生效（ScreenCaptureKit 原生内录系统声音，自动排除 MSnip 自身提示音）"), in: recCard, \.recordingOptions.captureSystemAudio
-        )
+            tip: L("仅对 MP4 生效（ScreenCaptureKit 原生内录系统声音，自动排除 MSnip 自身提示音）"), in: recCard
+        ) { [weak self] on in
+            self?.onAppConfigMutated? { $0.recordingOptions.captureSystemAudio = on }
+            self?.syncDualAudioModeControlAlpha()
+        }
         modeControls.recordMicSwitch = addSwitchRow(
             L("MP4 录制麦克风旁白"), row: 5,
             tip: L("仅对 MP4 生效（开启时按需申请系统麦克风权限，可与系统内录同时录制，录完自动释放设备）"), in: recCard
@@ -474,10 +469,12 @@ extension TranslationSettingsWindow {
             guard let self else { return }
             if !on {
                 self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = false }
+                self.syncDualAudioModeControlAlpha()
                 return
             }
             if MicrophoneCapture.isAuthorized {
                 self.onAppConfigMutated? { $0.recordingOptions.captureMicrophone = true }
+                self.syncDualAudioModeControlAlpha()
                 return
             }
             // 系统 TCC 弹窗抢焦点及点击「允许」期间暂停自动关窗，并提前捕获持久化回调，
@@ -495,8 +492,10 @@ extension TranslationSettingsWindow {
                 if granted {
                     mutateConfig? { $0.recordingOptions.captureMicrophone = true }
                     self?.modeControls.recordMicSwitch?.isOn = true
+                    self?.syncDualAudioModeControlAlpha()
                 } else {
                     self?.modeControls.recordMicSwitch?.isOn = false
+                    self?.syncDualAudioModeControlAlpha()
                     ToastHUD.show(
                         message: L("未获得麦克风权限"),
                         subtitle: L("请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip"),
@@ -511,6 +510,14 @@ extension TranslationSettingsWindow {
                     )
                 }
             }
+        }
+        modeControls.mp4AudioModeSegment = addSegmentRow(
+            L("MP4 双路音频"), row: 6, width: 276, items: MP4AudioTrackMode.allCases.map(\.title), selectedIndex: 0,
+            tip: L("仅同时开启系统音频与麦克风时生效。混音单轨（推荐）：录完自动将两路合为一条立体声轨，微信、IINA 与网页播放器均可同时听见双路声音（建议佩戴耳机避免外放回声）；独立双轨：保留原分轨便于剪映、Final Cut Pro 等后期分别调音"), in: recCard
+        ) { [weak self] idx in
+            let modes = MP4AudioTrackMode.allCases
+            guard modes.indices.contains(idx) else { return }
+            self?.onAppConfigMutated? { $0.recordingOptions.mp4AudioTrackMode = modes[idx] }
         }
 
         // 2) 命名、贴图与反馈（7 行，右侧 276pt 统一圆角控件列对齐 + 文件名实时预览）
@@ -532,7 +539,8 @@ extension TranslationSettingsWindow {
         let fnBox = GeekInputBox(frame: NSRect(x: rightColX, y: segY, width: rightColW, height: segH), field: fnField, placeholder: SaveFilenameTemplate.defaultTemplate, mono: true)
         fnBox.autoresizingMask = [.minXMargin]
         fnBox.hintToolTip = fnTip
-        let fnDel = InlineGeekFieldDelegate(
+        bindInlineField(
+            fnField,
             onChange: { [weak self] _ in self?.updateFilenamePreview() },
             onCommit: { [weak self] raw in
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -542,8 +550,6 @@ extension TranslationSettingsWindow {
                 self?.onAppConfigMutated? { $0.filenameTemplate = val }
             }
         )
-        fnField.delegate = fnDel
-        modeControls.extra.fieldDelegates.append(fnDel)
         modeControls.extra.filenameField = fnField
         extCard.addSubview(fnBox)
 
@@ -674,6 +680,11 @@ extension TranslationSettingsWindow {
         return bakCard.frame.maxY
     }
 
+    private func syncDualAudioModeControlAlpha() {
+        let dualOn = (modeControls.recordAudioSwitch?.isOn ?? false) && (modeControls.recordMicSwitch?.isOn ?? false)
+        modeControls.mp4AudioModeSegment?.alphaValue = dualOn ? 1.0 : 0.55
+    }
+
     private func updateFilenamePreview() {
         guard let template = modeControls.extra.filenameField?.stringValue else { return }
         let ext = (appConfigProvider?().exportImageFormat.resolvedForCurrentOS ?? .png).fileExtension
@@ -690,6 +701,8 @@ extension TranslationSettingsWindow {
         modeControls.recordCursorSwitch?.isOn = ro.showsCursor
         modeControls.recordAudioSwitch?.isOn = ro.captureSystemAudio
         modeControls.recordMicSwitch?.isOn = ro.captureMicrophone
+        if let aIdx = MP4AudioTrackMode.allCases.firstIndex(of: ro.mp4AudioTrackMode) { modeControls.mp4AudioModeSegment?.selectedIndex = aIdx }
+        syncDualAudioModeControlAlpha()
         modeControls.extra.filenameField?.stringValue = cfg.filenameTemplate
         updateFilenamePreview()
         modeControls.extra.pinGlowSlider?.value = cfg.pinGlowStrength
@@ -725,9 +738,7 @@ extension TranslationSettingsWindow {
         stepper.toolTip = tip
         stepper.field.toolTip = inputHint
         stepper.onStep = onStep
-        let del = InlineGeekFieldDelegate(onStep: onStep, onCommit: onCommitRaw)
-        stepper.field.delegate = del
-        modeControls.extra.fieldDelegates.append(del)
+        bindInlineField(stepper.field, onStep: onStep, onCommit: onCommitRaw)
         card.addSubview(stepper)
         return stepper
     }

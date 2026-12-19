@@ -1,6 +1,19 @@
 import CoreGraphics
 import Foundation
 
+/// 顺序与设置中的三档一致，原始值写入配置。截图中的开关只影响本次会话。
+public enum AutoSnapMode: Int, Sendable {
+    case off = 0
+    case windowOnly = 1
+    case windowAndControls = 2
+
+    /// 原本关闭时沿用临时开启完整识别的行为，选了「仅窗口」则始终保留这个范围。
+    public func activeMode(enabled: Bool) -> Self {
+        guard enabled else { return .off }
+        return self == .windowOnly ? .windowOnly : .windowAndControls
+    }
+}
+
 /// 截图界面自动吸附的一条已校验缓存：屏幕坐标下的框，以及它是不是紧凑控件/图片叶子、窄面板或并列列表行
 public struct SnapCacheEntry: Equatable, Sendable {
     public let rect: CGRect

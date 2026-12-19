@@ -156,73 +156,51 @@ final class CollageInlinePresetBar: NSView {
     }
 }
 
-/// 底色取色板弹出触发胶囊（展示实时色块 / 渐变 / 透明棋盘格 + `#HEX` 或渐变名 + 下拉微箭头）
-/// 轻量胶囊开关（如「柔影」）
-final class CollageMiniTogglePill: NSView {
-    var title: String
-    var isOn: Bool { didSet { if oldValue != isOn { needsDisplay = true } } }
-    var onToggle: ((Bool) -> Void)?
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    init(title: String, isOn: Bool) { self.title = title; self.isOn = isOn; super.init(frame: .zero) }
-
-    var fittingWidth: CGFloat {
+/// 轻量胶囊开关（如「柔影」）与素材条末尾虚线「+ 加图」卡片工厂（复用 `GeekCustomDrawView` 避免额外 AppKit 子类元数据）
+enum CollageMiniControlFactory {
+    static func miniToggleWidth(title: String) -> CGFloat {
         ceil(GeekTheme.measureTextWidth(title, font: .systemFont(ofSize: 10.6, weight: .semibold))) + 7 + 5.5 + 4 + 8
     }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
+
+    @MainActor
+    static func makeMiniTogglePill(title: String, isOn: Bool, onToggle: @escaping (Bool) -> Void) -> GeekCustomDrawView {
+        let v = GeekCustomDrawView(allowWindowDrag: false, tracksHover: true, pointingHandCursor: true) { view, ctx, b in
+            let r = b.insetBy(dx: 0.5, dy: 0.5)
+            let on = view.isToggledOn
+            ctx.saveGState()
+            let fill = on ? ResultTheme.activeSoftFill : (view.isHovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg)
+            ctx.fillRoundedRect(r, radius: 6, color: fill.cgColor)
+            let dotR = CGRect(x: r.minX + 7, y: GeekTheme.snap(r.midY - 2.5), width: 5.0, height: 5.0)
+            ctx.setFillColor((on ? GeekTheme.accent : GeekTheme.inactiveDot).cgColor); ctx.fillEllipse(in: dotR)
+            GeekTheme.drawText(title, in: CGRect(x: dotR.maxX + 4, y: 0, width: r.maxX - dotR.maxX - 7, height: b.height),
+                               font: .systemFont(ofSize: 10.6, weight: on ? .semibold : .medium),
+                               color: on ? ResultTheme.selectedInk : GeekTheme.inkSecondary)
+            ctx.restoreGState()
+        }
+        v.isToggledOn = isOn
+        v.onMouseDown = { [weak v] in
+            guard let v else { return }
+            v.isToggledOn.toggle()
+            onToggle(v.isToggledOn)
+        }
+        return v
     }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { isOn.toggle(); onToggle?(isOn) }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        ctx.saveGState()
-        let fill = isOn ? ResultTheme.activeSoftFill : (hovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg)
-        ctx.fillRoundedRect(r, radius: 6, color: fill.cgColor)
-        let dotR = CGRect(x: r.minX + 7, y: GeekTheme.snap(r.midY - 2.5), width: 5.0, height: 5.0)
-        ctx.setFillColor((isOn ? GeekTheme.accent : GeekTheme.inactiveDot).cgColor); ctx.fillEllipse(in: dotR)
-        GeekTheme.drawText(title, in: CGRect(x: dotR.maxX + 4, y: 0, width: r.maxX - dotR.maxX - 7, height: bounds.height),
-                           font: .systemFont(ofSize: 10.6, weight: isOn ? .semibold : .medium),
-                           color: isOn ? ResultTheme.selectedInk : GeekTheme.inkSecondary)
-        ctx.restoreGState()
-    }
-}
-
-/// 素材条末尾虚线「+ 加图」卡片
-final class CollageAddTileView: NSView {
-    var onClick: (() -> Void)?
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() } }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let r = bounds.insetBy(dx: 1, dy: 1), p = CGPath(roundedRect: r, cornerWidth: 7.5, cornerHeight: 7.5, transform: nil)
-        ctx.saveGState()
-        ctx.setFillColor((hovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg).cgColor); ctx.addPath(p); ctx.fillPath()
-        ctx.setStrokeColor((hovered ? GeekTheme.accent : GeekTheme.borderStrong).cgColor)
-        ctx.setLineWidth(1.0); ctx.setLineDash(phase: 0, lengths: [3.5, 2.5]); ctx.addPath(p); ctx.strokePath()
-        let tint = hovered ? GeekTheme.accent : GeekTheme.inkSecondary
-        GeekTheme.drawSymbol("plus", pointSize: 13.5, weight: .semibold, in: CGRect(x: 0, y: 9, width: bounds.width, height: 18), alpha: 0.92, tint: tint)
-        GeekTheme.drawText(L("加图"), in: CGRect(x: 0, y: 29, width: bounds.width, height: 15), font: .systemFont(ofSize: 10.0, weight: .medium), color: tint, align: .center)
-        ctx.restoreGState()
+    @MainActor
+    static func makeAddTileView(frame: NSRect, onClick: @escaping () -> Void) -> GeekCustomDrawView {
+        let v = GeekCustomDrawView(frame: frame, allowWindowDrag: false, tracksHover: true, pointingHandCursor: true) { view, ctx, b in
+            let r = b.insetBy(dx: 1, dy: 1), p = CGPath(roundedRect: r, cornerWidth: 7.5, cornerHeight: 7.5, transform: nil)
+            ctx.saveGState()
+            ctx.setFillColor((view.isHovered ? GeekTheme.hoverSoft : GeekTheme.segTrackBg).cgColor); ctx.addPath(p); ctx.fillPath()
+            ctx.setStrokeColor((view.isHovered ? GeekTheme.accent : GeekTheme.borderStrong).cgColor)
+            ctx.setLineWidth(1.0); ctx.setLineDash(phase: 0, lengths: [3.5, 2.5]); ctx.addPath(p); ctx.strokePath()
+            let tint = view.isHovered ? GeekTheme.accent : GeekTheme.inkSecondary
+            GeekTheme.drawSymbol("plus", pointSize: 13.5, weight: .semibold, in: CGRect(x: 0, y: 9, width: b.width, height: 18), alpha: 0.92, tint: tint)
+            GeekTheme.drawText(L("加图"), in: CGRect(x: 0, y: 29, width: b.width, height: 15), font: .systemFont(ofSize: 10.0, weight: .medium), color: tint, align: .center)
+            ctx.restoreGState()
+        }
+        v.onClick = onClick
+        return v
     }
 }
 
@@ -248,16 +226,21 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
     ]
 
     private let popover = NSPopover()
-    private var svSquare: CollageSVSquareView?
-    private var hueBar: CollageHueBarView?
+    private var svSquare: GeekCustomDrawView?
+    private var hueBar: GeekCustomDrawView?
     private var hexField: NSTextField?
-    private var presetGrid: CollageSwatchPopoverGrid?
+    private var presetGrid: GeekCustomDrawView?
 
     private var hue: Double = 220
     private var sat: Double = 0.03
     private var val: Double = 0.98
+    private var selectedSwatch: Selection = .solid(RGBAColor(244, 246, 250))
     private var suppressHexCallback = false
     var onSelect: ((Selection) -> Void)?
+
+    private static var row1SwatchItems: [Selection] {
+        [.transparent] + quickSolids.map { .solid($0.color) }
+    }
 
     override init() {
         super.init()
@@ -282,6 +265,7 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
         let initRGB = options.effectiveSolidColor ?? RGBAColor(244, 246, 250)
         let hsv = ColorCopyFormat.rgbToHSV(r: Int(initRGB.r), g: Int(initRGB.g), b: Int(initRGB.b))
         self.hue = Double(hsv.h); self.sat = Double(hsv.s) / 100.0; self.val = Double(hsv.v) / 100.0
+        self.selectedSwatch = currentSelection(from: options)
 
         let W: CGFloat = 236, H: CGFloat = 268
         let root = GeekSurfaceView(frame: NSRect(x: 0, y: 0, width: W, height: H), fill: GeekTheme.usesGlassSurface ? .clear : GeekTheme.cardBg)
@@ -290,15 +274,26 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
         popover.contentSize = NSSize(width: W, height: H)
         popover.contentViewController = vc
 
-        let sv = CollageSVSquareView(frame: NSRect(x: 12, y: 12, width: W - 24, height: 112))
-        sv.hue = hue; sv.sat = sat; sv.val = val
-        sv.onChange = { [weak self] s, v in self?.applyHSV(h: self?.hue ?? 0, s: s, v: v, updateHex: true) }
+        let sv = GeekCustomDrawView(frame: NSRect(x: 12, y: 12, width: W - 24, height: 112), allowWindowDrag: false) { [weak self] _, ctx, b in
+            guard let self else { return }
+            Self.drawSVSquare(ctx: ctx, bounds: b, hue: self.hue, sat: self.sat, val: self.val)
+        }
+        sv.customCursor = .crosshair
+        sv.onPointer = { [weak self, weak sv] p, _ in
+            guard let self, let b = sv?.bounds else { return }
+            let s = Double(min(1, max(0, p.x / max(1, b.width))))
+            let v = Double(1.0 - min(1, max(0, p.y / max(1, b.height))))
+            self.applyHSV(h: self.hue, s: s, v: v, updateHex: true)
+        }
         root.addSubview(sv)
 
-        let hb = CollageHueBarView(frame: NSRect(x: 12, y: 132, width: W - 24, height: 14))
-        hb.hue = hue
-        hb.onChange = { [weak self] h in
+        let hb = GeekCustomDrawView(frame: NSRect(x: 12, y: 132, width: W - 24, height: 14), allowWindowDrag: false, pointingHandCursor: true) { [weak self] _, ctx, b in
             guard let self else { return }
+            Self.drawHueBar(ctx: ctx, bounds: b, hue: self.hue)
+        }
+        hb.onPointer = { [weak self, weak hb] p, _ in
+            guard let self, let b = hb?.bounds else { return }
+            let h = Double(min(1, max(0, p.x / max(1, b.width)))) * 360.0
             self.applyHSV(h: h, s: max(self.sat, 0.08), v: max(self.val, 0.15), updateHex: true)
         }
         root.addSubview(hb)
@@ -317,18 +312,32 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
 
         root.addSubview(GeekSurfaceView(frame: NSRect(x: 12, y: 188, width: W - 24, height: 1), fill: GeekTheme.divider))
 
-        let grid = CollageSwatchPopoverGrid(frame: NSRect(x: 12, y: 196, width: W - 24, height: 60))
-        grid.currentSelection = currentSelection(from: options)
-        grid.onPick = { [weak self] sel in
+        let grid = GeekCustomDrawView(frame: NSRect(x: 12, y: 196, width: W - 24, height: 60), allowWindowDrag: false, pointingHandCursor: true) { [weak self] _, ctx, b in
             guard let self else { return }
+            Self.drawSwatchGrid(ctx: ctx, bounds: b, currentSelection: self.selectedSwatch)
+        }
+        grid.onPointer = { [weak self, weak grid] p, isDrag in
+            guard !isDrag, let self, let b = grid?.bounds else { return }
+            let picked: Selection?
+            if p.y < 28 {
+                let items = Self.row1SwatchItems
+                picked = items[min(items.count - 1, max(0, Int(p.x / (b.width / CGFloat(items.count)))))]
+            } else if p.y >= 32 {
+                let grads = CollageGradientPreset.allCases
+                picked = .gradient(grads[min(grads.count - 1, max(0, Int(p.x / (b.width / CGFloat(grads.count)))))])
+            } else {
+                picked = nil
+            }
+            guard let sel = picked else { return }
             if case .solid(let c) = sel {
                 let cHSV = ColorCopyFormat.rgbToHSV(r: Int(c.r), g: Int(c.g), b: Int(c.b))
                 self.hue = Double(cHSV.h); self.sat = Double(cHSV.s) / 100.0; self.val = Double(cHSV.v) / 100.0
-                self.svSquare?.hue = self.hue; self.svSquare?.sat = self.sat; self.svSquare?.val = self.val
-                self.hueBar?.hue = self.hue
+                self.svSquare?.needsDisplay = true
+                self.hueBar?.needsDisplay = true
                 self.suppressHexCallback = true; self.hexField?.stringValue = c.formatted(as: .hex); self.suppressHexCallback = false
             }
-            self.presetGrid?.currentSelection = sel
+            self.selectedSwatch = sel
+            self.presetGrid?.needsDisplay = true
             self.onSelect?(sel)
         }
         root.addSubview(grid)
@@ -346,13 +355,14 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
 
     private func applyHSV(h: Double, s: Double, v: Double, updateHex: Bool) {
         hue = h; sat = s; val = v
-        svSquare?.hue = h; svSquare?.sat = s; svSquare?.val = v
-        hueBar?.hue = h
+        svSquare?.needsDisplay = true
+        hueBar?.needsDisplay = true
         let rgb = ColorCopyFormat.hsvToRGB(h: h, s: s, v: v)
         if updateHex {
             suppressHexCallback = true; hexField?.stringValue = rgb.formatted(as: .hex); suppressHexCallback = false
         }
-        presetGrid?.currentSelection = .solid(rgb)
+        selectedSwatch = .solid(rgb)
+        presetGrid?.needsDisplay = true
         onSelect?(.solid(rgb))
     }
 
@@ -374,28 +384,8 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
         if opts.background == .gradient { return .gradient(opts.gradientPreset) }
         return .solid(opts.effectiveSolidColor ?? RGBAColor(244, 246, 250))
     }
-}
 
-/// 2D 饱和度 × 明度拾色画布
-private final class CollageSVSquareView: NSView {
-    var hue: Double = 220 { didSet { needsDisplay = true } }
-    var sat: Double = 0.5 { didSet { needsDisplay = true } }
-    var val: Double = 0.9 { didSet { needsDisplay = true } }
-    var onChange: ((Double, Double) -> Void)?
-    override var isFlipped: Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
-
-    override func mouseDown(with event: NSEvent) { handlePoint(convert(event.locationInWindow, from: nil)) }
-    override func mouseDragged(with event: NSEvent) { handlePoint(convert(event.locationInWindow, from: nil)) }
-
-    private func handlePoint(_ p: CGPoint) {
-        let s = Double(min(1, max(0, p.x / max(1, bounds.width))))
-        let v = Double(1.0 - min(1, max(0, p.y / max(1, bounds.height))))
-        onChange?(s, v)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    private static func drawSVSquare(ctx: CGContext, bounds: CGRect, hue: Double, sat: Double, val: Double) {
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = CGPath(roundedRect: r, cornerWidth: 7.5, cornerHeight: 7.5, transform: nil)
         let cs = ColorSpaces.sRGB
@@ -418,21 +408,8 @@ private final class CollageSVSquareView: NSView {
         ctx.setStrokeColor(NSColor.white.cgColor); ctx.setLineWidth(2.0); ctx.strokeEllipse(in: ring)
         ctx.restoreGState()
     }
-}
 
-/// 360° 全彩光谱色相滑条
-private final class CollageHueBarView: NSView {
-    var hue: Double = 220 { didSet { needsDisplay = true } }
-    var onChange: ((Double) -> Void)?
-    override var isFlipped: Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func mouseDown(with event: NSEvent) { update(at: convert(event.locationInWindow, from: nil).x) }
-    override func mouseDragged(with event: NSEvent) { update(at: convert(event.locationInWindow, from: nil).x) }
-    private func update(at x: CGFloat) { onChange?(Double(min(1, max(0, x / max(1, bounds.width)))) * 360.0) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    private static func drawHueBar(ctx: CGContext, bounds: CGRect, hue: Double) {
         let r = bounds.insetBy(dx: 0.5, dy: 2.0)
         let p = CGPath(roundedRect: r, cornerWidth: r.height * 0.5, cornerHeight: r.height * 0.5, transform: nil)
         let cs = ColorSpaces.sRGB
@@ -452,38 +429,9 @@ private final class CollageHueBarView: NSView {
         ctx.setStrokeColor(MSnipUITheme.rgba(0x00000038).cgColor); ctx.setLineWidth(0.8); ctx.strokeEllipse(in: knob)
         ctx.restoreGState()
     }
-}
 
-/// 气泡底部双行快捷格（第 1 行：透明 + 7 精选纯色圆点；第 2 行：5 款工作室渐变胶囊）
-private final class CollageSwatchPopoverGrid: NSView {
-    var currentSelection: CollageColorPickerPopover.Selection = .solid(RGBAColor(244, 246, 250)) { didSet { needsDisplay = true } }
-    var onPick: ((CollageColorPickerPopover.Selection) -> Void)?
-    override var isFlipped: Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override init(frame: NSRect) { super.init(frame: frame) }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-
-    private var row1Items: [CollageColorPickerPopover.Selection] {
-        [.transparent] + CollageColorPickerPopover.quickSolids.map { .solid($0.color) }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        if p.y < 28 {
-            let items = row1Items
-            let idx = min(items.count - 1, max(0, Int(p.x / (bounds.width / CGFloat(items.count)))))
-            onPick?(items[idx])
-        } else if p.y >= 32 {
-            let grads = CollageGradientPreset.allCases
-            let idx = min(grads.count - 1, max(0, Int(p.x / (bounds.width / CGFloat(grads.count)))))
-            onPick?(.gradient(grads[idx]))
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let items = row1Items, step1 = bounds.width / CGFloat(items.count)
+    private static func drawSwatchGrid(ctx: CGContext, bounds: CGRect, currentSelection: Selection) {
+        let items = row1SwatchItems, step1 = bounds.width / CGFloat(items.count)
         for (i, sel) in items.enumerated() {
             let dot = CGRect(x: round(CGFloat(i) * step1 + step1 * 0.5 - 9), y: 3, width: 18, height: 18)
             ctx.saveGState(); ctx.addEllipse(in: dot); ctx.clip()

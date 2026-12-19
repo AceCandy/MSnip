@@ -456,22 +456,33 @@ extension NSTextField {
     }
 }
 
-/// 权限状态行视图（14pt 主标题 + 右侧或紧邻清晰语义状态）
-final class GeekDotLabel: NSView {
-    var dotColor: NSColor = GeekTheme.emerald { didSet { needsDisplay = true } }
-    var text: String = "" { didSet { needsDisplay = true } }
-    var detail: String = "" { didSet { needsDisplay = true } }
-    var alignDetailRight: Bool = true
-    override var isFlipped: Bool { true }
+/// 权限状态行视图工厂（复用 `GeekCustomDrawView`，免独立类元数据）
+@MainActor
+enum GeekDotLabel {
+    @inline(never)
+    static func makeStaticRow(frame: NSRect, dotColor: NSColor, text: String, detail: String = "") -> GeekCustomDrawView {
+        let v = GeekCustomDrawView(frame: frame, flipped: true)
+        update(v, dotColor: dotColor, text: text, detail: detail)
+        return v
+    }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    @inline(never)
+    static func update(_ view: GeekCustomDrawView, dotColor: NSColor, text: String, detail: String = "", alignDetailRight: Bool = true) {
+        view.onDraw = { _, ctx, b in
+            drawRow(ctx: ctx, bounds: b, dotColor: dotColor, text: text, detail: detail, alignDetailRight: alignDetailRight)
+        }
+        view.setAccessibilityElement(!text.isEmpty)
+        view.setAccessibilityRole(.staticText)
+        view.setAccessibilityValue(detail.isEmpty ? text : "\(text), \(detail)")
+        view.needsDisplay = true
+    }
+
+    @inline(never)
+    static func drawRow(ctx: CGContext, bounds: CGRect, dotColor: NSColor, text: String, detail: String, alignDetailRight: Bool) {
         MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: 6, y: bounds.midY), color: dotColor, halo: true)
-
         let titleFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
         let tW = GeekTheme.measureTextWidth(text, font: titleFont)
         GeekTheme.drawText(text, in: CGRect(x: 20, y: 0, width: max(20, bounds.width - 22), height: bounds.height), font: titleFont, color: GeekTheme.inkPrimary)
-
         if !detail.isEmpty {
             let detFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
             if alignDetailRight {

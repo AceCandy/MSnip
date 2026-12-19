@@ -6,6 +6,7 @@ import ImageIO
 /// 无损像素几何变换与多贴图边缘磁吸对齐纯算法库（保留原生 Display P3 / RGB ICC 色彩空间）
 public enum ImageTransform {
     /// 将 `CGImage.cropping(to:)` 子图拷贝为独立紧致内存缓冲，避免小截图强引用整块 5K 全屏 `CGDataProvider`（保留原生色域）
+    @inline(never)
     public static func detachedCopy(_ image: CGImage) -> CGImage {
         let w = image.width, h = image.height
         guard w > 0, h > 0,
@@ -20,6 +21,7 @@ public enum ImageTransform {
     }
 
     /// 顺时针无损旋转 90°（精确交换宽高物理像素，零插值模糊）
+    @inline(never)
     public static func rotateClockwise90(_ image: CGImage) -> CGImage? {
         let srcW = image.width, srcH = image.height
         guard srcW > 0, srcH > 0 else { return nil }
@@ -440,6 +442,7 @@ public enum PinHoverGeometry {
 /// 带 EXIF 方向自动扶正与零全局缓存的图像读取及微缩略图工具（彻底杜绝 iPhone 竖拍 HEIC/JPEG 导入倒置与大图主线程重采样）
 public enum ImageOrientationLoader {
     /// 读取文件并自动应用 EXIF 旋转/镜像方向（不写入 ImageIO 全局缓存，零常驻内存）
+    @inline(never)
     public static func loadOrientedCGImage(from url: URL, maxPixelSize: Int? = nil) -> CGImage? {
         let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let src = CGImageSourceCreateWithURL(url as CFURL, srcOpts as CFDictionary) else { return nil }
@@ -468,6 +471,7 @@ public enum ImageOrientationLoader {
     }
 
     /// 将高分辨率 `CGImage` 一次性降采样为轻量预览缩略图（避免在胶片条/预览卡上反复重采样 5K 位图）
+    @inline(never)
     public static func makeThumbnailNSImage(from cgImage: CGImage, maxPixelSize: Int = 240) -> NSImage {
         let w = cgImage.width, h = cgImage.height
         let longest = max(1, max(w, h))

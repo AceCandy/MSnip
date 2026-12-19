@@ -9,7 +9,7 @@ extension TranslationSettingsWindow {
         let cardW = page.bounds.width - 56 // 724
 
         // 1) 顶栏：左边切换视图，右边是预设下拉（仅全局热键）与恢复默认
-        let topStrip = GeekCardView(frame: NSRect(x: 28, y: 16, width: cardW, height: 48))
+        let topStrip = GeekSurfaceView.card(frame: NSRect(x: 28, y: 16, width: cardW, height: 48))
         topStrip.autoresizingMask = [.width]
         shortcutAudit.topStrip = topStrip
         page.addSubview(topStrip)
@@ -94,13 +94,13 @@ extension TranslationSettingsWindow {
         shortcutAudit.auditButton = auditBtn
         content.addSubview(auditBtn)
 
-        hotKeyHintLabel = .msnipLabel(L("点击键帽录入组合键，或连按两次设为双击（如 ⌥⌥、⌘⌘、⌘C ×2） · Esc 取消 · ⌫ 停用"), size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
+        hotKeyHintLabel = .msnipLabel(L("点击键帽录入组合键，或连按两次修饰键 / 组合键（如 ⌥⌥、⌘C ×2） · Esc 取消 · ⌫ 停用"), size: 11.5, color: GeekTheme.inkMuted, truncate: .byTruncatingTail)
         hotKeyHintLabel.toolTip = hotKeyHintLabel.stringValue
         GeekTheme.placeCentered(hotKeyHintLabel, x: 44, width: auditBtn.frame.minX - 8 - 44, centerY: hintY + 13.0)
         hotKeyHintLabel.autoresizingMask = [.width]
         content.addSubview(hotKeyHintLabel)
 
-        let listCard = GeekCardView(frame: NSRect(x: 28, y: hintY + 30, width: cardW, height: listTotalH))
+        let listCard = GeekSurfaceView.card(frame: NSRect(x: 28, y: hintY + 30, width: cardW, height: listTotalH))
         shortcutAudit.globalListCard = listCard
         content.addSubview(listCard)
 
@@ -138,16 +138,15 @@ extension TranslationSettingsWindow {
                 row.addSubview(titleLbl)
                 shortcutAudit.rowTitleLabels[slot] = titleLbl
 
-                let badge = HotKeyConflictBadgeView(frame: NSRect(x: docW - 266, y: 8, width: 114, height: 22))
-                badge.autoresizingMask = [.minXMargin]
-                badge.isHidden = true
-                badge.onClick = { [weak self] in self?.presentHotKeyConflictPopover() }
+                let badge = HotKeyConflictBadge.make(frame: NSRect(x: docW - 266, y: 8, width: 114, height: 22)) { [weak self] in
+                    self?.presentHotKeyConflictPopover()
+                }
                 shortcutAudit.rowBadges[slot] = badge
                 row.addSubview(badge)
 
                 let pill = GeekHotKeyPill(frame: NSRect(x: docW - 144, y: 5, width: 128, height: 28))
                 pill.autoresizingMask = [.minXMargin]
-                pill.toolTip = L("点击录入快捷键（连按两次可设为双击，如 ⌥⌥ / ⌘C ×2） · 录入时按 ⌫ 停用")
+                pill.toolTip = L("点击录入快捷键（连按两次修饰键 / 组合键可设双击，如 ⌥⌥ / ⌘C ×2） · 录入时按 ⌫ 停用")
                 pill.onClick = { [weak self] in self?.toggleInlineGlobalHotKey(slot) }
                 hotKeyPills[slot] = pill
                 row.addSubview(pill)
@@ -245,7 +244,9 @@ extension TranslationSettingsWindow {
             if let sev = top?.severity {
                 if sev == .blocking { blockingCount += 1 } else { warningCount += 1 }
             }
-            shortcutAudit.rowBadges[slot]?.configure(conflict: top, overridden: priorityActive)
+            if let badge = shortcutAudit.rowBadges[slot] {
+                HotKeyConflictBadge.configure(badge, conflict: top, overridden: priorityActive)
+            }
             if let titleLbl = shortcutAudit.rowTitleLabels[slot], let rowW = titleLbl.superview?.bounds.width {
                 titleLbl.frame.size.width = (top != nil) ? (rowW - 54 - 274) : (rowW - 54 - 160)
             }
@@ -319,7 +320,7 @@ extension TranslationSettingsWindow {
         activeCanvasRecording = nil
         shortcutAudit.pendingForceCombo = nil
         if hadGlobal && restoreHotKeys { onEndHotKeyRecording?() }
-        hotKeyHintLabel?.setTextWithTooltip(L("点击键帽录入组合键，或连按两次设为双击（如 ⌥⌥、⌘⌘、⌘C ×2） · Esc 取消 · ⌫ 停用"), color: GeekTheme.inkMuted)
+        hotKeyHintLabel?.setTextWithTooltip(L("点击键帽录入组合键，或连按两次修饰键 / 组合键（如 ⌥⌥、⌘C ×2） · Esc 取消 · ⌫ 停用"), color: GeekTheme.inkMuted)
         canvasKeyHintLabel?.setTextWithTooltip(L("点击键帽直接按单键修改（中英文通用 · 冲突自动互换 · ⌫ 恢复默认）"), color: GeekTheme.inkMuted)
         refreshShortcutsPageUI()
     }
@@ -336,7 +337,7 @@ extension TranslationSettingsWindow {
         canvasKeyHintLabel.autoresizingMask = [.width]
         container.addSubview(canvasKeyHintLabel)
 
-        let listCard = GeekCardView(frame: NSRect(x: 28, y: 32, width: cardW, height: max(380, container.bounds.height - 46)))
+        let listCard = GeekSurfaceView.card(frame: NSRect(x: 28, y: 32, width: cardW, height: max(380, container.bounds.height - 46)))
         listCard.autoresizingMask = [.width, .height]
         shortcutAudit.canvasListCard = listCard
         container.addSubview(listCard)
@@ -488,7 +489,7 @@ extension TranslationSettingsWindow {
             shortcutAudit.recordingPreviewText = nil
             NSSound.beep()
             hotKeyHintLabel.textColor = GeekTheme.amber
-            hotKeyHintLabel.stringValue = L("请按组合键（如 ⌥A、F1），或连按两次设为双击（如 ⌘⌘、⌥⌥、⌘C ×2）")
+            hotKeyHintLabel.stringValue = L("请按组合键（如 ⌥A、F1），或连按两次修饰键 / 组合键（如 ⌥⌥、⌘C ×2）")
             hotKeyPills[slot]?.configure(label: nil, recording: true, prompt: L("按下双键…"))
             return true
         }

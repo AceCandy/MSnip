@@ -42,6 +42,38 @@ enum DebugSettingsPersistenceAudit {
         }
 
         settings.prepareToShow(tab: .general)
+        // 只有一个持久化选项。旧开关与未知值都能回退，不把刷新 UI 当成用户操作。
+        func decodedMode(_ json: String) -> AutoSnapMode? {
+            (try? JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)))?.autoSnapMode
+        }
+        expect(decodedMode("{}") == .windowAndControls, "Auto-detect default")
+        expect(decodedMode(#"{"autoSnapEnabled":true}"#) == .windowAndControls, "Legacy auto-detect on")
+        expect(decodedMode(#"{"autoSnapEnabled":false}"#) == .off, "Legacy auto-detect off")
+        expect(decodedMode(#"{"autoSnapMode":99,"autoSnapEnabled":false}"#) == .off, "Unknown auto-detect mode")
+        expect(decodedMode(#"{"autoSnapMode":1,"autoSnapEnabled":false}"#) == .windowOnly, "New mode takes precedence")
+        for mode in [AutoSnapMode.windowOnly, .off, .windowAndControls] {
+            let control = settings.autoSnapSegment!
+            let segment = control.segmentRects()[mode.rawValue]
+            let point = control.convert(CGPoint(x: segment.midX, y: segment.midY), to: nil)
+            guard let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                               windowNumber: control.window?.windowNumber ?? 0, context: nil,
+                                               eventNumber: 0, clickCount: 1, pressure: 1) else {
+                failures.append("Could not create auto-detect click")
+                continue
+            }
+            control.mouseDown(with: click)
+            control.mouseDown(with: click)
+            expect(appConfig.autoSnapMode == mode, "Auto-detect selection must update the app config")
+            if let data = try? JSONEncoder().encode(appConfig),
+               let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                expect((saved["autoSnapEnabled"] as? Bool) == (mode != .off), "Keep legacy auto-detect key for downgrades")
+                expect(decodedMode(String(decoding: data, as: UTF8.self)) == mode, "Auto-detect mode must round-trip")
+            } else { failures.append("Could not encode auto-detect settings") }
+            control.selectedIndex = (mode.rawValue + 1) % 3
+            settings.refreshGeneralPageUI()
+            expect(control.selectedIndex == mode.rawValue, "Reload saved auto-detect mode")
+            expectEvents(["app"], 0, "Save each auto-detect change exactly once")
+        }
         for tab in TranslationSettingsWindow.SettingsTab.allCases {
             settings.switchTab(tab)
             settings.windowDidResignKey(event)

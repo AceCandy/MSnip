@@ -43,7 +43,7 @@ extension DebugSettingsSnapshot {
         controller.ensureWindowCreated()
         guard let panel = controller.window, let root = panel.contentView else { return ["Formula unavailable"] }
         panel.delegate = nil
-        defer { controller.previewView?.teardown() }
+        defer { controller.teardownPreviewWebView() }
         if let sample {
             controller.imageView.image = NSImage(cgImage: sample, size: NSSize(width: sample.width / 2, height: sample.height / 2))
         }

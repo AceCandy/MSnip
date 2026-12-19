@@ -183,7 +183,7 @@ extension OverlayView {
             doubleClickCopyGuard.reset()
             selectedObjectIndex = nil
             var snapTarget = confirmedClickTarget(at: p)
-            if caliperActive, let m = caliperView.measurement {
+            if caliperActive, let m = caliperMeasurement {
                 let s = max(1.0, snapshot.scaleFactor)
                 let r = CGRect(x: CGFloat(m.leftPx) / s, y: CGFloat(m.topPx) / s, width: CGFloat(m.widthPx) / s, height: CGFloat(m.heightPx) / s)
                 if r.width >= 8, r.height >= 8 { snapTarget = r }
@@ -400,7 +400,7 @@ extension OverlayView {
             if caliperActive { caliperActive = false }
             if let snap = snapRect ?? confirmedClickTarget(at: anchor) {
                 selectSnap(snap)
-            } else if autoSnapEnabled {
+            } else if autoSnapMode == .windowAndControls {
                 let token = autoSnap.cancelToken, click = autoSnap.clickSequence
                 let prior = autoSnap.confirmedPoint == nil ? nil : hoveredAutoRect
                 regionDetector.requestLatestHierarchy(at: anchor, in: snapshot, forClick: true) { [weak self] hierarchy, winRect in
@@ -464,9 +464,15 @@ extension OverlayView {
     }
 
     private func confirmedClickTarget(at point: CGPoint) -> CGRect? {
-        AutoSnapPolicy.clickTarget(preview: hoveredAutoRect, at: point,
-                                   confirmedAt: autoSnap.hoverDwell.isPending ? nil : autoSnap.confirmedPoint,
-                                   manualAnchor: autoSnap.tierAnchorPoint)
+        // 点击可能早于首帧悬停，或发生在跨窗动画中。按实际落点取窗口，不用上一帧的高亮。
+        switch autoSnapMode {
+        case .off: return nil
+        case .windowOnly: return regionDetector.topWindow(at: point, in: snapshot)?.localRect
+        case .windowAndControls:
+            return AutoSnapPolicy.clickTarget(preview: hoveredAutoRect, at: point,
+                                               confirmedAt: autoSnap.hoverDwell.isPending ? nil : autoSnap.confirmedPoint,
+                                               manualAnchor: autoSnap.tierAnchorPoint)
+        }
     }
 
     private func selectSnap(_ rect: CGRect) {
@@ -502,7 +508,7 @@ private final class CapsuleAwareTextField: NSTextField {
     var onToggleCapsule: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.shortcutModifiers
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "b" {
             onToggleCapsule?()
             return true
@@ -549,6 +555,7 @@ extension OverlayView {
         field.isBordered = true
         field.focusRingType = .exterior
         field.wantsLayer = true
+        field.tag = IMEWindowLevelPolicy.imeTextFieldTag
         field.delegate = self
         field.onToggleCapsule = { [weak self] in
             self?.toggleTextCapsuleMode()

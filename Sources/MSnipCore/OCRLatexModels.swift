@@ -69,27 +69,49 @@ public struct OCRRecognitionConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        @inline(never) func str(_ key: CodingKeys, _ fallback: String = "") throws -> String {
+            try c.decodeIfPresent(String.self, forKey: key) ?? fallback
+        }
         engineKind = (try? c.decodeIfPresent(OCREngineKind.self, forKey: .engineKind)) ?? .appleVision
         visionProfileID = try c.decodeIfPresent(UUID.self, forKey: .visionProfileID)
-        visionModelOverride = try c.decodeIfPresent(String.self, forKey: .visionModelOverride) ?? ""
-        baiduAPIKey = try c.decodeIfPresent(String.self, forKey: .baiduAPIKey) ?? ""
-        baiduSecretKey = try c.decodeIfPresent(String.self, forKey: .baiduSecretKey) ?? ""
-        tencentSecretID = try c.decodeIfPresent(String.self, forKey: .tencentSecretID) ?? ""
-        tencentSecretKey = try c.decodeIfPresent(String.self, forKey: .tencentSecretKey) ?? ""
-        tencentRegion = try c.decodeIfPresent(String.self, forKey: .tencentRegion) ?? "ap-guangzhou"
-        youdaoAppKey = try c.decodeIfPresent(String.self, forKey: .youdaoAppKey) ?? ""
-        youdaoAppSecret = try c.decodeIfPresent(String.self, forKey: .youdaoAppSecret) ?? ""
-        customEndpoint = try c.decodeIfPresent(String.self, forKey: .customEndpoint) ?? "http://127.0.0.1:1224/api/ocr"
-        customHeadersJSON = try c.decodeIfPresent(String.self, forKey: .customHeadersJSON) ?? "{\"Content-Type\": \"application/json\"}"
-        customBodyTemplate = try c.decodeIfPresent(String.self, forKey: .customBodyTemplate) ?? "{\"base64\": \"{{image_base64}}\"}"
-        customResponsePath = try c.decodeIfPresent(String.self, forKey: .customResponsePath) ?? "data.*.text"
+        visionModelOverride = try str(.visionModelOverride)
+        baiduAPIKey = try str(.baiduAPIKey)
+        baiduSecretKey = try str(.baiduSecretKey)
+        tencentSecretID = try str(.tencentSecretID)
+        tencentSecretKey = try str(.tencentSecretKey)
+        tencentRegion = try str(.tencentRegion, "ap-guangzhou")
+        youdaoAppKey = try str(.youdaoAppKey)
+        youdaoAppSecret = try str(.youdaoAppSecret)
+        customEndpoint = try str(.customEndpoint, "http://127.0.0.1:1224/api/ocr")
+        customHeadersJSON = try str(.customHeadersJSON, "{\"Content-Type\": \"application/json\"}")
+        customBodyTemplate = try str(.customBodyTemplate, "{\"base64\": \"{{image_base64}}\"}")
+        customResponsePath = try str(.customResponsePath, "data.*.text")
     }
 
-    private static var configURL: URL {
+    @inline(never)
+    static func recognitionConfigURL(fileName: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("MSnip", isDirectory: true).appendingPathComponent("ocr_config.json")
+        return base.appendingPathComponent("MSnip", isDirectory: true).appendingPathComponent(fileName)
     }
+
+    @inline(never)
+    static func writeRecognitionJSON<T: Encodable>(_ value: T, to url: URL, credentials: CredentialFileWrite) -> Bool {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try enc.encode(value).write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: url.path)
+            credentials.didWriteFile()
+            return true
+        } catch {
+            MSnipLog.error(.config, "Saving recognition config failed", error: error)
+            return false
+        }
+    }
+
+    private static var configURL: URL { recognitionConfigURL(fileName: "ocr_config.json") }
 
     public static func load(from customURL: URL? = nil, secretStore: CredentialStoring? = nil) -> OCRRecognitionConfig {
         let url = customURL ?? configURL
@@ -109,7 +131,6 @@ public struct OCRRecognitionConfig: Codable, Equatable, Sendable {
     @discardableResult
     public func save(to customURL: URL? = nil, secretStore: CredentialStoring? = nil, useKeychain: Bool? = nil) -> Bool {
         let url = customURL ?? Self.configURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let preferKeychain = useKeychain ?? (customURL == nil ? TranslationSettingsConfig.cachedPreferKeychainFlag() : false)
         let vault = secretStore ?? (customURL == nil && (preferKeychain || useKeychain != nil) ? CredentialVault.shared : nil)
 
@@ -118,18 +139,7 @@ public struct OCRRecognitionConfig: Codable, Equatable, Sendable {
         credentials.prepare(&diskCopy.baiduSecretKey, account: "ocr.baidu.secret")
         credentials.prepare(&diskCopy.tencentSecretKey, account: "ocr.tencent.secret")
         credentials.prepare(&diskCopy.youdaoAppSecret, account: "ocr.youdao.secret")
-
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        do {
-            try enc.encode(diskCopy).write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: url.path)
-            credentials.didWriteFile()
-            return true
-        } catch {
-            MSnipLog.error(.config, "Saving recognition config failed", error: error)
-            return false
-        }
+        return Self.writeRecognitionJSON(diskCopy, to: url, credentials: credentials)
     }
 
     /// 按优先顺序解析最终可用的多模态大模型配置：指定接口 → 当前活跃大模型 → 首个已就绪大模型
@@ -250,11 +260,7 @@ public struct LatexRecognitionConfig: Codable, Equatable, Sendable {
 
     public init() {}
 
-    private static var configURL: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("MSnip", isDirectory: true).appendingPathComponent("latex.json")
-    }
+    private static var configURL: URL { OCRRecognitionConfig.recognitionConfigURL(fileName: "latex.json") }
 
     public static func load(from customURL: URL? = nil, secretStore: CredentialStoring? = nil) -> LatexRecognitionConfig {
         let url = customURL ?? configURL
@@ -277,7 +283,6 @@ public struct LatexRecognitionConfig: Codable, Equatable, Sendable {
     @discardableResult
     public func save(to customURL: URL? = nil, secretStore: CredentialStoring? = nil, useKeychain: Bool? = nil) -> Bool {
         let url = customURL ?? Self.configURL
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let preferKeychain = useKeychain ?? (customURL == nil ? TranslationSettingsConfig.cachedPreferKeychainFlag() : false)
         let vault = secretStore ?? (customURL == nil && (preferKeychain || useKeychain != nil) ? CredentialVault.shared : nil)
 
@@ -285,18 +290,7 @@ public struct LatexRecognitionConfig: Codable, Equatable, Sendable {
         var credentials = CredentialFileWrite(vault: vault, useKeychain: preferKeychain)
         credentials.prepare(&diskCopy.simpleTexToken, account: "latex.simpletex.token")
         credentials.prepare(&diskCopy.mathpixAppKey, account: "latex.mathpix.key")
-
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        do {
-            try enc.encode(diskCopy).write(to: url, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: url.path)
-            credentials.didWriteFile()
-            return true
-        } catch {
-            MSnipLog.error(.config, "Saving recognition config failed", error: error)
-            return false
-        }
+        return OCRRecognitionConfig.writeRecognitionJSON(diskCopy, to: url, credentials: credentials)
     }
 }
 

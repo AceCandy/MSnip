@@ -198,8 +198,10 @@
 "切换全应用窗口、悬浮通知与暂存架的外观主题（也可点击右上角一键切换）" = "Theme for all MSnip windows, notifications and the Shelf (also switchable from the top-right button)";
 "开机自动启动" = "Launch at login";
 "截图时显示快捷键提示" = "Show shortcut tips while capturing";
-"截图时自动识别窗口与控件" = "Auto-detect windows and controls while capturing";
-"开启时，鼠标移到窗口、按钮或面板上会自动高亮，单击即可选中；关闭后只能拖拽框选。截图时按「开 / 关自动识别」的单键（默认 U）可临时切换，只对本次截图生效" = "When on, windows, buttons and panels under the pointer are highlighted and a click selects them. When off, drag to select an area. While capturing, press the Toggle auto-detect key (U by default) to switch it for that capture only";
+"截图时自动识别" = "Auto-detect while capturing";
+"仅窗口" = "Windows only";
+"窗口与控件" = "Windows & controls";
+"「仅窗口」忽略窗口内的按钮和面板。三种模式都能拖拽框选。截图时按「开 / 关自动识别」（默认 U）可临时切换。" = "“Windows only” ignores buttons and panels inside windows. Drag to select an area in any mode. Use the auto-detect shortcut (U by default) to toggle detection for this capture.";
 "截图保存位置" = "Save location";
 "更改" = "Change";
 "打开" = "Open";
@@ -236,6 +238,8 @@
 "MP4 录制系统音频" = "Record system audio (MP4)";
 "MP4 录制麦克风旁白" = "Record microphone narration (MP4)";
 "仅对 MP4 生效（开启时按需申请系统麦克风权限，可与系统内录同时录制，录完自动释放设备）" = "MP4 only (requests mic access when enabled; works with system audio and releases mic after recording)";
+"MP4 双路音频" = "MP4 dual audio";
+"仅同时开启系统音频与麦克风时生效。混音单轨（推荐）：录完自动将两路合为一条立体声轨，微信、IINA 与网页播放器均可同时听见双路声音（建议佩戴耳机避免外放回声）；独立双轨：保留原分轨便于剪映、Final Cut Pro 等后期分别调音" = "Applies when both system audio and mic are enabled. Single mix (recommended): combines both into one stereo track so WeChat, IINA, and web players play both (use headphones to avoid speaker echo); Separate tracks: keeps both tracks for post-editing";
 "命名、贴图与反馈" = "Naming, Pins & Feedback";
 "支持占位符：{date} {time} {yyyy} {MM} {dd} {HH} {mm} {ss} {w} {h}（留空自动恢复默认）" = "Placeholders: {date} {time} {yyyy} {MM} {dd} {HH} {mm} {ss} {w} {h} (leave empty for the default)";
 "保存文件名模板" = "File name template";
@@ -394,8 +398,8 @@
 "启用全局热键" = "Global shortcuts";
 "恢复默认" = "Reset";
 "快捷预设" = "Preset";
-"点击键帽录入组合键，或连按两次设为双击（如 ⌥⌥、⌘⌘、⌘C ×2） · Esc 取消 · ⌫ 停用" = "Click a key to record a shortcut, or double-tap for ×2 (e.g. ⌥⌥, ⌘⌘, ⌘C ×2) · Esc cancels · ⌫ disables";
-"点击录入快捷键（连按两次可设为双击，如 ⌥⌥ / ⌘C ×2） · 录入时按 ⌫ 停用" = "Click to record a shortcut (double-tap for ×2, e.g. ⌥⌥ / ⌘C ×2) · Press ⌫ while recording to disable";
+"点击键帽录入组合键，或连按两次修饰键 / 组合键（如 ⌥⌥、⌘C ×2） · Esc 取消 · ⌫ 停用" = "Click a key to set a shortcut, or double-tap a modifier / combo (e.g. ⌥⌥, ⌘C ×2) · Esc cancels · ⌫ disables";
+"点击录入快捷键（连按两次修饰键 / 组合键可设双击，如 ⌥⌥ / ⌘C ×2） · 录入时按 ⌫ 停用" = "Click to record a shortcut (double-tap a modifier / combo for ×2, e.g. ⌥⌥ / ⌘C ×2) · Press ⌫ while recording to disable";
 "✓ 已恢复为当前预设方案默认热键" = "✓ Restored the preset's default shortcuts";
 "✓ 已恢复全部截图内按键为默认单键" = "✓ Restored all in-capture keys to their defaults";
 "系统热键注册" = "System registration";
@@ -410,7 +414,7 @@
 "点击后按下任意单字母键修改（默认 %@）" = "Click, then press a letter key to change it (default %@)";
 "请直接按下「%@」的单键（无需按 ⌘/⌥ · Esc 取消 · ⌫ 恢复默认 %@）" = "Press a single key for “%@” (no ⌘/⌥ needed · Esc cancels · ⌫ resets to %@)";
 "已停用「%@」全局热键（可随时点击重新绑定或点右上角恢复默认）" = "Disabled the global shortcut for “%@” (click to set it again, or use Reset)";
-"请按组合键（如 ⌥A、F1），或连按两次设为双击（如 ⌘⌘、⌥⌥、⌘C ×2）" = "Press a shortcut (e.g. ⌥A, F1), or double-tap for ×2 (e.g. ⌘⌘, ⌥⌥, ⌘C ×2)";
+"请按组合键（如 ⌥A、F1），或连按两次修饰键 / 组合键（如 ⌥⌥、⌘C ×2）" = "Press a shortcut (e.g. ⌥A, F1), or double-tap a modifier / combo (e.g. ⌥⌥, ⌘C ×2)";
 "%@ 与 MSnip「%@」共用同一按键，单击触发会抢占双击" = "%@ shares the same key with MSnip “%@”; single-press would preempt double-tap";
 "单次按下 %@ 会先触发 macOS「%@」" = "A single press of %@ triggers macOS “%@” first";
 "需辅助功能" = "Needs Accessibility";
@@ -541,7 +545,7 @@
 /* System/PermissionGuideWindow.swift */
 "开启 MSnip 权限" = "Set Up MSnip Permissions";
 "捕获屏幕画面与像素级放大取色" = "Capture what's on screen";
-"智能识别窗口与多层控件矩阵边界" = "Detect windows & controls";
+"自动识别窗口与控件边界" = "Detect windows & controls";
 "重启生效" = "Relaunch";
 "完成" = "Done";
 "点击允许后，从系统设置底部将图标拖入列表" = "Click Allow, then drag MSnip into the list";
@@ -552,6 +556,7 @@
 "点击右侧按钮前往授权，或稍后在菜单栏开启" = "Click the button to grant access, or enable it later from the menu bar";
 "前往授权 ›" = "Grant Access ›";
 "✓ 已开启" = "✓ On";
+"允许%@" = "Allow %@";
 "允许" = "Allow";
 
 /* System/SettingsDockOverlay.swift */
@@ -730,6 +735,8 @@
 "高清" = "HD";
 "原画" = "Original";
 "原刷" = "Native";
+"混音单轨" = "Single mix";
+"独立双轨" = "Separate tracks";
 
 /* MSnipCore/OCRLatexModels.swift */
 "视觉大模型（复用「模型与服务」）" = "Vision LLM (from the Services tab)";
@@ -794,7 +801,7 @@
 "复制光标坐标" = "Copy pointer coordinates";
 "显示 / 隐藏取色放大镜" = "Show / hide magnifier";
 "显示 / 隐藏快捷键提示面板" = "Show / hide shortcut tips";
-"开 / 关自动识别窗口与控件（仅本次截图）" = "Toggle auto-detect of windows and controls (this capture only)";
+"开 / 关自动识别（仅本次截图）" = "Toggle auto-detection (this capture only)";
 
 /* MSnipCore/TranslationModels.swift */
 "Google Gemini 原生 (/v1beta/models)" = "Google Gemini native (/v1beta/models)";
@@ -1058,8 +1065,16 @@
 "正在转换为 GIF…" = "Converting to GIF…";
 "正在导出 %@…" = "Exporting %@…";
 "导出失败，请调整剪辑区间后重试" = "Export failed; adjust the edit range and try again";
+" · 转 GIF 需 ≤ 60s" = " · ≤ 60s for GIF";
+"转 GIF 最长支持 60 秒，请先裁切片段或加速至 60 秒内" = "GIF export is limited to 60s; trim or speed up the clip first";
 
 /* Recording/RecordingSessionSupport.swift */
+"磁盘空间不足，已自动保存 %@" = "Low disk space. %@ auto-saved";
+"系统即将休眠，已自动保存 %@" = "Mac going to sleep. %@ auto-saved";
+"录屏中断，已自动保存 %@" = "Recording interrupted. %@ auto-saved";
+"混音失败，已保留独立音轨" = "Mix failed. Tracks kept separate";
+"自动保存失败，请另存 %@" = "Auto-save failed. Save the %@ elsewhere";
+"自动保存失败，%@ 仍在临时目录，请尽快另存" = "Auto-save failed. Save the temporary %@ now";
 "拖动选区或 8 向手柄微调范围 · 按 ↩ 开始录制" = "Drag frame or handles to adjust · Press ↩ to record";
 "未获得麦克风权限" = "Microphone access denied";
 "请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip" = "Allow MSnip in System Settings › Privacy & Security › Microphone";
@@ -1070,7 +1085,6 @@
 "选区录屏就绪 · 选择 GIF/MP4 后点击开始录制" = "Ready to record · Pick GIF or MP4, then click Record";
 "正在录制 %@%@ · 框内可直接点击操作" = "Recording %@%@ · You can keep clicking inside the frame";
 "录制已暂停 · 点击继续或完成导出" = "Recording paused · Resume or finish to export";
-"正在录制 %@ · 框内可直接点击操作" = "Recording %@ · You can keep clicking inside the frame";
 "录制时间过短或未采集到有效画面" = "The recording is too short or captured no frames";
 "即将录制 %@ · %@ 秒后开始（↩ 立即开始 · Esc 取消）" = "Recording %@ in %@ s (↩ to start now · Esc to cancel)";
 "渐隐 2.6s" = "Fade 2.6s";
@@ -1300,6 +1314,7 @@
 "单击 / 拖拽" = "Click / Drag";
 "吸附窗口 / 框选录屏区" = "Snap / Select area";
 "滚轮 / 方向键" = "Scroll / ↑↓";
+"微调光标 1px" = "Nudge cursor 1px";
 "切窗口层级 / 1px 微调" = "Layer / Nudge 1px";
 "切换回截图模式" = "Screenshot mode";
 "Esc · 右键" = "Esc · R-Click";
@@ -1769,7 +1784,9 @@
 "暂无翻译记录" = "No translation history yet";
 "清空翻译历史" = "Clear History";
 "%@ 字" = "%@ char(s)";
-"将译文直接回填至「%@」的光标或选区处 (⌥↩)" = "Paste translation back into %@ (⌥↩)";
+"替换" = "Replace";
+"用当前译文替换「%@」中的选中文字 (⌥↩)" = "Replace selected text in %@ with this translation (⌥↩)";
+"将译文粘贴至「%@」的光标处或覆盖选中文字 (⌥↩)" = "Paste into %@ at cursor, or replace selected text (⌥↩)";
 "从当前接口地址重新拉取 /v1/models 可用模型列表" = "Fetch the model list again from /v1/models at this endpoint";
 "选择已拉取的模型" = "Choose a Fetched Model";
 "还没有拉取过这个接口的模型列表，请点「拉取」" = "No model list fetched for this endpoint yet. Click Fetch";
@@ -1819,6 +1836,9 @@
 "正在翻译并替换…" = "Translating and replacing…";
 "译文为空" = "Empty translation";
 "✓ 已原地替换" = "✓ Replaced in place";
+"原地替换目标语言" = "Translate & Replace target";
+"跟随默认目标语言" = "Use default target language";
+"仅用于「翻译并原地替换」快捷键，方便读消息翻中文、回消息直接替成外语；默认跟随上方目标语言" = "Only applies to Translate & Replace so reading and replying can use different languages. Follows the default target language unless set.";
 /* 新增翻译渠道与历史回显 */
 "历史" = "History";
 "免 Key" = "No Key";

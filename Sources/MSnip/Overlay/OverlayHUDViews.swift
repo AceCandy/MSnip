@@ -4,30 +4,11 @@ import Foundation
 import MSnipCore
 import QuartzCore
 
-/// 独立 120Hz 透明 GPU 图层承载的四向像素卡尺视图（零主画布重绘，@1x / @2x 均像素级锐利）
-final class OverlayCaliperLayerView: NSView {
-    weak var ownerOverlay: OverlayView?
-    var measurement: PixelCaliperResult? { didSet { if oldValue != measurement { needsDisplay = true } } }
-
-    override var isFlipped: Bool { true }
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        isHidden = true
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext,
-              let owner = ownerOverlay,
-              let m = measurement else { return }
-
-        let s = max(1.0, owner.snapshot.scaleFactor)
+/// 独立 120Hz 透明 GPU 图层承载的四向像素卡尺绘制器（复用 `GeekCustomDrawView`，免独立类元数据）
+@MainActor
+enum OverlayCaliperRenderer {
+    static func draw(measurement m: PixelCaliperResult, scale: CGFloat, in ctx: CGContext, bounds: CGRect) {
+        let s = max(1.0, scale)
         let cx = (CGFloat(m.originX) + 0.5) / s
         let cy = (CGFloat(m.originY) + 0.5) / s
         let leftX = CGFloat(m.leftPx) / s
@@ -158,7 +139,7 @@ extension OverlayView {
               let sample = samplePixelAtCursor(),
               let res = PixelCaliper.measure(atX: sample.px, y: sample.py, in: snapshot.sampler) else {
             if !caliperView.isHidden { caliperView.isHidden = true }
-            caliperView.measurement = nil
+            caliperMeasurement = nil
             return
         }
         CATransaction.begin()
@@ -166,7 +147,10 @@ extension OverlayView {
         if caliperView.frame != bounds { caliperView.frame = bounds }
         if caliperView.isHidden { caliperView.isHidden = false }
         CATransaction.commit()
-        caliperView.measurement = res
+        if caliperMeasurement != res {
+            caliperMeasurement = res
+            caliperView.needsDisplay = true
+        }
     }
 }
 
@@ -174,24 +158,18 @@ extension OverlayView {
 
 /// 独立 GPU 快捷键提示卡布局调度 + 锁定选区描边与手柄绘制扩展（零全屏 `blur: 22` CPU 重绘）
 extension OverlayView {
-    /// 计算当前屏幕安全内边距（贴近可见区角落留白，自动避让底部/侧边 Dock 与顶部菜单栏）
-    private func safeOverlayMargins() -> (left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat) {
-        let sf = snapshot.screen.frame
-        let vf = snapshot.screen.visibleFrame
-        let dockLeft = max(0, vf.minX - sf.minX)
-        let dockRight = max(0, sf.maxX - vf.maxX)
-        let menuTop = max(0, sf.maxY - vf.maxY)
-        let dockBottom = max(0, vf.minY - sf.minY)
-        return (
-            left: round(dockLeft + 20),
-            right: round(dockRight + 20),
-            top: round(menuTop + 20),
-            bottom: round(dockBottom + 24)
-        )
-    }
-
     private var autoSnapTipRow: (key: String, desc: String) {
         (keyUpper(.toggleAutoSnap), autoSnapEnabled ? L("关闭自动识别") : L("开启自动识别"))
+    }
+
+    private var snapNavigationTipRow: (key: String, desc: String) {
+        guard autoSnapMode == .windowAndControls else { return (L("方向键"), L("微调光标 1px")) }
+        return (L("滚轮 / 方向键"), isRecordingMode ? L("切窗口层级 / 1px 微调") : L("切层级 / 1px 微调"))
+    }
+
+    @inline(never)
+    private func keyPair(_ first: CanvasAction, _ second: CanvasAction) -> String {
+        "\(keyUpper(first)) / \(keyUpper(second))"
     }
 
     private func currentShortcutTipRows() -> [(key: String, desc: String)] {
@@ -199,8 +177,8 @@ extension OverlayView {
             let cancelKey = "\(L("Esc · 右键")) / \(keyUpper(.cancel))"
             return selection == nil
                 ? [autoSnapEnabled ? (L("单击 / 拖拽"), L("吸附窗口 / 框选录屏区")) : (L("拖拽"), L("框选录屏区")),
-                   (L("滚轮 / 方向键"), L("切窗口层级 / 1px 微调")), autoSnapTipRow, (keyUpper(.record), L("切换回截图模式")), (cancelKey, L("退出录屏"))]
-                : [(L("↩ / 双击"), L("开始 3-2-1 倒计时录屏")), (L("方向键"), L("1px 微调录屏选区")), ("\(keyUpper(.snapWindow)) / \(keyUpper(.eraser))", L("对齐窗口 / 上次选区")), (keyUpper(.record), L("切换回截图模式")), (cancelKey, L("重选区域 / 直接退出"))]
+                   snapNavigationTipRow, autoSnapTipRow, (keyUpper(.record), L("切换回截图模式")), (cancelKey, L("退出录屏"))]
+                : [(L("↩ / 双击"), L("开始 3-2-1 倒计时录屏")), (L("方向键"), L("1px 微调录屏选区")), (keyPair(.snapWindow, .eraser), L("对齐窗口 / 上次选区")), (keyUpper(.record), L("切换回截图模式")), (cancelKey, L("重选区域 / 直接退出"))]
         }
         // 原位译文显示时只列翻译相关的键：放在键帽里比挤在 Toast 一行字里清楚
         if inPlaceTranslationReady {
@@ -217,24 +195,24 @@ extension OverlayView {
         if selection == nil {
             return [
                 ("\(keyUpper(.copy)) / Tab", L("复制色值 / 切格式")),
-                ("\(keyUpper(.caliper)) / \(keyUpper(.copyCoord))", L("像素测距 / 复制坐标")),
-                ("\(keyUpper(.backdropOrCoord)) / \(keyUpper(.toggleMagnifier))", L("相对坐标 / 显隐放大镜")),
-                ("\(keyUpper(.pin)) / \(keyUpper(.quickSave))", L("直接贴图 / 一键快存")),
-                ("\(keyUpper(.ocr)) / \(keyUpper(.translate))", L("识字 / 原位翻译")),
-                ("\(keyUpper(.longShot)) / \(keyUpper(.record))", L("长截图 / 录视频")),
-                ("\(keyUpper(.eraser)) / \(keyUpper(.snapWindow))", L("上次选区 / 对齐窗口")),
-                (L("滚轮 / 方向键"), L("切层级 / 1px 微调")),
+                (keyPair(.caliper, .copyCoord), L("像素测距 / 复制坐标")),
+                (keyPair(.backdropOrCoord, .toggleMagnifier), L("相对坐标 / 显隐放大镜")),
+                (keyPair(.pin, .quickSave), L("直接贴图 / 一键快存")),
+                (keyPair(.ocr, .translate), L("识字 / 原位翻译")),
+                (keyPair(.longShot, .record), L("长截图 / 录视频")),
+                (keyPair(.eraser, .snapWindow), L("上次选区 / 对齐窗口")),
+                snapNavigationTipRow,
                 autoSnapTipRow
             ]
         }
         let tools = [keyUpper(.rect), keyUpper(.arrow), keyUpper(.pen), keyUpper(.text), keyUpper(.mosaic), keyUpper(.eraser)].joined(separator: " ")
         return [
             ("\(keyUpper(.copy)) / ↩", L("复制截图并退出")),
-            ("\(keyUpper(.pin)) / \(keyUpper(.quickSave))", L("贴图 / 一键快存")),
+            (keyPair(.pin, .quickSave), L("贴图 / 一键快存")),
             (tools, L("框 箭 笔 字 马赛克 橡皮")),
             ("↑↓←→ / ⌘Z", L("调工具大小 / 撤销")),
             ("\(keyUpper(.ocr)) / ⇧\(keyUpper(.ocr)) / \(keyUpper(.translate))", L("识字 / 公式 / 翻译")),
-            ("\(keyUpper(.longShot)) / \(keyUpper(.record))", L("长截图 / 录制视频")),
+            (keyPair(.longShot, .record), L("长截图 / 录制视频")),
             ("\(L("Esc · 右键")) / \(keyUpper(.cancel))", L("逐层退回 / 直接退出"))
         ]
     }
@@ -247,46 +225,46 @@ extension OverlayView {
             return
         }
 
-        let hideKey = keyUpper(.toggleTips)
-        let sig = "\(isRecordingMode)|\(selection != nil)|\(inPlaceTranslationReady)|\(activePinCombo?.displayString ?? "")|\(autoSnapEnabled)|\(keyUpper(.toggleAutoSnap))|\(hideKey)|\(keyUpper(.copy))\(keyUpper(.caliper))\(keyUpper(.copyCoord))\(keyUpper(.backdropOrCoord))\(keyUpper(.toggleMagnifier))\(keyUpper(.pin))\(keyUpper(.quickSave))\(keyUpper(.ocr))\(keyUpper(.translate))\(keyUpper(.longShot))\(keyUpper(.record))\(keyUpper(.eraser))\(keyUpper(.snapWindow))\(keyUpper(.rect))\(keyUpper(.arrow))\(keyUpper(.pen))\(keyUpper(.text))\(keyUpper(.mosaic))"
-        let cardSize = shortcutTipsView.updateContentIfNeeded(signature: sig, rows: { currentShortcutTipRows() }, hideKey: hideKey)
-        let m = safeOverlayMargins()
-        let safeBounds = CGRect(
-            x: m.left,
-            y: m.top,
-            width: max(0, bounds.width - m.left - m.right),
-            height: max(0, bounds.height - m.top - m.bottom)
+        // 移动鼠标只需比较当前状态。快捷键设置变化时由属性观察器单独清空缓存。
+        let state = OverlayShortcutTipsView.ContentState(
+            recording: isRecordingMode, hasSelection: selection != nil,
+            translationReady: inPlaceTranslationReady, snapMode: autoSnapMode
         )
-        // 提示卡回落到选区内部四角时，与框内主工具栏使用一致的 12pt 屏幕边缘/Dock 安全界，保证底边完全齐平
-        let sf = snapshot.screen.frame
-        let vf = snapshot.screen.visibleFrame
-        let inLeft = round(max(0, vf.minX - sf.minX) + 12)
-        let inRight = round(max(0, sf.maxX - vf.maxX) + 12)
-        let inTop = round(max(12, max(0, sf.maxY - vf.maxY) + 12))
-        let inBottom = round(max(12, max(0, vf.minY - sf.minY) + 12))
-        let innerSafeBounds = CGRect(
-            x: inLeft,
-            y: inTop,
-            width: max(0, bounds.width - inLeft - inRight),
-            height: max(0, bounds.height - inTop - inBottom)
-        )
+        let cardSize = shortcutTipsView.updateContentIfNeeded(state: state, rows: { currentShortcutTipRows() }, hideKey: keyUpper(.toggleTips))
+        // 选区内外使用同一份可见范围，避开菜单栏和 Dock。框内与主工具栏都留 12pt。
+        let screen = snapshot.screen.frame
+        let visible = snapshot.screen.visibleFrame
+        let canvas = bounds
+        @inline(never)
+        func safeBounds(padding: CGFloat, bottomPadding: CGFloat) -> CGRect {
+            let left = round(max(0, visible.minX - screen.minX) + padding)
+            let right = round(max(0, screen.maxX - visible.maxX) + padding)
+            let top = round(max(0, screen.maxY - visible.maxY) + padding)
+            let bottom = round(max(0, visible.minY - screen.minY) + bottomPadding)
+            return CGRect(x: left, y: top, width: max(0, canvas.width - left - right),
+                          height: max(0, canvas.height - top - bottom))
+        }
 
         var obstacles: [CGRect] = []
-        if !toolbar.isHidden { obstacles.append(toolbar.frame) }
-        if !subbar.isHidden { obstacles.append(subbar.frame) }
-        if !sidePills.isHidden { obstacles.append(sidePills.frame) }
-        if !cornerSlider.isHidden { obstacles.append(cornerSlider.frame) }
-        if !watermarkPanel.isHidden { obstacles.append(watermarkPanel.frame) }
-        if !saveMenu.isHidden { obstacles.append(saveMenu.frame) }
-        if !hudPillView.isHidden { obstacles.append(hudPillView.frame) }
-        for b in qrBanners where !b.isHidden { obstacles.append(b.frame) }
+        @inline(never)
+        func avoid(_ view: NSView) {
+            if !view.isHidden { obstacles.append(view.frame) }
+        }
+        avoid(toolbar)
+        avoid(subbar)
+        avoid(sidePills)
+        avoid(cornerSlider)
+        avoid(watermarkPanel)
+        avoid(saveMenu)
+        avoid(hudPillView)
+        for banner in qrBanners { avoid(banner) }
 
         let prevOrigin = shortcutTipsView.isHidden ? nil : shortcutTipsView.frame.origin
         // 没有别处可放时也保留光标占用的区域，离开任一候选位即重新布局。
         let placement = OverlayShortcutTipsLayout.placement(
             cardSize: cardSize,
-            safeBounds: safeBounds,
-            innerSafeBounds: innerSafeBounds,
+            safeBounds: safeBounds(padding: 20, bottomPadding: 24),
+            innerSafeBounds: safeBounds(padding: 12, bottomPadding: 12),
             selection: selection,
             hardObstacles: obstacles,
             cursorPoint: lastMousePoint,
@@ -585,12 +563,9 @@ final class OverlayHudPillView: GlassOverlayBarView {
     override func draw(_ dirtyRect: NSRect) {
         guard !currentPrimary.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if !glassCompanion.sync(for: self) {
-            let pill = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-            ctx.setFillColor(MSnipUITheme.cardBg.withAlphaComponent(0.95).cgColor)
-            ctx.addPath(pill); ctx.fillPath()
-            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(pill); ctx.strokePath()
+            ctx.drawRoundedRect(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5,
+                                fill: MSnipUITheme.cardBg.withAlphaComponent(0.95).cgColor,
+                                stroke: MSnipUITheme.borderStrong.cgColor)
         }
         let x: CGFloat = 7
         GeekTheme.drawText(currentPrimary, in: CGRect(x: x, y: 0, width: primaryW + 1, height: bounds.height),

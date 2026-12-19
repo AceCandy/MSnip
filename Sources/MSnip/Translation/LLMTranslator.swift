@@ -225,23 +225,39 @@ enum LLMTranslator {
             }
         }
         guard let targetURL = url else { throw LLMError.invalidEndpoint(profile.endpoint) }
-        var req = URLRequest(url: targetURL, timeoutInterval: timeout)
+        let req = try makeProtocolJSONRequest(
+            url: targetURL, kind: profile.kind, apiKey: key, customHeadersJSON: profile.customHeadersJSON,
+            timeout: timeout, body: body
+        )
+        return (req, format)
+    }
+
+    @inline(never)
+    static func makeProtocolJSONRequest(
+        url: URL,
+        kind: TranslationProviderKind,
+        apiKey: String,
+        customHeadersJSON: String,
+        timeout: TimeInterval,
+        body: [String: Any]
+    ) throws -> URLRequest {
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        switch profile.kind {
+        switch kind {
         case .openAICompatible, .openAIResponses:
-            if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+            if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         case .anthropicCompatible:
-            if !key.isEmpty { req.setValue(key, forHTTPHeaderField: "x-api-key") }
+            if !apiKey.isEmpty { req.setValue(apiKey, forHTTPHeaderField: "x-api-key") }
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         case .geminiNative:
-            if !key.isEmpty { req.setValue(key, forHTTPHeaderField: "x-goog-api-key") }
+            if !apiKey.isEmpty { req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key") }
         default:
             break
         }
-        applyCustomHeaders(profile.customHeadersJSON, to: &req)
+        applyCustomHeaders(customHeadersJSON, to: &req)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return (req, format)
+        return req
     }
 
     static func applyCustomHeaders(_ rawJSON: String, to req: inout URLRequest) {

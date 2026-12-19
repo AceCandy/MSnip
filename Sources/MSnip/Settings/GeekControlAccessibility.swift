@@ -95,7 +95,7 @@ enum GeekAccessibility {
 
     private static func enclosingCard(of view: NSView) -> NSView? {
         var v = view.superview
-        while let cur = v, !(cur is GeekCardView) { v = cur.superview }
+        while let cur = v, (cur as? GeekSurfaceView)?.isSettingsCard != true { v = cur.superview }
         return v
     }
 
@@ -241,6 +241,34 @@ enum GeekAccessibility {
 }
 
 // MARK: - 按钮
+
+extension GeekCustomDrawView {
+    /// 只有显式声明为按钮的自绘视图参与键盘导航。纯绘制、穿透层和只读徽章保持原样。
+    func exposeButton(_ label: String) {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+        setAccessibilityValue(nil)
+    }
+
+    private var canPress: Bool {
+        isControlEnabled && onClick != nil && isAccessibilityElement()
+            && accessibilityRole() == .button && !isHiddenOrHasHiddenAncestor
+    }
+
+    override var acceptsFirstResponder: Bool { canPress && GeekAccessibility.acceptsKeyboardFocus }
+    override var canBecomeKeyView: Bool { canPress && GeekAccessibility.canBecomeKeyView(self) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { GeekAccessibility.fillRoundedMask(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7) }
+    override func keyDown(with event: NSEvent) {
+        guard GeekAccessibility.isActivationKey(event), accessibilityPerformPress() else { return super.keyDown(with: event) }
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard canPress else { return false }
+        onClick?()
+        return true
+    }
+}
 
 extension GeekButton {
     override var acceptsFirstResponder: Bool { isEnabled && GeekAccessibility.acceptsKeyboardFocus }
@@ -580,12 +608,6 @@ extension ProviderRowCellView {
     override func accessibilityValue() -> Any? {
         "\(titleText), " + (isPrimary ? L("使用中") : (isReady ? L("已就绪") : L("填 Key")))
     }
-}
-
-extension GeekDotLabel {
-    override func isAccessibilityElement() -> Bool { !text.isEmpty }
-    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityValue() -> Any? { detail.isEmpty ? text : "\(text), \(detail)" }
 }
 
 // MARK: - 一体化数值步进输入框

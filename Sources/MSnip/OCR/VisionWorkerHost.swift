@@ -35,7 +35,8 @@ enum VisionWorkerProcess {
                     op: header.op,
                     cgImage: cgImage,
                     exactCodeMode: header.exactCodeMode,
-                    detectBarcodes: header.detectBarcodes
+                    detectBarcodes: header.detectBarcodes,
+                    includeCharBoxes: header.includeCharBoxes
                 ).encodeFrame()
             }
 
@@ -83,7 +84,8 @@ final class VisionWorkerClient: @unchecked Sendable {
         op: VisionWorkerOp,
         image: CGImage,
         exactCodeMode: Bool = false,
-        detectBarcodes: Bool = false
+        detectBarcodes: Bool = false,
+        includeCharBoxes: Bool = false
     ) async -> VisionWorkerResponse {
         if Task.isCancelled { return VisionWorkerResponse() }
         let cancelFlag = AtomicCancelFlag()
@@ -100,7 +102,10 @@ final class VisionWorkerClient: @unchecked Sendable {
                     let t0 = ProcessInfo.processInfo.systemUptime
                     let result: VisionWorkerResponse
                     let modeTag: String
-                    switch self.sendLocked(op: op, image: image, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes) {
+                    switch self.sendLocked(
+                        op: op, image: image, exactCodeMode: exactCodeMode,
+                        detectBarcodes: detectBarcodes, includeCharBoxes: includeCharBoxes
+                    ) {
                     case .ok(let resp):
                         result = resp
                         modeTag = "worker"
@@ -112,20 +117,24 @@ final class VisionWorkerClient: @unchecked Sendable {
                         } else {
                             result = VisionTextExtractor.runInProcess(
                                 op: op, cgImage: image, exactCodeMode: exactCodeMode,
-                                detectBarcodes: detectBarcodes, cpuFallback: true
+                                detectBarcodes: detectBarcodes, includeCharBoxes: includeCharBoxes, cpuFallback: true
                             )
                             modeTag = "cpu-fallback"
                         }
                     case .failed:
                         result = VisionTextExtractor.runInProcess(
                             op: op, cgImage: image, exactCodeMode: exactCodeMode,
-                            detectBarcodes: detectBarcodes
+                            detectBarcodes: detectBarcodes, includeCharBoxes: includeCharBoxes
                         )
                         modeTag = "in-process"
                     }
                     let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
                     if op == .ocr && (ms >= 2500 || modeTag != "worker") {
                         MSnipLog.info(.ocr, "Vision op=\(op.rawValue) \(image.width)×\(image.height) finished in \(ms)ms via \(modeTag) lines=\(result.observations.count)")
+                    }
+                    // 大图跨进程传输会临时分配数 MB 原始 RGBA 缓冲；完成后延迟归还大块空闲页，避免滞留为 Malloc Large (empty)
+                    if image.width * image.height * 4 >= 2 * 1024 * 1024 {
+                        DispatchQueue.main.async { MemoryRelief.schedule(delay: 1.0) }
                     }
                     cont.resume(returning: result)
                 }
@@ -194,7 +203,8 @@ final class VisionWorkerClient: @unchecked Sendable {
         op: VisionWorkerOp,
         image: CGImage,
         exactCodeMode: Bool,
-        detectBarcodes: Bool
+        detectBarcodes: Bool,
+        includeCharBoxes: Bool = false
     ) -> SendOutcome {
         if !sigPipeIgnored {
             signal(SIGPIPE, SIG_IGN)
@@ -208,6 +218,7 @@ final class VisionWorkerClient: @unchecked Sendable {
             op: op,
             exactCodeMode: exactCodeMode,
             detectBarcodes: detectBarcodes,
+            includeCharBoxes: includeCharBoxes,
             width: rgba.width,
             height: rgba.height,
             payloadLength: rgba.data.count

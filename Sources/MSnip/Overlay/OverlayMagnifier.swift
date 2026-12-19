@@ -450,11 +450,9 @@ extension OverlayView {
         let lblAttrs = activeTint.map { [.font: NSFont.systemFont(ofSize: 10.0, weight: .semibold), .foregroundColor: $0] as [NSAttributedString.Key: Any] } ?? miniLabelAttrs
         let kNs = key as NSString, kSz = kNs.size(withAttributes: keyAttrs)
         let capRect = CGRect(x: x, y: y, width: max(16, ceil(kSz.width + 6)), height: 13.5)
-        let capPath = CGPath(roundedRect: capRect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 3.0, cornerHeight: 3.0, transform: nil)
-        ctx.setFillColor((activeTint?.withAlphaComponent(0.14) ?? MSnipUITheme.subtleFill).cgColor)
-        ctx.addPath(capPath); ctx.fillPath()
-        ctx.setStrokeColor((activeTint?.withAlphaComponent(0.75) ?? MSnipUITheme.borderStrong).cgColor)
-        ctx.setLineWidth(0.8); ctx.addPath(capPath); ctx.strokePath()
+        ctx.drawRoundedRect(capRect.insetBy(dx: 0.5, dy: 0.5), radius: 3.0,
+                            fill: (activeTint?.withAlphaComponent(0.14) ?? MSnipUITheme.subtleFill).cgColor,
+                            stroke: (activeTint?.withAlphaComponent(0.75) ?? MSnipUITheme.borderStrong).cgColor, lineWidth: 0.8)
         kNs.draw(at: CGPoint(x: round(capRect.midX - kSz.width * 0.5), y: round(capRect.midY - kSz.height * 0.5)), withAttributes: keyAttrs)
         let lNs = label as NSString, lSz = lNs.size(withAttributes: lblAttrs)
         lNs.draw(at: CGPoint(x: round(capRect.maxX + 3.5), y: round(capRect.midY - lSz.height * 0.5)), withAttributes: lblAttrs)

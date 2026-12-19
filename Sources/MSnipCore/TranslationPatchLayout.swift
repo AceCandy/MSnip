@@ -13,6 +13,7 @@ public enum TranslationPatchLayout {
     ///   - step: 每次向外看的一条有多宽（像素），也是与旁边内容保留的间距
     ///   - isBlank: 这一条在原图上是否只有底色
     ///   - heightNeeded: 底色块宽度为给定值时，译文按目标字号排版需要的高度
+    @inline(never)
     public static func grow(
         _ rect: CGRect,
         within bounds: CGRect,

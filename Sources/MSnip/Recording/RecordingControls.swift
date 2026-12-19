@@ -38,7 +38,17 @@ final class RecordingControlBarView: NSView {
     var isRecording: Bool = false { didSet { refreshLayout() } }
     var isPaused: Bool = false { didSet { refreshLayout() } }
     var isEncoding: Bool = false { didSet { refreshLayout() } }
-    var elapsedSeconds: TimeInterval = 0 { didSet { needsDisplay = true } }
+    var elapsedSeconds: TimeInterval = 0 {
+        didSet {
+            let tier = Self.timerTier(for: elapsedSeconds)
+            if tier != timerDigitTier {
+                timerDigitTier = tier
+                refreshLayout()
+            } else {
+                needsDisplay = true
+            }
+        }
+    }
     var isHostedOverGlassBackdrop: Bool = false
 
     private struct HitSlot {
@@ -51,7 +61,31 @@ final class RecordingControlBarView: NSView {
     private var slots: [HitSlot] = []
     private var hoveredIdx: Int?
     private var dividerX: CGFloat?
+    private var timerDigitTier: Int = 0
     override var isFlipped: Bool { true }
+
+    private static func timerTier(for seconds: TimeInterval) -> Int {
+        let total = max(0, Int(seconds))
+        if total >= 36_000 { return 2 }
+        if total >= 3_600 { return 1 }
+        return 0
+    }
+
+    static func formattedElapsed(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    static func formattedTrimDuration(_ seconds: TimeInterval, forceClock: Bool = false) -> String {
+        let v = MediaClipEditPlan.displayDuration(seconds)
+        guard forceClock || v >= 60 else { return String(format: "%.1fs", v) }
+        let tenth = Int((v * 10).rounded()) % 10
+        return tenth == 0 ? formattedElapsed(v) : formattedElapsed(v) + ".\(tenth)"
+    }
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 320, height: Self.barHeight + Self.shadowPad * 2))
@@ -174,7 +208,8 @@ final class RecordingControlBarView: NSView {
             x += recW + 6
             list.append(iconSlot(x: &x, y: y, symbol: "xmark", tip: L("取消 (Esc)"), tint: MSnipUITheme.inkSecondary, filledBg: true, action: .cancel))
         } else {
-            let timerW = ceil(("00:00" as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)]).width)
+            let timerSample = timerDigitTier >= 2 ? "00:00:00" : (timerDigitTier == 1 ? "0:00:00" : "00:00")
+            let timerW = ceil((timerSample as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)]).width)
             let divX = round(pad + 12 + 12 + 7 + timerW + 7 + tagW + 10)
             dividerX = divX
             x = divX + 10
@@ -231,9 +266,7 @@ final class RecordingControlBarView: NSView {
         if !(isHostedOverGlassBackdrop && GeekTheme.usesGlassSurface) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: MSnipUITheme.rgba(0x00000033).cgColor)
-            ctx.setFillColor(MSnipUITheme.cardBg.cgColor)
-            ctx.addPath(CGPath(roundedRect: barRect, cornerWidth: 12.0, cornerHeight: 12.0, transform: nil))
-            ctx.fillPath()
+            ctx.fillRoundedRect(barRect, radius: 12.0, color: MSnipUITheme.cardBg.cgColor)
             ctx.restoreGState()
             MSnipUITheme.drawPorcelainBar(ctx: ctx, bounds: barRect, radius: 12.0)
         }
@@ -260,7 +293,7 @@ final class RecordingControlBarView: NSView {
             Self.drawFormatTag(format.badgeTitle, atX: lblRect.maxX + 7, midY: barRect.midY, in: ctx)
         } else if isRecording {
             MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: pad + 18, y: barRect.midY), color: isPaused ? MSnipUITheme.warning : MSnipUITheme.danger, halo: true)
-            let txt = String(format: "%02d:%02d", Int(elapsedSeconds) / 60, Int(elapsedSeconds) % 60)
+            let txt = Self.formattedElapsed(elapsedSeconds)
             let tFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
             let tW = ceil((txt as NSString).size(withAttributes: [.font: tFont]).width)
             let tRect = CGRect(x: pad + 31, y: barRect.minY, width: tW, height: barRect.height)

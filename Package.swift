@@ -42,7 +42,6 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("VideoToolbox"),
                 .linkedFramework("Vision"),
-                .linkedFramework("VisionKit"),
                 .linkedFramework("WebKit")
             ]
         ),

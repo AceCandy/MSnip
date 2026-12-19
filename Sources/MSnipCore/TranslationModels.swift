@@ -195,6 +195,82 @@ public struct TranslationTargetLang: RawRepresentable, Codable, Equatable, Hasha
         }
         return hasASCIILetter
     }
+
+    /// 零依赖轻量语种快速判定（覆盖日常 95% 中/英/日/韩与代码片段），避免主进程过早实例化 `NLLanguageRecognizer` 加载常驻词典堆。
+    /// 遇到欧洲拉丁多语种、西里尔/阿拉伯等不确定文本时返回 `nil`，交回 `NLLanguageRecognizer` 精确识别。
+    public static func fastDetectLanguage(_ text: String) -> String? {
+        var han = 0, kana = 0, hangul = 0, asciiLatin = 0, otherLetters = 0
+        var tradHits = 0, simpHits = 0
+        var hasCodeSyntax = false
+        var prevScalar: UnicodeScalar?
+        var count = 0
+
+        for s in text.unicodeScalars {
+            count += 1
+            if count > 600 { break }
+            let v = s.value
+            if (0x3040...0x30FF).contains(v) {
+                kana += 1
+            } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) {
+                hangul += 1
+            } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
+                han += 1
+                if Self.commonTraditionalChars.unicodeScalars.contains(s) { tradHits += 1 }
+                else if Self.commonSimplifiedChars.unicodeScalars.contains(s) { simpHits += 1 }
+            } else if (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) {
+                asciiLatin += 1
+                if let p = prevScalar, (0x61...0x7A).contains(p.value), (0x41...0x5A).contains(v) {
+                    hasCodeSyntax = true
+                }
+            } else if v >= 128 && CharacterSet.letters.contains(s) {
+                otherLetters += 1
+            } else if v == 0x5F || v == 0x7B || v == 0x7D {
+                hasCodeSyntax = true
+            } else if let p = prevScalar,
+                      (p.value == 0x2D && v == 0x3E) || (p.value == 0x3A && v == 0x3A)
+                      || (p.value == 0x2F && v == 0x2F) || (p.value == 0x3C && v == 0x2F) {
+                hasCodeSyntax = true
+            }
+            prevScalar = s
+        }
+
+        let total = han + kana + hangul + asciiLatin + otherLetters
+        guard total > 0 else { return nil }
+
+        if kana >= 2 || (kana >= 1 && kana * 8 >= total) { return "ja" }
+        if hangul >= 2 || (hangul >= 1 && hangul * 6 >= total) { return "ko" }
+        if han >= 1 && kana == 0 && hangul == 0 && otherLetters == 0 && han * 100 >= total * 22 {
+            return tradHits > simpHits ? "zh-Hant" : "zh-Hans"
+        }
+
+        guard otherLetters == 0 && han == 0 && kana == 0 && hangul == 0 && asciiLatin >= 1 else {
+            return nil
+        }
+
+        let normalized = normalizedForLanguageDetection(String(text.prefix(600))).lowercased()
+        var hasEnglishSignal = hasCodeSyntax
+        for raw in normalized.split(whereSeparator: { !$0.isASCII || !$0.isLetter }) {
+            let needle = "|\(raw)|"
+            if Self.nonEnglishLatinWords.contains(needle) { return nil }
+            if !hasEnglishSignal {
+                if Self.englishSignalWords.contains(needle) {
+                    hasEnglishSignal = true
+                } else if raw.count >= 6 {
+                    let s = String(raw)
+                    if s.hasSuffix("ing") || s.hasSuffix("tion") || s.hasSuffix("ment")
+                        || s.hasSuffix("ness") || s.hasSuffix("able") || s.hasSuffix("ship") {
+                        hasEnglishSignal = true
+                    }
+                }
+            }
+        }
+        return hasEnglishSignal ? "en" : nil
+    }
+
+    private static let commonTraditionalChars = "這為說時會來經國學體點發動關實機開門問間長對進過還樣從當無與總頭處業現義產電畫給讓選讀寫詞語翻譯記憶體設定視窗"
+    private static let commonSimplifiedChars  = "这为说时会来经国学体点发动关实机开门问间长对进过还样从当无与总头处业现义产电画给让选读写词语翻译内存设置窗口"
+    private static let nonEnglishLatinWords = "|bonjour|merci|avec|dans|pour|vous|nous|est|les|des|une|mais|guten|danke|nicht|und|der|die|das|ist|ich|mit|ein|eine|auch|oder|weil|hola|gracias|para|como|pero|los|las|una|por|con|del|ciao|grazie|sono|che|della|degli|tutto|"
+    private static let englishSignalWords = "|the|is|are|was|were|this|that|with|from|have|has|for|not|you|your|can|will|would|should|could|what|when|where|which|there|their|they|into|about|just|also|more|some|only|other|than|then|been|being|does|did|here|how|all|any|our|out|but|and|hello|please|thank|thanks|error|warning|failed|success|file|line|function|return|import|class|struct|enum|func|const|true|false|null|nil|none|print|self|"
 }
 
 /// 翻译源语种：默认 `.auto`（自动检测），也可手动指定任意标准语种以消除短词/日汉字/小语种误判

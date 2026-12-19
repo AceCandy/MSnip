@@ -19,6 +19,8 @@ enum SelectionTextGrabber {
         let needsAccessibilityHint: Bool
         /// 读不到选区，且目标不是文字元素（远程桌面、虚拟机画面），没有发 `⌘C`
         var copyBlocked = false
+        /// 选中的文字来自可编辑输入框（翻译小窗底部 `⌥↩` 按钮据此显示「替换」而非「回填」）
+        var isEditableSelection = false
     }
 
     private struct PasteboardItemSnapshot {
@@ -82,14 +84,18 @@ enum SelectionTextGrabber {
 
         // 第 1 层：直接通过 AX 读取选中文本（不触碰剪贴板）
         guard let frontApp else { return GrabResult(text: freshCopied, sourceApp: nil, needsAccessibilityHint: false) }
-        switch await SelectionAXReader.read(pid: frontApp.processIdentifier).selection {
+        let probe = await SelectionAXReader.read(pid: frontApp.processIdentifier)
+        switch probe.selection {
         case .blocked:
             return GrabResult(text: nil, sourceApp: frontApp, needsAccessibilityHint: false)
         case .text(let text, _, _):
-            return GrabResult(text: text, sourceApp: frontApp, needsAccessibilityHint: false)
+            return GrabResult(text: text, sourceApp: frontApp, needsAccessibilityHint: false, isEditableSelection: probe.isEditable)
         case .empty, .unavailable:
             if let freshCopied {
-                return GrabResult(text: freshCopied, sourceApp: frontApp, needsAccessibilityHint: false)
+                return GrabResult(
+                    text: freshCopied, sourceApp: frontApp, needsAccessibilityHint: false,
+                    isEditableSelection: SelectionAXReader.isFocusedElementEditable(pid: frontApp.processIdentifier)
+                )
             }
         }
 
@@ -110,7 +116,8 @@ enum SelectionTextGrabber {
             menuItem: command.menuItem, allowKeystroke: command.plan != .menuPress
         )
         releaseOnReturn = !copied.watchingLateCopy
-        return GrabResult(text: copied.text, sourceApp: frontApp, needsAccessibilityHint: false)
+        let editable = copied.text != nil && SelectionAXReader.isFocusedElementEditable(pid: pid)
+        return GrabResult(text: copied.text, sourceApp: frontApp, needsAccessibilityHint: false, isEditableSelection: editable)
     }
 
     struct ClipboardCommand {
