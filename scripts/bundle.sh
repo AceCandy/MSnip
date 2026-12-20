@@ -178,6 +178,13 @@ cat > "$CONTENTS/Info.plist" << EOF
         <string>zh-Hans</string>
         <string>zh-Hant</string>
     </array>
+    <key>CFBundleAlternateNames</key>
+    <array>
+        <string>麦截</string>
+        <string>麥截</string>
+    </array>
+    <key>MDItemKeywords</key>
+    <string>Mac 截图工具, 截图, 截屏, 长截图, 滚动截图, 贴图, 录屏, 识字, 截图翻译, 截圖工具, 截圖, 截取螢幕, 長截圖, 捲動截圖, 貼圖, 螢幕錄影, 文字辨識, 截圖翻譯, screenshot, screen capture, scrolling screenshot, screen recording, OCR, translation</string>
     <key>CFBundleDisplayName</key>
     <string>$APP_NAME</string>
     <key>CFBundleExecutable</key>
