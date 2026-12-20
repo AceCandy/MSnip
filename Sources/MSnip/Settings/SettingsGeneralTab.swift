@@ -59,7 +59,7 @@ extension TranslationSettingsWindow {
         axPermBtn.onClick = { [weak self] in self?.onOpenPermissionGuide?(.accessibility) }
         permCard.addSubview(axPermBtn)
 
-        // 2) 基础（8 行：外观模式、界面质感、界面语言、开机自启、菜单栏图标、快捷键提示、自动识别、保存位置）
+        // 2) 基础（8 行：外观模式、界面质感、自动识别、界面语言、开机自启、菜单栏图标、快捷键提示、保存位置）
         y = permCard.frame.maxY + sectionGap
         let baseCard = makeSettingsCard(title: L("基础"), rows: 8, y: y, cardX: cardX, cardW: cardW, in: content)
 
@@ -78,8 +78,17 @@ extension TranslationSettingsWindow {
             guard AppSurfaceStyle.allCases.indices.contains(idx) else { return }
             self?.applySurfaceStyle(AppSurfaceStyle.allCases[idx], persist: true)
         }
+        autoSnapSegment = addSegmentRow(
+            L("截图时自动识别"), row: 2, width: 276, items: [L("关闭"), L("仅窗口"), L("窗口与控件")],
+            selectedIndex: AutoSnapMode.windowAndControls.rawValue,
+            tip: L("「仅窗口」忽略窗口内的按钮和面板。三种模式都能拖拽框选。截图时按「开 / 关自动识别」（默认 U）可临时切换。"),
+            in: baseCard
+        ) { [weak self] index in
+            guard let self, let mode = AutoSnapMode(rawValue: index), self.appConfigProvider?().autoSnapMode != mode else { return }
+            self.onAppConfigMutated? { $0.autoSnapMode = mode }
+        }
         modeControls.languagePill = addDropdownRow(
-            L("界面语言"), row: 2, width: 160, symbol: "globe", items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
+            L("界面语言"), row: 3, width: 160, symbol: "globe", items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
             tip: L("切换 MSnip 的界面语言（重启后生效）；「跟随系统」时按 macOS 首选语言自动选择"), in: baseCard
         ) { idx in
             let all = MSnipInterfaceLanguage.allCases
@@ -89,21 +98,12 @@ extension TranslationSettingsWindow {
                 MSnipRelauncher.relaunch(arguments: ["--settings"])
             }
         }
-        loginSwitch = addSwitchRow(L("开机自动启动"), row: 3, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
+        loginSwitch = addSwitchRow(L("开机自动启动"), row: 4, in: baseCard) { on in _ = LaunchAtLoginManager.setEnabled(on) }
         menuBarIconSwitch = addBoolSwitchRow(
-            L("在菜单栏中显示"), row: 4, isOn: true,
+            L("在菜单栏中显示"), row: 5, isOn: true,
             tip: L("隐藏后快捷键仍然有效；在启动台或访达中再次打开 MSnip 即可回到设置"), in: baseCard, \.showMenuBarIcon
         )
-        tipsSwitch = addBoolSwitchRow(L("截图时显示快捷键提示"), row: 5, in: baseCard, \.showShortcutTips)
-        autoSnapSegment = addSegmentRow(
-            L("截图时自动识别"), row: 6, width: 276, items: [L("关闭"), L("仅窗口"), L("窗口与控件")],
-            selectedIndex: AutoSnapMode.windowAndControls.rawValue,
-            tip: L("「仅窗口」忽略窗口内的按钮和面板。三种模式都能拖拽框选。截图时按「开 / 关自动识别」（默认 U）可临时切换。"),
-            in: baseCard
-        ) { [weak self] index in
-            guard let self, let mode = AutoSnapMode(rawValue: index), self.appConfigProvider?().autoSnapMode != mode else { return }
-            self.onAppConfigMutated? { $0.autoSnapMode = mode }
-        }
+        tipsSwitch = addBoolSwitchRow(L("截图时显示快捷键提示"), row: 6, in: baseCard, \.showShortcutTips)
 
         baseCard.addHairline(atY: rowH * 7)
         addRowLabel(L("截图保存位置"), y: rowH * 7, height: rowH, in: baseCard)
