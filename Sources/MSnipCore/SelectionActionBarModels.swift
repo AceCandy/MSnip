@@ -278,11 +278,23 @@ public enum SelectionActionResolver {
         return result
     }
 
+    private nonisolated(unsafe) static var detectLocalPathImpl: (String, String, (String) -> SelectionPathProbeResult?) -> SelectionLocalPath? = runDetectLocalPath
+
     /// 识别单行文本中的本机已存在文件/文件夹路径（支持 `/...`、`~/...`、`file://...`、空格、终端 `\ ` 转义、引号/括号与 `:行号` / `#L行号`，并宽容抽取前后多带的文字）
+    @inline(never)
     public static func detectLocalPath(
         in raw: String,
         homeDirectory: String = NSHomeDirectory(),
         probe: (String) -> SelectionPathProbeResult? = defaultPathProbe
+    ) -> SelectionLocalPath? {
+        detectLocalPathImpl(raw, homeDirectory, probe)
+    }
+
+    @inline(never)
+    private static func runDetectLocalPath(
+        in raw: String,
+        homeDirectory: String,
+        probe: (String) -> SelectionPathProbeResult?
     ) -> SelectionLocalPath? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.contains("/"), trimmed.count <= 1024,

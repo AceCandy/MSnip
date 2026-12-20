@@ -439,9 +439,9 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
             return nil
         }
         let hasPrimaryMod = (carbon & UInt32(cmdKey | optionKey | controlKey)) != 0
-        let isFunctionKey = Self.functionKeyMap[Int(code)] != nil
+        let isFunctionKey = Self.functionKeyIndex(for: Int(code)) != nil
         guard hasPrimaryMod || isFunctionKey else { return nil }
-        guard Self.keyDisplayTable[Int(code)] != nil || isFunctionKey else { return nil }
+        guard Self.keyDisplay(for: Int(code)) != nil || isFunctionKey else { return nil }
         return KeyCombo(keyCode: code, carbonModifiers: carbon)
     }
 
@@ -467,12 +467,12 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
     /// 供 `NSMenuItem.keyEquivalent` 使用的字符（双击快捷键返回空串，改由菜单徽标展示，防止单按 `⌘C` 被菜单栏误吞）
     public var menuKeyEquivalent: String {
         guard !isDoubleTap, !isModifierOnly else { return "" }
-        if let f = Self.functionKeyMap[Int(keyCode)] {
-            return String(UnicodeScalar(f.scalar)!)
+        if let fIdx = Self.functionKeyIndex(for: Int(keyCode)) {
+            return String(UnicodeScalar(NSF1FunctionKey + fIdx)!)
         }
         if Int(keyCode) == kVK_Space { return " " }
         if Int(keyCode) == kVK_Tab   { return "\t" }
-        return Self.keyDisplayTable[Int(keyCode)]?.lowercased() ?? ""
+        return Self.keyDisplay(for: Int(keyCode))?.lowercased() ?? ""
     }
 
     /// 供 `NSMenuItem.keyEquivalentModifierMask` 使用的 Cocoa 修饰位掩码
@@ -488,56 +488,49 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
 
     /// 判断虚拟键码是否为可展示的常规/功能/方向键（供系统热键扫描过滤未知媒体键）
     public static func isDisplayableKeyCode(_ code: Int) -> Bool {
-        functionKeyMap[code] != nil || keyDisplayTable[code] != nil || navDisplayTable[code] != nil
+        functionKeyIndex(for: code) != nil || keyDisplay(for: code) != nil || navDisplay(for: code) != nil
     }
 
     /// 判断是否为功能键或方向键（macOS `CopySymbolicHotKeys` 对这两类键会附带 Fn 位掩码）
     public static func isFunctionOrNavKey(_ code: Int) -> Bool {
-        functionKeyMap[code] != nil || navDisplayTable[code] != nil
+        functionKeyIndex(for: code) != nil || navDisplay(for: code) != nil
     }
 
     private static func keyLabel(for code: Int) -> String {
-        if let f = functionKeyMap[code] { return f.label }
-        if let n = navDisplayTable[code] { return n }
-        return keyDisplayTable[code] ?? "Key\(code)"
+        if let fIdx = functionKeyIndex(for: code) { return "F\(fIdx + 1)" }
+        if let n = navDisplay(for: code) { return n }
+        return keyDisplay(for: code) ?? "Key\(code)"
     }
 
-    private static let navDisplayTable: [Int: String] = [
-        kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_LeftArrow: "←", kVK_RightArrow: "→",
-        kVK_Escape: "⎋"
+    private static func navDisplay(for code: Int) -> String? {
+        switch code {
+        case kVK_UpArrow: return "↑"
+        case kVK_DownArrow: return "↓"
+        case kVK_LeftArrow: return "←"
+        case kVK_RightArrow: return "→"
+        case kVK_Escape: return "⎋"
+        default: return nil
+        }
+    }
+
+    private static let functionKeyCodes: [UInt8] = [
+        UInt8(kVK_F1), UInt8(kVK_F2), UInt8(kVK_F3), UInt8(kVK_F4), UInt8(kVK_F5), UInt8(kVK_F6),
+        UInt8(kVK_F7), UInt8(kVK_F8), UInt8(kVK_F9), UInt8(kVK_F10), UInt8(kVK_F11), UInt8(kVK_F12),
+        UInt8(kVK_F13), UInt8(kVK_F14), UInt8(kVK_F15), UInt8(kVK_F16), UInt8(kVK_F17), UInt8(kVK_F18), UInt8(kVK_F19)
     ]
 
-    private static let functionKeyMap: [Int: (label: String, scalar: Int)] = [
-        kVK_F1: ("F1", NSF1FunctionKey), kVK_F2: ("F2", NSF2FunctionKey),
-        kVK_F3: ("F3", NSF3FunctionKey), kVK_F4: ("F4", NSF4FunctionKey),
-        kVK_F5: ("F5", NSF5FunctionKey), kVK_F6: ("F6", NSF6FunctionKey),
-        kVK_F7: ("F7", NSF7FunctionKey), kVK_F8: ("F8", NSF8FunctionKey),
-        kVK_F9: ("F9", NSF9FunctionKey), kVK_F10: ("F10", NSF10FunctionKey),
-        kVK_F11: ("F11", NSF11FunctionKey), kVK_F12: ("F12", NSF12FunctionKey),
-        kVK_F13: ("F13", NSF13FunctionKey), kVK_F14: ("F14", NSF14FunctionKey),
-        kVK_F15: ("F15", NSF15FunctionKey), kVK_F16: ("F16", NSF16FunctionKey),
-        kVK_F17: ("F17", NSF17FunctionKey), kVK_F18: ("F18", NSF18FunctionKey),
-        kVK_F19: ("F19", NSF19FunctionKey)
-    ]
+    private static func functionKeyIndex(for code: Int) -> Int? {
+        guard (0...255).contains(code) else { return nil }
+        return functionKeyCodes.firstIndex(of: UInt8(code))
+    }
 
-    private static let keyDisplayTable: [Int: String] = [
-        kVK_ANSI_A: "A", kVK_ANSI_B: "B", kVK_ANSI_C: "C", kVK_ANSI_D: "D",
-        kVK_ANSI_E: "E", kVK_ANSI_F: "F", kVK_ANSI_G: "G", kVK_ANSI_H: "H",
-        kVK_ANSI_I: "I", kVK_ANSI_J: "J", kVK_ANSI_K: "K", kVK_ANSI_L: "L",
-        kVK_ANSI_M: "M", kVK_ANSI_N: "N", kVK_ANSI_O: "O", kVK_ANSI_P: "P",
-        kVK_ANSI_Q: "Q", kVK_ANSI_R: "R", kVK_ANSI_S: "S", kVK_ANSI_T: "T",
-        kVK_ANSI_U: "U", kVK_ANSI_V: "V", kVK_ANSI_W: "W", kVK_ANSI_X: "X",
-        kVK_ANSI_Y: "Y", kVK_ANSI_Z: "Z",
-        kVK_ANSI_0: "0", kVK_ANSI_1: "1", kVK_ANSI_2: "2", kVK_ANSI_3: "3",
-        kVK_ANSI_4: "4", kVK_ANSI_5: "5", kVK_ANSI_6: "6", kVK_ANSI_7: "7",
-        kVK_ANSI_8: "8", kVK_ANSI_9: "9",
-        kVK_ANSI_Minus: "-", kVK_ANSI_Equal: "=",
-        kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
-        kVK_ANSI_Semicolon: ";", kVK_ANSI_Quote: "'",
-        kVK_ANSI_Comma: ",", kVK_ANSI_Period: ".",
-        kVK_ANSI_Slash: "/", kVK_ANSI_Backslash: "\\",
-        kVK_ANSI_Grave: "`", kVK_Space: "␣", kVK_Tab: "⇥"
-    ]
+    /// 键码 0...50 的紧凑查表（10 / 36 留空，其余 49 项与 Carbon `kVK_ANSI_*` / `kVK_Tab` / `kVK_Space` 逐一对应）
+    private static let ansiDisplayChars = Array("ASDFHGZXCV\0BQWERYT123465=97-80]OU[IP\0LJ'K;\\,/NM.⇥␣`")
+
+    private static func keyDisplay(for code: Int) -> String? {
+        guard ansiDisplayChars.indices.contains(code), ansiDisplayChars[code] != "\0" else { return nil }
+        return String(ansiDisplayChars[code])
+    }
 }
 
 /// 纯值类型双击热键状态机（支持单修饰键连按 `⌘⌘ / ⌥⌥ / ⌃⌃ / ⇧⇧` 与组合键连按 `⌘C ×2 / ⌥A ×2`，100% 可单测）：

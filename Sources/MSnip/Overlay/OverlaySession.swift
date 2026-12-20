@@ -626,7 +626,7 @@ final class OverlayMenuFocusGuard {
         globalEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             guard ev.keyCode == 53 else { return }
             if ev.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.syntheticEscMagic { return }
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, CACurrentMediaTime() >= self.ignoreEscUntil else { return }
                 onForceCancel()
             }

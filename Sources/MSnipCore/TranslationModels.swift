@@ -556,25 +556,32 @@ public struct TranslationLanguageEntry: Identifiable, Equatable, Sendable {
 
 /// 覆盖 Google 翻译全量 112 种世界语种目录与多云平台（Apple / 百度 / 腾讯 / 有道 / DeepL）语种码映射中心
 public enum TranslationLanguageCatalog {
-    /// 置顶高频常用 16 语种静态快表：常见语种查询零 `Locale` 创建、零 ICU 词库常驻内存，仅展开完整 112 语种选择器时按需构建其余 96 种
-    public static let commonEntries: [TranslationLanguageEntry] = [
-        .init(code: "zh-Hans", zhName: "简体中文", enName: "Simplified Chinese", nativeName: "简体中文", isCommon: true),
-        .init(code: "zh-Hant", zhName: "繁体中文", enName: "Traditional Chinese", nativeName: "繁體中文", isCommon: true),
-        .init(code: "yue", zhName: "粤语（广东话）", enName: "Cantonese", nativeName: "廣東話", isCommon: true),
-        .init(code: "wyw", zhName: "文言文", enName: "Classical Literary Chinese", nativeName: "", isCommon: true),
-        .init(code: "en", zhName: "英语", enName: "English", nativeName: "English", isCommon: true),
-        .init(code: "ja", zhName: "日语", enName: "Japanese", nativeName: "日本語", isCommon: true),
-        .init(code: "ko", zhName: "韩语", enName: "Korean", nativeName: "한국어", isCommon: true),
-        .init(code: "fr", zhName: "法语", enName: "French", nativeName: "français", isCommon: true),
-        .init(code: "de", zhName: "德语", enName: "German", nativeName: "Deutsch", isCommon: true),
-        .init(code: "es", zhName: "西班牙语", enName: "Spanish", nativeName: "español", isCommon: true),
-        .init(code: "ru", zhName: "俄语", enName: "Russian", nativeName: "русский", isCommon: true),
-        .init(code: "pt", zhName: "葡萄牙语", enName: "Portuguese", nativeName: "português", isCommon: true),
-        .init(code: "it", zhName: "意大利语", enName: "Italian", nativeName: "italiano", isCommon: true),
-        .init(code: "vi", zhName: "越南语", enName: "Vietnamese", nativeName: "Tiếng Việt", isCommon: true),
-        .init(code: "th", zhName: "泰语", enName: "Thai", nativeName: "ไทย", isCommon: true),
-        .init(code: "ar", zhName: "阿拉伯语", enName: "Arabic", nativeName: "العربية", isCommon: true)
-    ]
+    /// 置顶高频常用 16 语种静态快表（紧凑单串解析，避免 16 条独立结构体初始化指令膨胀）
+    public static let commonEntries: [TranslationLanguageEntry] = {
+        let raw = """
+        zh-Hans|简体中文|Simplified Chinese|简体中文
+        zh-Hant|繁体中文|Traditional Chinese|繁體中文
+        yue|粤语（广东话）|Cantonese|廣東話
+        wyw|文言文|Classical Literary Chinese|
+        en|英语|English|English
+        ja|日语|Japanese|日本語
+        ko|韩语|Korean|한국어
+        fr|法语|French|français
+        de|德语|German|Deutsch
+        es|西班牙语|Spanish|español
+        ru|俄语|Russian|русский
+        pt|葡萄牙语|Portuguese|português
+        it|意大利语|Italian|italiano
+        vi|越南语|Vietnamese|Tiếng Việt
+        th|泰语|Thai|ไทย
+        ar|阿拉伯语|Arabic|العربية
+        """
+        return raw.splitLines().compactMap { line in
+            let p = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard p.count == 4 else { return nil }
+            return TranslationLanguageEntry(code: p[0], zhName: p[1], enName: p[2], nativeName: p[3], isCommon: true)
+        }
+    }()
 
     /// Google 翻译全系其他 96 种国际与地区语种 ISO / BCP-47 代码（单字符串压缩存储，省去 96 条独立数组初始化指令）
     private static let extendedCodesRaw = """

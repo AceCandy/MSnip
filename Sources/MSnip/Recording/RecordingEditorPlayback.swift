@@ -141,7 +141,7 @@ extension RecordingTrimWindowController {
         pendingSeekSeconds = nil
         let target = CMTime(seconds: seconds, preferredTimescale: 600)
         p.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, !self.completed else { return }
                 if let next = self.pendingSeekSeconds {
                     self.performMP4Seek(to: next)
@@ -187,7 +187,7 @@ extension RecordingTrimWindowController {
             let snapshot = shouldPush ? slots : nil
             lock.unlock()
             if let snapshot {
-                Task { @MainActor [weak self] in
+                runOnMain { [weak self] in
                     guard let self, !self.completed else { return }
                     self.timelineView?.sourceThumbnails = snapshot
                 }

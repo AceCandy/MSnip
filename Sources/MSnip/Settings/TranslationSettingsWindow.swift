@@ -257,7 +257,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         layoutSettingsWindow()
         if appearanceObserver == nil {
             appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.refreshSettingsWindowAppearance() }
+                runOnMain { [weak self] in self?.refreshSettingsWindowAppearance() }
             }
         }
     }

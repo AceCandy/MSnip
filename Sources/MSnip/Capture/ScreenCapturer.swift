@@ -47,7 +47,7 @@ final class ScreenSnapshot: @unchecked Sendable {
 
     func preheatSamplerInBackground(completion: @escaping @MainActor () -> Void) {
         if isSamplerReady {
-            Task { @MainActor in completion() }
+            runOnMain { completion() }
             return
         }
         samplerLock.lock()
@@ -99,7 +99,11 @@ enum ScreenCapturer {
            SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
            SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
            let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data {
-            return hash.map { String(format: "%02x", $0) }.joined()
+            let hex = Array("0123456789abcdef".utf8)
+            var out: [UInt8] = []
+            out.reserveCapacity(hash.count * 2)
+            for b in hash { out.append(hex[Int(b >> 4)]); out.append(hex[Int(b & 0x0F)]) }
+            return String(decoding: out, as: UTF8.self)
         }
         let plist = Bundle.main.infoDictionary
         return "v\(plist?["CFBundleShortVersionString"] as? String ?? "?")-\(plist?["CFBundleVersion"] as? String ?? "?")"

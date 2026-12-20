@@ -289,7 +289,7 @@ enum ResultWindowChrome {
     @MainActor
     static func makePinButton(kind: ResultWindowKind, windowProvider: @escaping () -> NSWindow?) -> OCRPillButton {
         let initial = kind.isAlwaysOnTop
-        let btn = OCRPillButton(title: "", symbol: initial ? "pin.fill" : "pin")
+        let btn = OCRPillButton(title: "", symbol: initial ? "pin.fill" : "pin", height: 28)
         syncPinButton(btn, alwaysOnTop: initial)
         btn.onClick = { [weak btn] in
             let next = !kind.isAlwaysOnTop
@@ -303,7 +303,7 @@ enum ResultWindowChrome {
     @MainActor
     static func makeThemeButton(onToggle: @escaping (Bool) -> Void) -> OCRPillButton {
         let initial = prefersDarkAppearance
-        let btn = OCRPillButton(title: "", symbol: initial ? "sun.max" : "moon")
+        let btn = OCRPillButton(title: "", symbol: initial ? "sun.max" : "moon", height: 28)
         syncThemeButton(btn, dark: initial)
         btn.onClick = {
             AppAppearanceCoordinator.shared.toggleDarkLight()

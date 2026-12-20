@@ -531,7 +531,7 @@ final class ShelfEdgeWatcher {
         if triggerZone != .center {
             let wsNC = NSWorkspace.shared.notificationCenter
             let onAppChange: @Sendable (Notification) -> Void = { [weak self] _ in
-                Task { @MainActor [weak self] in self?.scheduleWorkspaceSensorRefresh() }
+                runOnMain { [weak self] in self?.scheduleWorkspaceSensorRefresh() }
             }
             workspaceObservers = [
                 wsNC.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: onAppChange),

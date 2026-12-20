@@ -153,7 +153,7 @@ final class HotKeyConflictPopover: NSObject, NSPopoverDelegate, NSTextFieldDeleg
         tabSegment?.selectedIndex = 1
         countdownTimer?.invalidate()
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.isProbing else { return }
                 self.probeRemaining = max(1, self.probeRemaining - 1)
                 if self.activeTab == 1 { self.rebuildList() }

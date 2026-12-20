@@ -561,7 +561,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     private func installAppearanceObserver() {
         guard appearanceObserver == nil else { return }
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 self?.applyWindowSurfaceAppearance()
             }
         }

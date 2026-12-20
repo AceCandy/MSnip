@@ -18,6 +18,7 @@ final class GeekCustomDrawView: NSView {
     var onDraw: ((GeekCustomDrawView, CGContext, CGRect) -> Void)?
     var onMouseDown: (() -> Void)?
     var onClick: (() -> Void)?
+    var onRightClick: (() -> Void)?
     var onPointer: ((CGPoint, Bool) -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var customCursor: NSCursor?
@@ -79,6 +80,10 @@ final class GeekCustomDrawView: NSView {
         let fire = isPressed && isControlEnabled && bounds.contains(convert(event.locationInWindow, from: nil))
         isPressed = false
         if fire { onClick?() }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let onRightClick { onRightClick() } else { super.rightMouseDown(with: event) }
     }
 
     init(
@@ -156,7 +161,7 @@ final class GeekClickableTableView: NSTableView {
     }
 }
 
-final class OptionPopoverTableView: NSTableView {
+final class OptionPopoverTableView: NSTableView, GeekAXItemOwner {
     var onRowClicked: ((Int, Bool) -> Bool)?
     var onReorder: ((Int, Int) -> Void)?
     var onMoveHighlight: ((Int, Bool) -> Void)?
@@ -172,7 +177,7 @@ final class OptionPopoverTableView: NSTableView {
         willSet { cancelReorder() }
         didSet { choices = nil }
     }
-    private var choices: [OptionAXChoice]?
+    private var choices: [GeekActionAXItem]?
     private var press: (row: Int, start: NSPoint)?
     private var preview: OptionReorderPreview?
 
@@ -180,8 +185,39 @@ final class OptionPopoverTableView: NSTableView {
     // 直接把逻辑选项暴露为单选 / 复选按钮；只在辅助工具请求时生成，无需实例化屏幕外的行视图。
     override func accessibilityRole() -> NSAccessibility.Role? { multiSelect ? .list : .radioGroup }
     override func accessibilityChildren() -> [Any]? {
-        if choices == nil { choices = options.indices.map { OptionAXChoice(table: self, row: $0) } }
+        if choices == nil {
+            choices = options.indices.map {
+                GeekActionAXItem(parent: self, role: multiSelect ? .checkBox : .radioButton, index: $0, id: options[$0].id)
+            }
+        }
         return choices
+    }
+    func axIsElement(at row: Int, id: String?) -> Bool { options.indices.contains(row) && options[row].id == id }
+    func axRole(at row: Int) -> NSAccessibility.Role? {
+        guard options.indices.contains(row) else { return nil }
+        return options[row].isSectionHeader ? .staticText : (multiSelect ? .checkBox : .radioButton)
+    }
+    func axLabel(at row: Int) -> String? { options.indices.contains(row) ? options[row].title : nil }
+    func axHelp(at row: Int) -> String? { options.indices.contains(row) ? options[row].subtitle : nil }
+    func axEnabled(at row: Int) -> Bool { options.indices.contains(row) && options[row].isEnabled }
+    func axValue(at row: Int) -> Any? {
+        guard options.indices.contains(row), !options[row].isSectionHeader else { return nil }
+        return NSNumber(value: options[row].isSelected)
+    }
+    func axFrame(at row: Int) -> NSRect {
+        guard options.indices.contains(row), let window else { return .zero }
+        return window.convertToScreen(convert(rect(ofRow: row), to: nil))
+    }
+    func axPress(at row: Int) -> Bool { onRowClicked?(row, false) == true }
+    func axCustomActions(at row: Int, id: String?) -> [NSAccessibilityCustomAction]? {
+        guard row < reorderableCount, axIsElement(at: row, id: id), axEnabled(at: row) else { return nil }
+        return [-1, 1].compactMap { delta in
+            guard (0..<reorderableCount).contains(row + delta) else { return nil }
+            return NSAccessibilityCustomAction(name: delta < 0 ? L("上移") : L("下移")) { [weak self] in
+                guard let self, self.axIsElement(at: row, id: id) else { return false }
+                return self.moveOption(from: row, to: row + delta)
+            }
+        }
     }
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         guard let window else { return self }
@@ -364,48 +400,6 @@ private struct OptionReorderPreview {
         ctx.setLineDash(phase: 0, lengths: [4, 3])
         ctx.strokeRoundedRect(slot, radius: 7, color: accent.withAlphaComponent(0.75).cgColor)
     }
-}
-
-private final class OptionAXChoice: NSAccessibilityElement {
-    private weak var table: OptionPopoverTableView?
-    private let row: Int
-    private let id: String
-
-    init(table: OptionPopoverTableView, row: Int) {
-        self.table = table; self.row = row; id = table.options[row].id
-        super.init()
-    }
-    private var item: MSnipOptionItem? {
-        guard let table, table.options.indices.contains(row), table.options[row].id == id else { return nil }
-        return table.options[row]
-    }
-    override func isAccessibilityElement() -> Bool { item != nil }
-    override func accessibilityParent() -> Any? { table }
-    override func accessibilityRole() -> NSAccessibility.Role? {
-        if item?.isSectionHeader == true { return .staticText }
-        return table?.multiSelect == true ? .checkBox : .radioButton
-    }
-    override func accessibilityLabel() -> String? { item?.title }
-    override func accessibilityHelp() -> String? { item?.subtitle }
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        guard let table, row < table.reorderableCount, isAccessibilityEnabled() else { return nil }
-        return [-1, 1].compactMap { delta in
-            guard (0..<table.reorderableCount).contains(row + delta) else { return nil }
-            return NSAccessibilityCustomAction(name: delta < 0 ? L("上移") : L("下移")) { [weak self] in
-                guard let self, self.item != nil else { return false }
-                return self.table?.moveOption(from: self.row, to: self.row + delta) == true
-            }
-        }
-    }
-    override func isAccessibilityEnabled() -> Bool { item?.isEnabled == true }
-    override func accessibilityValue() -> Any? {
-        item?.isSectionHeader == true ? nil : NSNumber(value: item?.isSelected == true)
-    }
-    override func accessibilityFrame() -> NSRect {
-        guard item != nil, let table, let window = table.window else { return .zero }
-        return window.convertToScreen(table.convert(table.rect(ofRow: row), to: nil))
-    }
-    override func accessibilityPerformPress() -> Bool { isAccessibilityEnabled() && table?.onRowClicked?(row, false) == true }
 }
 
 final class OptionRowView: NSView {

@@ -79,7 +79,7 @@ final class ShelfPanelController: NSObject {
         edgeWatcher.isPinnedProvider = { [weak self] in self?.isPinnedOpen ?? false }
         edgeWatcher.isVisibleProvider = { [weak self] in self?.isVisible ?? false }
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.applyTheme() }
+            runOnMain { [weak self] in self?.applyTheme() }
         }
     }
 

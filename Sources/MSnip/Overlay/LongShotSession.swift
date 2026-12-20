@@ -205,7 +205,7 @@ final class LongShotSession {
             let step = stitcherRef.ingest(frame: frame, userScrolling: gateRef.userScrolling)
             guard step != .unchanged else { return }
             let progress = stitcherRef.progress
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.stitcher === stitcherRef, self.borderView?.drag == nil else { return }
                 self.applyStitchResult(step, progress: progress)
             }
@@ -590,7 +590,7 @@ final class LongShotSession {
         previewView?.preview = nil; previewView?.placeholderImage = nil
         sampler.stop { [weak self, stitcher] in
             let image = stitcher.finishAndRender()
-            Task { @MainActor [weak self] in self?.deliverExport(image, mode: mode) }
+            runOnMain { [weak self] in self?.deliverExport(image, mode: mode) }
         }
     }
 

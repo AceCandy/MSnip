@@ -6,6 +6,9 @@ import Foundation
 /// - 单段译文处于宽敞选区时向四周纯底色空白舒展，空间充沛时放大至最佳易读字号，空间局促时平滑缩小并收紧行距，避免截断或字小难读。
 /// 坐标统一为左上角原点的像素坐标。
 public enum TranslationPatchLayout {
+    private nonisolated(unsafe) static var growImpl: (CGRect, CGRect, [CGRect], CGFloat, (CGRect) -> Bool, (CGFloat) -> CGFloat) -> CGRect = runGrow
+    private nonisolated(unsafe) static var expandImpl: (CGRect, CGRect, CGFloat, (CGRect) -> Bool) -> CGRect = runExpandIntoBlankCanvas
+
     /// - Parameters:
     ///   - rect: 原文段落的底色块
     ///   - bounds: 可用范围（选区图像，已留边）
@@ -15,6 +18,18 @@ public enum TranslationPatchLayout {
     ///   - heightNeeded: 底色块宽度为给定值时，译文按目标字号排版需要的高度
     @inline(never)
     public static func grow(
+        _ rect: CGRect,
+        within bounds: CGRect,
+        avoiding obstacles: [CGRect],
+        step: CGFloat,
+        isBlank: (CGRect) -> Bool,
+        heightNeeded: (CGFloat) -> CGFloat
+    ) -> CGRect {
+        growImpl(rect, bounds, obstacles, step, isBlank, heightNeeded)
+    }
+
+    @inline(never)
+    private static func runGrow(
         _ rect: CGRect,
         within bounds: CGRect,
         avoiding obstacles: [CGRect],
@@ -93,7 +108,18 @@ public enum TranslationPatchLayout {
     }
 
     /// 单段译文位于宽敞选区内时，向四周纯底色区域舒展底色块，供自适应字号在空间充沛时放大阅读
+    @inline(never)
     public static func expandIntoBlankCanvas(
+        _ rect: CGRect,
+        within bounds: CGRect,
+        step: CGFloat,
+        isBlank: (CGRect) -> Bool
+    ) -> CGRect {
+        expandImpl(rect, bounds, step, isBlank)
+    }
+
+    @inline(never)
+    private static func runExpandIntoBlankCanvas(
         _ rect: CGRect,
         within bounds: CGRect,
         step: CGFloat,

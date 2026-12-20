@@ -335,74 +335,41 @@ public enum HotKeyConflictProfiles {
     private static let shift = UInt32(shiftKey)
     private static let ctrl = UInt32(controlKey)
 
+    @inline(never)
+    private static func app(_ ids: String, _ name: String, _ specs: [(Int, UInt32, String)]) -> KnownAppHotKeyProfile {
+        KnownAppHotKeyProfile(
+            bundleIDPrefixes: ids.wordList,
+            appName: name,
+            bindings: specs.map { (KeyCombo(keyCode: UInt32($0.0), carbonModifiers: $0.1), $0.2) }
+        )
+    }
+
     /// 常见第三方常驻工具默认热键档案（已校准真实 macOS Bundle ID，仅在对应 App 实际运行时触发）
-    public static let knownApps: [KnownAppHotKeyProfile] = [
-        .init(bundleIDPrefixes: ["com.depthpicture.PixPin", "com.pixpin"], appName: "PixPin", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_1), carbonModifiers: opt), L("截图")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_2), carbonModifiers: opt), L("贴图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.tencent.xinWeChat"], appName: L("微信"), bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: ctrl | cmd), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.tencent.WeWorkMac"], appName: L("企业微信"), bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.tencent.qq"], appName: "QQ", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: ctrl | cmd), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.alibaba.DingTalkMac"], appName: L("钉钉"), bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: shift | cmd), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.electron.lark", "com.bytedance.feishu"], appName: L("飞书"), bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: shift | cmd), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.1password.1password"], appName: "1Password", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: shift | cmd), L("快速访问")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_Backslash), carbonModifiers: cmd), L("自动填充"))
-        ]),
-        .init(bundleIDPrefixes: ["com.openai.chat", "com.openai.codex"], appName: "ChatGPT", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: opt), L("唤起对话"))
-        ]),
-        .init(bundleIDPrefixes: ["com.ripperhe.Bob", "com.hezongyidev.Bob"], appName: "Bob", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: opt), L("划词翻译")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: opt), L("截图翻译")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt), L("输入翻译"))
-        ]),
-        .init(bundleIDPrefixes: ["com.izual.Easydict"], appName: "Easydict", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: opt), L("划词翻译")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: opt), L("截图翻译")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt), L("输入翻译"))
-        ]),
-        .init(bundleIDPrefixes: ["com.Snipaste"], appName: "Snipaste", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_F1), carbonModifiers: 0), L("截图")),
-            (KeyCombo(keyCode: UInt32(kVK_F3), carbonModifiers: 0), L("贴图"))
-        ]),
-        .init(bundleIDPrefixes: ["cc.ffitch.shottr"], appName: "Shottr", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_2), carbonModifiers: shift | cmd), L("区域截图"))
-        ]),
-        .init(bundleIDPrefixes: ["cn.better365.ishot"], appName: "iShot", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: opt), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["com.xnipapp.xnip"], appName: "Xnip", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: shift | cmd), L("截图"))
-        ]),
-        .init(bundleIDPrefixes: ["pl.maketheweb.cleanshotx"], appName: "CleanShot X", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_4), carbonModifiers: shift | cmd), L("区域截图")),
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_5), carbonModifiers: shift | cmd), L("录屏菜单"))
-        ]),
-        .init(bundleIDPrefixes: ["com.raycast.macos"], appName: "Raycast", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: opt), L("呼出"))
-        ]),
-        .init(bundleIDPrefixes: ["com.runningwithcrayons.Alfred"], appName: "Alfred", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: opt), L("呼出"))
-        ]),
-        .init(bundleIDPrefixes: ["org.p0deje.Maccy"], appName: "Maccy", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: shift | cmd), L("剪贴板历史"))
-        ]),
-        .init(bundleIDPrefixes: ["com.wiheads.paste"], appName: "Paste", bindings: [
-            (KeyCombo(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: shift | cmd), L("剪贴板历史"))
-        ])
-    ]
+    public static let knownApps: [KnownAppHotKeyProfile] = {
+        let cap = L("截图"), pin = L("贴图"), area = L("区域截图"), pop = L("呼出"), clip = L("剪贴板历史")
+        let bob: [(Int, UInt32, String)] = [(kVK_ANSI_D, opt, L("划词翻译")), (kVK_ANSI_S, opt, L("截图翻译")), (kVK_ANSI_A, opt, L("输入翻译"))]
+        return [
+            app("com.depthpicture.PixPin com.pixpin", "PixPin", [(kVK_ANSI_1, opt, cap), (kVK_ANSI_2, opt, pin)]),
+            app("com.tencent.xinWeChat", L("微信"), [(kVK_ANSI_A, ctrl | cmd, cap)]),
+            app("com.tencent.WeWorkMac", L("企业微信"), [(kVK_ANSI_A, opt, cap)]),
+            app("com.tencent.qq", "QQ", [(kVK_ANSI_A, ctrl | cmd, cap)]),
+            app("com.alibaba.DingTalkMac", L("钉钉"), [(kVK_ANSI_A, shift | cmd, cap)]),
+            app("com.electron.lark com.bytedance.feishu", L("飞书"), [(kVK_ANSI_A, shift | cmd, cap)]),
+            app("com.1password.1password", "1Password", [(kVK_Space, shift | cmd, L("快速访问")), (kVK_ANSI_Backslash, cmd, L("自动填充"))]),
+            app("com.openai.chat com.openai.codex", "ChatGPT", [(kVK_Space, opt, L("唤起对话"))]),
+            app("com.ripperhe.Bob com.hezongyidev.Bob", "Bob", bob),
+            app("com.izual.Easydict", "Easydict", bob),
+            app("com.Snipaste", "Snipaste", [(kVK_F1, 0, cap), (kVK_F3, 0, pin)]),
+            app("cc.ffitch.shottr", "Shottr", [(kVK_ANSI_2, shift | cmd, area)]),
+            app("cn.better365.ishot", "iShot", [(kVK_ANSI_A, opt, cap)]),
+            app("com.xnipapp.xnip", "Xnip", [(kVK_ANSI_X, shift | cmd, cap)]),
+            app("pl.maketheweb.cleanshotx", "CleanShot X", [(kVK_ANSI_4, shift | cmd, area), (kVK_ANSI_5, shift | cmd, L("录屏菜单"))]),
+            app("com.raycast.macos", "Raycast", [(kVK_Space, opt, pop)]),
+            app("com.runningwithcrayons.Alfred", "Alfred", [(kVK_Space, opt, pop)]),
+            app("org.p0deje.Maccy", "Maccy", [(kVK_ANSI_C, shift | cmd, clip)]),
+            app("com.wiheads.paste", "Paste", [(kVK_ANSI_V, shift | cmd, clip)])
+        ]
+    }()
 
     /// 解析 macOS 开源社区通用的 `KeyboardShortcuts` UserDefaults JSON（`{"carbonKeyCode":1,"carbonModifiers":2048}`）
     public static func parseKeyboardShortcutsJSON(_ raw: String) -> KeyCombo? {

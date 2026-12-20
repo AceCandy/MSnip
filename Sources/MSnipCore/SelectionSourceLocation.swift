@@ -8,10 +8,12 @@ public struct SelectionSourceLocation: Equatable, Sendable {
     init?(_ suffix: String) {
         guard !suffix.isEmpty else { return nil }
         let numbers = suffix.components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }
-        guard let first = numbers.first, let line = Int32(first), line > 0 else { return nil }
+        guard let first = numbers.first, let rawLine = Int(first), rawLine > 0, rawLine <= Int(Int32.max) else { return nil }
+        let line = Int32(rawLine)
         self.line = line
         if numbers.count == 2 {
-            guard let second = Int32(numbers[1]), second > 0 else { return nil }
+            guard let rawSecond = Int(numbers[1]), rawSecond > 0, rawSecond <= Int(Int32.max) else { return nil }
+            let second = Int32(rawSecond)
             if !suffix.contains("-") {
                 column = second
                 return

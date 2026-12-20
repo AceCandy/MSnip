@@ -106,7 +106,7 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
+        runOnMain { [weak self] in
             guard let self, self.activeSpeech?.utterance === utterance else { return }
             self.onDidStart?()
         }
@@ -122,7 +122,7 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
 
     // didFinish 到达时 isSpeaking 仍可能为真。按语句身份处理，避免丢掉结束事件或清空新一段的状态。
     private nonisolated func finish(_ utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
+        runOnMain { [weak self] in
             guard let self, self.activeSpeech?.utterance === utterance else { return }
             self.activeSpeech = nil
             self.onStateChanged?(nil)

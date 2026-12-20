@@ -97,64 +97,8 @@ final class CollageFineSliderRow: NSView {
     }
 }
 
-/// 标题行内联轻量预设胶囊组（紧贴 / 标准 / 展示）
-final class CollageInlinePresetBar: NSView {
-    var items: [String]
-    var selectedIndex: Int = 1 { didSet { if oldValue != selectedIndex { needsDisplay = true } } }
-    var onSelect: ((Int) -> Void)?
-    private var hoveredIdx: Int? { didSet { if oldValue != hoveredIdx { needsDisplay = true } } }
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    init(items: [String], selectedIndex: Int = 1) { self.items = items; self.selectedIndex = selectedIndex; super.init(frame: .zero) }
-
-    /// 完整显示最长一项（选中态粗体）所需的总宽度
-    var fittingWidth: CGFloat {
-        let font = NSFont.systemFont(ofSize: 10.2, weight: .semibold)
-        let widest = items.map { GeekTheme.measureTextWidth($0, font: font) + 12 }.max() ?? 0
-        return ceil(widest * CGFloat(items.count) + 4 * CGFloat(max(0, items.count - 1)))
-    }
-    @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea(mouseMoved: true)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard !items.isEmpty else { return }
-        let x = convert(event.locationInWindow, from: nil).x
-        hoveredIdx = min(items.count - 1, max(0, Int(x / (bounds.width / CGFloat(items.count)))))
-    }
-    override func mouseExited(with event: NSEvent) { hoveredIdx = nil }
-
-    override func mouseDown(with event: NSEvent) {
-        guard !items.isEmpty else { return }
-        let x = convert(event.locationInWindow, from: nil).x
-        let idx = min(items.count - 1, max(0, Int(x / (bounds.width / CGFloat(items.count)))))
-        selectedIndex = idx; onSelect?(idx)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, !items.isEmpty else { return }
-        let gap: CGFloat = 4, w = (bounds.width - gap * CGFloat(items.count - 1)) / CGFloat(items.count)
-        for (i, title) in items.enumerated() {
-            let r = CGRect(x: CGFloat(i) * (w + gap), y: 0.5, width: w, height: bounds.height - 1)
-            let active = (i == selectedIndex)
-            ctx.saveGState()
-            if active {
-                ctx.fillRoundedRect(r, radius: 5.5, color: ResultTheme.activeSoftFill.cgColor)
-            } else if hoveredIdx == i {
-                ctx.fillRoundedRect(r, radius: r.height * 0.46, color: GeekTheme.hoverSoft.cgColor)
-            }
-            GeekTheme.drawText(title, in: r, font: .systemFont(ofSize: 10.2, weight: active ? .semibold : .medium),
-                               color: active ? ResultTheme.selectedInk : ResultTheme.inkMuted, align: .center)
-            ctx.restoreGState()
-        }
-    }
-}
+/// 兼容旧名：复用 `GeekSegmentControl(presentation: .inlinePreset)`（保留原生键盘与旁白单选组）
+typealias CollageInlinePresetBar = GeekSegmentControl
 
 /// 轻量胶囊开关（如「柔影」）与素材条末尾虚线「+ 加图」卡片工厂（复用 `GeekCustomDrawView` 避免额外 AppKit 子类元数据）
 enum CollageMiniControlFactory {
@@ -373,7 +317,7 @@ final class CollageColorPickerPopover: NSObject, NSPopoverDelegate, NSTextFieldD
             let g = Int((srgb.greenComponent * 255).rounded())
             let b = Int((srgb.blueComponent * 255).rounded())
             let hsv = ColorCopyFormat.rgbToHSV(r: min(255, max(0, r)), g: min(255, max(0, g)), b: min(255, max(0, b)))
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 self?.applyHSV(h: Double(hsv.h), s: Double(hsv.s) / 100.0, v: Double(hsv.v) / 100.0, updateHex: true)
             }
         }

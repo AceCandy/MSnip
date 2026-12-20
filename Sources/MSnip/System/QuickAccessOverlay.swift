@@ -34,7 +34,7 @@ final class QuickAccessOverlayController {
         appearanceObserver = NotificationCenter.default.addObserver(
             forName: .msnipAppearanceDidChange, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self else { return }
                 self.activePanel?.appearance = GeekTheme.windowAppearance
                 if let root = self.activePanel?.contentView { ResultWindowChrome.invalidateSubtree(root) }

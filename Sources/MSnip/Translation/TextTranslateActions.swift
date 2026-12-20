@@ -774,7 +774,7 @@ extension TextTranslateWindowController {
         hintLabel.textColor = MSnipUITheme.success
         relayoutContent(autoAdjustHeight: false)
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self else { return }
                 self.copyFeedbackWork = nil
                 self.hintLabel.stringValue = self.selectedMode.defaultFooterHint

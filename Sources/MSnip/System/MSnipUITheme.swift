@@ -415,142 +415,8 @@ extension MSnipUITheme {
     }
 }
 
-/// 清爽浅色白底自定义下拉胶囊选择器（替代生硬的系统旧式 `NSPopUpButton`）
-final class LightDropdownPill: NSView {
-    var isBorderless = false { didSet { needsDisplay = true } }
-    var items: [String] = [] { didSet { needsDisplay = true } }
-    var itemSubtitles: [String] = [] { didSet { needsDisplay = true } }
-    var selectedIndex: Int = 0 { didSet { needsDisplay = true } }
-    var customDisplayTitle: String? { didSet { needsDisplay = true } }
-    var symbolName: String? { didSet { needsDisplay = true } }
-    var fontSize: CGFloat = 12 { didSet { needsDisplay = true } }
-    var onSelect: ((Int) -> Void)?
-    var onCustomClick: ((NSView) -> Void)?
-
-    private var hovered = false { didSet { needsDisplay = true } }
-    private var hoverToolTip: String?
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override var toolTip: String? {
-        get { hoverToolTip }
-        set {
-            hoverToolTip = newValue
-            super.toolTip = nil
-            if hovered { FloatingTooltipHUD.show(newValue, anchorRectInView: bounds, of: self) }
-        }
-    }
-
-    init(symbol: String? = nil, items: [String] = [], selectedIndex: Int = 0) {
-        self.symbolName = symbol
-        self.items = items
-        self.selectedIndex = selectedIndex
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        FloatingTooltipHUD.show(hoverToolTip, anchorRectInView: bounds, of: self)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            hovered = false
-            FloatingTooltipHUD.hide(for: self)
-        }
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        hovered = false
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        FloatingTooltipHUD.hide(for: self)
-        if let custom = onCustomClick {
-            custom(self)
-            return
-        }
-        guard !items.isEmpty else { return }
-        let opts = items.enumerated().map { idx, title in
-            MSnipOptionItem(
-                id: "\(idx)",
-                title: title,
-                subtitle: itemSubtitles.indices.contains(idx) ? itemSubtitles[idx] : nil,
-                isSelected: customDisplayTitle == nil && idx == selectedIndex
-            )
-        }
-        MSnipOptionPopover.shared.showSingleSelect(
-            anchoredTo: self,
-            dark: ResultWindowChrome.prefersDarkAppearance,
-            items: opts,
-            minWidth: max(168, bounds.width)
-        ) { [weak self] idx, _ in
-            guard let self, self.items.indices.contains(idx) else { return }
-            self.selectedIndex = idx
-            self.onSelect?(idx)
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let compact = bounds.height <= 23
-        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let cornerR: CGFloat = compact ? 5.5 : 6.5
-        ctx.saveGState()
-        if isBorderless {
-            if hovered { ctx.fillRoundedRect(r, radius: cornerR, color: ResultTheme.activeSoftFill.cgColor) }
-        } else {
-            let path = CGPath(roundedRect: r, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
-            ctx.setFillColor((hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor)
-            ctx.addPath(path)
-            ctx.fillPath()
-            ctx.setStrokeColor((hovered ? ResultTheme.accent.withAlphaComponent(0.45) : ResultTheme.borderStrong).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(path)
-            ctx.strokePath()
-        }
-
-        var leftX: CGFloat = isBorderless ? 10 : (compact ? 7 : 9)
-        if let sym = symbolName {
-            let symPt: CGFloat = compact ? 10.5 : 12.0
-            let w = max(compact ? 12 : 14, GeekTheme.symbolEntry(sym, pointSize: symPt, weight: .medium)?.pointSize.width ?? (compact ? 12 : 14))
-            GeekTheme.drawSymbol(sym, pointSize: symPt, weight: .medium, in: CGRect(x: leftX, y: 0, width: w, height: bounds.height), alpha: 0.92, tint: ResultTheme.accent)
-            leftX += w + (compact ? 4 : 5)
-        }
-
-        let currentTitle = customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : L("未选择"))
-        let rightPad: CGFloat = compact ? 17 : 20
-        let textMaxW = max(24, bounds.width - leftX - rightPad)
-        GeekTheme.drawText(
-            currentTitle,
-            in: CGRect(x: leftX, y: 0, width: textMaxW, height: bounds.height),
-            font: .systemFont(ofSize: fontSize, weight: .medium),
-            color: ResultTheme.inkPrimary
-        )
-
-        ToolbarView.drawSmallChevron(ctx: ctx, x: bounds.width - (compact ? 8.5 : 10), centerY: bounds.midY, active: hovered)
-        ctx.restoreGState()
-    }
-}
+/// 兼容旧名：统一复用 `GeekDropdownPill(style: .result)`
+typealias LightDropdownPill = GeekDropdownPill
 
 // MARK: - 全局亮暗外观协调器
 
@@ -592,14 +458,14 @@ final class AppAppearanceCoordinator {
 
         if appAppearanceObs == nil {
             appAppearanceObs = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                Task { @MainActor [weak self] in self?.handleSystemAppearanceChanged() }
+                runOnMain { [weak self] in self?.handleSystemAppearanceChanged() }
             }
         }
         if axDisplayObserver == nil {
             axDisplayObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.handleAccessibilityDisplayChanged() }
+                runOnMain { [weak self] in self?.handleAccessibilityDisplayChanged() }
             }
         }
     }

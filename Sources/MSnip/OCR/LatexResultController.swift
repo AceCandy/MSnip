@@ -263,7 +263,7 @@ extension LatexResultController {
         self.window = win
         applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance)
         configObserver = NotificationCenter.default.addObserver(forName: .msnipOCRLatexConfigChanged, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self else { return }
                 self.config = LatexRecognitionConfig.load()
                 self.enginePill?.selectedIndex = LatexEngineKind.allCases.firstIndex(of: self.config.engineKind) ?? 0
@@ -273,7 +273,7 @@ extension LatexResultController {
         }
         activationObservers = ResultWindowChrome.observeAppActivation(of: win, kind: .latex)
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
+            runOnMain { [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
         }
     }
 
@@ -297,7 +297,7 @@ extension LatexResultController {
         statusBadgeLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(statusBadgeLabel)
 
-        enginePill = LightDropdownPill(symbol: "function", items: LatexEngineKind.allCases.map(\.shortName))
+        enginePill = GeekDropdownPill(symbol: "function", items: LatexEngineKind.allCases.map(\.shortName), style: .result)
         enginePill.fontSize = 11.5
         enginePill.isBorderless = true
         enginePill.setAccessibilityLabel(L("公式识别引擎"))

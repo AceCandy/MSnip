@@ -120,10 +120,10 @@ public extension RGBAColor {
         guard trimmed.count >= 3, trimmed.count <= 32 else { return nil }
 
         let hexCandidate = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : (allowBareHex ? trimmed : "")
-        if hexCandidate.count == 6, hexCandidate.allSatisfy(\.isHexDigit), let val = UInt32(hexCandidate, radix: 16) {
+        if hexCandidate.count == 6, hexCandidate.allSatisfy(\.isHexDigit), let val = Int(hexCandidate, radix: 16) {
             return RGBAColor(UInt8((val >> 16) & 0xFF), UInt8((val >> 8) & 0xFF), UInt8(val & 0xFF))
         }
-        if hexCandidate.count == 3, hexCandidate.allSatisfy(\.isHexDigit), let val = UInt32(hexCandidate, radix: 16) {
+        if hexCandidate.count == 3, hexCandidate.allSatisfy(\.isHexDigit), let val = Int(hexCandidate, radix: 16) {
             return RGBAColor(UInt8(((val >> 8) & 0xF) * 17), UInt8(((val >> 4) & 0xF) * 17), UInt8((val & 0xF) * 17))
         }
         if trimmed.hasPrefix("#") { return nil }
@@ -133,10 +133,10 @@ public extension RGBAColor {
             let body = String(lower.dropFirst(4).dropLast())
             let parts = body.components(separatedBy: ",")
             if parts.count == 3,
-               let r = UInt8(parts[0].trimmingCharacters(in: .whitespaces)),
-               let g = UInt8(parts[1].trimmingCharacters(in: .whitespaces)),
-               let b = UInt8(parts[2].trimmingCharacters(in: .whitespaces)) {
-                return RGBAColor(r, g, b)
+               let r = Int(parts[0].trimmingCharacters(in: .whitespaces)), (0...255).contains(r),
+               let g = Int(parts[1].trimmingCharacters(in: .whitespaces)), (0...255).contains(g),
+               let b = Int(parts[2].trimmingCharacters(in: .whitespaces)), (0...255).contains(b) {
+                return RGBAColor(UInt8(r), UInt8(g), UInt8(b))
             }
         }
         return nil

@@ -542,7 +542,7 @@ final class SelectionBubbleController: NSObject {
         appearanceObserver = NotificationCenter.default.addObserver(
             forName: .msnipAppearanceDidChange, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let p = self?.panel else { return }
                 p.appearance = GeekTheme.windowAppearance
                 if let root = p.contentView { ResultWindowChrome.invalidateSubtree(root) }

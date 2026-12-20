@@ -225,7 +225,7 @@ final class RegionRecordingSession {
             onPixelBufferBackground: mp4FrameCallback,
             onAudioSampleBackground: audioCB,
             onStreamInterrupted: { [weak self] err in
-                Task { @MainActor [weak self] in self?.handleStreamError(err.localizedDescription) }
+                runOnMain { [weak self] in self?.handleStreamError(err.localizedDescription) }
             },
             onError: { [weak self] msg in self?.handleStreamError(msg) }
         )
@@ -591,7 +591,7 @@ extension RegionRecordingSession {
         }
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             if ev.keyCode == 53 {
-                Task { @MainActor [weak self] in
+                runOnMain { [weak self] in
                     guard let self, !self.controlBar.isEncoding else { return }
                     if self.drawOverlayView.isEditingText { self.drawOverlayView.cancelInlineText(); return }
                     if self.controlBar.isDrawingActive { self.toggleLiveDrawingMode() }
@@ -601,7 +601,7 @@ extension RegionRecordingSession {
             }
             let badge = Self.formatSafeShortcutBadge(event: ev)
             guard let badge else { return }
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.controlBar.isRecording, !self.paused,
                       !self.controlBar.isDrawingActive, !self.drawOverlayView.isEditingText else { return }
                 self.overlayCompositor.recordKeyBadge(badge, at: self.currentActiveDuration())
@@ -612,7 +612,7 @@ extension RegionRecordingSession {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] ev in
             let isRight = (ev.type == .rightMouseDown)
             let pt = NSEvent.mouseLocation
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.controlBar.isRecording, !self.paused, !self.controlBar.isDrawingActive, let scr = self.targetScreen else { return }
                 if let cWin = self.controlWindow, cWin.frame.contains(pt) { return }
                 if let aWin = self.annotationBarWindow, aWin.isVisible, aWin.frame.contains(pt) { return }

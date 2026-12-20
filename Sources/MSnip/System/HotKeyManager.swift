@@ -28,7 +28,7 @@ final class HotKeyManager {
             self?.onTrigger?(action)
         }
         priorityTap.onFreshCopyBeforeDoubleTap = { beforeCount in
-            Task { @MainActor in SelectionTextGrabber.noteFreshUserCopy(beforeChangeCount: beforeCount) }
+            runOnMain { SelectionTextGrabber.noteFreshUserCopy(beforeChangeCount: beforeCount) }
         }
         fallbackDoubleMonitor.onTrigger = { [weak self] action in
             self?.onTrigger?(action)

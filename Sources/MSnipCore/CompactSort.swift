@@ -1,5 +1,24 @@
 import Foundation
 
+/// 在主线程异步执行无 `await` 的轻量回调：复用单一 GCD 派发入口并阻断 SIL 闭包传播，
+/// 避免数十处 `Task { @MainActor in ... }` 各自生成 Swift 异步协程帧与 `@isolated(any)` 桥接桩。
+@inline(never)
+public func runOnMain(_ body: @escaping @MainActor () -> Void) {
+    MainThreadDispatch.enqueue(body)
+}
+
+private enum MainThreadDispatch {
+    private nonisolated(unsafe) static var impl: (@escaping @MainActor () -> Void) -> Void = runImpl
+
+    @inline(never)
+    static func enqueue(_ body: @escaping @MainActor () -> Void) { impl(body) }
+
+    @inline(never)
+    private static func runImpl(_ body: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+    }
+}
+
 /// 在 Int 索引上做稳定归并，避免为各种元素类型展开标准库的 Timsort；
 /// 通过间接分发阻断 SIL 闭包传播，避免为 20+ 处调用点复制整份归并循环。
 /// 每轮交换读写缓冲，相等时先取左侧元素以保持原序。

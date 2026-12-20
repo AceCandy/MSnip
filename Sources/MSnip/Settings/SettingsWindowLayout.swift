@@ -32,14 +32,11 @@ final class GeekWindowCloseButton: NSView {
         keyObservers.removeAll()
         guard let win = window else { return }
         let nc = NotificationCenter.default
-        keyObservers = [
-            nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: win, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.needsDisplay = true }
-            },
-            nc.addObserver(forName: NSWindow.didResignKeyNotification, object: win, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.needsDisplay = true }
+        keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
+            nc.addObserver(forName: $0, object: win, queue: .main) { [weak self] _ in
+                runOnMain { self?.needsDisplay = true }
             }
-        ]
+        }
     }
 
     deinit { keyObservers.forEach { NotificationCenter.default.removeObserver($0) } }

@@ -467,11 +467,11 @@ extension OCRResultController {
         applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance)
         activationObservers = [
             NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.scheduleAutoCloseIfUnpinned() }
+                runOnMain { [weak self] in self?.scheduleAutoCloseIfUnpinned() }
             }
         ]
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
+            runOnMain { [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
         }
     }
 

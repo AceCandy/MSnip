@@ -56,9 +56,9 @@ public enum MP4AudioTrackMixer {
     public static func mixToSingleTrackIfNeeded(sourceURL: URL, activeTrackIndices: [Int]? = nil) async -> Result {
         let fm = FileManager.default
         let asset = AVURLAsset(url: sourceURL)
-        guard let allTracks = try? await asset.load(.tracks),
-              let videoTrack = allTracks.first(where: { $0.mediaType == .video }) else { return .keptOriginal }
-        let allAudioTracks = allTracks.filter { $0.mediaType == .audio }
+        let videoTracks = await MediaClipExporter.loadTracks(asset, mediaType: .video)
+        guard let videoTrack = videoTracks.first else { return .keptOriginal }
+        let allAudioTracks = await MediaClipExporter.loadTracks(asset, mediaType: .audio)
         guard allAudioTracks.count >= 2 else { return .notNeeded }
 
         let activeAudioTracks: [AVAssetTrack] = activeTrackIndices.map { indices in
@@ -73,7 +73,8 @@ public enum MP4AudioTrackMixer {
             return .keptOriginal
         }
 
-        let videoProps = try? await videoTrack.load(.formatDescriptions, .preferredTransform)
+        let videoHint = (try? await videoTrack.load(.formatDescriptions))?.first
+        let videoTransform = (try? await videoTrack.load(.preferredTransform)) ?? .identity
         let stagedURL = sourceURL.deletingLastPathComponent()
             .appendingPathComponent(".msnip-mix-\(UUID().uuidString).mp4")
         defer { if fm.fileExists(atPath: stagedURL.path) { try? fm.removeItem(at: stagedURL) } }
@@ -81,7 +82,7 @@ public enum MP4AudioTrackMixer {
         let mixed = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
             executeMix(
                 asset: asset, videoTrack: videoTrack,
-                videoHint: videoProps?.0.first, videoTransform: videoProps?.1 ?? .identity,
+                videoHint: videoHint, videoTransform: videoTransform,
                 activeAudioTracks: activeAudioTracks, stagedURL: stagedURL
             ) { cont.resume(returning: $0) }
         }

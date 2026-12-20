@@ -311,7 +311,7 @@ extension AppController {
 
     @objc private func handleRemoteIPCNotification(_ note: Notification) {
         guard let raw = note.object as? String, let cmd = MSnipLaunchCommand(rawValue: raw) else { return }
-        Task { @MainActor [weak self] in self?.executeLaunchCommand(cmd) }
+        runOnMain { [weak self] in self?.executeLaunchCommand(cmd) }
     }
 
     /// 执行来自 URL Scheme / 命令行 / IPC 的外部命令：调用方不可信，先经 `resolvedForExternalTrigger` 降级掉静默截屏

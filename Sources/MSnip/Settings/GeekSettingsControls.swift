@@ -6,11 +6,18 @@ import MSnipCore
 /// 极客微按钮（13pt 清晰字号，图标真实墨迹宽度与文字整体光学居中）
 final class GeekButton: NSView {
     enum Style { case ghost, subtle, accent, emeraldSoft, amberSoft, dangerSoft, primary }
-    var title: String { didSet { needsDisplay = true } }
-    var symbolName: String? { didSet { needsDisplay = true } }
+    var title: String { didSet { if usesResultStyle { invalidateIntrinsicContentSize() }; needsDisplay = true } }
+    var symbolName: String? { didSet { if usesResultStyle { invalidateIntrinsicContentSize() }; needsDisplay = true } }
     var style: Style { didSet { needsDisplay = true } }
     var ghostTint: NSColor? { didSet { needsDisplay = true } }
-    var shortcutHint: String? { didSet { needsDisplay = true } }
+    var shortcutHint: String? { didSet { if usesResultStyle { invalidateIntrinsicContentSize() }; needsDisplay = true } }
+    /// 结果窗（OCR / 翻译 / 公式）胶囊样式开关与外观参数
+    var usesResultStyle = false
+    var isBorderless = false { didSet { needsDisplay = true } }
+    var isToggledOn: Bool = false { didSet { needsDisplay = true } }
+    var isPrimaryAccent: Bool = false { didSet { needsDisplay = true } }
+    var pillHeight: CGFloat = 28 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var fontSize: CGFloat = 12 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     /// 仅结果窗口启用，设置和其他面板保持各自的尺寸。
     var usesCompactSpacing = false
     /// 窄窗仅绘制图标，原始标题仍用于旁白和测量展开宽度。
@@ -22,7 +29,7 @@ final class GeekButton: NSView {
     var acceptsInactiveClick = false
     var customIconDrawer: ((CGContext, CGRect, NSColor) -> Void)? { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
-    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
+    private(set) var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
     private var hoverToolTip: String?
     override var toolTip: String? {
         get { hoverToolTip }
@@ -54,9 +61,19 @@ final class GeekButton: NSView {
         hovered = false
         FloatingTooltipHUD.hide(for: self)
     }
+    override var intrinsicContentSize: NSSize {
+        usesResultStyle ? resultIntrinsicContentSize : super.intrinsicContentSize
+    }
     override func mouseDown(with event: NSEvent) {
+        if usesResultStyle { _ = activate(); return }
         FloatingTooltipHUD.hide(for: self)
         if isEnabled { onClick?() }
+    }
+    func activate() -> Bool {
+        guard isEnabled, let onClick, !isHiddenOrHasHiddenAncestor else { return false }
+        FloatingTooltipHUD.hide(for: self)
+        onClick()
+        return true
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -117,6 +134,7 @@ final class GeekButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        if usesResultStyle { drawResultPill(in: ctx); return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         let alpha: CGFloat = isEnabled ? 1.0 : 0.45
         ctx.saveGState()
@@ -195,26 +213,48 @@ final class GeekButton: NSView {
     }
 }
 
-/// 极客暗色下拉选择器（13pt 清晰字号 + 中性灰前缀图标，严格中轴对齐）
+/// 极客下拉选择器（兼容设置页 GeekTheme 与识字/翻译结果窗 ResultTheme 两种样式）
 final class GeekDropdownPill: NSView {
-    var items: [String] = [] { didSet { syncTooltip(); needsDisplay = true } }
-    var selectedIndex: Int = 0 { didSet { syncTooltip(); needsDisplay = true } }
-    var customDisplayTitle: String? { didSet { syncTooltip(); needsDisplay = true } }
-    var helpText: String? { didSet { syncTooltip() } }
+    enum Style { case geek, result }
+    let style: Style
+    var isBorderless = false { didSet { needsDisplay = true } }
+    var items: [String] = [] { didSet { if style == .geek { syncTooltip() }; needsDisplay = true } }
+    var itemSubtitles: [String] = [] { didSet { needsDisplay = true } }
+    var selectedIndex: Int = 0 { didSet { if style == .geek { syncTooltip() }; needsDisplay = true } }
+    var customDisplayTitle: String? { didSet { if style == .geek { syncTooltip() }; needsDisplay = true } }
+    var helpText: String? { didSet { if style == .geek { syncTooltip() } } }
     var symbolName: String? { didSet { needsDisplay = true } }
+    var fontSize: CGFloat = 12.5 { didSet { needsDisplay = true } }
     var onSelect: ((Int) -> Void)?
     var onCustomClick: ((NSView) -> Void)?
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
+    private var hoverToolTip: String?
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { style == .result || super.acceptsFirstMouse(for: event) }
 
-    init(symbol: String? = nil, items: [String] = [], selectedIndex: Int = 0) {
+    override var toolTip: String? {
+        get { style == .result ? hoverToolTip : super.toolTip }
+        set {
+            if style == .result {
+                hoverToolTip = newValue
+                super.toolTip = nil
+                if hovered { FloatingTooltipHUD.show(newValue, anchorRectInView: bounds, of: self) }
+            } else {
+                super.toolTip = newValue
+            }
+        }
+    }
+
+    init(symbol: String? = nil, items: [String] = [], selectedIndex: Int = 0, style: Style = .geek) {
+        self.style = style
         self.symbolName = symbol; self.items = items; self.selectedIndex = selectedIndex
+        self.fontSize = (style == .result) ? 12 : 12.5
         super.init(frame: .zero)
-        syncTooltip()
+        if style == .geek { syncTooltip() }
     }
     private func syncTooltip() {
-        toolTip = helpText ?? customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : nil)
+        super.toolTip = helpText ?? customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : nil)
     }
     @available(*, unavailable) required convenience init?(coder: NSCoder) { fatalError() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
@@ -222,26 +262,47 @@ final class GeekDropdownPill: NSView {
         super.updateTrackingAreas()
         refreshBoundsTrackingArea()
     }
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        if style == .result { FloatingTooltipHUD.show(hoverToolTip, anchorRectInView: bounds, of: self) }
+    }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        if style == .result { FloatingTooltipHUD.hide(for: self) }
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if style == .result && window == nil { hovered = false; FloatingTooltipHUD.hide(for: self) }
+    }
+    override func viewDidHide() {
+        super.viewDidHide()
+        if style == .result { hovered = false; FloatingTooltipHUD.hide(for: self) }
+    }
 
     override func mouseDown(with event: NSEvent) { openMenu() }
 
     /// 弹出选项列表（鼠标、键盘与旁白共用，复用全软件统一的自定义 Popover 样式）
     func openMenu() {
+        if style == .result { FloatingTooltipHUD.hide(for: self) }
         if let custom = onCustomClick {
             custom(self)
             return
         }
         guard !items.isEmpty else { return }
+        let isResult = (style == .result)
         let opts = items.enumerated().map { idx, title in
-            MSnipOptionItem(id: "\(idx)", title: title, isSelected: idx == selectedIndex)
+            MSnipOptionItem(
+                id: "\(idx)",
+                title: title,
+                subtitle: (isResult && itemSubtitles.indices.contains(idx)) ? itemSubtitles[idx] : nil,
+                isSelected: (!isResult || customDisplayTitle == nil) && idx == selectedIndex
+            )
         }
         MSnipOptionPopover.shared.showSingleSelect(
             anchoredTo: self,
-            dark: GeekTheme.isDark,
+            dark: isResult ? ResultWindowChrome.prefersDarkAppearance : GeekTheme.isDark,
             items: opts,
-            minWidth: max(180, bounds.width)
+            minWidth: max(isResult ? 168 : 180, bounds.width)
         ) { [weak self] idx, _ in
             guard let self, self.items.indices.contains(idx) else { return }
             self.selectedIndex = idx
@@ -254,6 +315,30 @@ final class GeekDropdownPill: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
         ctx.saveGState()
+        if style == .result {
+            let compact = bounds.height <= 23
+            let cornerR: CGFloat = compact ? 5.5 : 6.5
+            if isBorderless {
+                if hovered { ctx.fillRoundedRect(r, radius: cornerR, color: ResultTheme.activeSoftFill.cgColor) }
+            } else {
+                ctx.drawRoundedRect(r, radius: cornerR,
+                                    fill: (hovered ? ResultTheme.subtleFill : ResultTheme.cardSolid).cgColor,
+                                    stroke: (hovered ? ResultTheme.accent.withAlphaComponent(0.45) : ResultTheme.borderStrong).cgColor)
+            }
+            var leftX: CGFloat = isBorderless ? 10 : (compact ? 7 : 9)
+            if let sym = symbolName {
+                let symPt: CGFloat = compact ? 10.5 : 12.0
+                let w = max(compact ? 12 : 14, GeekTheme.symbolEntry(sym, pointSize: symPt, weight: .medium)?.pointSize.width ?? (compact ? 12 : 14))
+                GeekTheme.drawSymbol(sym, pointSize: symPt, weight: .medium, in: CGRect(x: leftX, y: 0, width: w, height: bounds.height), alpha: 0.92, tint: ResultTheme.accent)
+                leftX += w + (compact ? 4 : 5)
+            }
+            let currentTitle = customDisplayTitle ?? (items.indices.contains(selectedIndex) ? items[selectedIndex] : L("未选择"))
+            GeekTheme.drawText(currentTitle, in: CGRect(x: leftX, y: 0, width: max(24, bounds.width - leftX - (compact ? 17 : 20)), height: bounds.height),
+                               font: .systemFont(ofSize: fontSize, weight: .medium), color: ResultTheme.inkPrimary)
+            ToolbarView.drawSmallChevron(ctx: ctx, x: bounds.width - (compact ? 8.5 : 10), centerY: bounds.midY, active: hovered)
+            ctx.restoreGState()
+            return
+        }
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: 0.6), blur: 1.6, color: GeekTheme.softShadow.cgColor)
         ctx.fillRoundedRect(r, radius: 7.0, color: (hovered ? GeekTheme.controlHover : GeekTheme.controlBg).cgColor)
@@ -270,7 +355,7 @@ final class GeekDropdownPill: NSView {
         GeekTheme.drawText(
             text,
             in: CGRect(x: leftX, y: 0, width: max(20, bounds.width - leftX - 24), height: bounds.height),
-            font: .systemFont(ofSize: 12.5, weight: .medium),
+            font: .systemFont(ofSize: fontSize, weight: .medium),
             color: GeekTheme.inkPrimary
         )
         let chevronTint = hovered ? GeekTheme.inkPrimary : GeekTheme.inkSecondary
@@ -404,7 +489,7 @@ final class GeekInputBox: NSView, NSViewToolTipOwner, SurfaceRefreshable {
         responderObservation = nil
         guard let win = window else { focused = false; return }
         responderObservation = win.observe(\.firstResponder, options: [.initial, .new]) { [weak self] window, _ in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self else { return }
                 if let editor = window.firstResponder as? NSTextView, (editor.delegate as AnyObject?) === self.field {
                     self.focused = true

@@ -308,18 +308,18 @@ final class HotKeyLiveDetective {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let pid = app.processIdentifier
             let name = app.localizedName ?? app.bundleIdentifier ?? L("未知应用")
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.isListening, pid != self.ownPID else { return }
                 self.complete(with: .appTriggered(appName: Self.friendlyOwnerName(name), viaWindow: false))
             }
         }
 
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.checkNewOverlayWindows() }
+            runOnMain { [weak self] in self?.checkNewOverlayWindows() }
         }
 
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.isListening else { return }
                 self.complete(with: .timedOut)
             }
@@ -333,7 +333,7 @@ final class HotKeyLiveDetective {
         guard isListening else { return }
         pendingLocalKeyWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, self.isListening else { return }
                 if let hit = self.findFirstNewWindowOwner() {
                     self.complete(with: .appTriggered(appName: hit, viaWindow: true))

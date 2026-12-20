@@ -135,7 +135,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
         }
         NotificationCenter.default.addObserver(forName: .msnipOpenTranslationSettings, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.openTranslationSettings() }
+            runOnMain { [weak self] in self?.openTranslationSettings() }
         }
         lastObservedAXTrusted = RegionDetector.checkAccessibilityPermission(prompt: false)
         DistributedNotificationCenter.default().addObserver(
@@ -270,7 +270,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     private func setupCallbacks() {
-        hotKeyManager.onTrigger = { [weak self] action in Task { @MainActor in self?.handleGlobalHotKey(action) } }
+        hotKeyManager.onTrigger = { [weak self] action in runOnMain { self?.handleGlobalHotKey(action) } }
         pinManager.onCountChanged = { [weak self] _ in self?.rebuildMenu() }
         pinManager.onSaveImage = { [weak self] img, scale in self?.performInteractiveSave(img: img, scale: scale) }
         pinManager.onQuickSaveImage = { [weak self] img, scale in self?.performQuickSave(img: img, scale: scale) }

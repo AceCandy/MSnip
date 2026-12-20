@@ -211,7 +211,7 @@ public final class SmartClipboardProjectionManager {
             queue: .main
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            Task { @MainActor [weak self] in self?.reprojectIfStillOwned(forApp: app) }
+            runOnMain { [weak self] in self?.reprojectIfStillOwned(forApp: app) }
         }
 
         editorMonitor.onFocusChanged = { [weak self] in self?.handleEditorFocusChanged() }
@@ -450,7 +450,7 @@ public final class SmartClipboardProjectionManager {
         guard let backing = trackedBacking, let box = trackedFileBox else { return }
         let probe: ClipboardConsumptionProbe? = attachProbe
             ? ClipboardConsumptionProbe { [weak self] in
-                Task { @MainActor [weak self] in self?.handleImageConsumedInEditor() }
+                runOnMain { [weak self] in self?.handleImageConsumedInEditor() }
             }
             : nil
         isInternalReproject = true
@@ -460,7 +460,7 @@ public final class SmartClipboardProjectionManager {
             trackedChangeCount = ClipboardImagePromise.write(
                 backing: backing, mode: mode, transient: transient, fileBox: box, probe: probe
             ) { [weak self] in
-                Task { @MainActor [weak self] in
+                runOnMain { [weak self] in
                     guard let self, !self.isInternalReproject, self.transientBorrowDepth == 0 else { return }
                     _ = self.checkOwnershipOrClear()
                 }
@@ -513,7 +513,7 @@ public final class SmartClipboardProjectionManager {
         if let driver = testDriver {
             return driver.scheduleDelay(delay, action: action)
         }
-        let work = DispatchWorkItem { Task { @MainActor in action() } }
+        let work = DispatchWorkItem { runOnMain { action() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         return work
     }

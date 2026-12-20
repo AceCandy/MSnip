@@ -325,7 +325,7 @@ final class TranslationService {
                 polishTone: polishTone,
                 profile: profile,
                 onChunk: onStreamChunk.map { cb in
-                    { @Sendable chunk in Task { @MainActor in cb(chunk) } }
+                    { @Sendable chunk in runOnMain { cb(chunk) } }
                 }
             )
         case .googleFree, .microsoft, .tencent, .baidu, .youdao, .caiyun, .niutrans, .deepl, .customWebhook:
@@ -363,7 +363,7 @@ final class TranslationService {
                 target: target,
                 profile: profile,
                 onPartial: onPartial.map { cb in
-                    { @Sendable parsed in Task { @MainActor in cb(parsed) } }
+                    { @Sendable parsed in runOnMain { cb(parsed) } }
                 }
             )
         case .googleFree, .microsoft, .tencent, .baidu, .youdao, .caiyun, .niutrans, .deepl, .customWebhook:

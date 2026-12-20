@@ -157,7 +157,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         win.appearance = GeekTheme.windowAppearance; win.backgroundColor = GeekTheme.windowBg; win.delegate = self
         if appearanceObserver == nil {
             appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.applyTheme() }
+                runOnMain { [weak self] in self?.applyTheme() }
             }
         }
         win.inlineEditor = inlineEditor
@@ -205,7 +205,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         let d1 = addStudioDiv(in: iBody)
 
         let stSec = addStudioLbl(in: iBody, L("样式"), size: 12, weight: .semibold)
-        let pBar = CollageInlinePresetBar(items: Self.presets.map(\.title) + [L("自定义")], selectedIndex: 1)
+        let pBar = GeekSegmentControl(items: Self.presets.map(\.title) + [L("自定义")], selectedIndex: 1, presentation: .inlinePreset)
         pBar.toolTip = L("留白与圆角")
         pBar.onSelect = { [weak self] idx in
             guard let self else { return }
@@ -275,7 +275,7 @@ final class CollageStudioController: NSObject, NSWindowDelegate, NSTextFieldDele
         let exSec = addStudioLbl(in: iBody, L("导出"), size: 12, weight: .semibold)
         let exCap = NSTextField(labelWithString: ""); exCap.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         iBody.addSubview(exCap)
-        let exQuick = CollageInlinePresetBar(items: CollageExportSizing.quickScales.map { L("%@×", $0 == 0.5 ? "0.5" : String(Int($0))) }, selectedIndex: 1)
+        let exQuick = GeekSegmentControl(items: CollageExportSizing.quickScales.map { L("%@×", $0 == 0.5 ? "0.5" : String(Int($0))) }, selectedIndex: 1, presentation: .inlinePreset)
         exQuick.toolTip = L("0.5× 即截图在屏幕上看起来的大小，适合发聊天和贴文档；放大只增加像素，不会更清晰")
         exQuick.onSelect = { [weak self] idx in
             guard CollageExportSizing.quickScales.indices.contains(idx) else { return }

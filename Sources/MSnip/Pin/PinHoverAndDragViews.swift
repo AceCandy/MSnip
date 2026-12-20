@@ -40,7 +40,7 @@ final class PinHoverCoordinator {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.reconcileSoon(delay: 0.03) }
+            runOnMain { [weak self] in self?.reconcileSoon(delay: 0.03) }
         }
     }
 
@@ -674,76 +674,42 @@ final class PinGlowContainerView: NSView {
             return
         }
 
+        func finishStroke(color: NSColor, width: CGFloat, outset: CGFloat) {
+            ctx.restoreGState()
+            ctx.saveGState()
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(width)
+            ctx.addPath(outerStrokePath(outset: outset)); ctx.strokePath()
+            ctx.restoreGState()
+        }
+
         if activeBlue {
             let eff = max(0.35, s)
             let outerBlur = 3.5 + 8.5 * eff
-            let coreBlur = max(2.0, outerBlur * 0.42)
-            // 1) 宽柔蓝色外光晕
-            ctx.setShadow(
-                offset: .zero,
-                blur: outerBlur,
-                color: NSColor(srgbRed: 0.14, green: 0.50, blue: 1.0, alpha: 0.58 + 0.34 * eff).cgColor
-            )
+            ctx.setShadow(offset: .zero, blur: outerBlur, color: NSColor(srgbRed: 0.14, green: 0.50, blue: 1.0, alpha: 0.58 + 0.34 * eff).cgColor)
             ctx.setFillColor(MSnipUITheme.rgba(0x2E8AFFFF).cgColor)
             ctx.addPath(shapePath); ctx.fillPath()
-            // 2) 贴边高亮蓝光核心层
-            ctx.setShadow(
-                offset: .zero,
-                blur: coreBlur,
-                color: NSColor(srgbRed: 0.28, green: 0.62, blue: 1.0, alpha: 0.78 + 0.18 * eff).cgColor
-            )
+            ctx.setShadow(offset: .zero, blur: max(2.0, outerBlur * 0.42), color: NSColor(srgbRed: 0.28, green: 0.62, blue: 1.0, alpha: 0.78 + 0.18 * eff).cgColor)
             ctx.addPath(shapePath); ctx.fillPath()
-            ctx.restoreGState()
-
-            // 3) 精致 1pt 亮蓝外描边（与圆角同心贴合）
-            ctx.saveGState()
-            ctx.setStrokeColor(MSnipUITheme.rgba(0x52A8FFEB).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(outerStrokePath(outset: 0.5)); ctx.strokePath()
-            ctx.restoreGState()
+            finishStroke(color: MSnipUITheme.rgba(0x52A8FFEB), width: 1.0, outset: 0.5)
             return
         }
 
         if isGhostMode {
-            let blur = max(3.5, 2.5 + 6.0 * s)
-            ctx.setShadow(
-                offset: .zero,
-                blur: blur,
-                color: MSnipUITheme.rgba(0x338AFF73).cgColor
-            )
+            ctx.setShadow(offset: .zero, blur: max(3.5, 2.5 + 6.0 * s), color: MSnipUITheme.rgba(0x338AFF73).cgColor)
             ctx.setFillColor(NSColor.white.cgColor)
             ctx.addPath(shapePath); ctx.fillPath()
-            ctx.restoreGState()
-            ctx.saveGState()
-            ctx.setStrokeColor(MSnipUITheme.rgba(0x4C9EFF8C).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.addPath(outerStrokePath(outset: 0.5)); ctx.strokePath()
-            ctx.restoreGState()
+            finishStroke(color: MSnipUITheme.rgba(0x4C9EFF8C), width: 1.0, outset: 0.5)
             return
         }
 
         // 默认静置态：淡淡发光白边 + 柔和环境分离影（紧贴圆角弧线，深色桌面通透微光、浅色网页边界清晰）
         let blur = 3.0 + 8.6 * s
-        ctx.setShadow(
-            offset: .zero,
-            blur: blur * 0.85,
-            color: NSColor.black.withAlphaComponent(0.20 + 0.16 * s).cgColor
-        )
+        ctx.setShadow(offset: .zero, blur: blur * 0.85, color: NSColor.black.withAlphaComponent(0.20 + 0.16 * s).cgColor)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.addPath(shapePath); ctx.fillPath()
-
-        ctx.setShadow(
-            offset: .zero,
-            blur: blur,
-            color: NSColor.white.withAlphaComponent(0.46 + 0.44 * s).cgColor
-        )
+        ctx.setShadow(offset: .zero, blur: blur, color: NSColor.white.withAlphaComponent(0.46 + 0.44 * s).cgColor)
         ctx.addPath(shapePath); ctx.fillPath()
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.32 + 0.36 * s).cgColor)
-        ctx.setLineWidth(0.85)
-        ctx.addPath(outerStrokePath(outset: 0.45)); ctx.strokePath()
-        ctx.restoreGState()
+        finishStroke(color: NSColor.white.withAlphaComponent(0.32 + 0.36 * s), width: 0.85, outset: 0.45)
     }
 }

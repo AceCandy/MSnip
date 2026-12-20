@@ -159,8 +159,8 @@ enum GeekAccessibility {
                 }
                 let children = seg.accessibilityChildren() as? [GeekActionAXItem] ?? []
                 if !children.allSatisfy({ $0.isAccessibilityEnabled() }) { failures.append("\(place(seg)): selectable segment reported disabled") }
-            case let button as OCRPillButton where !button.isHiddenOrHasHiddenAncestor:
-                if !button.isAccessibilityElement() || button.accessibilityRole() != .button || name(of: button) == nil {
+            case let button as GeekButton where button.usesResultStyle:
+                if !button.isHiddenOrHasHiddenAncestor, (!button.isAccessibilityElement() || button.accessibilityRole() != .button || name(of: button) == nil) {
                     failures.append("OCR: button not exposed with a name: \(button.title)")
                 }
             case let box as GeekInputBox:
@@ -197,7 +197,7 @@ enum GeekAccessibility {
         button.isEnabled = false; button.keyDown(with: space); _ = button.accessibilityPerformPress()
         if clicks != 2 { failures.append("Button: Space and VoiceOver press should click only while enabled (got \(clicks))") }
 
-        let copy = OCRPillButton(title: "Copy")
+        let copy = OCRPillButton(title: "Copy", height: 28)
         var copied = 0
         copy.onClick = { copied += 1 }
         let pressed = copy.accessibilityPerformPress()
@@ -271,14 +271,24 @@ extension GeekCustomDrawView {
 }
 
 extension GeekButton {
-    override var acceptsFirstResponder: Bool { isEnabled && GeekAccessibility.acceptsKeyboardFocus }
-    override var canBecomeKeyView: Bool { isEnabled && GeekAccessibility.canBecomeKeyView(self) }
-    override func becomeFirstResponder() -> Bool { GeekAccessibility.didBecomeFocused(self, super.becomeFirstResponder()) }
+    private var canActivate: Bool { isEnabled && (!usesResultStyle || onClick != nil) }
+    override var acceptsFirstResponder: Bool { canActivate && GeekAccessibility.acceptsKeyboardFocus }
+    override var canBecomeKeyView: Bool { canActivate && GeekAccessibility.canBecomeKeyView(self) }
+    override func becomeFirstResponder() -> Bool {
+        usesResultStyle ? super.becomeFirstResponder() : GeekAccessibility.didBecomeFocused(self, super.becomeFirstResponder())
+    }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { GeekAccessibility.fillRoundedMask(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7) }
+    override func drawFocusRingMask() {
+        let inset: CGFloat = usesResultStyle ? 1 : 0.5
+        GeekAccessibility.fillRoundedMask(bounds.insetBy(dx: inset, dy: inset), radius: usesResultStyle ? 6 : 7)
+    }
     override func keyDown(with event: NSEvent) {
         guard GeekAccessibility.isActivationKey(event) else { return super.keyDown(with: event) }
-        if isEnabled { onClick?() }
+        if usesResultStyle {
+            if !event.isARepeat { _ = activate() }
+        } else if isEnabled {
+            onClick?()
+        }
     }
 
     override func isAccessibilityElement() -> Bool { true }
@@ -288,77 +298,70 @@ extension GeekButton {
         return title.isEmpty ? toolTip : title
     }
     override func accessibilityHelp() -> String? {
-        super.accessibilityHelp() ?? ((title.isEmpty || toolTip == title) ? nil : toolTip)
+        if usesResultStyle { return toolTip == accessibilityLabel() ? nil : toolTip }
+        return super.accessibilityHelp() ?? ((title.isEmpty || toolTip == title) ? nil : toolTip)
     }
-    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    override func isAccessibilityEnabled() -> Bool { canActivate }
     override func accessibilityPerformPress() -> Bool {
+        if usesResultStyle { return activate() }
         guard isEnabled else { return false }
         onClick?()
         return true
     }
 }
 
-// MARK: - 识字与翻译结果按钮
-
-extension OCRPillButton {
-    override var acceptsFirstResponder: Bool { onClick != nil && GeekAccessibility.acceptsKeyboardFocus }
-    override var canBecomeKeyView: Bool { onClick != nil && GeekAccessibility.canBecomeKeyView(self) }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { GeekAccessibility.fillRoundedMask(bounds.insetBy(dx: 1, dy: 1), radius: 6) }
-    override func keyDown(with event: NSEvent) {
-        guard GeekAccessibility.isActivationKey(event) else { return super.keyDown(with: event) }
-        if !event.isARepeat { _ = activate() }
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? {
-        if let label = super.accessibilityLabel(), !label.isEmpty { return label }
-        return title.isEmpty ? toolTip : title
-    }
-    override func accessibilityHelp() -> String? { toolTip == accessibilityLabel() ? nil : toolTip }
-    override func isAccessibilityEnabled() -> Bool { onClick != nil }
-    override func accessibilityPerformPress() -> Bool { activate() }
-}
-
 /// 轻量可点击辅助功能代理子项的宿主协议（避免为每个子项分配多个捕获闭包）
 protocol GeekAXItemOwner: AnyObject {
+    func axIsElement(at index: Int, id: String?) -> Bool
+    func axRole(at index: Int) -> NSAccessibility.Role?
     func axLabel(at index: Int) -> String?
+    func axHelp(at index: Int) -> String?
     func axEnabled(at index: Int) -> Bool
     func axFocused(at index: Int) -> Bool?
     func axValue(at index: Int) -> Any?
     func axFrame(at index: Int) -> NSRect
     func axPress(at index: Int) -> Bool
+    func axCustomActions(at index: Int, id: String?) -> [NSAccessibilityCustomAction]?
 }
 
 extension GeekAXItemOwner {
+    func axIsElement(at index: Int, id: String?) -> Bool { true }
+    func axRole(at index: Int) -> NSAccessibility.Role? { nil }
+    func axHelp(at index: Int) -> String? { nil }
     func axEnabled(at index: Int) -> Bool { true }
     func axFocused(at index: Int) -> Bool? { nil }
     func axValue(at index: Int) -> Any? { nil }
+    func axCustomActions(at index: Int, id: String?) -> [NSAccessibilityCustomAction]? { nil }
 }
 
-/// 轻量可点击辅助功能代理子项（划词动作按钮、分段单选段、数值步进按钮与拼图色板格共用）
+/// 轻量可点击辅助功能代理子项（划词动作按钮、分段单选段、数值步进按钮、选项列表项与拼图色板格共用）
 final class GeekActionAXItem: NSAccessibilityElement {
     private weak var ownerView: (NSView & GeekAXItemOwner)?
     private let role: NSAccessibility.Role
     private let index: Int
+    private let itemID: String?
 
-    init(parent: NSView & GeekAXItemOwner, role: NSAccessibility.Role, index: Int) {
+    init(parent: NSView & GeekAXItemOwner, role: NSAccessibility.Role, index: Int, id: String? = nil) {
         self.ownerView = parent
         self.role = role
         self.index = index
+        self.itemID = id
         super.init()
     }
 
-    override func isAccessibilityElement() -> Bool { true }
+    override func isAccessibilityElement() -> Bool { ownerView?.axIsElement(at: index, id: itemID) ?? false }
     override func accessibilityParent() -> Any? { ownerView }
-    override func accessibilityRole() -> NSAccessibility.Role? { role }
-    override func accessibilityLabel() -> String? { ownerView?.axLabel(at: index) }
-    override func isAccessibilityEnabled() -> Bool { ownerView?.axEnabled(at: index) ?? false }
+    override func accessibilityRole() -> NSAccessibility.Role? { ownerView?.axRole(at: index) ?? role }
+    override func accessibilityLabel() -> String? { isAccessibilityElement() ? ownerView?.axLabel(at: index) : nil }
+    override func accessibilityHelp() -> String? { isAccessibilityElement() ? ownerView?.axHelp(at: index) : nil }
+    override func isAccessibilityEnabled() -> Bool { isAccessibilityElement() && (ownerView?.axEnabled(at: index) ?? false) }
     override func isAccessibilityFocused() -> Bool { ownerView?.axFocused(at: index) ?? super.isAccessibilityFocused() }
-    override func accessibilityValue() -> Any? { ownerView?.axValue(at: index) }
-    override func accessibilityFrame() -> NSRect { ownerView?.axFrame(at: index) ?? .zero }
+    override func accessibilityValue() -> Any? { isAccessibilityElement() ? ownerView?.axValue(at: index) : nil }
+    override func accessibilityFrame() -> NSRect { isAccessibilityElement() ? (ownerView?.axFrame(at: index) ?? .zero) : .zero }
     override func accessibilityPerformPress() -> Bool { isAccessibilityEnabled() && (ownerView?.axPress(at: index) ?? false) }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        isAccessibilityElement() ? ownerView?.axCustomActions(at: index, id: itemID) : nil
+    }
 }
 
 // MARK: - 分段（单选组）

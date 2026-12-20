@@ -290,7 +290,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         relayoutContent(autoAdjustHeight: false)
 
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
+            runOnMain { [weak self] in self?.applyWindowTheme(dark: ResultWindowChrome.prefersDarkAppearance) }
         }
     }
 
@@ -336,7 +336,7 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
         guard !isPinned, !isSuppressingAutoClose else { return }
         pendingAutoCloseWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, !self.isPinned, !self.isSuppressingAutoClose,
                       let win = self.window, win.isVisible, !win.isKeyWindow,
                       !LanguagePickerPopover.shared.isShown,

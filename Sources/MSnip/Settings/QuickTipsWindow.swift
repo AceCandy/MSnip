@@ -227,7 +227,7 @@ final class QuickTipsWindowController: NSObject, NSWindowDelegate, ReleasableWin
 
         window = win
         appearanceObserver = NotificationCenter.default.addObserver(forName: .msnipAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.applyAppearance() }
+            runOnMain { [weak self] in self?.applyAppearance() }
         }
     }
 

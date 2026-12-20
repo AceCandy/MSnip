@@ -205,7 +205,7 @@ public struct DetectedBarcode: Equatable, Sendable {
             }
             if !isSpatialDup { kept.append(normalized) }
         }
-        return kept.sorted { a, b in
+        return kept.compactSorted { a, b in
             if abs(a.box.maxY - b.box.maxY) > 0.06 { return a.box.maxY > b.box.maxY }
             return a.box.minX < b.box.minX
         }

@@ -46,7 +46,7 @@ extension OCRResultController {
         guard !isPinned, !isSuppressingAutoClose else { return }
         pendingAutoCloseWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
+            runOnMain { [weak self] in
                 guard let self, !self.isPinned, !self.isSuppressingAutoClose,
                       let win = self.window, win.isVisible, !win.isKeyWindow,
                       win.attachedSheet == nil,
@@ -62,9 +62,10 @@ extension OCRResultController {
     }
 
     func buildOCREngineControls(in container: NSView) {
-        let engPill = LightDropdownPill(symbol: "text.viewfinder", items: OCREngineKind.allCases.map(\.shortName))
+        let engPill = GeekDropdownPill(symbol: "text.viewfinder", items: OCREngineKind.allCases.map(\.shortName), style: .result)
         engPill.fontSize = 10.5
         engPill.toolTip = L("快速切换文字识别引擎（Apple 离线 / AI 视觉 / 百度 / 腾讯 / 有道 / 自定义 HTTP）")
+        engPill.setAccessibilityLabel(L("默认识字引擎"))
         engPill.onSelect = { [weak self] idx in
             guard let self, OCREngineKind.allCases.indices.contains(idx), let img = self.currentCGImage else { return }
             self.selectedOCREngine = OCREngineKind.allCases[idx]
@@ -78,7 +79,7 @@ extension OCRResultController {
 
         if ocrConfigObserver == nil {
             ocrConfigObserver = NotificationCenter.default.addObserver(forName: .msnipOCRLatexConfigChanged, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                runOnMain { [weak self] in
                     guard let self else { return }
                     self.selectedOCREngine = OCRRecognitionConfig.load().engineKind
                     self.ocrEnginePill?.selectedIndex = OCREngineKind.allCases.firstIndex(of: self.selectedOCREngine) ?? 0
@@ -215,7 +216,7 @@ extension OCRResultController {
         card.addSubview(hdr)
         self.transHeaderLabel = hdr
 
-        let srcPill = LightDropdownPill()
+        let srcPill = GeekDropdownPill(style: .result)
         srcPill.fontSize = 10.5
         srcPill.customDisplayTitle = (selectedSourceLang ?? .auto).shortDisplayName
         srcPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
@@ -253,7 +254,7 @@ extension OCRResultController {
         card.addSubview(swapBtn)
         self.swapLangBtn = swapBtn
 
-        let langPill = LightDropdownPill()
+        let langPill = GeekDropdownPill(style: .result)
         langPill.fontSize = 10.5
         langPill.customDisplayTitle = TranslationService.shared.settings.targetLang.shortDisplayName
         langPill.toolTip = L("选择目标语种或输入自定义风格")
@@ -273,7 +274,7 @@ extension OCRResultController {
         card.addSubview(langPill)
         self.targetLangPill = langPill
 
-        let engPill = LightDropdownPill(symbol: "cpu")
+        let engPill = GeekDropdownPill(symbol: "cpu", style: .result)
         engPill.fontSize = 10.5
         engPill.toolTip = L("切换当前翻译引擎")
         engPill.setAccessibilityLabel(L("翻译引擎"))
@@ -498,49 +499,21 @@ extension OCRResultController {
     #endif
 }
 
-// MARK: - 结果浮窗自定义按钮与控件
+// MARK: - 结果浮窗自定义按钮样式（复用 GeekButton，避免重复 AppKit 子类与无障碍样板）
 
-/// OCR 与翻译对照窗使用的清爽浅色白底胶囊按钮（支持高亮激活态、主色调 CTA 态及手指光标）
-final class OCRPillButton: NSView {
-    var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var symbolName: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var isBorderless = false { didSet { needsDisplay = true } }
-    var shortcutHint: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var isToggledOn: Bool = false { didSet { needsDisplay = true } }
-    var isPrimaryAccent: Bool = false { didSet { needsDisplay = true } }
-    var pillHeight: CGFloat = 28 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var fontSize: CGFloat = 12 { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var onClick: (() -> Void)?
+typealias OCRPillButton = GeekButton
 
-    private var hovered = false
-    private var hoverToolTip: String?
-
-    override var toolTip: String? {
-        get { hoverToolTip }
-        set {
-            hoverToolTip = newValue
-            super.toolTip = nil
-            if hovered { FloatingTooltipHUD.show(newValue, anchorRectInView: bounds, of: self) }
-        }
-    }
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    init(title: String, symbol: String? = nil, primary: Bool = false, height: CGFloat = 28, fontSize: CGFloat = 12) {
-        self.title = title
-        self.symbolName = symbol
+extension GeekButton {
+    convenience init(title: String, symbol: String? = nil, primary: Bool = false, height: CGFloat, fontSize: CGFloat = 12) {
+        self.init(title: title, symbol: symbol, style: primary ? .primary : .subtle)
+        self.usesResultStyle = true
+        self.acceptsInactiveClick = true
         self.isPrimaryAccent = primary
         self.pillHeight = height
         self.fontSize = fontSize
-        super.init(frame: .zero)
     }
 
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override var intrinsicContentSize: NSSize {
+    var resultIntrinsicContentSize: NSSize {
         if let shortcutHint {
             let label = GeekTheme.measureTextWidth(title, font: .systemFont(ofSize: fontSize, weight: .semibold))
             let keys = GeekTheme.measureTextWidth(shortcutHint, font: .systemFont(ofSize: 10, weight: .medium))
@@ -560,50 +533,7 @@ final class OCRPillButton: NSView {
         return NSSize(width: ceil(tw + iconW + hPad), height: pillHeight)
     }
 
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea()
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        needsDisplay = true
-        FloatingTooltipHUD.show(hoverToolTip, anchorRectInView: bounds, of: self)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        needsDisplay = true
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func mouseDown(with event: NSEvent) { _ = activate() }
-
-    func activate() -> Bool {
-        guard let onClick, !isHiddenOrHasHiddenAncestor else { return false }
-        FloatingTooltipHUD.hide(for: self)
-        onClick()
-        return true
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            hovered = false
-            FloatingTooltipHUD.hide(for: self)
-        }
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        hovered = false
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    func drawResultPill(in ctx: CGContext) {
         let cornerR: CGFloat = pillHeight <= 20 ? 5.0 : (pillHeight <= 24 ? 5.5 : 7.0)
         let r = bounds.insetBy(dx: 0.5, dy: 0.5)
 

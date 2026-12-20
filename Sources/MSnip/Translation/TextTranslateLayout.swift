@@ -45,7 +45,7 @@ extension TextTranslateWindowController {
         root.addSubview(languageGroup)
         root.addSubview(engineGroup)
         root.addSubview(polishToneBar)
-        sourceLangPill = LightDropdownPill()
+        sourceLangPill = GeekDropdownPill(style: .result)
         sourceLangPill.fontSize = 11
         sourceLangPill.toolTip = L("选择源语种（默认自动检测；手动指定可避免短词误判）")
         sourceLangPill.setAccessibilityLabel(L("源语种"))
@@ -64,7 +64,7 @@ extension TextTranslateWindowController {
 
         swapLangBtn = ResultWindowChrome.addPill(symbol: "arrow.left.arrow.right", height: 22, tip: L("互换源语种与目标语种"), a11y: L("互换语种"), in: root) { [weak self] in self?.swapLanguages() }
 
-        targetLangPill = LightDropdownPill()
+        targetLangPill = GeekDropdownPill(style: .result)
         targetLangPill.fontSize = 11
         targetLangPill.toolTip = L("选择目标语种或输入自定义风格")
         targetLangPill.setAccessibilityLabel(L("目标语种"))
@@ -82,7 +82,7 @@ extension TextTranslateWindowController {
         }
         root.addSubview(targetLangPill)
 
-        enginePill = LightDropdownPill()
+        enginePill = GeekDropdownPill(style: .result)
         enginePill.fontSize = 11
         enginePill.toolTip = L("切换当前翻译引擎（点击右侧图标可勾选多引擎并行对照）")
         enginePill.setAccessibilityLabel(L("翻译引擎"))

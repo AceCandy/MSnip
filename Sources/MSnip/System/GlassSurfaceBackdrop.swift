@@ -479,7 +479,7 @@ final class MSnipGlassCompanion {
 @MainActor
 final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
     private let shadowHolder = NSView()
-    private let backdrop: MSnipGlassBackdropView
+    private var backdrop: MSnipGlassBackdropView!
     private let cardRectProvider: () -> CGRect
     private let radiusProvider: () -> CGFloat
 
@@ -495,20 +495,27 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
     ) {
         self.cardRectProvider = cardRectProvider
         self.radiusProvider = radiusProvider
+        super.init(frame: frame)
+        installHost(content: content, role: role, isInteractiveGlass: isInteractiveGlass)
+    }
+
+    /// 独立非内联装配入口：避免 SIL 把 4 处不同卡片闭包传播进 `init` 并复制四份构造代码
+    @inline(never)
+    private func installHost(content: NSView, role: MSnipGlassRole, isInteractiveGlass: Bool?) {
         let r = cardRectProvider()
         let cr = radiusProvider()
-        self.backdrop = MSnipGlassBackdropView(
+        let bd = MSnipGlassBackdropView(
             frame: NSRect(origin: .zero, size: r.size),
             role: role,
             cornerRadius: cr,
             isInteractiveGlass: isInteractiveGlass
         )
-        super.init(frame: frame)
+        self.backdrop = bd
         shadowHolder.frame = r
         shadowHolder.wantsLayer = true
         shadowHolder.layer?.masksToBounds = false
-        backdrop.autoresizingMask = [.width, .height]
-        shadowHolder.addSubview(backdrop)
+        bd.autoresizingMask = [.width, .height]
+        shadowHolder.addSubview(bd)
         addSubview(shadowHolder)
         content.frame = bounds
         content.autoresizingMask = [.width, .height]

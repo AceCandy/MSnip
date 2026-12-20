@@ -87,16 +87,25 @@ public enum MediaClipExporter {
     }
 
     /// 检测 MP4 是否包含音轨
+    /// 使用非废弃 ObjC 回调版 `loadTracks(withMediaType:completionHandler:)`，避免 Swift 并发 `load(.tracks)` 的 back-deployment 桩膨胀
+    @inline(never)
+    public static func loadTracks(_ asset: AVAsset, mediaType: AVMediaType) async -> [AVAssetTrack] {
+        await withCheckedContinuation { cont in
+            asset.loadTracks(withMediaType: mediaType) { tracks, _ in
+                cont.resume(returning: tracks ?? [])
+            }
+        }
+    }
+
     public static func hasAudioTrack(url: URL) async -> Bool {
         let asset = AVURLAsset(url: url)
-        let tracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
-        return !tracks.isEmpty
+        return !(await loadTracks(asset, mediaType: .audio)).isEmpty
     }
 
     /// 读取视频原始像素尺寸（自动应用旋转矩阵）
     public static func videoPixelSize(url: URL) async -> CGSize? {
         let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+        guard let track = await loadTracks(asset, mediaType: .video).first,
               let natural = try? await track.load(.naturalSize),
               let tx = try? await track.load(.preferredTransform) else { return nil }
         let transformed = CGRect(origin: .zero, size: natural).applying(tx)
@@ -210,14 +219,14 @@ public enum MediaClipExporter {
             if let done = await runExportSession(exp, outputURL: outputURL, logFailure: false) { return done }
         }
 
-        guard let allTracks = try? await asset.load(.tracks),
-              let srcVideo = allTracks.first(where: { $0.mediaType == .video }) else {
+        guard let srcVideo = await loadTracks(asset, mediaType: .video).first else {
             MSnipLog.error(.recording, "MP4 edit export failed: missing video track")
             return nil
         }
-        let srcAudios = plan.muteAudio ? [] : allTracks.filter { $0.mediaType == .audio }
-        let (srcNatural, srcTransform, srcFPS) = (try? await srcVideo.load(.naturalSize, .preferredTransform, .nominalFrameRate))
-            ?? (CGSize(width: 640, height: 360), .identity, Float(30.0))
+        let srcAudios = plan.muteAudio ? [] : await loadTracks(asset, mediaType: .audio)
+        let srcNatural = (try? await srcVideo.load(.naturalSize)) ?? CGSize(width: 640, height: 360)
+        let srcTransform = (try? await srcVideo.load(.preferredTransform)) ?? .identity
+        let srcFPS = (try? await srcVideo.load(.nominalFrameRate)) ?? Float(30.0)
         guard let exp = buildEditedExportSession(
             srcVideo: srcVideo, srcAudios: srcAudios,
             srcNatural: srcNatural, srcTransform: srcTransform, srcFPS: srcFPS,

@@ -77,124 +77,41 @@ final class TextCardView: NSView {
     }
 }
 
-/// 顶栏保留分段胶囊。带标签的润色风格直接画在引擎底板上，标签和分隔线不参与选项命中。
-final class TextTranslateSegmentBar: GeekSegmentedView {
-    struct Option {
-        let title: String
-        let toolTip: String
+/// 顶栏保留分段胶囊，复用 `GeekSegmentControl(presentation: .resultBar)` 避免重复分段子类。
+typealias TextTranslateSegmentBar = GeekSegmentControl
+
+extension GeekSegmentControl {
+    convenience init(options: [Option], height: CGFloat = 20, inlineLabel: String? = nil) {
+        self.init(
+            items: options.map(\.title),
+            selectedIndex: 0,
+            presentation: .resultBar,
+            toolTips: options.map(\.toolTip),
+            resultBarHeight: height,
+            inlineLabel: inlineLabel
+        )
     }
 
-    private let titles: [String]
-    private let toolTips: [String]
-    override var segmentTitles: [String] { titles }
-    override var selectedIndex: Int { didSet { if oldValue != selectedIndex { needsDisplay = true } } }
-    private let inlineLabel: String?
-    private let labelWidth: CGFloat
-    private let optionWidths: [CGFloat]
-    private let optionsWidth: CGFloat
-    private var dividerWidth: CGFloat { inlineLabel == nil ? 0 : 10 }
-    private let barHeight: CGFloat
-    private var slotSize: NSSize = .zero
-    private var slots: [CGRect] = []
-
-    private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
-    private var optionsRect: CGRect {
-        CGRect(x: labelWidth, y: 0, width: max(0, bounds.width - labelWidth - dividerWidth), height: bounds.height)
-    }
-
-    override var isFlipped: Bool { true }
-    override var focusRingMaskBounds: NSRect { optionsRect }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(optionsRect, cursor: .pointingHand) }
-
-    init(options: [Option], height: CGFloat = 20, inlineLabel: String? = nil) {
-        titles = options.map(\.title)
-        toolTips = options.map(\.toolTip)
-        self.barHeight = height
-        self.inlineLabel = inlineLabel
-        labelWidth = inlineLabel.map { max(40, ceil(GeekTheme.measureTextWidth($0, font: .systemFont(ofSize: 10.5))) + 14) } ?? 0
-        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        optionWidths = options.map { ceil(GeekTheme.measureTextWidth($0.title, font: font)) + 14 }
-        optionsWidth = optionWidths.reduce(0, +)
-        super.init(selectedIndex: 0)
-        setAccessibilityLabel(inlineLabel ?? L("文本翻译"))
-    }
-
-    @available(*, unavailable)
-    required convenience init?(coder: NSCoder) { fatalError() }
-
-    override var intrinsicContentSize: NSSize {
-        let width = inlineLabel == nil ? optionsWidth + 4 : max(124, optionsWidth + 4)
-        return NSSize(width: labelWidth + width + dividerWidth, height: barHeight)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshBoundsTrackingArea(mouseMoved: true)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        updateHover(at: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        updateHover(at: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hoveredIndex = nil
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        hoveredIndex = nil
-        FloatingTooltipHUD.hide(for: self)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        FloatingTooltipHUD.hide(for: self)
-        let pt = convert(event.locationInWindow, from: nil)
-        if let idx = segmentRects().firstIndex(where: { $0.contains(pt) }) { selectSegment(idx) }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil { hoveredIndex = nil; FloatingTooltipHUD.hide(for: self) }
-    }
-
-    private func updateHover(at pt: NSPoint) {
-        let slots = segmentRects()
-        hoveredIndex = slots.firstIndex(where: { $0.contains(pt) })
-        if let idx = hoveredIndex {
-            FloatingTooltipHUD.show(toolTips[idx], anchorRectInView: slots[idx], of: self)
-        } else {
-            FloatingTooltipHUD.hide(for: self)
-        }
-    }
-
-    override func segmentRects() -> [CGRect] {
+    func resultSegmentRects() -> [CGRect] {
         // 标题在创建后不变。尺寸没变时，悬停、绘制与旁白直接复用同一组位置。
-        if slotSize == bounds.size { return slots }
-        slotSize = bounds.size
-        let area = optionsRect
+        if resultSlotSize == bounds.size { return resultSlots }
+        resultSlotSize = bounds.size
+        let area = resultOptionsRect
         let avail = max(0, area.width - 4)
         var x = area.minX + 2
-        slots.removeAll(keepingCapacity: true)
-        for (i, rw) in optionWidths.enumerated() {
-            let w = (i == optionWidths.count - 1) ? max(0, area.maxX - 2 - x) : round(avail * (rw / optionsWidth))
-            slots.append(CGRect(x: x, y: 2, width: w, height: max(0, bounds.height - 4)))
+        resultSlots.removeAll(keepingCapacity: true)
+        for (i, rw) in resultOptionWidths.enumerated() {
+            let w = (i == resultOptionWidths.count - 1) ? max(0, area.maxX - 2 - x) : round(avail * (rw / resultOptionsWidth))
+            resultSlots.append(CGRect(x: x, y: 2, width: w, height: max(0, bounds.height - 4)))
             x += w
         }
-        return slots
+        return resultSlots
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    func drawResultBar(in ctx: CGContext) {
         ctx.saveGState()
         if let inlineLabel {
-            GeekTheme.drawText(inlineLabel, in: CGRect(x: 11, y: 0, width: labelWidth - 14, height: bounds.height),
+            GeekTheme.drawText(inlineLabel, in: CGRect(x: 11, y: 0, width: resultLabelWidth - 14, height: bounds.height),
                                font: .systemFont(ofSize: 10.5), color: ResultTheme.inkMuted.withAlphaComponent(0.94), align: .center)
             ctx.setFillColor(ResultTheme.borderStrong.cgColor)
             ctx.fill(CGRect(x: bounds.maxX - 3, y: bounds.midY - 6, width: 1, height: 12))
@@ -204,16 +121,16 @@ final class TextTranslateSegmentBar: GeekSegmentedView {
 
         for (i, rect) in segmentRects().enumerated() {
             let active = (i == selectedIndex)
-            if inlineLabel != nil && (active || hoveredIndex == i) {
+            if inlineLabel != nil && (active || hoveredIdx == i) {
                 let fill = active ? ResultTheme.accent.withAlphaComponent(0.12) : ResultTheme.inkPrimary.withAlphaComponent(0.06)
                 ctx.fillRoundedRect(rect, radius: 5, color: fill.cgColor)
             } else if active {
                 ctx.drawRoundedRect(rect, radius: 4.0, fill: ResultTheme.cardSolid.cgColor, stroke: ResultTheme.borderStrong.cgColor, lineWidth: 0.75)
-            } else if hoveredIndex == i {
+            } else if hoveredIdx == i {
                 ctx.fillRoundedRect(rect, radius: 4.0, color: ResultTheme.activeSoftFill.withAlphaComponent(0.35).cgColor)
             }
             GeekTheme.drawText(
-                titles[i],
+                items[i],
                 in: rect.insetBy(dx: 2, dy: 0),
                 font: .systemFont(ofSize: 10.5, weight: active ? .semibold : .medium),
                 color: active ? ResultTheme.accent : ResultTheme.inkSecondary,

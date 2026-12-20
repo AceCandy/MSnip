@@ -197,25 +197,32 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     ) {
         if shouldConsumeToggleBounce(for: anchor) { return }
         resetState()
-        self.isDark = dark
-        self.isMultiSelect = true
-        self.reordersAllItems = reordersAllItems
-        self.showLeadingGutter = true
-        self.maxSelectionCount = maxSelection
-        self.headerTitle = headerTitle
-        self.headerSubtitle = headerSubtitle
-        self.emptyMessage = L("暂无可用选项")
-        self.isSearchable = false
         self.itemsProvider = itemsProvider
         self.footerProvider = footerProvider
-        self.allItems = itemsProvider()
-        self.currentFooter = footerProvider?()
-        self.hasFooterSlot = (footerProvider != nil)
         self.onToggleMulti = onToggle
         self.onBatchToggleMulti = onBatchToggle
         self.onReorderMulti = onReorder
         self.onDidClose = onDidClose
-        self.maxListHeight = 310
+        presentMultiSelect(
+            anchoredTo: anchor, preferredEdge: preferredEdge, dark: dark,
+            headerTitle: headerTitle, headerSubtitle: headerSubtitle,
+            maxSelection: maxSelection, reordersAllItems: reordersAllItems,
+            minWidth: minWidth, maxWidth: maxWidth
+        )
+    }
+
+    @inline(never)
+    private func presentMultiSelect(
+        anchoredTo anchor: NSView, preferredEdge: NSRectEdge, dark: Bool,
+        headerTitle: String, headerSubtitle: String?, maxSelection: Int?,
+        reordersAllItems: Bool, minWidth: CGFloat, maxWidth: CGFloat
+    ) {
+        isDark = dark; isMultiSelect = true; self.reordersAllItems = reordersAllItems
+        showLeadingGutter = true; maxSelectionCount = maxSelection
+        self.headerTitle = headerTitle; self.headerSubtitle = headerSubtitle
+        emptyMessage = L("暂无可用选项"); isSearchable = false
+        allItems = itemsProvider?() ?? []; currentFooter = footerProvider?()
+        hasFooterSlot = (footerProvider != nil); maxListHeight = 310
         present(anchoredTo: anchor, preferredEdge: preferredEdge, minWidth: minWidth, maxWidth: maxWidth)
     }
 
