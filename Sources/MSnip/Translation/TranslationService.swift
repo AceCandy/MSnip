@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MSnipCore
+import NaturalLanguage
 
 /// 统一翻译调度中心：
 /// 负责路由 macOS 原生免费离线模型、通用大模型流式接口及国内/国际主流云翻译，并支持主备引擎自动容灾回退与连通性测速。
@@ -38,6 +39,7 @@ final class TranslationService {
     }
 
     private(set) var settings: TranslationSettingsConfig
+    private var reverseLanguageMemory = ReplaceReverseLanguageMemory()
 
     var onSettingsChanged: (() -> Void)?
 
@@ -369,5 +371,67 @@ final class TranslationService {
         case .googleFree, .microsoft, .tencent, .baidu, .youdao, .caiyun, .niutrans, .deepl, .customWebhook:
             return try await CloudAPITranslator.translateLines(lines: lines, source: source, target: target, profile: profile)
         }
+    }
+
+    static func appMemoryKey(for app: NSRunningApplication?) -> String? {
+        guard let app, !app.isTerminated,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
+        if let bid = app.bundleIdentifier, !bid.isEmpty { return bid }
+        return "pid:\(app.processIdentifier)"
+    }
+
+    static func appMemoryKey(forPID pid: pid_t?) -> String? {
+        guard let pid, pid > 0 else { return nil }
+        return appMemoryKey(for: NSRunningApplication(processIdentifier: pid))
+    }
+
+    /// 检测一段文本的高置信度语言代码，供「按上次译文反译」记录与草稿语种比对复用
+    static func detectReliableSourceLanguage(
+        text: String,
+        explicitSource: TranslationSourceLang = .auto
+    ) -> String? {
+        if let explicit = explicitSource.appleIdentifier { return explicit }
+        let sample = String(text.prefix(600))
+        if let fast = TranslationTargetLang.fastDetectLanguage(sample) { return fast }
+        guard let threshold = ReplaceReverseLanguageMemory.nlDetectionConfidenceThreshold(for: sample) else {
+            return nil
+        }
+        let normalized = TranslationTargetLang.normalizedForLanguageDetection(sample)
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(normalized.isEmpty ? sample : normalized)
+        guard let dom = recognizer.dominantLanguage, dom != .undetermined,
+              (recognizer.languageHypotheses(withMaximum: 1)[dom] ?? 0) >= threshold else {
+            return nil
+        }
+        switch dom {
+        case .simplifiedChinese:  return "zh-Hans"
+        case .traditionalChinese: return "zh-Hant"
+        default:                  return dom.rawValue
+        }
+    }
+
+    func recordReadTranslation(
+        appKey: String?,
+        sourceText: String,
+        explicitSource: TranslationSourceLang = .auto
+    ) {
+        guard let appKey, !appKey.isEmpty else { return }
+        let code = Self.detectReliableSourceLanguage(text: sourceText, explicitSource: explicitSource)
+        reverseLanguageMemory.record(appKey: appKey, detectedSourceCode: code)
+    }
+
+    func resolveReplaceTarget(
+        appKey: String?,
+        draftText: String
+    ) -> (target: TranslationTargetLang, reversedFromMemory: Bool) {
+        guard settings.usesReverseLastSourceForReplace else {
+            return (settings.effectiveReplaceTargetLang, false)
+        }
+        let draftCode = Self.detectReliableSourceLanguage(text: draftText)
+        return reverseLanguageMemory.resolveReplaceTarget(
+            settings: settings,
+            appKey: appKey,
+            draftLangCode: draftCode
+        )
     }
 }

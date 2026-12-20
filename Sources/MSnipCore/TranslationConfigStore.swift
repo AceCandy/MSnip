@@ -302,13 +302,17 @@ public struct TranslationSettingsConfig: Codable, Equatable, Sendable {
     public var fallbackProfileID: UUID?
     public var compareProfileIDs: [UUID]
     public var targetLang: TranslationTargetLang
-    /// 「翻译并原地替换」专用目标语言：`nil` 表示跟随 `targetLang`，方便读消息翻中文、回消息直接替成外语
+    /// 「翻译并原地替换」专用目标语言：`nil` 表示跟随 `targetLang`，`.reverseLastSource` 表示按同应用上次译文反译
     public var replaceTargetLang: TranslationTargetLang?
     public var autoMergeLineBreaks: Bool
     public var preferKeychainStorage: Bool
     public var profiles: [TranslationProviderProfile]
 
-    public var effectiveReplaceTargetLang: TranslationTargetLang { replaceTargetLang ?? targetLang }
+    public var usesReverseLastSourceForReplace: Bool { replaceTargetLang == .reverseLastSource }
+    public var effectiveReplaceTargetLang: TranslationTargetLang {
+        guard let lang = replaceTargetLang, !lang.isReverseLastSource else { return targetLang }
+        return lang
+    }
 
     public init(
         activeProfileID: UUID? = nil,

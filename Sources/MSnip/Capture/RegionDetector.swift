@@ -26,6 +26,7 @@ final class RegionDetector: @unchecked Sendable {
     let hasOpenPopupMenu: Bool
     /// 所有屏幕共用抓屏时的设置。临时开关由各屏的覆盖层同步，不能改变冻结的窗口快照。
     let initialSnapMode: AutoSnapMode
+    let frontmostPID: pid_t?
 
     private let detectQueue = DispatchQueue(label: "top.xy.msnip.region.detect", qos: .userInteractive)
     private let preindexQueue = DispatchQueue(label: "top.xy.msnip.region.preindex", qos: .userInitiated)
@@ -56,11 +57,13 @@ final class RegionDetector: @unchecked Sendable {
         primaryScreenHeight: CGFloat,
         snapMode: AutoSnapMode = .windowAndControls,
         hasOpenPopupMenu: Bool = false,
-        initialSelfCandidatesByWindow: [CGWindowID: [AXCandidate]] = [:]
+        initialSelfCandidatesByWindow: [CGWindowID: [AXCandidate]] = [:],
+        frontmostPID: pid_t? = nil
     ) {
         self.windows = windows; self.chrome = chrome
         self.primaryScreenHeight = primaryScreenHeight
         self.initialSnapMode = snapMode
+        self.frontmostPID = frontmostPID
         self.selfPID = ProcessInfo.processInfo.processIdentifier
         self.axTrusted = AXIsProcessTrusted()
         self.hasOpenPopupMenu = hasOpenPopupMenu
@@ -125,7 +128,8 @@ final class RegionDetector: @unchecked Sendable {
             primaryScreenHeight: primaryH,
             snapMode: snapMode,
             hasOpenPopupMenu: hasOpenPopupMenu,
-            initialSelfCandidatesByWindow: selfWindows.subviewCandidatesByWindowID
+            initialSelfCandidatesByWindow: selfWindows.subviewCandidatesByWindowID,
+            frontmostPID: frontPID
         )
         // 不阻塞抓屏弹出：立刻在后台按前台优先顺序预索引顶层 3 个主要窗口（如飞书 + 后方终端），跨窗移动同样 0ms 命中
         if snapMode == .windowAndControls && !hasOpenPopupMenu {

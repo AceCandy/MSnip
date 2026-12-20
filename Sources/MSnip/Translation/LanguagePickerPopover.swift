@@ -191,6 +191,9 @@ final class LanguagePickerPopover: NSObject, NSTableViewDataSource, NSTableViewD
                 if q.isEmpty || "default".contains(low) || "follow".contains(low) || "默认".contains(low) || "跟随".contains(low) {
                     built.append(.option(rawValue: Self.followDefaultRaw, title: L("跟随默认目标语言"), subtitle: defaultTitle, isCustomAction: false))
                 }
+                if q.isEmpty || "reverse".contains(low) || "last".contains(low) || "smart".contains(low) || "反译".contains(low) || "上次".contains(low) || "智能".contains(low) {
+                    built.append(.option(rawValue: TranslationTargetLang.reverseLastSource.rawValue, title: L("按上次译文反译"), subtitle: L("例：刚译日→中，自动中→日"), isCustomAction: false))
+                }
             }
             if q.isEmpty {
                 built.append(.option(rawValue: TranslationTargetLang.autoZhEn.rawValue, title: L("自动互译（外→中 / 中→英）"), subtitle: L("智能识别原文语种"), isCustomAction: false))

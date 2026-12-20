@@ -441,4 +441,13 @@ final class TextTranslateWindowController: NSObject, NSWindowDelegate, NSTextVie
             targetVisibleFrame: screen.visibleFrame
         )
     }
+
+    func recordReadSourceLanguageIfNeeded(source: String, sourceLang: TranslationSourceLang, mode: TranslationTaskMode) {
+        guard mode == .translate else { return }
+        TranslationService.shared.recordReadTranslation(
+            appKey: TranslationService.appMemoryKey(for: sourceApp),
+            sourceText: source,
+            explicitSource: sourceLang
+        )
+    }
 }

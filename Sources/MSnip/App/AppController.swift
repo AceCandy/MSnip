@@ -41,6 +41,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var latexCodeFontSize: CGFloat = 13.5
     var textTranslateFontSize: CGFloat = 13.5
     var textTranslationHistory = TextTranslationHistoryRing(maxCount: 30)
+    var lastCaptureFrontAppKey: String?
     lazy var ocrSlot = OnDemandWindowSlot { [unowned self] in self.makeOCRController() }
     var ocrController: OCRResultController { ocrSlot.value }
     lazy var textTranslateSlot = OnDemandWindowSlot { [unowned self] in self.makeTextTranslateController() }
@@ -318,7 +319,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
         isCapturing = true
         let primaryH = NSScreen.screens.first?.frame.height ?? 0
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontApp = SelectionTextGrabber.currentExternalFrontmostApp()
+        let frontPID = frontApp?.processIdentifier ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
+        lastCaptureFrontAppKey = TranslationService.appMemoryKey(for: frontApp)
         let snapMode = config.autoSnapMode
         let selfSnap = RegionAXPreindexer.captureSelfWindows(primaryScreenHeight: primaryH, includeControls: snapMode != .windowOnly)
         Task { @MainActor [weak self] in
@@ -448,13 +451,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             ClipboardAndSave.copyText(value)
             ToastHUD.show(message: L("坐标 %@ 已复制", value), near: pt)
         case .extractText(let img, let scale, let scr, let seed):
-            ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: false, seed: seed)
+            ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: false, seed: seed, sourceAppKey: lastCaptureFrontAppKey)
         case .silentExtractText(let img, let scale, let scr, let reviewsLongResult):
             performSilentOCRCopy(img: img, scale: scale, screen: scr, reviewsLongResult: reviewsLongResult)
         case .recognizeLatex(let img, let scale, let scr):
             latexController.present(cgImage: img, scaleFactor: scale, screen: scr)
         case .translateText(let img, let scale, let scr, let seed):
-            ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: true, seed: seed)
+            ocrController.present(cgImage: img, scaleFactor: scale, screen: scr, autoTranslate: true, seed: seed, sourceAppKey: lastCaptureFrontAppKey)
         case .openedBarcodeURL(let parsed, let url):
             ClipboardAndSave.copyText(parsed.primaryCopyValue)
             NSWorkspace.shared.open(url)

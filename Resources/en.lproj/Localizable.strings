@@ -1836,9 +1836,12 @@
 "正在翻译并替换…" = "Translating and replacing…";
 "译文为空" = "Empty translation";
 "✓ 已原地替换" = "✓ Replaced in place";
+"✓ 已反译为%@" = "✓ Reversed to %@";
 "原地替换目标语言" = "Translate & Replace target";
 "跟随默认目标语言" = "Use default target language";
-"仅用于「翻译并原地替换」快捷键，方便读消息翻中文、回消息直接替成外语；默认跟随上方目标语言" = "Only applies to Translate & Replace so reading and replying can use different languages. Follows the default target language unless set.";
+"按上次译文反译" = "Reverse last translation";
+"例：刚译日→中，自动中→日" = "e.g. JA→ZH then ZH→JA";
+"仅用于「翻译并原地替换」快捷键；可指定固定语种，或选「按上次译文反译」（例：同应用内刚把日语译成中文，写中文替换时自动译成日语）" = "Applies only to Translate & Replace. Pick a fixed language, or choose “Reverse last translation” to reply in the language you just translated in the same app.";
 /* 新增翻译渠道与历史回显 */
 "历史" = "History";
 "免 Key" = "No Key";

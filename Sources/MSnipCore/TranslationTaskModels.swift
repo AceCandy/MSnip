@@ -302,3 +302,102 @@ public enum ResultMarkdownParser {
         return spans
     }
 }
+
+/// 「按上次译文反译」按应用隔离的近期原文语种记忆：
+/// - 仅记录同一应用内最近一次「读向翻译」（划词/文本翻译、截图翻译）识别到的高置信度原文语种；
+/// - 在有效期内触发「翻译并原地替换」且待替换草稿语种与记忆语种不同时，自动按记忆语种反译并续期；
+/// - 跨应用、超时、无记录或与草稿同语种时，平滑回退默认目标语言。
+public struct ReplaceReverseLanguageMemory: Sendable {
+    public struct Entry: Equatable, Sendable {
+        public let lang: TranslationTargetLang
+        public let recordedAt: Date
+    }
+
+    public static let defaultTTL: TimeInterval = 30 * 60
+    public static let maxApps = 16
+
+    private var entries: [String: Entry] = [:]
+    public let ttl: TimeInterval
+
+    public init(ttl: TimeInterval = Self.defaultTTL) {
+        self.ttl = ttl
+    }
+
+    /// 归一化任意语种标识（如 `ja`、`zh-Hans`、`zh-TW`、`en-US`、`fr`）为标准目标语种
+    public static func normalizedTargetLang(from code: String?) -> TranslationTargetLang? {
+        guard let raw = code?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let lower = raw.lowercased()
+        if lower == "auto" || lower == "auto_zh_en" || lower == "reverse_last_source" || lower == "und" { return nil }
+        if lower == "zh-hant" || lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || lower.hasPrefix("zh-hant") {
+            return .zhHant
+        }
+        if lower == "zh" || lower == "zh-hans" || lower == "zh-cn" || lower == "zh-sg" || lower.hasPrefix("zh-hans") {
+            return .zhHans
+        }
+        if let hit = TranslationLanguageCatalog.entry(for: raw) { return .language(hit.code) }
+        if let sep = raw.firstIndex(where: { $0 == "-" || $0 == "_" }) {
+            if let hit = TranslationLanguageCatalog.entry(for: String(raw[..<sep])) { return .language(hit.code) }
+        }
+        return nil
+    }
+
+    /// 判断待替换文本在快速检测未命中时，是否值得交由 `NLLanguageRecognizer` 做高置信度判定（过滤 `git`/`PR`/`ok` 等短词噪音）
+    public static func nlDetectionConfidenceThreshold(for text: String) -> Double? {
+        var ascii = 0, nonASCII = 0
+        for s in text.unicodeScalars.prefix(600) {
+            let v = s.value
+            if (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) {
+                ascii += 1
+            } else if v >= 128 && CharacterSet.letters.contains(s) {
+                nonASCII += 1
+            }
+        }
+        if nonASCII >= 3 || (nonASCII >= 1 && ascii + nonASCII >= 4) { return 0.80 }
+        if ascii >= 7 { return 0.85 }
+        return nil
+    }
+
+    public static func isSameLanguage(_ a: TranslationTargetLang, _ b: TranslationTargetLang) -> Bool {
+        let ca = a.rawValue.lowercased(), cb = b.rawValue.lowercased()
+        return ca == cb || a.appleIdentifier.lowercased() == b.appleIdentifier.lowercased()
+    }
+
+    public mutating func record(appKey: String?, detectedSourceCode: String?, now: Date = Date()) {
+        guard let key = appKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty,
+              let lang = Self.normalizedTargetLang(from: detectedSourceCode) else { return }
+        entries[key] = Entry(lang: lang, recordedAt: now)
+        prune(now: now)
+    }
+
+    public mutating func resolveReplaceTarget(
+        settings: TranslationSettingsConfig,
+        appKey: String?,
+        draftLangCode: String?,
+        now: Date = Date()
+    ) -> (target: TranslationTargetLang, reversedFromMemory: Bool) {
+        let fallback = settings.effectiveReplaceTargetLang
+        guard settings.usesReverseLastSourceForReplace,
+              let key = appKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty,
+              let entry = entries[key] else {
+            return (fallback, false)
+        }
+        if now.timeIntervalSince(entry.recordedAt) > ttl {
+            entries.removeValue(forKey: key)
+            return (fallback, false)
+        }
+        if let draftLang = Self.normalizedTargetLang(from: draftLangCode),
+           Self.isSameLanguage(draftLang, entry.lang) {
+            return (fallback, false)
+        }
+        entries[key] = Entry(lang: entry.lang, recordedAt: now)
+        return (entry.lang, true)
+    }
+
+    private mutating func prune(now: Date) {
+        entries = entries.filter { now.timeIntervalSince($0.value.recordedAt) <= ttl }
+        while entries.count > Self.maxApps,
+              let oldest = entries.min(by: { $0.value.recordedAt < $1.value.recordedAt })?.key {
+            entries.removeValue(forKey: oldest)
+        }
+    }
+}

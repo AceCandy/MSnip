@@ -29,7 +29,7 @@ extension TranslationSettingsWindow {
         replaceTargetLangPill = addCustomDropdownRow(
             L("原地替换目标语言"), row: 2, width: segW, symbol: "globe",
             displayTitle: draft.replaceTargetLang?.displayName ?? L("跟随默认目标语言"),
-            tip: L("仅用于「翻译并原地替换」快捷键，方便读消息翻中文、回消息直接替成外语；默认跟随上方目标语言"), in: trCard
+            tip: L("仅用于「翻译并原地替换」快捷键；可指定固定语种，或选「按上次译文反译」（例：同应用内刚把日语译成中文，写中文替换时自动译成日语）"), in: trCard
         ) { [weak self] anchor in self?.presentReplaceTargetLanguagePicker(from: anchor) }
 
         ocrLatex.transModeSegment = addSegmentRow(
