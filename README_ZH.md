@@ -4,10 +4,9 @@
 
 # MSnip（麦截）
 
-**约 3 MB 的纯原生 Swift 截图与翻译工具（零第三方依赖）**
+**约 3 MB 的原生 Mac 截图工具，个人免费**
 
-**≈ Snipaste 截图贴图 + Bob 划词与原位翻译 + 双向长截图、录屏标注与离线识字**<br/>
-经典 / 磨砂 / macOS 26–27 原生液态玻璃 · 0% 闲置 CPU · 截图默认不出本机 · 源码公开，个人免费
+支持滚动长截图、桌面贴图、录屏和离线 OCR，也能直接在原图上看译文。
 
 <p>
   <a href="https://github.com/xy-tuoren/MSnip/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xy-tuoren/MSnip?style=flat-square&label=release&color=0C6EF3"></a>
@@ -23,11 +22,9 @@
 
 </div>
 
-<br/>
+[![麦截框选报错，遮住 API Key 和邮箱，原位翻译报错信息，再将 PNG 路径粘贴到终端](docs/showcase/hero.gif)](https://msnip.online/)
 
-[![按 ⌥A 精准吸附代码与诊断面板，快速红框箭头标注、一键离线打码 API Key 与邮箱、原位离线翻译报错，复制后在终端按 ⌘V 直接贴出 PNG 文件路径](docs/showcase/hero.gif)](https://msnip.online/)
-
-<p align="center"><sub>8 秒一镜到底：<code>⌥A</code> 智能吸附面板 → 标注 → 本机一键打码 API Key 与邮箱 → 原位离线翻译报错 → 终端按 <code>⌘V</code> 直接贴出 PNG 路径供 Claude Code / Codex 读取（聊天与文档里自动贴原图）。</sub></p>
+<p align="center"><sub>按 <code>⌥A</code> 框选报错，打码、翻译后复制。按 <code>⌘V</code>，在终端贴出 PNG 路径，在聊天窗口贴出图片。</sub></p>
 
 <a id="快速安装"></a>
 ## 快速安装
@@ -37,7 +34,7 @@ brew tap xy-tuoren/msnip https://github.com/xy-tuoren/MSnip
 brew install --cask xy-tuoren/msnip/msnip
 ```
 
-<sub>推荐方式：自动识别 Apple / Intel 芯片并免除首次打开隔离提示（后续升级执行 <code>brew upgrade --cask msnip</code>）。手动下载压缩包可前往 <a href="https://github.com/xy-tuoren/MSnip/releases/latest">GitHub Releases</a>（完整说明见 <a href="#安装">直接下载与权限</a>）。</sub>
+<sub>Homebrew 会自动匹配芯片。可在应用内更新，或运行 <code>brew upgrade --cask msnip</code>。<a href="https://github.com/xy-tuoren/MSnip/releases/latest">下载 ZIP</a> · <a href="#安装">安装与权限</a></sub>
 
 <details>
 <summary>Homebrew 7.0.0 或 7.0.1 提示 <code>untrusted tap</code>？</summary>
@@ -57,7 +54,7 @@ brew install --cask xy-tuoren/msnip/msnip
   <img src="docs/showcase/footprint-zh-light.svg" width="100%" alt="MSnip 约 3 MB 体积对比、内部文件占比与常驻性能实测" />
 </picture>
 
-只调用 macOS 自带框架（AppKit、ScreenCaptureKit、Vision、VideoToolbox、Accelerate、Translation），不打包 Electron、Qt、ONNX 或 `ffmpeg`。刚启动约 15 MB 内存（日常截图后约 23 MB，闲置 0% CPU，0 泄漏）；离线 Vision 识字与扫码跑在独立子进程里，闲置 25 秒自动退出把内存全部还给系统（[完整内存实测](docs/MEMORY_ZH.md)）。
+麦截用 Swift 和 macOS 原生框架开发，零第三方依赖。[内存实测](docs/MEMORY_ZH.md)显示，刚启动时占用约 15 MB，日常截图后约 23 MB。离线识字进程闲置 25 秒后自动退出。
 
 | | macOS 自带 | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -80,10 +77,10 @@ brew install --cask xy-tuoren/msnip/msnip
 
 <a href="https://msnip.online/"><img src="docs/showcase/bento-zh.png" width="100%" alt="MSnip 产品全览：截图原位覆盖翻译、划词与多引擎并行对照、双向滚动长截图、同屏多二维码与快捷水印" /></a>
 
-<p align="center"><sub>体验互动滑块与 60fps 高清视频演示 → <a href="https://msnip.online/"><b>msnip.online</b></a> · <a href="docs/showcase/README.md">完整双语实录图库</a> · 教程：<a href="https://msnip.online/guides/mac-scrolling-screenshot/">滚动长截图</a> · <a href="https://msnip.online/guides/mac-screenshot-translate/">截图原位翻译</a> · <a href="https://msnip.online/guides/claude-code-paste-image/">Claude Code / Codex 贴图</a></sub></p>
+<p align="center"><sub><a href="https://msnip.online/">互动演示</a> · <a href="docs/showcase/README.md">完整图库</a> · <a href="https://msnip.online/guides/mac-scrolling-screenshot/">滚动长截图</a> · <a href="https://msnip.online/guides/mac-screenshot-translate/">截图翻译</a> · <a href="https://msnip.online/guides/claude-code-paste-image/">粘贴到 Claude Code 或 Codex</a></sub></p>
 
 <details>
-<summary><b>展开各项交互动图实录（14 组：原位翻译 · 输入框直译 · 贴图 · 长截图 · 录屏 · 表格 OCR · 公式 · 暂存架拼图）</b></summary>
+<summary><b>查看全部 14 组演示</b></summary>
 <br/>
 <table>
   <tr>
@@ -188,13 +185,13 @@ brew install --cask xy-tuoren/msnip/msnip
 </details>
 
 <details>
-<summary><b>展开设置窗口预览（通用 · 快捷键 · 识字与翻译 · 模型与服务）</b></summary>
+<summary><b>预览设置窗口</b></summary>
 <br/>
 <table>
   <tr>
     <td width="50%" valign="top">
       <a id="msnip-settings-general"></a>
-      <b>通用</b> · 系统权限、外观与保存位置<br/><br/>
+      <b>通用</b> · 经典、磨砂与液态玻璃外观<br/><br/>
       <img src="docs/msnip-settings.png" width="100%" alt="通用设置"/>
     </td>
     <td width="50%" valign="top">
@@ -211,7 +208,7 @@ brew install --cask xy-tuoren/msnip/msnip
     </td>
     <td width="50%" valign="top">
       <a id="msnip-settings-services"></a>
-      <b>模型与服务</b> · Apple 离线、大模型与云接口<br/><br/>
+      <b>模型与服务</b> · Apple、百度、DeepL、OpenAI、Ollama 等<br/><br/>
       <img src="docs/msnip-settings-services.png" width="100%" alt="模型与服务设置"/>
     </td>
   </tr>
@@ -221,13 +218,15 @@ brew install --cask xy-tuoren/msnip/msnip
 <a id="核心功能"></a>
 ## 核心功能
 
-- **终端智能粘贴图片路径**：复制截图后，在 Claude Code、Codex、Cursor、Ghostty、iTerm2 及编辑器内置终端按 `⌘V` 自动贴出临时 PNG 路径；在微信、飞书、浏览器与访达中正常粘贴图片或文件。
-- **智能截图、12 种标注与一键打码**：控件/窗口/区域精准吸附（`⌥A`）、带透明阴影的单窗抓拍（`⇧↩`）、1–60 秒延时（`⌥W`）、圆角（`B`）与快捷水印（`J`）；12 种可二次编辑标注工具与 100 步撤销，并支持本机离线一键遮盖 API Key、邮箱、手机号与卡号。
-- **原位、划词与多引擎翻译**：截图按 `Y` 原位覆盖译文，输入框写完母语按 `⌥⇧X` 零弹窗原地替换；划词小窗（`⌥X` / 划词工具条）支持**固定窗位记忆**、**多引擎拖拽排序**、切换「翻译 / 润色 / 纠错 / 解释」会话缓存、系统词典与神经语音朗读；支持 Apple 离线翻译（macOS 15+）、免 Key Google、DeepL、百度、腾讯、有道以及 OpenAI / Anthropic / Gemini / Ollama 大模型。
-- **双向滚动长截图（`⌥F`）**：统一页面画布支持上下/左右双向拼接与折返续拼，滚前可调选区、自动借用同窗上下文、触控板回弹自动裁齐，自动滚动时随时可手动滚轮接管。
-- **边录边画录屏（`⌥R`）**：硬件 H.264 60fps MP4（支持系统内录声与麦克风旁白）与 LZ4 磁盘流式长 GIF，内置 8 种实时标注工具（常驻或 2.6 秒激光渐隐）、点击波纹、按键角标与无损首尾裁剪。
-- **贴图、暂存架、拼图与离线 OCR / LaTeX**：置顶贴图（`P`）支持实况文本直接划词、原位二次标注与 `⌘` 拖出 PNG；刘海/灵动岛避让顶部暂存架（`⌥Q`）与多图拼图工作台；Apple 离线识字（表格一键转 Markdown）、同屏多二维码提取与公式转 LaTeX 实时预览。
-- **纯原生体验**：支持经典 / 磨砂 / macOS 26–27 原生液态玻璃三档外观、可隐藏菜单栏图标、4 套快捷键预设与冲突扫描接管，提供简体中文 / 繁體中文 / English 三语界面。
+| 功能 | 默认快捷键 |
+| --- | --- |
+| 截图与标注 | `⌥A` 框选区域、窗口或控件，可用 12 种工具标注，也能在本机一键打码。`⌥W` 延时截图。 |
+| 滚动长截图 | `⌥F` 框选后，上下或左右滚动即可拼接。自动滚动时可随时手动接管。 |
+| 贴图与拼图 | 框选后按 `P` 将截图置顶。按 `⌥Q` 打开暂存架，可将多张图拼成一张。 |
+| 识字与公式 | `⌥E` 离线识字，支持表格转 Markdown。用 `⌥A` 框选公式后按 `⇧T` 转成 LaTeX。 |
+| 翻译 | `⌥D` 截图翻译，`⌥X` 划词翻译。在输入框里按 `⌥⇧X` 可用译文替换原文。 |
+| 录屏 | `⌥R` 录制 GIF 或 MP4，可边录边画，录完再裁剪。MP4 可同时录制系统声音和麦克风。 |
+| 粘贴 | `⌘V` 在聊天窗口贴图片，在访达贴文件。在终端使用 Claude Code 或 Codex 时，贴出的是 PNG 路径。 |
 
 <a id="安装"></a>
 ## 直接下载与系统权限

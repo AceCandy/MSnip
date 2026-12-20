@@ -4,10 +4,9 @@
 
 # MSnip
 
-**A ~3 MB pure-native Swift alternative to CleanShot X & Shottr for macOS**
+**A native Mac screenshot tool and screen recorder, free for personal use**
 
-Screenshots & annotation · Desktop pins · Bidirectional scrolling · GIF / MP4 recording · Offline OCR & LaTeX · In-place & selection translation<br/>
-Zero third-party dependencies · 0% idle CPU · Local-first privacy · Free for personal use
+Capture scrolling pages, pin screenshots, extract text offline, or translate it in place.
 
 <p>
   <a href="https://github.com/xy-tuoren/MSnip/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xy-tuoren/MSnip?style=flat-square&label=release&color=0C6EF3"></a>
@@ -22,11 +21,9 @@ Zero third-party dependencies · 0% idle CPU · Local-first privacy · Free for 
 
 </div>
 
-<br/>
+[![MSnip captures an error, masks an API key and email address, translates the message, and pastes the PNG path into Terminal](docs/showcase/hero-en.gif)](https://msnip.online/en/)
 
-[![Press ⌥A to snap accurately across editor panels, mark the error with a box and arrow, auto-redact API keys and email offline, translate in place, and paste the PNG file path straight into Terminal](docs/showcase/hero-en.gif)](https://msnip.online/en/)
-
-<p align="center"><sub>8-second workflow: <code>⌥A</code> smart panel snap → markup → offline API key &amp; email redaction → in-place Apple offline translation → <code>⌘V</code> pastes the PNG path straight into Claude Code / Codex / Terminal (and the image in chat apps).</sub></p>
+<p align="center"><sub>Capture an error with <code>⌥A</code>, redact secrets, and translate it. Copy once, then use <code>⌘V</code> to paste the PNG path in Terminal or the image in chat.</sub></p>
 
 <a id="quick-install"></a>
 ## Quick Install
@@ -36,7 +33,7 @@ brew tap xy-tuoren/msnip https://github.com/xy-tuoren/MSnip
 brew install --cask xy-tuoren/msnip/msnip
 ```
 
-<sub>Recommended — picks Apple silicon or Intel automatically and clears macOS quarantine. Prefer a ZIP? Download from <a href="https://github.com/xy-tuoren/MSnip/releases/latest">GitHub Releases</a> (upgrade via <code>brew upgrade --cask msnip</code> or in-app updater; see <a href="#install">direct download &amp; permissions</a>).</sub>
+<sub>Homebrew picks the right build for your Mac. Update in the app or run <code>brew upgrade --cask msnip</code>. <a href="https://github.com/xy-tuoren/MSnip/releases/latest">Download ZIP</a> · <a href="#install">Setup &amp; permissions</a></sub>
 
 <details>
 <summary>Seeing <code>untrusted tap</code> on Homebrew 7.0.0 or 7.0.1?</summary>
@@ -56,7 +53,7 @@ If you can’t update, run `brew trust --cask xy-tuoren/msnip/msnip` to trust on
   <img src="docs/showcase/footprint-en-light.svg" width="100%" alt="MSnip ~3 MB macOS app size comparison, bundle breakdown, and measured idle memory" />
 </picture>
 
-Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Vision, VideoToolbox, Accelerate, Translation) — no Electron, Qt, ONNX, or `ffmpeg`. Launches at ~15 MB RAM (~23 MB after captures, 0% idle CPU, zero leaks); offline Vision OCR/QR runs in an on-demand helper that exits after 25 s idle and returns all memory to macOS ([memory report](docs/MEMORY.md)).
+MSnip uses Swift and native macOS frameworks with no third-party dependencies. In our [memory tests](docs/MEMORY.md), it used about 15 MB at launch and 23 MB after taking screenshots. The offline OCR helper exits after 25 seconds of inactivity.
 
 | | macOS built-in | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -79,10 +76,10 @@ Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Visi
 
 <a href="https://msnip.online/en/"><img src="docs/showcase/bento-en.png" width="100%" alt="MSnip overview: in-place screenshot translation, parallel multi-engine text translation, bidirectional scrolling capture, and multi-QR pills with live tiled watermark" /></a>
 
-<p align="center"><sub>Interactive sliders &amp; 60 fps videos on <a href="https://msnip.online/en/"><b>msnip.online</b></a> · <a href="docs/showcase/README.md">Full bilingual gallery</a> · Guides: <a href="https://msnip.online/en/guides/mac-scrolling-screenshot/">Scrolling capture</a> · <a href="https://msnip.online/en/guides/mac-screenshot-translate/">Screenshot translate</a> · <a href="https://msnip.online/en/guides/claude-code-paste-image/">Claude Code / Codex paste</a></sub></p>
+<p align="center"><sub><a href="https://msnip.online/en/">Interactive demos</a> · <a href="docs/showcase/README.md">Full gallery</a> · <a href="https://msnip.online/en/guides/mac-scrolling-screenshot/">Scrolling screenshots</a> · <a href="https://msnip.online/en/guides/mac-screenshot-translate/">Screenshot translation</a> · <a href="https://msnip.online/en/guides/claude-code-paste-image/">Paste into Claude Code or Codex</a></sub></p>
 
 <details>
-<summary><b>Watch individual workflow recordings (14 clips: Translation · Pins · Scrolling · Recording · OCR · Collage · Shelf)</b></summary>
+<summary><b>View all 14 demos</b></summary>
 <br/>
 <table>
   <tr>
@@ -187,13 +184,13 @@ Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Visi
 </details>
 
 <details>
-<summary><b>Preview Settings window (General · Shortcuts · OCR &amp; Translate · Services)</b></summary>
+<summary><b>Preview settings</b></summary>
 <br/>
 <table>
   <tr>
     <td width="50%" valign="top">
       <a id="msnip-settings-general"></a>
-      <b>General</b> · Permissions, appearance &amp; save location<br/><br/>
+      <b>General</b> · Classic, Frosted &amp; Liquid Glass<br/><br/>
       <img src="docs/msnip-settings-en.png" width="100%" alt="General settings"/>
     </td>
     <td width="50%" valign="top">
@@ -210,7 +207,7 @@ Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Visi
     </td>
     <td width="50%" valign="top">
       <a id="msnip-settings-services"></a>
-      <b>Services</b> · Apple offline, LLMs &amp; cloud engines<br/><br/>
+      <b>Services</b> · Apple, Google, DeepL, OpenAI, Ollama &amp; more<br/><br/>
       <img src="docs/msnip-settings-services-en.png" width="100%" alt="Services settings"/>
     </td>
   </tr>
@@ -220,13 +217,15 @@ Built exclusively on Apple's built-in frameworks (AppKit, ScreenCaptureKit, Visi
 <a id="features"></a>
 ## Features
 
-- **Context-aware paste for AI terminals**: `⌘V` pastes a temporary PNG path in Claude Code, Codex, Cursor, Ghostty, iTerm2, and IDE terminals — while pasting images or files normally in chat apps, browsers, and Finder.
-- **Smart capture, 12 markup tools & local redaction**: control/window/region snapping (`⌥A`), transparent window shadows (`⇧↩`), 1–60 s timer (`⌥W`), corner radius (`B`), quick watermarks (`J`), 12 editable markup tools with 100-step undo, and one-click offline redaction of API keys, emails, phones, and card numbers.
-- **Offline, in-place & multi-engine translation**: paint translations right over screenshots (`Y`), translate and replace directly inside any text field (`⌥⇧X`), or use the selection popup (`⌥X` / selection action bar) with remembered fixed or cursor-following position, drag-to-reorder parallel providers, session caching across Translate / Polish / Fix / Explain, dictionary lookup, and system neural TTS. Supports Apple offline (macOS 15+), keyless Google, DeepL, Baidu, Tencent, Youdao, and OpenAI / Anthropic / Gemini / Ollama LLMs.
-- **Bidirectional scrolling capture (`⌥F`)**: stitches up/down and left/right on one shared page canvas, supports adjustable selections before scrolling, context-band borrowing for short panes, trackpad bounce trimming, and auto-scroll with instant manual wheel takeover.
-- **Live-ink MP4 / GIF recording (`⌥R`)**: hardware H.264 60 fps MP4 (system audio + mic narration) and LZ4 disk-streamed GIF, with 8 live annotation tools (persistent or 2.6 s laser fade), click ripples, keystroke HUD, and lossless timeline trimming.
-- **Pins, Top Shelf, Collage & offline OCR / LaTeX**: floating Live Text pins (`P`) with in-place re-annotation and `⌘-drag` PNG export; notch-aware Top Shelf (`⌥Q`) and Collage Studio; offline Vision OCR with Table-to-Markdown, simultaneous multi-QR pills, and Math-to-LaTeX with offline MathML / online KaTeX preview.
-- **Native macOS polish**: Classic / Frosted / macOS 26–27 native Liquid Glass surfaces, optional hidden menu bar icon, 4 shortcut presets with conflict scanning and takeover, and English / 简体中文 / 繁體中文 UI.
+| Feature | Default shortcuts |
+| --- | --- |
+| Capture & annotate | `⌥A` selects a region, window, or control. Choose from 12 markup tools or redact sensitive details offline. `⌥W` starts a timer. |
+| Scrolling screenshots | `⌥F` lets you capture a page vertically or horizontally. Scroll manually or let MSnip scroll for you. |
+| Pins & collages | After selecting a region, press `P` to pin it above other windows. Use `⌥Q` to combine images from the shelf. |
+| OCR & LaTeX | `⌥E` extracts text offline or copies a table as Markdown. For LaTeX, select an equation with `⌥A`, then press `⇧T`. |
+| Translation | `⌥D` translates a screenshot, `⌥X` translates selected text, and `⌥⇧X` replaces what you typed with the translation. |
+| Screen recording | `⌥R` records a GIF or MP4. Draw as you record, then trim the clip. MP4 supports both system and microphone audio. |
+| Paste | `⌘V` pastes the image in chat, a file in Finder, or a PNG path when using Claude Code or Codex in a terminal. |
 
 <a id="install"></a>
 ## Direct Download & Permissions
