@@ -55,7 +55,7 @@ If you can’t update, run `brew trust --cask xy-tuoren/msnip/msnip` to trust on
 
 MSnip uses Swift and native macOS frameworks with no third-party dependencies. In our [memory tests](docs/MEMORY.md), it used about 15 MB at launch and 23 MB after taking screenshots. The offline OCR helper exits after 25 seconds of inactivity.
 
-| | macOS built-in | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
+| | [macOS built-in](https://msnip.online/en/guides/free-mac-screenshot-tools/) | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Price** | Free | Free / $12 | Free / Pro $8.99+ | $35 (1 yr updates) | Free / ¥80/yr | **Free for personal use** |
 | **Size &amp; stack** | Built-in | ~2–3 MB · Swift | ~37 MB · Qt | ~70 MB · Swift | ~280 MB · Qt / ONNX | **~3 MB · Native Swift (0 deps)** |
@@ -219,7 +219,7 @@ MSnip uses Swift and native macOS frameworks with no third-party dependencies. I
 
 | Feature | Default shortcuts |
 | --- | --- |
-| Capture & annotate | `⌥A` selects a region, window, or control. Choose from 12 markup tools or redact sensitive details offline. `⌥W` starts a timer. |
+| [Capture & annotate](https://msnip.online/en/guides/mac-screenshot-shortcuts/) | `⌥A` selects a region, window, or control. Choose from 12 markup tools or redact sensitive details offline. `⌥W` starts a timer. |
 | Scrolling screenshots | `⌥F` lets you capture a page vertically or horizontally. Scroll manually or let MSnip scroll for you. |
 | Pins & collages | After selecting a region, press `P` to pin it above other windows. Use `⌥Q` to combine images from the shelf. |
 | OCR & LaTeX | `⌥E` extracts text offline or copies a table as Markdown. For LaTeX, select an equation with `⌥A`, then press `⇧T`. |

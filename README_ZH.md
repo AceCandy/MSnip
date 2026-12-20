@@ -56,7 +56,7 @@ brew install --cask xy-tuoren/msnip/msnip
 
 麦截用 Swift 和 macOS 原生框架开发，零第三方依赖。[内存实测](docs/MEMORY_ZH.md)显示，刚启动时占用约 15 MB，日常截图后约 23 MB。离线识字进程闲置 25 秒后自动退出。
 
-| | macOS 自带 | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
+| | [macOS 自带](https://msnip.online/guides/free-mac-screenshot-tools/) | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **价格** | 免费 | 免费 / $12 | 免费 / Pro $8.99 起 | $35（含 1 年更新） | 免费 / 会员 ¥80/年 | **个人免费** |
 | **体积与技术栈** | 系统内置 | ~2–3 MB · Swift | ~37 MB · Qt | ~70 MB · Swift | ~280 MB · Qt / ONNX | **约 3 MB · 原生 Swift（0 依赖）** |
@@ -220,7 +220,7 @@ brew install --cask xy-tuoren/msnip/msnip
 
 | 功能 | 默认快捷键 |
 | --- | --- |
-| 截图与标注 | `⌥A` 框选区域、窗口或控件，可用 12 种工具标注，也能在本机一键打码。`⌥W` 延时截图。 |
+| [截图与标注](https://msnip.online/guides/mac-screenshot-shortcuts/) | `⌥A` 框选区域、窗口或控件，可用 12 种工具标注，也能在本机一键打码。`⌥W` 延时截图。 |
 | 滚动长截图 | `⌥F` 框选后，上下或左右滚动即可拼接。自动滚动时可随时手动接管。 |
 | 贴图与拼图 | 框选后按 `P` 将截图置顶。按 `⌥Q` 打开暂存架，可将多张图拼成一张。 |
 | 识字与公式 | `⌥E` 离线识字，支持表格转 Markdown。用 `⌥A` 框选公式后按 `⇧T` 转成 LaTeX。 |
