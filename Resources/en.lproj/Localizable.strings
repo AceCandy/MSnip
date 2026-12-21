@@ -1240,7 +1240,7 @@
 
 /* Shelf/ShelfPanelController.swift */
 "已挂架 %@ 个文件" = "Added %@ file(s) to the Shelf";
-"暂存截图，保留剪贴板内容" = "Add to Shelf without changing the clipboard";
+"放入顶部暂存架" = "Add to Top Shelf";
 "加入暂存架" = "Add to Shelf";
 "已加入暂存架" = "Added to Shelf";
 "暂存架已满，请先移除一张图片" = "Shelf full. Remove an image first.";

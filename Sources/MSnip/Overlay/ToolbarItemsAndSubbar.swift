@@ -167,8 +167,8 @@ extension ToolbarView {
             let pinTip = pinHint.isEmpty ? L("贴到桌面 (%@)", keyUpper(.pin)) : L("贴到桌面 (%@ / %@)", keyUpper(.pin), pinHint)
             list.append(iconAction(x: &x, y: y, h: h, symbol: "pin", tip: pinTip, enabled: true, action: .pin))
             if showsShelfButton {
-                list.append(iconAction(x: &x, y: y, h: h, symbol: "tray.and.arrow.down",
-                                       tip: L("暂存截图，保留剪贴板内容"), enabled: true, action: .shelve))
+                list.append(iconAction(x: &x, y: y, h: h, symbol: "bookmark",
+                                       tip: L("放入顶部暂存架"), enabled: true, hoverTint: Self.accentBlue, action: .shelve))
             }
             let saveIconRect = CGRect(x: x, y: y, width: 24, height: h)
             x += 24
@@ -259,6 +259,7 @@ extension ToolbarView {
         enabled: Bool,
         active: Bool = false,
         tint: NSColor = ToolbarView.inkDark,
+        hoverTint: NSColor? = nil,
         prominent: Bool = false,
         action: Action
     ) -> HitItem {
@@ -271,7 +272,7 @@ extension ToolbarView {
             enabled: enabled,
             draw: { ctx, r, hov in
                 Self.drawButtonBg(ctx: ctx, rect: r, active: active || prominent, hovered: hov && enabled)
-                Self.drawToolbarIcon(symbol, in: r, alpha: enabled ? 0.96 : 0.30, tint: tint)
+                Self.drawToolbarIcon(symbol, in: r, alpha: enabled ? 0.96 : 0.30, tint: hov && enabled ? (hoverTint ?? tint) : tint)
             },
             action: action
         )

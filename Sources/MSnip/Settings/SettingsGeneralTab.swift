@@ -536,8 +536,14 @@ extension TranslationSettingsWindow {
         modeControls.extra.pinGlowSlider = glowSlider
         extCard.addSubview(glowSlider)
 
+        modeControls.extra.autoAddScreenshotsToShelfSwitch = addBoolSwitchRow(
+            L("截图自动加入暂存架"), row: 2, isOn: true,
+            tip: L("关闭后，可在截图工具栏点「暂存」，或在最近截图的「更多」中手动加入。录屏和最近截图不受影响。"),
+            in: extCard, \.autoAddScreenshotsToShelf
+        )
+
         modeControls.extra.shelfTriggerSeg = addSegmentRow(
-            L("顶部暂存架显示方式"), row: 2, width: rightColW, items: TopShelfTriggerMode.allCases.map(\.title),
+            L("顶部暂存架显示方式"), row: 3, width: rightColW, items: TopShelfTriggerMode.allCases.map(\.title),
             tip: L("悬停展开：鼠标在屏幕顶边停留 0.55 秒，或将文件拖到顶边。也可用快捷键切换，或让暂存架常驻顶部。"), in: extCard
         ) { [weak self] idx in
             let all = TopShelfTriggerMode.allCases
@@ -547,7 +553,7 @@ extension TranslationSettingsWindow {
         }
 
         modeControls.extra.shelfTriggerZoneSeg = addSegmentRow(
-            L("顶部暂存架悬停热区"), row: 3, width: rightColW, items: TopShelfTriggerZone.allCases.map(\.title),
+            L("顶部暂存架悬停热区"), row: 4, width: rightColW, items: TopShelfTriggerZone.allCases.map(\.title),
             tip: L("自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发"), in: extCard
         ) { [weak self] idx in
             let all = TopShelfTriggerZone.allCases
@@ -555,11 +561,6 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.topShelfTriggerZone = all[idx] }
         }
 
-        modeControls.extra.autoAddScreenshotsToShelfSwitch = addBoolSwitchRow(
-            L("截图自动加入暂存架"), row: 4, isOn: true,
-            tip: L("关闭后，可在截图工具栏点「暂存」，或在最近截图的「更多」中手动加入。录屏和最近截图不受影响。"),
-            in: extCard, \.autoAddScreenshotsToShelf
-        )
         modeControls.extra.quickAccessModeSeg = addSegmentRow(
             L("右下角预览速览卡"), row: 5, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
             tip: L("关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡"), in: extCard
