@@ -50,24 +50,24 @@ enum GeekTheme {
     private static let palette: [NSColor] = {
         let s: [UInt32] = [
             0x111317FF, 0xF3F5F9FF, 0, 0, 0, 0,                                     //  0 windowBg
-            0x15181EFF, 0xFAFBFDFF, 0xFFFFFF11, 0xFFFFFF70, 0xFFFFFF0A, 0xFFFFFF38, //  1 barBg
-            0x1B1F26FF, 0xFFFFFFFF, 0xFFFFFF1A, 0xFFFFFF94, 0xFFFFFF14, 0xFFFFFF70, //  2 cardBg
-            0x252A34FF, 0xFBFCFEFF, 0xFFFFFF21, 0xFFFFFFB2, 0xFFFFFF1C, 0xFFFFFF94, //  3 controlBg
-            0x303744FF, 0xEFF2F8FF, 0xFFFFFF33, 0xFFFFFFDB, 0xFFFFFF2E, 0xFFFFFFC2, //  4 controlHover
+            0x15181EFF, 0xFAFBFDFF, 0xFFFFFF10, 0xFFFFFF90, 0xFFFFFF08, 0xFFFFFF20, //  1 barBg
+            0x1B1F26FF, 0xFFFFFFFF, 0xFFFFFF18, 0xFFFFFFBE, 0xFFFFFF10, 0xFFFFFF50, //  2 cardBg
+            0x252A34FF, 0xFBFCFEFF, 0xFFFFFF21, 0xFFFFFFD6, 0xFFFFFF1C, 0xFFFFFF78, //  3 controlBg
+            0x303744FF, 0xEFF2F8FF, 0xFFFFFF33, 0xFFFFFFF0, 0xFFFFFF2E, 0xFFFFFFC2, //  4 controlHover
             0x13161BFF, 0xEEF1F6FF, 0x0000003D, 0x00000013, 0x0000002E, 0x0000000F, //  5 segTrackBg
             0x313846FF, 0xFFFFFFFF, 0xFFFFFF38, 0xFFFFFFE0, 0xFFFFFF40, 0xFFFFFFEB, //  6 segActiveBg
             0x2C323DFF, 0xD8DEE7FF, 0, 0, 0, 0,                                     //  7 switchOffBg
-            0x13161BFF, 0xF5F7FAFF, 0x0000003D, 0xFFFFFFA8, 0x0000002E, 0xFFFFFF8A, //  8 inputBg
+            0x13161BFF, 0xF5F7FAFF, 0x0000003D, 0xFFFFFFC2, 0x0000002E, 0xFFFFFF66, //  8 inputBg
             0xFFFFFF0B, 0x00000009, 0, 0, 0, 0,                                     //  9 hoverSoft
             0xFFFFFF0E, 0x0000000C, 0, 0, 0, 0,                                     // 10 pillSubtle
             0xFFFFFF29, 0x0000002E, 0, 0, 0, 0,                                     // 11 inactiveDot
-            0xFFFFFF14, 0x0F1A2E18, 0xFFFFFF28, 0x0F1A2E1D, 0xFFFFFF38, 0x0F1A2E22, // 12 border
-            0xFFFFFF29, 0x0F1A2E2A, 0xFFFFFF3D, 0x0F1A2E2E, 0xFFFFFF4C, 0x0F1A2E32, // 13 borderStrong
-            0xFFFFFF0F, 0x0F1A2E11, 0xFFFFFF20, 0x0F1A2E17, 0xFFFFFF24, 0x0F1A2E1A, // 14 divider
+            0xFFFFFF14, 0x0F1A2E18, 0xFFFFFF20, 0x0F1A2E18, 0xFFFFFF38, 0x0F1A2E22, // 12 border
+            0xFFFFFF29, 0x0F1A2E2A, 0xFFFFFF33, 0x0F1A2E28, 0xFFFFFF4C, 0x0F1A2E32, // 13 borderStrong
+            0xFFFFFF0F, 0x0F1A2E11, 0xFFFFFF18, 0x0F1A2E14, 0xFFFFFF24, 0x0F1A2E1A, // 14 divider
             0x0000004C, 0x0F1A2E17, 0, 0, 0, 0,                                     // 15 softShadow
             0xF2F5FAFF, 0x141923FF, 0xFAFAFAFF, 0x0F141FFF, 0, 0,                   // 16 inkPrimary
-            0x9FABBFFF, 0x515B6DFF, 0xCCCCCCF5, 0x293347E6, 0, 0,                   // 17 inkSecondary
-            0x717D91FF, 0x798395FF, 0xA8A8A8EB, 0x47546BD1, 0, 0,                   // 18 inkMuted
+            0x9FABBFFF, 0x515B6DFF, 0xCCCCCCF5, 0x293347E6, 0xEBF0FAF5, 0x243049F5, // 17 inkSecondary
+            0x717D91FF, 0x798395FF, 0xA8A8A8EB, 0x47546BD1, 0xD7DFEEEB, 0x35445EEB, // 18 inkMuted
             0x4F90FFFF, 0x0C6EF3FF, 0, 0, 0, 0,                                     // 19 accent
             0x4F90FF29, 0x0C6EF321, 0, 0, 0, 0,                                     // 20 accentSoft
             0x34D399FF, 0x0D9468FF, 0, 0, 0, 0,                                     // 21 emerald

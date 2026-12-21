@@ -324,8 +324,8 @@ enum ResultWindowChrome {
         let opacity: CGFloat
         switch GeekTheme._effectiveSurfaceStyle {
         case .classic: opacity = 1
-        case .frosted: opacity = 0.84
-        case .liquidGlass: opacity = 0.76
+        case .frosted: opacity = 0.93
+        case .liquidGlass: opacity = 0.68
         }
         view.styleRoundedLayer(radius: radius, fill: fill.withAlphaComponent(opacity).cgColor, border: edge.cgColor,
                                borderWidth: selected ? 0.85 : 0.5)
