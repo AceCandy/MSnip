@@ -194,13 +194,13 @@ final class RecordingControlBarView: NSView {
             list.append(iconSlot(x: &x, y: y, symbol: "square.and.arrow.down", tip: L("结束并保存 %@ 到默认目录（按住 ⌥ 点击另存为）", format.badgeTitle), tint: MSnipUITheme.inkPrimary, action: .finishSave))
             list.append(iconSlot(x: &x, y: y, symbol: "xmark", tip: L("放弃录制 (Esc)"), tint: MSnipUITheme.danger, action: .cancel))
             x += 2
-            let okW = max(68, ceil(GeekTheme.measureTextWidth(L("完成"), font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
-            let okRect = CGRect(x: x, y: y, width: okW, height: h)
-            list.append(HitSlot(rect: okRect, tip: L("完成并复制 %@ 到剪贴板 (↩)", format.badgeTitle), action: .finishCopy) { ctx, rect, hov in
+            let copyTitle = L("复制")
+            let copyWidth = max(68, ceil(GeekTheme.measureTextWidth(copyTitle, font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
+            let copyRect = CGRect(x: x, y: y, width: copyWidth, height: h)
+            list.append(HitSlot(rect: copyRect, tip: L("结束录制并复制到剪贴板 (↩)"), action: .finishCopy) { ctx, rect, hov in
                 MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: rect, radius: Self.btnRadius, hovered: hov)
-                Self.drawIconAndLabel(symbol: "checkmark", symPt: 10.5, text: L("完成"), in: rect, color: .white)
+                Self.drawIconAndLabel(symbol: "doc.on.doc", symPt: 10.5, text: copyTitle, in: rect, color: .white)
             })
-            x += okW
         }
 
         if let idx = hoveredIdx, !list.indices.contains(idx) || slots[idx].rect != list[idx].rect {

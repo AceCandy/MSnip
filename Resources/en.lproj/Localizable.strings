@@ -1002,7 +1002,7 @@
 "结束录制并打开剪辑窗口（裁切 / 删片段 / 倍速 / 抽帧）" = "Stop and open editor (trim, cut, speed, snapshot)";
 "结束并保存 %@ 到默认目录（按住 ⌥ 点击另存为）" = "Stop and save the %@ to the default folder (⌥-click to Save As)";
 "放弃录制 (Esc)" = "Discard recording (Esc)";
-"完成并复制 %@ 到剪贴板 (↩)" = "Stop and copy the %@ to the clipboard (↩)";
+"结束录制并复制到剪贴板 (↩)" = "Stop recording and copy to the clipboard (↩)";
 "正在封装 %@…" = "Finishing %@…";
 
 /* Recording/RecordingTrimWindow.swift */
@@ -1082,7 +1082,7 @@
 
 /* Recording/RegionRecordingSession.swift */
 "正在录制 %@%@ · 框内可直接点击操作" = "Recording %@%@ · You can keep clicking inside the frame";
-"录制已暂停 · 点击继续或完成导出" = "Recording paused · Resume or finish to export";
+"录制已暂停 · 可继续、复制或保存" = "Recording paused · Resume, copy, or save";
 "录制时间过短或未采集到有效画面" = "The recording is too short or captured no frames";
 "Esc 返回调整 · ↩ 立即开始" = "Esc to adjust · ↩ to start now";
 "渐隐 2.6s" = "Fade 2.6s";

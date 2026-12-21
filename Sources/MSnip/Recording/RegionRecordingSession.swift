@@ -224,7 +224,7 @@ final class RegionRecordingSession {
             clockBox?.pause(accumulated: accumulatedActiveTime)
             controlBar.isPaused = true
             borderView.statusStyle = .warning
-            borderView.statusText = L("录制已暂停 · 点击继续或完成导出")
+            borderView.statusText = L("录制已暂停 · 可继续、复制或保存")
         } else {
             let now = CACurrentMediaTime()
             segmentStartMediaTime = now
@@ -436,7 +436,7 @@ extension RegionRecordingSession {
             drawWindow?.resignKey()
             annotationBarWindow?.orderOut(nil)
             borderView.statusText = paused
-                ? L("录制已暂停 · 点击继续或完成导出")
+                ? L("录制已暂停 · 可继续、复制或保存")
                 : activeRecordingStatusText()
         }
         if let scr = targetScreen {
