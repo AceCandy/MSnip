@@ -149,7 +149,7 @@ extension TextTranslateWindowController {
             self.speechPronouncer.toggleSpeak(
                 text: self.sourceTextView.string,
                 ownerID: "source",
-                preferredLanguageCode: self.selectedSourceLang.isAuto ? nil : self.selectedSourceLang.rawValue
+                preferredLanguageCode: self.selectedMode == .polish ? nil : self.selectedSourceLang.rawValue
             )
         }
 
@@ -282,9 +282,7 @@ extension TextTranslateWindowController {
         }
         card.onSpeak = { [weak self] text in
             guard let self else { return }
-            let hint: String? = (self.selectedTargetLang == .autoZhEn || self.selectedTargetLang.isCustom)
-                ? nil
-                : self.selectedTargetLang.rawValue
+            let hint = SpeechVoiceSelector.resultLanguage(for: self.selectedTargetLang, mode: self.selectedMode)
             self.speechPronouncer.toggleSpeak(text: text, ownerID: cardKey, preferredLanguageCode: hint)
         }
         card.onCopy = { [weak self] text in

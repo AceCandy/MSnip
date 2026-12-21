@@ -643,39 +643,42 @@ public struct SpeechVoiceCandidate: Equatable, Sendable {
     }
 }
 
-/// 系统原生朗读音色择优：优先跟随 macOS「辅助功能 › 朗读内容」用户自选音色，其次自动选本机最高质量 Siri / 神经网络 / 增强音色
+/// 解析 macOS 的分语言偏好。只有偏好和系统默认声音都不可用时才按音质择优。
 public enum SpeechVoiceSelector {
+    /// 润色时目标语言控件已隐藏，按实际结果识别。自定义风格也按文本识别，保留明确指定的粤语。
+    package static func resultLanguage(for target: TranslationTargetLang, mode: TranslationTaskMode) -> String? {
+        guard mode != .polish, target != .autoZhEn else { return nil }
+        if let style = target.customText {
+            let cantonese = style.contains("粵語") || style.contains("廣東話")
+                || TranslationLanguageCatalog.inferFallbackCode(fromCustom: style) == "yue"
+            return cantonese ? "yue" : nil
+        }
+        return target.rawValue
+    }
+
     static func normalizeLang(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "_", with: "-")
             .lowercased()
     }
 
-    static func primaryLang(_ raw: String) -> String {
-        let norm = normalizeLang(raw)
-        return norm.split(separator: "-").first.map(String.init) ?? norm
-    }
-
-    /// 针对目标 BCP-47 语种生成按精确度降序的偏好查询键（兼容 macOS `zh-Hans` / `zh-CN` / `en` 等多种写法）
-    static func preferenceLookupKeys(for language: String) -> [String] {
-        let norm = normalizeLang(language)
-        guard !norm.isEmpty else { return [] }
-        switch norm {
-        case "zh-cn", "zh-sg", "zh-hans":
-            return ["zh-cn", "zh-hans", "zh"]
-        case "zh-tw", "zh-hant":
-            return ["zh-tw", "zh-hant"]
-        case "zh-hk", "zh-mo", "yue", "yue-hk":
-            return ["zh-hk", "yue", "yue-hk", "zh-hant"]
-        default:
-            let primary = primaryLang(norm)
-            return primary == norm ? [norm] : [norm, primary]
+    /// 同一个粤语音色在不同系统上可能标为 zh-HK、zh-Hant-HK 或 yue-HK。
+    private static func voiceGroup(_ tag: String) -> String {
+        if tag == "no" || tag == "no-no" { return "nb" }
+        if tag.hasPrefix("zh-") {
+            if tag.hasSuffix("-hk") || tag.hasSuffix("-mo") { return "yue" }
+            if tag.hasPrefix("zh-hant") || tag.hasSuffix("-tw") { return "zh-hant" }
         }
+        return String(tag.prefix { $0 != "-" })
     }
 
-    /// 解析 `com.apple.Accessibility` 的 `SpokenContentDefaultVoiceSelectionsByLanguage`（交替数组或字典格式）
     public static func preferredVoiceIdentifier(for language: String, from rawPreference: Any?) -> String? {
-        guard let rawPreference else { return nil }
+        preferredVoiceIdentifiers(for: language, from: rawPreference).first
+    }
+
+    /// 按优先级返回编号，方便调用方跳过已卸载或无法访问的声音。系统偏好可能是交替数组或字典。
+    package static func preferredVoiceIdentifiers(for language: String, from rawPreference: Any?) -> [String] {
+        guard let rawPreference else { return [] }
         var byLang: [String: String] = [:]
         func extractID(_ value: Any) -> String? {
             if let s = value as? String {
@@ -709,17 +712,34 @@ public enum SpeechVoiceSelector {
             }
         }
 
-        for key in preferenceLookupKeys(for: language) {
-            if let hit = byLang[key] { return hit }
+        let tag = normalizeLang(language)
+        let group = voiceGroup(tag)
+        guard !group.isEmpty else { return [] }
+        let keys: [String]
+        switch group {
+        case "zh": keys = [tag, "zh-cn", "zh-hans-cn", "zh-hans", "zh"]
+        case "zh-hant": keys = [tag, "zh-tw", "zh-hant-tw", "zh-hant"]
+        case "yue": keys = [tag, "yue-hk", "zh-hk", "zh-hant-hk", "yue"]
+        default: keys = [tag, group]
         }
-        return nil
+        var ids: [String] = []
+        for key in keys {
+            if let id = byLang.removeValue(forKey: key) { ids.append(id) }
+        }
+        // 例如英文入口默认 en-US，用户可能只指定了 en-GB。其他地区有多个不同选择时不猜。
+        var other: String?
+        for (key, id) in byLang where voiceGroup(key) == group {
+            if let other, other != id { return ids }
+            other = id
+        }
+        if let other { ids.append(other) }
+        return ids
     }
 
-    /// 校验候选音色是否与目标语种的主语言兼容（允许 `en-GB` 用于 `en-US`，拒绝用中文音色读英文）
+    /// 同语种可沿用指定的地区口音。普通话与粤语不能互相替代。
     public static func isLanguageCompatible(_ voiceLang: String, for targetLang: String) -> Bool {
-        let vp = primaryLang(voiceLang), tp = primaryLang(targetLang)
-        if vp == tp { return true }
-        return (vp == "yue" && tp == "zh") || (vp == "zh" && tp == "yue")
+        let target = voiceGroup(normalizeLang(targetLang))
+        return !target.isEmpty && voiceGroup(normalizeLang(voiceLang)) == target
     }
 
     /// 从本机已安装音色中为目标语种挑选最自然、最高质量的音色标识（排除新奇/个人/老式 Eloquence 与 MacinTalk 音色）

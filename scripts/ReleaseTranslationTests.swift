@@ -1,5 +1,6 @@
 // 仅在临时测试目录与 AppleNativeTranslator.swift 同文件编译，可在新版 macOS 上复测私有的 15.x 桥接。
 import AppKit
+import AVFoundation
 import Carbon
 import Translation
 
@@ -22,6 +23,7 @@ struct ReleaseTranslationTests {
                 if all || CommandLine.arguments.contains("--vision") { try await ReleaseVisionTests.run() }
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
+                checkSpeechVoices()
                 await checkInputReplacement()
                 if #available(macOS 15.0, *) { try await checkTranslation() }
                 else { print("跳过原生翻译，需 macOS 15+") }
@@ -29,6 +31,55 @@ struct ReleaseTranslationTests {
             } catch { fail(error.localizedDescription) }
         }
         app.run()
+    }
+
+    /// 使用本机可用声音与独立的内存偏好，只构造朗读请求，不播放、不下载或更改系统设置。
+    static func checkSpeechVoices() {
+        final class VoicePreferences: UserDefaults {
+            var values: [String: Any] = [:]
+            override func object(forKey key: String) -> Any? { values[key] }
+        }
+        let speaker = SpeechPronouncer()
+        let prefs = VoicePreferences()
+        let byLanguage = "SpokenContentDefaultVoiceSelectionsByLanguage"
+        let quickSpeak = "QuickSpeakDefaultVoiceByLanguage"
+        func voice(_ hint: String?, _ values: [String: Any] = [:]) -> String? {
+            prefs.values = values
+            return speaker.makeUtterance(text: "Hello world", preferredLanguageCode: hint, preferences: prefs)?.voice?.identifier
+        }
+        var checked = 0
+        for (hint, language) in [("zh-Hans", "zh-CN"), ("zh-Hant", "zh-TW"), ("yue", "zh-HK"), ("en", "en-US")] {
+            guard let system = AVSpeechSynthesisVoice(language: language),
+                  SpeechVoiceSelector.isLanguageCompatible(system.language, for: language) else { continue }
+            guard voice(hint) == system.identifier else { fail("朗读未采用系统对应语言的声音 \(hint)") }
+            checked += 1
+        }
+        if let cantonese = AVSpeechSynthesisVoice(language: "zh-HK"),
+           let mandarin = AVSpeechSynthesisVoice(language: "zh-TW"),
+           SpeechVoiceSelector.isLanguageCompatible(cantonese.language, for: "yue"),
+           SpeechVoiceSelector.isLanguageCompatible(mandarin.language, for: "zh-TW") {
+            let wrong = [byLanguage: ["zh-HK": mandarin.identifier]]
+            guard voice("yue", wrong) == cantonese.identifier else { fail("粤语误用普通话声音") }
+        }
+        if let standard = AVSpeechSynthesisVoice(language: "en-US"),
+           let other = AVSpeechSynthesisVoice(language: "en-GB"), other.identifier != standard.identifier {
+            let missing = "msnip.test.missing"
+            let region = [byLanguage: ["en-GB": other.identifier]]
+            let fallback = [byLanguage: ["en-US": missing, "en": other.identifier]]
+            guard voice("en", region) == other.identifier,
+                  voice("en", [byLanguage: ["en": standard.identifier]]) == standard.identifier,
+                  voice("en", fallback) == other.identifier,
+                  voice("en", [byLanguage: ["en": missing], quickSpeak: ["en": other.identifier]]) == other.identifier,
+                  voice("en") == standard.identifier else { fail("切换、删除朗读偏好或声音失效后未重新选音") }
+            if let chinese = AVSpeechSynthesisVoice(language: "zh-CN") {
+                guard voice("en", [byLanguage: ["en": chinese.identifier]]) == standard.identifier else {
+                    fail("不能使用错误语种的朗读偏好")
+                }
+            }
+            print("  ✓ 朗读偏好切换、失效回退和清除")
+        }
+        if checked > 0 { print("  ✓ 朗读采用系统对应音色（本机可用 \(checked)/4）") }
+        else { print("  跳过系统音色比对（没有对应的本机声音）") }
     }
 
     /// 使用真正的借用、等待、还原逻辑，所有按键只写入测试数组。

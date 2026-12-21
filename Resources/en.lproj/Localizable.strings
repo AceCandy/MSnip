@@ -378,6 +378,7 @@
 "已将选中文字贴为桌面便签" = "Pinned selected text as floating note";
 "已将色值 %@ 贴为桌面色卡" = "Pinned %@ as floating color card";
 "正在朗读选中文字" = "Speaking selected text";
+"系统暂无该语言的朗读声音" = "No voice is available for this language.";
 "停止" = "Stop";
 "划词时自动合并断行" = "Auto-unwrap hard line breaks";
 "从 PDF、论文或终端划词取词时，自动将多行硬换行合并成连贯段落后再翻译（小窗内可随时点「合并断行」还原）" = "Join hard line breaks from PDFs, papers, or terminals before translating (toggle Unwrap in the popup to revert)";

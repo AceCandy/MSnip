@@ -21,11 +21,10 @@ enum SystemDictionaryLookup {
     }
 }
 
-/// 按需懒初始化、关窗即释放的原生语音朗读器（零包体积增量、零驻留内存）
+/// 按需懒初始化、关窗即释放的原生语音朗读器。
 @MainActor
 final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
-    private var cachedRankedVoices: [String: AVSpeechSynthesisVoice] = [:]
     private var activeSpeech: (utterance: AVSpeechUtterance, ownerID: String)?
     var activeOwnerID: String? { activeSpeech?.ownerID }
     var onStateChanged: ((String?) -> Void)?
@@ -40,6 +39,11 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         guard !cleaned.isEmpty else { return }
 
         stop()
+        guard let utterance = makeUtterance(text: cleaned, preferredLanguageCode: preferredLanguageCode) else {
+            onStateChanged?(nil)
+            ToastHUD.show(message: L("系统暂无该语言的朗读声音"), essential: true)
+            return
+        }
         let synth = synthesizer ?? {
             let s = AVSpeechSynthesizer()
             s.delegate = self
@@ -47,10 +51,6 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
             return s
         }()
 
-        let utterance = AVSpeechUtterance(string: cleaned)
-        let langID = resolveVoiceLanguage(text: cleaned, hintCode: preferredLanguageCode)
-        utterance.voice = resolveBestVoice(for: langID)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         activeSpeech = (utterance, ownerID)
         onStateChanged?(ownerID)
         synth.speak(utterance)
@@ -69,26 +69,38 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer?.stopSpeaking(at: .immediate)
         synthesizer?.delegate = nil
         synthesizer = nil
-        cachedRankedVoices.removeAll()
         activeSpeech = nil
         onStateChanged = nil
         onDidStart = nil
     }
 
-    /// 优先跟随 macOS「辅助功能 › 朗读内容」系统偏好，其次自动挑选本机已安装的最高质量 Siri / 神经网络 / 增强音色
-    private func resolveBestVoice(for langID: String) -> AVSpeechSynthesisVoice? {
-        if let axPrefs = UserDefaults(suiteName: "com.apple.Accessibility") {
+    /// 每次朗读都重新查询偏好和系统声音。切换、下载或移除声音后，下次点击就能生效。
+    func makeUtterance(text: String, preferredLanguageCode: String?,
+                       preferences: UserDefaults? = UserDefaults(suiteName: "com.apple.Accessibility")) -> AVSpeechUtterance? {
+        let language = resolveVoiceLanguage(text: text, hintCode: preferredLanguageCode)
+        // voice 留空时系统可能用另一种语言的全局默认声音朗读。
+        guard let voice = resolveBestVoice(for: language, preferences: preferences) else { return nil }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice
+        return utterance
+    }
+
+    private func resolveBestVoice(for langID: String, preferences: UserDefaults?) -> AVSpeechSynthesisVoice? {
+        if let preferences {
             for key in ["SpokenContentDefaultVoiceSelectionsByLanguage", "QuickSpeakDefaultVoiceByLanguage"] {
-                if let prefID = SpeechVoiceSelector.preferredVoiceIdentifier(for: langID, from: axPrefs.object(forKey: key)),
-                   let voice = AVSpeechSynthesisVoice(identifier: prefID),
-                   SpeechVoiceSelector.isLanguageCompatible(voice.language, for: langID) {
-                    return voice
+                let ids = SpeechVoiceSelector.preferredVoiceIdentifiers(for: langID, from: preferences.object(forKey: key))
+                for id in ids {
+                    if let voice = AVSpeechSynthesisVoice(identifier: id),
+                       SpeechVoiceSelector.isLanguageCompatible(voice.language, for: langID) { return voice }
                 }
             }
         }
-        if let cached = cachedRankedVoices[langID] {
-            return cached
+        // 系统能为多种语言返回同一个多语音色。中文另核对地区，避免粤语和普通话串用。
+        if let voice = AVSpeechSynthesisVoice(language: langID),
+           !langID.hasPrefix("zh-") || SpeechVoiceSelector.isLanguageCompatible(voice.language, for: langID) {
+            return voice
         }
+        // 通常无需枚举音色。系统没有对应的默认声音时，才在本机同语种候选中按音质选取。
         let candidates = AVSpeechSynthesisVoice.speechVoices().map { v in
             SpeechVoiceCandidate(
                 identifier: v.identifier,
@@ -98,11 +110,8 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
                 isPersonal: v.voiceTraits.contains(.isPersonalVoice)
             )
         }
-        let picked = SpeechVoiceSelector.bestVoiceIdentifier(for: langID, candidates: candidates)
+        return SpeechVoiceSelector.bestVoiceIdentifier(for: langID, candidates: candidates)
             .flatMap { AVSpeechSynthesisVoice(identifier: $0) }
-            ?? AVSpeechSynthesisVoice(language: langID)
-        if let picked { cachedRankedVoices[langID] = picked }
-        return picked
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
@@ -155,7 +164,7 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
         switch code {
         case "zh-Hans", "zh", "wyw": return "zh-CN"
         case "zh-Hant":              return "zh-TW"
-        case "yue":                  return "zh-HK"
+        case "yue", "yue-HK", "zh-Hant-HK": return "zh-HK"
         case "en":                   return "en-US"
         case "ja":                   return "ja-JP"
         case "ko":                   return "ko-KR"
