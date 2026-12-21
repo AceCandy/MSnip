@@ -169,6 +169,11 @@ final class LiveTextImageView: NSView, NSUserInterfaceValidations {
     /// 异步经 `--vision-worker` 提取逐字坐标与二维码并挂载实况交互层
     func configure(cgImage: CGImage, logicalSize: NSSize, highlightBlocks: Bool = false) {
         setPreviewImageOnly(cgImage: cgImage, logicalSize: logicalSize, highlightBlocks: highlightBlocks)
+        analyzeLiveText(in: cgImage)
+    }
+
+    /// 预览已显示原图，停留后只补上识别结果，避免重新创建 NSImage 和重绘原图。
+    func analyzeLiveText(in cgImage: CGImage) {
         analysisTask = Task { @MainActor [weak self] in
             let result = await VisionTextExtractor.analyzeLiveTextOffMain(cgImage: cgImage, detectBarcodes: true)
             guard !Task.isCancelled, let self else { return }

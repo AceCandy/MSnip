@@ -17,6 +17,11 @@ public struct VisionWorkerRequestHeader: Equatable, Sendable {
     public static let byteSize = 20
     public static let maxPayloadBytes = 64 * 1024 * 1024
 
+    /// 分段规划、像素提取与子进程收包共用同一上限。先校验边长再算字节数。
+    public static func canTransfer(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= 16_384 && height <= 16_384 && width * height * 4 <= maxPayloadBytes
+    }
+
     public let op: VisionWorkerOp
     public let exactCodeMode: Bool
     public let detectBarcodes: Bool
@@ -69,8 +74,7 @@ public struct VisionWorkerRequestHeader: Equatable, Sendable {
               let h = VisionWorkerCodec.readU32(data, &off),
               let len = VisionWorkerCodec.readU32(data, &off) else { return nil }
         let wi = Int(w), hi = Int(h), li = Int(len)
-        guard wi > 0, hi > 0, li > 0, li <= Self.maxPayloadBytes,
-              wi <= 16_384, hi <= 16_384, li == wi * hi * 4 else { return nil }
+        guard canTransfer(width: wi, height: hi), li == wi * hi * 4 else { return nil }
         return VisionWorkerRequestHeader(
             op: op,
             exactCodeMode: (flags & 1) != 0,
@@ -207,9 +211,8 @@ public enum VisionWorkerCodec {
     /// ≥ 256 KB 的临时像素缓冲直接走匿名 `mmap` + `munmap`，传完立刻 100% 归还内核，避免污染主进程 `Malloc Large (empty)`）
     public static func extractRGBA(from image: CGImage) -> (width: Int, height: Int, data: Data)? {
         let w = image.width, h = image.height
-        guard w > 0, h > 0, w <= 16_384, h <= 16_384 else { return nil }
+        guard VisionWorkerRequestHeader.canTransfer(width: w, height: h) else { return nil }
         let total = w * h * 4
-        guard total <= VisionWorkerRequestHeader.maxPayloadBytes else { return nil }
 
         func draw(into ptr: UnsafeMutableRawPointer) -> Bool {
             guard let ctx = CGContext(

@@ -24,7 +24,7 @@ if [[ "$#" -eq 0 ]]; then
     "${compile[@]}" "${sources[@]}" -o "$work/MSnipTests"
     "$work/MSnipTests"
 elif [[ "$#" != 1 || ( "$1" != "--translation" && "$1" != "--overlay-copy" && "$1" != "--recording" && "$1" != "--vision" ) ]]; then
-    echo "用法: bash scripts/test-release.sh [--translation | --overlay-copy | --recording]" >&2
+    echo "用法: bash scripts/test-release.sh [--translation | --overlay-copy | --recording | --vision]" >&2
     exit 2
 fi
 

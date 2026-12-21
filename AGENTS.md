@@ -52,6 +52,7 @@
   - `Settings/`：4 标签设置窗口（通用 / 快捷键 / 识字与翻译 / 模型与服务；主控制器沿用旧名 `TranslationSettingsWindow`）、设置读写边界 `SettingsPersistence`（按草稿的改动合并翻译偏好，保留其他窗口刚改过的默认服务、并行顺序和语种）、热键冲突体检与添加服务弹窗，以及设置、拼图、权限引导共用的 Geek 自绘控件和它们的旁白 / 键盘支持（`GeekControlAccessibility`）。
   - `Debug/`：仅 Debug 构建的离屏检查：`--debug-render-settings` 的窗口渲染与截断审计、实况文本对位、设置保存次数审计。
   - `System/`：`MSnipOptionPopover` 全应用统一下拉菜单（换到另一个下拉时旧菜单立即关闭，关闭回调按弹出序号只清理自己）、Carbon/CGEventTap 全局热键（系统回调通过 `HotKeyDelivery` 异步交付动作，主线程只转发一次）、剪贴板/保存面板（确认后后台编码，格式回退与快存用 `CaptureImageExporter.write` 独占创建，避免覆盖其他文件）、全局外观协调、权限引导、Toast HUD、悬浮速览卡、诊断日志接入（`DiagnosticLogging`）与检查更新（`UpdateChecker`：打开设置面板或展开状态栏菜单超过 10 分钟冷却后静默检查一次并复用 ETag，有新版时点亮设置窗左上角版本胶囊并原位刷新菜单顶部入口；点击更新前若缓存超过 30 秒先核对 `releases/latest` 防止连续发版后误装旧包；后台不轮询、开发构建不联网）。
+  - `HistoryPreviewController` 停留 0.8 秒后才自动识别文字和二维码，主动识字立即执行。翻页复用识别进程。用过自动识别的预览关窗时取消后续分段，在识字串行队列上等当前任务和模型准备结束后关闭管道，其他场景仍闲置 25 秒退出。应用退出用的 `shutdown()` 会拒绝后续识别请求，不能用于关窗。OCR 图片超过 64 MiB RGBA 或单边超过 16,384 像素时，先按原分辨率分段再发给子进程。边缘取色复用预处理位图，避免为少量采样点复制整图。
 - `Sources/MSnipTests/`：零外部测试框架依赖的自动化单测套件（兼容仅安装 CommandLineTools 的环境）。其中 `LocalizationScanner.swift` 由源码文案审计与打包生成器共用。
 - `Resources/<语言>.lproj/`：`Localizable.strings`（英文译文表，键为源码中的中文原文）与 `InfoPlist.strings`（权限说明）；繁体中文没有全量译文表，`zh-Hant.lproj/Localizable.strings` 将 `\t` 前缀的词组规则（简体片段 → 台湾繁体片段，每条都是片段单独转换的结果，套在任何文字上都成立）与规则表达不了的整条译文合并在同一个文件里，由 `swift scripts/generate-zh-hant.swift` 生成，用语改 `scripts/zh-hant-terms.tsv`，不要手改。繁体表和系统读取的 `InfoPlist.strings` 去掉空行和整行注释，注释请写在单行 `/* … */` 内。
 - 打包文案时，`scripts/pack-localizations.swift` 只在新建的源码副本内把 `L("中文原文")` 的字面量换成按 UTF-8 排序的编号，`bundle.sh` 仅为这份副本设置 `MSNIP_INDEXED_LOCALIZATION`。简中原文经 LZMA 压缩后嵌入主程序的 `__TEXT,__msnip_l10n` 节，英文只打包同序的 `en.lproj/Localizable.values.lzma`，`IndexedStrings.swift` 校验摘要与条数后按字节偏移读取。繁体仍用 `zh-Hant.lproj/Localizable.strings.lzma`。签名前 `scripts/verify-localizations.swift` 用宿主机上的独立验证包逐条核对三种语言。编号只在同一次打包内有效，日常开发和单测照旧用中文原文，不要手写编号或提交生成文件。
@@ -90,7 +91,7 @@ swift run -c release Replay --desktop-1x chrome-full-uptop /tmp/chrome-full-upto
 bash scripts/test-release-packaging.sh  # 快速验证导入、路径冲突、反射正反例
 bash scripts/test-release.sh            # 上述检查 + 压缩参数下的单模块单测、截图复制、录屏、配置与翻译。加 --translation 只测配置与翻译
 bash scripts/test-release.sh --recording  # 合成帧实测录屏封装与中断、自动保存与失败恢复、混音提示和剪辑时长
-bash scripts/test-release.sh --vision  # 用阻塞的模拟子进程验证识字退出、排队请求和防重启
+bash scripts/test-release.sh --vision  # 验证预览延迟识字、切图复用、关窗回收、超限分段和应用退出
 bash scripts/test-release.sh --overlay-copy  # 测抓屏互斥、调框复制保护与历史预览拖放，离屏运行，不写系统剪贴板
 bash scripts/bundle.sh                  # 本机单架构极致瘦身打包（约 3.5 MB，上限 3.6 MB）
 bash scripts/bundle.sh --arch x86_64    # 交叉编译 Intel 版（≤ 5.0 MB）；不加参数打本机架构

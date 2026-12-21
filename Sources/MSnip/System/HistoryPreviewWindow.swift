@@ -82,6 +82,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     private var isPresentingMenuOrPanel = false
     private var liveTextDwellWork: DispatchWorkItem?
     private var hasRequestedLiveText = false
+    private var usedVisionWorker = false
     let autoClose = AppSwitchAutoClose()
     nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
 
@@ -480,7 +481,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         liveTextDwellWork = nil
     }
 
-    /// 预览窗按需懒启动实况划词：快速翻页或直接进编辑态时不触发子进程识别，停留 0.35s 后自动就绪
+    /// 只延迟自动划词。工具栏和快捷键的主动识字仍由 ocrCurrent 立即交给识字窗口。
     func scheduleLazyLiveTextIfNeeded() {
         guard !isEditing, !hasRequestedLiveText, currentImage != nil else { return }
         cancelPendingLiveTextDwell()
@@ -488,14 +489,15 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
             MainActor.assumeIsolated { self?.ensureLiveTextAnalyzedIfNeeded() }
         }
         liveTextDwellWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
 
     func ensureLiveTextAnalyzedIfNeeded() {
         cancelPendingLiveTextDwell()
         guard !hasRequestedLiveText, !isEditing, let img = currentImage, let view = liveImageView else { return }
         hasRequestedLiveText = true
-        view.configure(cgImage: img, logicalSize: currentLogicalSize, highlightBlocks: false)
+        usedVisionWorker = true
+        view.analyzeLiveText(in: img)
     }
 
     private func applyTransform(_ fn: (CGImage) -> CGImage?) {
@@ -662,6 +664,11 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         inlineEditor?.dismissInline()
         inlineEditor = nil
         liveImageView?.clearAll()
+        // 翻页只重置当前页的划词状态，上一页用过的子进程仍归本次预览会话回收。
+        if usedVisionWorker {
+            usedVisionWorker = false
+            VisionWorkerClient.shared.releaseWhenIdle()
+        }
         liveImageView = nil; stageView = nil; scrollView = nil; backdropView = nil
         copyButton.resetCopyFeedback()
         header.subviews = []

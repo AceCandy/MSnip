@@ -12,7 +12,7 @@ struct ReleaseTranslationTests {
     }
 
     static func main() {
-        if CommandLine.arguments.contains("--vision-worker") { ReleaseVisionTests.runBlockedWorker() }
+        if CommandLine.arguments.contains("--vision-worker") { ReleaseVisionTests.runWorker() }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task {

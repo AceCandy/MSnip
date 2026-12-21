@@ -225,40 +225,12 @@ enum VisionTextExtractor {
         let vertical = cgImage.height >= cgImage.width
         let longLength = vertical ? cgImage.height : cgImage.width
         let strips = OCRStripPlanner.strips(longLength: longLength, crossLength: vertical ? cgImage.width : cgImage.height)
-        guard strips.count > 1 else {
-            return recognizeSingleImage(
-                cgImage, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes,
-                includeCharBoxes: includeCharBoxes, cpuFallback: cpuFallback
-            )
-        }
-        var observations: [OCRLineObservation] = []
-        var barcodes: [DetectedBarcode] = []
-        let total = CGFloat(max(1, longLength))
-        for strip in strips {
-            let r = strip.range
-            let crop = vertical
-                ? CGRect(x: 0, y: r.lowerBound, width: cgImage.width, height: r.count)
-                : CGRect(x: r.lowerBound, y: 0, width: r.count, height: cgImage.height)
-            guard let piece = cgImage.cropping(to: crop) else { continue }
-            let (obs, found) = recognizeSingleImage(
+        return OCRStripPlanner.recognize(cgImage, vertical: vertical, strips: strips) { piece in
+            recognizeSingleImage(
                 piece, exactCodeMode: exactCodeMode, detectBarcodes: detectBarcodes,
                 includeCharBoxes: includeCharBoxes, cpuFallback: cpuFallback
             )
-            let span = CGFloat(r.count)
-            for o in obs {
-                let box = OCRStripPlanner.mapBox(o.box, strip: r, longLength: longLength, vertical: vertical)
-                guard strip.owned.contains(OCRStripPlanner.centerPosition(of: box, longLength: longLength, vertical: vertical)) else { continue }
-                let mappedEdges: [Float] = vertical || o.charEdges.isEmpty
-                    ? o.charEdges
-                    : o.charEdges.map { Float((CGFloat(r.lowerBound) + CGFloat($0) * span) / total) }
-                observations.append(OCRLineObservation(box: box, text: o.text, charEdges: mappedEdges))
-            }
-            for bc in found {
-                let mappedBox = OCRStripPlanner.mapBox(bc.box, strip: r, longLength: longLength, vertical: vertical)
-                barcodes.append(DetectedBarcode(payload: bc.payload, box: mappedBox, isQRCode: bc.isQRCode))
-            }
-        }
-        return (observations, DetectedBarcode.deduplicated(barcodes))
+        } ?? ([], [])
     }
 
     static func recognizeSingleImage(
