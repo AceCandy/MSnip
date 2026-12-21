@@ -17,6 +17,10 @@ enum FloatingTooltipHUD {
     private static var lastVisibleAt: TimeInterval = 0
     private static var currentText: String = ""
     private static var currentAnchor: NSRect = .zero
+    private static var currentAnchorInView: CGRect = .zero
+    private static var localEventMonitor: Any?
+    private static var dismissObservers: [NSObjectProtocol] = []
+    private static var watchdogTimer: Timer?
 
     static func show(
         _ text: String?,
@@ -27,7 +31,17 @@ enum FloatingTooltipHUD {
         maxCardWidth: CGFloat? = nil
     ) {
         guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-              let win = view.window, win.isVisible else {
+              let win = view.window, win.isVisible, !view.isHiddenOrHasHiddenAncestor else {
+            hide(for: view)
+            return
+        }
+        let visibleAnchor = view.visibleRect.intersection(anchorRectInView)
+        guard !visibleAnchor.isEmpty else {
+            hide(for: view)
+            return
+        }
+        let visibleScreen = win.convertToScreen(view.convert(visibleAnchor, to: nil))
+        guard visibleScreen.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) else {
             hide(for: view)
             return
         }
@@ -40,8 +54,10 @@ enum FloatingTooltipHUD {
         ownerView = view
         currentText = raw
         currentAnchor = screenAnchor
+        currentAnchorInView = anchorRectInView
         pendingWork?.cancel()
         pendingWork = nil
+        installDismissGuards(for: view, window: win)
 
         let now = CACurrentMediaTime()
         let isWarm = (panel?.isVisible == true) || (now - lastVisibleAt < 0.28)
@@ -54,7 +70,10 @@ enum FloatingTooltipHUD {
             let work = DispatchWorkItem { [weak view] in
                 MainActor.assumeIsolated {
                     pendingWork = nil
-                    guard let view, ownerView === view, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor else { return }
+                    guard let view, ownerView === view, isPointerInsideOwnerAnchor() else {
+                        hideAll()
+                        return
+                    }
                     present(
                         text: raw, anchorScreenRect: screenAnchor, animated: true,
                         preferBelow: preferBelow, alignLeading: alignLeading, maxCardWidth: maxCardWidth
@@ -74,10 +93,83 @@ enum FloatingTooltipHUD {
     static func hideAll() {
         pendingWork?.cancel()
         pendingWork = nil
+        teardownDismissGuards()
         if panel?.isVisible == true { lastVisibleAt = CACurrentMediaTime() }
         panel?.orderOut(nil)
         ownerView = nil
         currentText = ""
+        currentAnchor = .zero
+        currentAnchorInView = .zero
+    }
+
+    private static func isPointerInsideOwnerAnchor() -> Bool {
+        guard let view = ownerView, let win = view.window,
+              win.isVisible, !view.isHiddenOrHasHiddenAncestor else { return false }
+        let visibleAnchor = view.visibleRect.intersection(currentAnchorInView)
+        guard !visibleAnchor.isEmpty else { return false }
+        let fullScreen = win.convertToScreen(view.convert(currentAnchorInView, to: nil))
+        if abs(fullScreen.midX - currentAnchor.midX) > 3 || abs(fullScreen.midY - currentAnchor.midY) > 3 {
+            return false
+        }
+        let visibleScreen = win.convertToScreen(view.convert(visibleAnchor, to: nil))
+        return visibleScreen.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+    }
+
+    private static func installDismissGuards(for view: NSView, window win: NSWindow) {
+        teardownDismissGuards()
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        ) { event in
+            MainActor.assumeIsolated { Self.hideAll() }
+            return event
+        }
+        let nc = NotificationCenter.default
+        let dismiss: @Sendable (Notification) -> Void = { _ in
+            MainActor.assumeIsolated { Self.hideAll() }
+        }
+        for name: Notification.Name in [
+            NSWindow.willCloseNotification,
+            NSWindow.didMoveNotification,
+            NSWindow.didResizeNotification,
+            NSWindow.didMiniaturizeNotification
+        ] {
+            dismissObservers.append(nc.addObserver(forName: name, object: win, queue: .main, using: dismiss))
+        }
+        if !win.styleMask.contains(.nonactivatingPanel) {
+            dismissObservers.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: win, queue: .main, using: dismiss))
+            dismissObservers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: dismiss))
+        }
+        if let scroll = view.enclosingScrollView {
+            scroll.contentView.postsBoundsChangedNotifications = true
+            dismissObservers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main, using: dismiss))
+            dismissObservers.append(nc.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main, using: dismiss))
+        }
+    }
+
+    private static func startWatchdogTimer() {
+        watchdogTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.15, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard panel?.isVisible == true else { hideAll(); return }
+                if !isPointerInsideOwnerAnchor() { hideAll() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchdogTimer = timer
+    }
+
+    private static func teardownDismissGuards() {
+        watchdogTimer?.invalidate()
+        watchdogTimer = nil
+        if let monitor = localEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            localEventMonitor = nil
+        }
+        if !dismissObservers.isEmpty {
+            let nc = NotificationCenter.default
+            for obs in dismissObservers { nc.removeObserver(obs) }
+            dismissObservers.removeAll()
+        }
     }
 
     private static func present(
@@ -172,6 +264,7 @@ enum FloatingTooltipHUD {
             p.orderFrontRegardless()
         }
         lastVisibleAt = CACurrentMediaTime()
+        startWatchdogTimer()
     }
 
     #if DEBUG

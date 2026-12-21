@@ -66,11 +66,13 @@ final class GeekButton: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         if usesResultStyle { _ = activate(); return }
+        hovered = false
         FloatingTooltipHUD.hide(for: self)
         if isEnabled { onClick?() }
     }
     func activate() -> Bool {
         guard isEnabled, let onClick, !isHiddenOrHasHiddenAncestor else { return false }
+        hovered = false
         FloatingTooltipHUD.hide(for: self)
         onClick()
         return true
@@ -283,7 +285,7 @@ final class GeekDropdownPill: NSView {
 
     /// 弹出选项列表（鼠标、键盘与旁白共用，复用全软件统一的自定义 Popover 样式）
     func openMenu() {
-        if style == .result { FloatingTooltipHUD.hide(for: self) }
+        if style == .result { hovered = false; FloatingTooltipHUD.hide(for: self) }
         if let custom = onCustomClick {
             custom(self)
             return

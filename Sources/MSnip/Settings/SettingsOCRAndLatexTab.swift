@@ -363,7 +363,8 @@ extension TranslationSettingsWindow {
             let summary = parts.isEmpty ? L("均静默直拷") : parts.joined(separator: " · ")
             btn.title = L("自动双栏规则（%@）", summary)
         }
-        btn.toolTip = btn.title
+        btn.setAccessibilityLabel(btn.title)
+        btn.toolTip = (btn.bounds.width > 0 && btn.fittingWidth > btn.bounds.width) ? btn.title : nil
     }
 
     @inline(never) func makeVisionModelDynRow(
