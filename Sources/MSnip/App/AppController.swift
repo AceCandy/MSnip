@@ -314,6 +314,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if let rec = activeRecording {
             if rec.focusTrimWindowIfNeeded() {
                 ToastHUD.show(message: L("请先完成或关闭当前录屏剪辑窗口"))
+            } else if rec.countdownTimer != nil {
+                ToastHUD.show(message: rec.borderView.statusText)
             } else {
                 ToastHUD.show(message: L("正在录屏中 · 可在菜单栏结束或按 Esc 取消"))
             }
@@ -329,10 +331,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     func endScreenRead() { isCapturing = false }
 
-    func beginCaptureSession(mode: OverlayQuickLaunchMode = .standard, fromMenuClick: Bool = false) {
+    func beginCaptureSession(mode: OverlayQuickLaunchMode = .standard, fromMenuClick: Bool = false,
+                             restoringRecording: OverlaySession.RecordingSelection? = nil) {
         if isStatusMenuOpen || fromMenuClick {
             runAfterStatusMenuDismissed(fromMenuClick: fromMenuClick) { [weak self] in
-                self?.beginCaptureSession(mode: mode, fromMenuClick: false)
+                self?.beginCaptureSession(mode: mode, restoringRecording: restoringRecording)
             }
             return
         }
@@ -372,9 +375,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 guard let self else { return }
                 self.config.colorCopyFormat = fmt; self.config.showShortcutTips = showTips; self.config.scheduleSave()
             }
-            session.onRecordingPrefsUpdated = { [weak self] fmt, hud in
+            session.onRecordingPrefsUpdated = { [weak self] setup in
                 guard let self else { return }
-                self.config.preferredRecordingFormat = fmt; self.config.recordInteractionHUD = hud; self.config.scheduleSave()
+                self.config.preferredRecordingFormat = setup.format
+                self.config.recordInteractionHUD = setup.interactionHUD
+                if self.config.recordingOptions.captureMicrophone != setup.microphone, MicrophoneCapture.isAuthorized {
+                    self.config.recordingOptions.captureMicrophone = setup.microphone
+                }
+                self.config.scheduleSave()
             }
             session.onWatermarkConfigUpdated = { [weak self] wm in
                 guard let self else { return }
@@ -411,8 +419,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                     preferred: self.config.lastSaveDirectory,
                     recent: self.config.recentSaveDirectories
                 ),
-                recordingFormat: self.config.preferredRecordingFormat,
-                recordingHUDEnabled: self.config.recordInteractionHUD,
+                recordingSetup: .init(format: self.config.preferredRecordingFormat,
+                                      microphone: self.config.recordingOptions.captureMicrophone && MicrophoneCapture.isAuthorized,
+                                      interactionHUD: self.config.recordInteractionHUD),
+                restoringRecording: restoringRecording,
                 launchMode: mode,
                 canvasKeyMap: self.config.resolvedCanvasKeyMap,
                 activePinCombo: pinCombo,

@@ -9,6 +9,8 @@ import QuartzCore
 /// 一次完整的截图会话控制器：管理多显示器覆盖层窗口、历史选区记忆，会话结束后立即销毁缓冲
 @MainActor
 final class OverlaySession {
+    typealias RecordingSelection = (displayID: CGDirectDisplayID, rect: CGRect)
+
     enum Outcome {
         case copied(CGImage, CGFloat)
         case copiedWithPath(CGImage, CGFloat)
@@ -45,7 +47,7 @@ final class OverlaySession {
     var onStyleUpdated: ((Int, CGFloat) -> Void)?
     var onCapsuleUpdated: ((Bool) -> Void)?
     var onPrefsUpdated: ((ColorCopyFormat, Bool) -> Void)?
-    var onRecordingPrefsUpdated: ((RecordingFormat, Bool) -> Void)?
+    var onRecordingPrefsUpdated: ((ToolbarView.RecordingSetup) -> Void)?
     var onWatermarkConfigUpdated: ((CaptureWatermarkConfig) -> Void)?
     var onCornerRadiusUpdated: ((CGFloat) -> Void)?
     var onQuickSaveInPlace: ((CGImage, CGFloat) -> Void)?
@@ -57,6 +59,7 @@ final class OverlaySession {
     private let focusGuard = OverlayMenuFocusGuard()
     private var interactiveActivityToken: NSObjectProtocol?
     private var finished = false
+    private var requestingMicrophone = false
 
     func start(
         snapshots: [ScreenSnapshot],
@@ -68,8 +71,8 @@ final class OverlaySession {
         textCapsule: Bool = false,
         pinHint: String,
         saveFolderOptions: [QuickSaveFolder] = [],
-        recordingFormat: RecordingFormat = .gif,
-        recordingHUDEnabled: Bool = true,
+        recordingSetup: ToolbarView.RecordingSetup = .init(),
+        restoringRecording: RecordingSelection? = nil,
         launchMode: OverlayQuickLaunchMode = .standard,
         canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap,
         activePinCombo: KeyCombo? = nil,
@@ -99,8 +102,7 @@ final class OverlaySession {
             )
             view.style.textCapsule = textCapsule
             view.toolbar.textCapsule = textCapsule
-            view.toolbar.recordingFormat = recordingFormat
-            view.toolbar.recordingHUDEnabled = recordingHUDEnabled
+            view.toolbar.recordingSetup = recordingSetup
             view.toolbar.canvasKeyMap = canvasKeyMap
             view.toolbar.ocrPresentation = ocrPresentation
             view.toolbar.translateAutoOpenDualPane = translateAutoOpenDualPane
@@ -154,13 +156,16 @@ final class OverlaySession {
                 guard let self, let view else { return }
                 for sibling in self.views where sibling !== view { sibling.setAutoSnapEnabled(on) }
             }
-            view.onRecordingPrefsChanged = { [weak self, weak view] fmt, hud in
+            view.onRecordingPrefsChanged = { [weak self, weak view] setup in
                 guard let self, let view else { return }
-                self.onRecordingPrefsUpdated?(fmt, hud)
+                self.onRecordingPrefsUpdated?(setup)
                 for sibling in self.views where sibling !== view {
-                    sibling.toolbar.recordingFormat = fmt
-                    sibling.toolbar.recordingHUDEnabled = hud
+                    sibling.toolbar.recordingSetup = setup
                 }
+            }
+            view.onRecordingMicrophoneRequest = { [weak self, weak view] in
+                guard let view else { return }
+                self?.requestRecordingMicrophone(for: view)
             }
             view.onRecordingModeChanged = { [weak self, weak view] enabled in
                 guard let self, let view else { return }
@@ -222,7 +227,11 @@ final class OverlaySession {
             }
             view.onOpenTranslationSettings = { [weak self] in self?.finish(.openTranslationSettings) }
             view.onStartLongShot = { [weak self] screen, rect, initialImg in Self.lastSelectionByDisplay[snap.displayID] = rect; self?.finish(.startLongShot(screen, rect, initialImg)) }
-            view.onStartRecording = { [weak self] screen, rect, initialImg in Self.lastSelectionByDisplay[snap.displayID] = rect; self?.finish(.startRecording(screen, rect, initialImg)) }
+            view.onStartRecording = { [weak self] screen, rect, initialImg in
+                guard let self, !self.requestingMicrophone else { return }
+                Self.lastSelectionByDisplay[snap.displayID] = rect
+                self.finish(.startRecording(screen, rect, initialImg))
+            }
             view.onCancel = { [weak self] in self?.finish(.cancelled) }
 
             let win = OverlayWindow(screen: snap.screen, contentView: view, activateForMenu: regionDetector.hasOpenPopupMenu)
@@ -234,10 +243,19 @@ final class OverlaySession {
             }
         }
 
+        // 倒计时按 Esc 后重新抓取当前屏幕，只在原显示器上恢复选区，鼠标可能已经跨屏。
+        if launchMode == .quickRecord, let saved = restoringRecording,
+           let index = views.firstIndex(where: { $0.snapshot.displayID == saved.displayID }) {
+            let view = views[index]
+            view.selection = Geometry.clampRect(saved.rect, within: view.bounds)
+            activeView = view
+            targetWindowToFocus = windows[index]
+        }
+
         // 1) 上屏前以 0.001ms 窗口级命中完成首帧冻结布局，不等待整屏像素解包
         for v in views { v.syncGPUChromeLayers() }
         let initialView = activeView ?? views.first
-        if let initialView {
+        if let initialView, initialView.selection == nil {
             let sf = initialView.snapshot.screen.frame
             let localPt = CGPoint(x: mouse.x - sf.minX, y: sf.maxY - mouse.y)
             if initialView.bounds.contains(localPt) {
@@ -266,7 +284,10 @@ final class OverlaySession {
             hasOpenPopupMenu: regionDetector.hasOpenPopupMenu,
             keyWindow: keyWin,
             initialView: initialView
-        ) { [weak self] in self?.cancel() }
+        ) { [weak self] in
+            guard let self, !self.requestingMicrophone else { return }
+            self.cancel()
+        }
         NSCursor.crosshair.push()
         for v in views { v.startOverlayVSync() }
 
@@ -276,6 +297,39 @@ final class OverlaySession {
                 guard let self, !self.finished, let v = initialView else { return }
                 if v.selection == nil { v.refreshAutoSnapAtCurrentMouse() }
                 v.syncMagnifierView()
+            }
+        }
+    }
+
+    private func requestRecordingMicrophone(for view: OverlayView) {
+        guard !finished, !requestingMicrophone, view.isRecordingMode else { return }
+        if MicrophoneCapture.isAuthorized { view.enableRecordingMicrophone(); return }
+        // 截图层高于系统授权框。保留各屏的选区和视图，授权期间不让回车进入倒计时。
+        requestingMicrophone = true
+        FloatingTooltipHUD.hideAll()
+        windows.forEach { $0.orderOut(nil) }
+        Task { @MainActor [weak self, weak view] in
+            guard self?.finished == false else { return }
+            let granted = await MicrophoneCapture.requestPermissionIfNeeded()
+            guard let self, !self.finished, let view else { return }
+            self.requestingMicrophone = false
+            self.windows.forEach { $0.orderFrontRegardless() }
+            view.window?.makeKey()
+            view.window?.makeFirstResponder(view)
+            if granted {
+                view.enableRecordingMicrophone()
+            } else {
+                ToastHUD.show(
+                    message: L("未获得麦克风权限"),
+                    subtitle: L("请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip"),
+                    actionTitle: L("打开设置 ›"), essential: true,
+                    onAction: { [weak self] in
+                        self?.cancel()
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                )
             }
         }
     }

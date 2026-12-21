@@ -264,7 +264,8 @@ enum DebugSettingsSnapshot {
                 ("mosaic", { $0.activeTool = .mosaic }),
                 ("eraser", { $0.activeTool = .eraser }),
                 ("pinedit", { $0.activeTool = nil; $0.isPinEditorMode = true }),
-                ("recording", { $0.isPinEditorMode = false; $0.isRecordingMode = true })
+                ("recording", { $0.isPinEditorMode = false; $0.isRecordingMode = true }),
+                ("recording-mic", { $0.recordingSetup = .init(format: .mp4, microphone: true) })
             ]
             for (name, apply) in toolStates {
                 apply(toolbar)
@@ -281,10 +282,9 @@ enum DebugSettingsSnapshot {
 
             let rec = RecordingControlBarView()
             rec.appearance = app
-            writePNG(rec, named: "\(suffix)-bar-rec-idle\(modeSuffix)", to: dir, background: bg)
             rec.countdownNumber = 3
             writePNG(rec, named: "\(suffix)-bar-rec-countdown\(modeSuffix)", to: dir, background: bg)
-            rec.countdownNumber = nil; rec.isRecording = true; rec.elapsedSeconds = 12
+            rec.isRecording = true; rec.elapsedSeconds = 12
             writePNG(rec, named: "\(suffix)-bar-rec-recording\(modeSuffix)", to: dir, background: bg)
             rec.isEncoding = true
             writePNG(rec, named: "\(suffix)-bar-rec-encoding\(modeSuffix)", to: dir, background: bg)

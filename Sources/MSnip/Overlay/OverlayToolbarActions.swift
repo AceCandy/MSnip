@@ -71,15 +71,18 @@ extension OverlayView {
         case .startRecording:
             setRecordingMode(true, notifySiblings: true)
         case .selectRecordingFormat(let fmt):
-            toolbar.recordingFormat = fmt
-            onRecordingPrefsChanged?(fmt, toolbar.recordingHUDEnabled)
-            updateToolbarLayout()
-            syncGPUChromeLayers()
-            needsDisplay = true
+            toolbar.recordingSetup.format = fmt
+            recordingSetupChanged()
+        case .toggleRecordingMicrophone:
+            if toolbar.recordingSetup.micActive {
+                toolbar.recordingSetup.microphone = false
+                recordingSetupChanged()
+            } else {
+                onRecordingMicrophoneRequest?()
+            }
         case .toggleRecordingHUD:
-            toolbar.recordingHUDEnabled.toggle()
-            onRecordingPrefsChanged?(toolbar.recordingFormat, toolbar.recordingHUDEnabled)
-            updateToolbarLayout()
+            toolbar.recordingSetup.interactionHUD.toggle()
+            recordingSetupChanged()
         case .confirmBeginRecording:
             confirmBeginRegionRecording()
         case .exitRecordingMode:
@@ -152,6 +155,21 @@ extension OverlayView {
             }
         }
         onCapsuleChanged?(style.textCapsule)
+        needsDisplay = true
+    }
+
+    func enableRecordingMicrophone() {
+        let switched = toolbar.recordingSetup.format != .mp4
+        toolbar.recordingSetup.format = .mp4
+        toolbar.recordingSetup.microphone = true
+        recordingSetupChanged()
+        if switched { ToastHUD.show(message: L("已切换为 MP4 并开启麦克风旁白收音")) }
+    }
+
+    private func recordingSetupChanged() {
+        onRecordingPrefsChanged?(toolbar.recordingSetup)
+        updateToolbarLayout()
+        syncGPUChromeLayers()
         needsDisplay = true
     }
 

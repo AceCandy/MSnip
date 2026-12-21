@@ -53,7 +53,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onPrefsChanged: ((ColorCopyFormat, Bool) -> Void)?
     /// 截图中按键临时开关自动识别后通知其他屏幕同步（不写入设置）
     var onAutoSnapToggled: ((Bool) -> Void)?
-    var onRecordingPrefsChanged: ((RecordingFormat, Bool) -> Void)?
+    var onRecordingPrefsChanged: ((ToolbarView.RecordingSetup) -> Void)?
+    var onRecordingMicrophoneRequest: (() -> Void)?
     var onRecordingModeChanged: ((Bool) -> Void)?
     var onWatermarkConfigChanged: ((CaptureWatermarkConfig) -> Void)?
     var onCornerRadiusChanged: ((CGFloat) -> Void)?
@@ -87,6 +88,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         onFinishTranslateWindow = nil; onFinishOpenBarcodeURL = nil; onOpenTranslationSettings = nil; onStartLongShot = nil
         onStartRecording = nil; onCancel = nil; onStyleChanged = nil; onCapsuleChanged = nil
         onPrefsChanged = nil; onRecordingPrefsChanged = nil; onRecordingModeChanged = nil
+        onRecordingMicrophoneRequest = nil
         onWatermarkConfigChanged = nil; onCornerRadiusChanged = nil; onAutoSnapToggled = nil
     }
 

@@ -663,19 +663,9 @@ extension AppController {
             self.updateMenuBarRecordingState(false)
             self.rebuildMenu()
         }
-        rec.onFormatChanged = { [weak self] fmt in
-            guard let self else { return }
-            self.config.preferredRecordingFormat = fmt
-            self.config.save()
-        }
         rec.onHUDPrefChanged = { [weak self] enabled in
             guard let self else { return }
             self.config.recordInteractionHUD = enabled
-            self.config.save()
-        }
-        rec.onMicPrefChanged = { [weak self] enabled in
-            guard let self else { return }
-            self.config.recordingOptions.captureMicrophone = enabled
             self.config.save()
         }
         rec.onSnapshotCopy = { [weak self] cgImage, scale in
@@ -697,6 +687,11 @@ extension AppController {
             self.activeRecording = nil
             self.updateMenuBarRecordingState(false)
             self.rebuildMenu()
+            if case .adjustSelection = outcome {
+                let original = ScreenCapturer.screenDisplayID(screen).map { (displayID: $0, rect: rect) }
+                self.beginCaptureSession(mode: .quickRecord, restoringRecording: original)
+                return
+            }
             guard case let .finished(url, format, destination, notice) = outcome else { return }
             self.presentRecording(url, format: format, destination: destination, notice: notice)
         }
@@ -707,8 +702,7 @@ extension AppController {
             defaultFormat: config.preferredRecordingFormat,
             interactionHUD: config.recordInteractionHUD,
             recordingOptions: config.recordingOptions,
-            initialSaveDirectory: config.lastSaveDirectory,
-            autoStartCountdown: true
+            initialSaveDirectory: config.lastSaveDirectory
         )
     }
 

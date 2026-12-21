@@ -290,7 +290,7 @@ extension OverlayView {
         let primary = isRecordingMode ? "\(L("录屏 · "))\(sizeText)" : sizeText
         var parts: [String] = []
         if isRecordingMode {
-            parts.append(toolbar.recordingFormat.badgeTitle)
+            parts.append(toolbar.recordingSetup.format.badgeTitle)
         } else {
             if cornerRadius > 0.5 { parts.append(L("圆角 %@%", Int((cornerRadiusRatio * 100).rounded()))) }
             if let trTag = inPlaceTranslateHUDTag { parts.append(trTag) }

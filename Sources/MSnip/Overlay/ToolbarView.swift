@@ -24,6 +24,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         case startLongShot
         case startRecording
         case selectRecordingFormat(RecordingFormat)
+        case toggleRecordingMicrophone
         case toggleRecordingHUD
         case confirmBeginRecording
         case exitRecordingMode
@@ -83,8 +84,15 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         (canvasKeyMap[action] ?? action.defaultKey).uppercased()
     }
     var isRecordingMode: Bool = false { didSet { if oldValue != isRecordingMode { markItemsDirty() } } }
-    var recordingFormat: RecordingFormat = .gif { didSet { if oldValue != recordingFormat { markItemsDirty() } } }
-    var recordingHUDEnabled: Bool = true { didSet { if oldValue != recordingHUDEnabled { markItemsDirty() } } }
+    struct RecordingSetup: Equatable {
+        var format: RecordingFormat = .gif
+        var microphone = false
+        var interactionHUD = true
+
+        // GIF 不录音，但切回 MP4 时保留原有旁白偏好。
+        var micActive: Bool { format == .mp4 && microphone }
+    }
+    var recordingSetup = RecordingSetup() { didSet { if oldValue != recordingSetup { markItemsDirty() } } }
 
     var items: [HitItem] = []
     private var itemsDirty = true
@@ -444,10 +452,10 @@ extension ToolbarView {
         ctx.restoreGState()
     }
 
-    /// 录屏模式下的悬浮工具栏配置项（GIF/MP4、点击波纹回显、切回截图、退出、数学居中「● 开始录制」主按钮）
+    /// 在框选时一次设好格式、麦克风和按键回显，开始后直接进入倒计时。
     func buildRecordingSetupItems(x: inout CGFloat, y: CGFloat, h: CGFloat, into list: inout [HitItem]) {
         for fmt in RecordingFormat.allCases {
-            let active = (recordingFormat == fmt)
+            let active = (recordingSetup.format == fmt)
             let rect = CGRect(x: x, y: y, width: 42, height: h)
             x += 44
             list.append(HitItem(rect: rect, tooltip: L("录屏输出格式：%@", fmt.badgeTitle), enabled: true, draw: { ctx, r, hov in
@@ -461,6 +469,14 @@ extension ToolbarView {
                 )
             }, action: .selectRecordingFormat(fmt)))
         }
+        let micOn = recordingSetup.micActive
+        let micTip = recordingSetup.format == .gif ? L("开启麦克风旁白收音（将自动切换为 MP4）")
+            : (micOn ? L("已开启麦克风旁白收音（点击关闭）") : L("点击开启麦克风旁白收音 (MP4)"))
+        list.append(iconAction(
+            x: &x, y: y, h: h, symbol: micOn ? "mic.fill" : "mic.slash", tip: micTip, enabled: true,
+            active: micOn, tint: micOn ? Self.accentBlue : Self.inkDark, action: .toggleRecordingMicrophone
+        ))
+        let recordingHUDEnabled = recordingSetup.interactionHUD
         let hudTip = recordingHUDEnabled
             ? L("已开启：录屏显示点击波纹与按键提示（点击关闭）")
             : L("已关闭：点击开启录屏点击波纹与按键提示")

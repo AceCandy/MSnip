@@ -14,6 +14,7 @@ final class RegionRecordingSession {
     enum Destination { case copied, saved, recovered }
     enum Outcome {
         case finished(URL, RecordingFormat, Destination, notice: String? = nil)
+        case adjustSelection
         case cancelled
     }
 
@@ -25,23 +26,17 @@ final class RegionRecordingSession {
         self.recoveryDefaults = recoveryDefaults
     }
 
-    var onFormatChanged: ((RecordingFormat) -> Void)?
     var onHUDPrefChanged: ((Bool) -> Void)?
-    var onMicPrefChanged: ((Bool) -> Void)?
     var onSnapshotCopy: ((CGImage, CGFloat) -> Void)?
     var onSnapshotPin: ((CGImage, CGFloat, NSScreen?) -> Void)?
     var onCaptureStopped: (() -> Void)?
     var onComplete: ((Outcome) -> Void)?
 
     var borderWindow: NSPanel?
-    var adjustPanel: RecordingDrawPanel?
     var drawWindow: RecordingDrawPanel?
     var controlWindow: NSPanel?
     var annotationBarWindow: NSPanel?
     var trimController: RecordingTrimWindowController?
-    var frameAdjustView: RecordingFrameAdjustView?
-    var isAdjustingFrame = false
-    var adjustStartLocalRect: CGRect = .zero
     let borderView = LongShotBorderView()
     let drawOverlayView = RecordingDrawOverlayView()
     let controlBar = RecordingControlBarView()
@@ -58,7 +53,6 @@ final class RegionRecordingSession {
     var saveDirHint: String?
 
     var countdownTimer: Timer?
-    var countdownRemaining: Int = 0
     var countdownStartedAt: TimeInterval = 0
     var tickTimer: Timer?
     var localKeyMonitor: Any?
@@ -79,8 +73,7 @@ final class RegionRecordingSession {
         defaultFormat: RecordingFormat,
         interactionHUD: Bool = true,
         recordingOptions: RecordingOptions = RecordingOptions(),
-        initialSaveDirectory: String?,
-        autoStartCountdown: Bool = false
+        initialSaveDirectory: String?
     ) {
         self.targetScreen = screen
         self.localCaptureRect = selectionLocalTopLeft
@@ -89,12 +82,9 @@ final class RegionRecordingSession {
         self.saveDirHint = initialSaveDirectory
 
         controlBar.format = defaultFormat
-        controlBar.microphoneEnabled = recordingOptions.captureMicrophone
         controlBar.interactionHUDEnabled = interactionHUD
         overlayCompositor.isEnabled = interactionHUD
         overlayCompositor.setLogicalSize(selectionLocalTopLeft.size)
-        borderView.statusStyle = .ready
-        borderView.statusText = L("选区录屏就绪 · 选择 GIF/MP4 后点击开始录制")
 
         let screenRect = Self.toAppKitScreenRect(localTopLeft: selectionLocalTopLeft, on: screen)
         borderView.pinPillInsideTop = (screenRect.maxY + LongShotBorderView.topBadgeSpace > screen.visibleFrame.maxY)
@@ -108,39 +98,25 @@ final class RegionRecordingSession {
         let dWin = Self.makeDrawPanel(frame: screenRect, contentView: drawOverlayView)
         controlBar.isHostedOverGlassBackdrop = true
         annotationBar.isHostedOverGlassBackdrop = true
-        let wrapGlass: (NSView, CGFloat, CGFloat) -> MSnipGlassPanelHostView = { bar, pad, r in
-            MSnipGlassPanelHostView(frame: bar.frame, content: bar, cardRectProvider: { [weak bar] in (bar?.bounds ?? .zero).insetBy(dx: pad, dy: pad) }, radiusProvider: { r })
-        }
-        let cWin = Self.makePanel(frame: controlBar.frame, ignoresMouse: false, aboveCanvas: true, contentView: wrapGlass(controlBar, RecordingControlBarView.shadowPad, 12.0))
-        let aWin = Self.makePanel(frame: annotationBar.frame, ignoresMouse: false, aboveCanvas: true, contentView: wrapGlass(annotationBar, RecordingAnnotationBarView.shadowPad, 11.0))
+        let cWin = Self.makeBarPanel(controlBar, pad: RecordingControlBarView.shadowPad, radius: 12)
+        let aWin = Self.makeBarPanel(annotationBar, pad: RecordingAnnotationBarView.shadowPad, radius: 11)
         self.borderWindow = bWin; self.drawWindow = dWin; self.controlWindow = cWin; self.annotationBarWindow = aWin
         setupDrawOverlayCallbacks()
-        repositionControlWindow(around: screenRect, on: screen)
         controlBar.onAction = { [weak self] act in self?.handleBarAction(act) }
         installKeyMonitors()
-        if autoStartCountdown { startCountdownThenRecord() }
-        else { enterPreRecordAdjustMode() }
+        startCountdownThenRecord()
         bWin.orderFrontRegardless(); dWin.orderFrontRegardless(); cWin.orderFrontRegardless()
     }
 
     private func handleBarAction(_ action: RecordingControlBarView.Action) {
         switch action {
-        case .selectFormat(let fmt):
-            guard !controlBar.isRecording else { return }
-            controlBar.format = fmt
-            onFormatChanged?(fmt)
-            if let scr = targetScreen {
-                repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: scr), on: scr)
-            }
-        case .toggleMicrophone: toggleMicrophonePref()
-        case .pauseToAdjust:    enterPreRecordAdjustMode()
         case .toggleInteractionHUD:
             let next = !controlBar.interactionHUDEnabled
             controlBar.interactionHUDEnabled = next; overlayCompositor.isEnabled = next; onHUDPrefChanged?(next)
             if let scr = targetScreen { repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: scr), on: scr) }
         case .toggleDrawing:  toggleLiveDrawingMode()
         case .clearDrawings:  drawOverlayView.clearAll(notify: true)
-        case .startRecording: if countdownTimer != nil { skipCountdownAndRecord() } else { startCountdownThenRecord() }
+        case .startRecording: beginStreamRecording()
         case .togglePause:    togglePause()
         case .finishTrim:     finalizeRecording(saveMode: .trim)
         case .finishCopy:     finalizeRecording(saveMode: .copy)
@@ -151,11 +127,8 @@ final class RegionRecordingSession {
     }
 
     func beginStreamRecording() {
-        guard !controlBar.isRecording, let screen = targetScreen else { return }
-        exitPreRecordAdjustMode()
-        countdownTimer?.invalidate(); countdownTimer = nil
-        borderView.countdownNumber = nil
-        controlBar.countdownNumber = nil
+        guard !closed, countdownTimer != nil, !controlBar.isRecording, let screen = targetScreen else { return }
+        endCountdown()
         let fmt = controlBar.format
         var activeOptions = recordingOptions
         let wantMic = (fmt == .mp4 && recordingOptions.captureMicrophone && MicrophoneCapture.isAuthorized)
@@ -303,6 +276,9 @@ final class RegionRecordingSession {
         endRecordingGuards()
         borderView.statusStyle = .stitching
         borderView.statusText = L("正在封装 %@…", controlBar.format.badgeTitle)
+        if let screen = targetScreen {
+            repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
+        }
 
         let fallback = initialFrame
         let fmt = controlBar.format
@@ -356,59 +332,14 @@ final class RegionRecordingSession {
 
 // MARK: - 录屏事件监听、帧同步与状态封装
 
-/// 选区录制会话的倒计时驱动、窗口布局、全局点击/快捷键回显监听、保存面板与跨线程状态原子盒扩展
+/// 选区录制会话的窗口布局、全局点击/快捷键回显监听、保存面板与跨线程状态原子盒扩展
 extension RegionRecordingSession {
-    func startCountdownThenRecord() {
-        guard !controlBar.isRecording, countdownTimer == nil, let screen = targetScreen else { return }
-        exitPreRecordAdjustMode()
-        countdownRemaining = 3
-        countdownStartedAt = CACurrentMediaTime()
-        borderView.countdownFormatBadge = controlBar.format.badgeTitle
-        borderView.countdownProgress = 1.0
-        applyCountdownDisplay(3, on: screen)
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.advanceCountdown() }
-        }
-    }
-
-    func skipCountdownAndRecord() {
-        countdownTimer?.invalidate(); countdownTimer = nil
-        countdownRemaining = 0
-        borderView.countdownNumber = nil
-        borderView.countdownProgress = 1.0
-        controlBar.countdownNumber = nil
-        beginStreamRecording()
-    }
-
-    private func advanceCountdown() {
-        guard !closed, let screen = targetScreen else { return }
-        let totalDur: TimeInterval = 2.55
-        let elapsed = max(0, CACurrentMediaTime() - countdownStartedAt)
-        let remain = totalDur - elapsed
-        if remain <= 0 { skipCountdownAndRecord(); return }
-        borderView.countdownProgress = CGFloat(remain / totalDur)
-        let sec = min(3, max(1, Int(ceil(remain / 0.85))))
-        if sec != countdownRemaining {
-            countdownRemaining = sec
-            applyCountdownDisplay(sec, on: screen)
-        }
-    }
-
-    private func applyCountdownDisplay(_ n: Int, on screen: NSScreen) {
-        borderView.countdownNumber = n
-        borderView.statusStyle = .warning
-        borderView.statusText = L("即将录制 %@ · %@ 秒后开始（↩ 立即开始 · Esc 取消）", controlBar.format.badgeTitle, n)
-        controlBar.countdownNumber = n
-        repositionControlWindow(around: Self.toAppKitScreenRect(localTopLeft: localCaptureRect, on: screen), on: screen)
-    }
-
     func finishSession(_ outcome: Outcome) {
         guard !closed else { return }
         closed = true
-        countdownTimer?.invalidate(); countdownTimer = nil
+        endCountdown()
         tickTimer?.invalidate(); tickTimer = nil
         endRecordingGuards()
-        exitPreRecordAdjustMode()
         microphoneCapture.stop()
         streamSampler.stop()
         if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
@@ -570,33 +501,39 @@ extension RegionRecordingSession {
         return dst
     }
 
-    func installKeyMonitors() {
+    private func handleEscape() {
+        guard !closed, !controlBar.isEncoding else { return }
+        if countdownTimer != nil { finishSession(.adjustSelection) }
+        else if drawOverlayView.isEditingText { drawOverlayView.cancelInlineText() }
+        else if controlBar.isDrawingActive { toggleLiveDrawingMode() }
+        else { cancel() }
+    }
+
+    func installLocalKeyMonitor() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             guard let self, !self.controlBar.isEncoding else { return ev }
             if self.drawOverlayView.isEditingText { return ev }
             if ev.keyCode == 53 {
-                if self.controlBar.isDrawingActive { self.toggleLiveDrawingMode() }
-                else { self.cancel() }
+                if !ev.isARepeat { self.handleEscape() }
                 return nil
             }
             if self.controlBar.isDrawingActive, self.handleDrawingKeyEvent(ev) { return nil }
             if ev.keyCode == 49, self.controlBar.isRecording { self.togglePause(); return nil }
             if ev.keyCode == 36 || ev.keyCode == 76 {
-                if self.controlBar.isRecording { self.finalizeRecording(saveMode: .copy) }
-                else if self.countdownTimer != nil { self.skipCountdownAndRecord() }
-                else { self.startCountdownThenRecord() }
+                guard let window = ev.window ?? NSApp.keyWindow,
+                      window === self.drawWindow || window === self.controlWindow else { return ev }
+                if !ev.isARepeat { self.controlBar.onAction?(self.controlBar.isRecording ? .finishCopy : .startRecording) }
                 return nil
             }
             return ev
         }
+    }
+
+    func installKeyMonitors() {
+        installLocalKeyMonitor()
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             if ev.keyCode == 53 {
-                runOnMain { [weak self] in
-                    guard let self, !self.controlBar.isEncoding else { return }
-                    if self.drawOverlayView.isEditingText { self.drawOverlayView.cancelInlineText(); return }
-                    if self.controlBar.isDrawingActive { self.toggleLiveDrawingMode() }
-                    else { self.cancel() }
-                }
+                if !ev.isARepeat { runOnMain { [weak self] in self?.handleEscape() } }
                 return
             }
             let badge = Self.formatSafeShortcutBadge(event: ev)
@@ -697,8 +634,7 @@ extension RegionRecordingSession {
         let barH = sz.height - pad * 2
         let vis = screen.visibleFrame
         let barX = min(max(vis.minX + 8, screenRect.maxX - barW), vis.maxX - barW - 8)
-        let gap: CGFloat = isAdjustingFrame ? 18 : 10
-        let belowY = screenRect.minY - barH - gap
+        let belowY = screenRect.minY - barH - 10
         let barY = belowY >= vis.minY + 6 ? belowY : min(screenRect.maxY + 36, vis.maxY - barH - 6)
         cWin.setFrame(NSRect(origin: NSPoint(x: round(barX - pad), y: round(barY - pad)), size: sz), display: true)
         if controlBar.isDrawingActive {
@@ -751,6 +687,15 @@ extension RegionRecordingSession {
         AppAppearanceCoordinator.bindFloatingPanelAppearance(p)
         p.contentView = contentView
         return p
+    }
+
+    static func makeBarPanel(_ bar: NSView, pad: CGFloat, radius: CGFloat) -> NSPanel {
+        let host = MSnipGlassPanelHostView(frame: bar.frame, content: bar, cardRectProvider: { [weak bar] in
+            (bar?.bounds ?? .zero).insetBy(dx: pad, dy: pad)
+        }, radiusProvider: { radius })
+        // 两条工具栏都按按钮自行定宽。窗口跟随工具栏，不能再把窗口宽度差加回工具栏。
+        bar.autoresizingMask = []
+        return makePanel(frame: bar.frame, ignoresMouse: false, aboveCanvas: true, contentView: host)
     }
 
     static func makePanel(frame: NSRect, ignoresMouse: Bool, aboveCanvas: Bool = false, contentView: NSView) -> NSPanel {

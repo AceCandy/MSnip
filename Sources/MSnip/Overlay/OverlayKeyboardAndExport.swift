@@ -84,11 +84,12 @@ extension OverlayView {
         if event.keyCode == 49 { if dragOp != nil || selection != nil { spacePressed = true }; return }
         if event.keyCode == 53 {
             if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == OverlayMenuFocusGuard.syntheticEscMagic { return }
+            if isRecordingMode && event.isARepeat { return }
             handleStepBack(); return
         }
         if event.keyCode == 48 { cycleColorFormat(); return }
         if event.keyCode == 36 || event.keyCode == 76 {
-            if isRecordingMode { confirmBeginRegionRecording() }
+            if isRecordingMode { if !event.isARepeat { confirmBeginRegionRecording() } }
             else if shift && !cmd && !ctrl && !opt, copyInPlaceTranslationAndFinish() {}
             else if shift && !cmd && !ctrl { captureCurrentWindowAndFinish(pin: opt) }
             else if opt && !cmd && !ctrl { exportAndFinish(mode: .copyWithPath) }

@@ -93,6 +93,7 @@ enum ReleaseOverlayCopyTests {
         checkCaptureState()
         checkHistoryDrag(image)
         checkAutoSnapModes(view.snapshot)
+        checkRecordingSetup(view.snapshot)
         checkWindowShortcutRouting(sample: image)
         view.setAutoSnapEnabled(false)
         var copied: [CGRect] = []
@@ -185,6 +186,50 @@ enum ReleaseOverlayCopyTests {
         view.barcodeScanTask?.cancel()
         view.clearSessionCallbacks()
         print("  ✓ 区域截图拖拽后的外部复制保护")
+    }
+
+    private static func checkRecordingSetup(_ snapshot: ScreenSnapshot) {
+        let detector = RegionDetector(windows: [], chrome: .empty, primaryScreenHeight: snapshot.screen.frame.height, snapMode: .off)
+        let view = OverlayView(snapshot: snapshot, regionDetector: detector, initialColorIndex: 0, initialLineWidth: 2,
+                               colorCopyFormat: .hex, showShortcutTips: false, lastHistorySelection: nil, pinHint: "")
+        let duration = ToastHUD.configuredDurationSeconds
+        ToastHUD.configuredDurationSeconds = 0
+        defer {
+            ToastHUD.configuredDurationSeconds = duration
+            view.clearSessionCallbacks()
+            view.stopOverlayVSync()
+            detector.cancelBackgroundWork()
+        }
+        let area = CGRect(x: 60, y: 70, width: 320, height: 180)
+        view.selection = area
+        view.handleToolbarAction(.startRecording)
+        let bar = view.toolbar
+        guard let mic = bar.items.first(where: { if case .toggleRecordingMicrophone = $0.action { return true }; return false })
+        else { ReleaseTranslationTests.fail("录屏准备栏没有麦克风开关") }
+        var requested = 0, committed: CGRect?
+        var saved: [ToolbarView.RecordingSetup] = []
+        view.onRecordingMicrophoneRequest = { requested += 1 }
+        view.onRecordingPrefsChanged = { saved.append($0) }
+        view.onStartRecording = { _, rect, _ in committed = rect }
+        bar.onAction?(mic.action)
+        check(requested == 1 && bar.recordingSetup.format == .gif && saved.isEmpty && committed == nil,
+              "授权前不能切换格式、写入偏好或开录")
+        view.enableRecordingMicrophone()
+        check(bar.recordingSetup.micActive && saved.last?.format == .mp4 && view.selection == area,
+              "开启麦克风后应原位切换至 MP4")
+        let width = bar.frame.width
+        for format in [RecordingFormat.gif, .mp4] {
+            view.handleToolbarAction(.selectRecordingFormat(format))
+            check(bar.recordingSetup.micActive == (format == .mp4) && bar.recordingSetup.microphone && bar.frame.width == width,
+                  "切换录屏格式应保留 MP4 旁白偏好与工具栏宽度")
+        }
+        view.handleToolbarAction(.toggleRecordingMicrophone)
+        view.handleToolbarAction(.toggleRecordingHUD)
+        check(requested == 1 && saved.last == .init(format: .mp4, microphone: false, interactionHUD: false),
+              "关闭麦克风不应请求授权，录屏偏好应分别保存")
+        view.handleToolbarAction(.confirmBeginRecording)
+        check(committed == area, "准备栏更改录屏选项后应按原选区开始倒计时")
+        print("  ✓ 录屏准备栏、GIF / MP4 切换、麦克风授权前后与原选区保留")
     }
 
     private static func checkAutoSnapModes(_ snapshot: ScreenSnapshot) {

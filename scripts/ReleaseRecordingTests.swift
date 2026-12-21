@@ -4,7 +4,72 @@ import MSnipCore
 /// 使用合成帧和独立目录，走真实编码、封装和文件交付。无需抓屏、麦克风或休眠。
 @MainActor
 enum ReleaseRecordingTests {
+    /// 真实倒计时面板，仅在应用内派发按键，截住开始动作，不启动采集。
+    private static func checkPreRecordControls() {
+        guard let screen = NSScreen.main else { ReleaseTranslationTests.fail("录屏测试缺少屏幕") }
+        let offscreen = NSRect(x: -24000, y: -24000, width: 360, height: 240)
+        func key(_ code: UInt16, repeated: Bool = false) {
+            let ch = code == 53 ? "\u{1B}" : (code == 36 ? "\r" : "\u{03}")
+            guard let window = NSApp.keyWindow,
+                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: code == 76 ? .numericPad : [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: ch, charactersIgnoringModifiers: ch, isARepeat: repeated, keyCode: code)
+            else { ReleaseTranslationTests.fail("录屏没有窗口接收按键") }
+            NSApp.sendEvent(event)
+        }
+
+        for format in RecordingFormat.allCases {
+            let session = RegionRecordingSession()
+            defer { session.cancel() }
+            let area = CGRect(x: 40, y: 60, width: 320, height: 180)
+            session.targetScreen = screen
+            session.localCaptureRect = area
+            let bar = session.controlBar
+            bar.format = format
+            let control = RegionRecordingSession.makeBarPanel(bar, pad: RecordingControlBarView.shadowPad, radius: 12)
+            let draw = RegionRecordingSession.makeDrawPanel(frame: offscreen, contentView: session.drawOverlayView)
+            control.alphaValue = 0; draw.alphaValue = 0
+            session.controlWindow = control; session.drawWindow = draw
+            var starts = 0, outcomes: [RegionRecordingSession.Outcome] = []
+            session.onComplete = { outcomes.append($0) }
+            bar.onAction = { [weak session] action in
+                if case .startRecording = action { starts += 1; session?.endCountdown() }
+                if case .cancel = action { session?.cancel() }
+            }
+            session.installLocalKeyMonitor()
+            session.startCountdownThenRecord()
+            guard draw.isKeyWindow, draw.ignoresMouseEvents, bar.frame == control.contentView?.bounds,
+                  session.borderView.statusText == L("Esc 返回调整 · ↩ 立即开始")
+            else { ReleaseTranslationTests.fail("倒计时焦点、按钮布局或按键提示错误") }
+            key(36, repeated: true)
+            guard starts == 0 else { ReleaseTranslationTests.fail("长按回车跳过倒计时") }
+            key(format == .gif ? 36 : 76)
+            guard starts == 1, session.countdownTimer == nil, !draw.allowKey, !draw.isKeyWindow
+            else { ReleaseTranslationTests.fail("主键盘或小键盘回车没有立即开始并释放焦点") }
+
+            session.startCountdownThenRecord()
+            if format == .gif {
+                key(53, repeated: true)
+                guard !session.closed else { ReleaseTranslationTests.fail("长按 Esc 重复返回") }
+                key(53)
+                guard case .adjustSelection? = outcomes.first, session.localCaptureRect == area
+                else { ReleaseTranslationTests.fail("Esc 未按原选区返回准备栏") }
+            } else {
+                let point = NSPoint(x: bar.bounds.maxX - RecordingControlBarView.shadowPad - 22, y: bar.bounds.midY)
+                bar.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: bar.convert(point, to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: control.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1)!)
+                guard case .cancelled? = outcomes.first else { ReleaseTranslationTests.fail("倒计时关闭按钮没有直接取消") }
+            }
+            guard outcomes.count == 1, session.closed, session.countdownTimer == nil, session.localKeyMonitor == nil,
+                  !draw.isKeyWindow, session.controlWindow == nil, session.drawWindow == nil
+            else { ReleaseTranslationTests.fail("倒计时退出没有清理旧会话") }
+        }
+        print("  ✓ 倒计时 Esc 返回、× 直接取消、回车和小键盘 Enter 立即开始")
+    }
+
     static func run() async throws {
+        checkPreRecordControls()
         let config = try JSONDecoder().decode(AppConfig.self, from: Data("""
         {"recordingOptions":{"gifFPS":19,"showsCursor":false,"captureSystemAudio":true,
         "captureMicrophone":true,"mp4AudioTrackMode":"future"}}
@@ -59,8 +124,13 @@ enum ReleaseRecordingTests {
                 try await Task.sleep(nanoseconds: 20_000_000)
             }
             session.handleStreamError("after close")
-            guard results.count == 1, case let .finished(url, actual, destination, notice) = results[0],
-                  actual == format, url.pathExtension == format.rawValue else { ReleaseTranslationTests.fail("封装中断或重复交付") }
+            let scenario = "\(format.rawValue) \(reason?.savedNotice(for: format) ?? "manual") save=\(!failSave) recovery=\(!failRecovery) frames=\(encoder.capturedFrameCount)"
+            guard session.closed else { ReleaseTranslationTests.fail("封装未按时结束 \(scenario)") }
+            guard results.count == 1 else { ReleaseTranslationTests.fail("交付次数 \(results.count) \(scenario)") }
+            guard case let .finished(url, actual, destination, notice) = results[0]
+            else { ReleaseTranslationTests.fail("录制被取消 \(scenario)") }
+            guard actual == format, url.pathExtension == format.rawValue
+            else { ReleaseTranslationTests.fail("交付格式不符 \(actual.rawValue)/\(url.pathExtension) \(scenario)") }
             if failSave {
                 let expected = failRecovery ? L("自动保存失败，%@ 仍在临时目录，请尽快另存", format.badgeTitle)
                     : L("自动保存失败，请另存 %@", format.badgeTitle)

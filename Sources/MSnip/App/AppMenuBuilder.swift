@@ -206,6 +206,9 @@ extension AppController {
 
     func prepareStatusMenuBeforeOpen() {
         syncUpdateMenuItem()
+        if let rec = activeRecording, let item = statusMenu?.items.first(where: { $0.action == #selector(finishActiveRecordingFromMenu) }) {
+            item.isHidden = rec.countdownTimer != nil
+        }
         let screenOK = ScreenCapturer.runtimeVerifiedAccess || CGPreflightScreenCaptureAccess()
         axMenuItem?.isHidden = screenOK
         permWarnSepItem?.isHidden = screenOK

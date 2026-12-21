@@ -970,11 +970,8 @@
 "即将录屏" = "Starting";
 "跳过倒计时立即开始录制 (↩)" = "Skip the countdown and start now (↩)";
 "立即开始" = "Start Now";
-"取消录制 (Esc)" = "Cancel recording (Esc)";
-"切换为 %@ 格式" = "Switch to %@";
-"开始录制选区画面 (↩)" = "Start recording the selection (↩)";
+"取消录制" = "Cancel recording";
 "开始录制" = "Record";
-"取消 (Esc)" = "Cancel (Esc)";
 "关闭录屏标注工具条（回到框内正常点击操作 · ⌥+点击清空全部）" = "Hide the annotation bar (click inside the frame again · ⌥-click to clear all)";
 "开启录屏实时标注工具条（画笔 / 荧光笔 / 箭头 / 框选 / 序号 / 文字 / 聚光灯 / 激光渐隐）" = "Show the live annotation bar (pen, highlighter, arrow, shapes, steps, text, spotlight, fade)";
 
@@ -998,7 +995,6 @@
 "聚光灯高亮 (%@ · 框选聚焦区域)" = "Spotlight (%@ · drag to highlight focus area)";
 "继续录制 (Space)" = "Resume (Space)";
 "暂停录制 (Space)" = "Pause (Space)";
-"暂停倒计时并微调选区 / 切换格式 / 麦克风" = "Pause countdown to adjust area, format, or mic";
 "开启麦克风旁白收音（将自动切换为 MP4）" = "Enable microphone narration (switches format to MP4)";
 "已开启麦克风旁白收音（点击关闭）" = "Microphone narration on (click to turn off)";
 "点击开启麦克风旁白收音 (MP4)" = "Click to record microphone narration (MP4)";
@@ -1079,18 +1075,16 @@
 "混音失败，已保留独立音轨" = "Mix failed. Tracks kept separate";
 "自动保存失败，请另存 %@" = "Auto-save failed. Save the %@ elsewhere";
 "自动保存失败，%@ 仍在临时目录，请尽快另存" = "Auto-save failed. Save the temporary %@ now";
-"拖动选区或 8 向手柄微调范围 · 按 ↩ 开始录制" = "Drag frame or handles to adjust · Press ↩ to record";
 "未获得麦克风权限" = "Microphone access denied";
 "请在「系统设置 › 隐私与安全性 › 麦克风」中允许 MSnip" = "Allow MSnip in System Settings › Privacy & Security › Microphone";
 "打开设置 ›" = "Open Settings ›";
 "已切换为 MP4 并开启麦克风旁白收音" = "Switched to MP4 with microphone narration on";
 
 /* Recording/RegionRecordingSession.swift */
-"选区录屏就绪 · 选择 GIF/MP4 后点击开始录制" = "Ready to record · Pick GIF or MP4, then click Record";
 "正在录制 %@%@ · 框内可直接点击操作" = "Recording %@%@ · You can keep clicking inside the frame";
 "录制已暂停 · 点击继续或完成导出" = "Recording paused · Resume or finish to export";
 "录制时间过短或未采集到有效画面" = "The recording is too short or captured no frames";
-"即将录制 %@ · %@ 秒后开始（↩ 立即开始 · Esc 取消）" = "Recording %@ in %@ s (↩ to start now · Esc to cancel)";
+"Esc 返回调整 · ↩ 立即开始" = "Esc to adjust · ↩ to start now";
 "渐隐 2.6s" = "Fade 2.6s";
 "常驻" = "Pinned";
 "标注模式（%@）· 滚轮调粗细 · 右键撤销 · Esc 退出标注" = "Annotating (%@) · Scroll to resize · Right-click to undo · Esc to exit";
