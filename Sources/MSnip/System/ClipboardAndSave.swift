@@ -211,25 +211,16 @@ enum ClipboardAndSave {
             fileExtension: result.actualFormat.fileExtension,
             appendMillisIfNoMillis: true
         )
-        // 两次请求可能落在同一毫秒；快存不覆盖同名截图。
-        let baseURL = dirURL.appendingPathComponent(fileName)
-        var outURL = baseURL
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: outURL.path) {
-            let stem = baseURL.deletingPathExtension().lastPathComponent
-            outURL = dirURL.appendingPathComponent("\(stem)-\(suffix)").appendingPathExtension(baseURL.pathExtension)
-            suffix += 1
-        }
         do {
-            try result.data.write(to: outURL, options: .atomic)
-            return outURL
+            return try CaptureImageExporter.write(result.data, actualFormat: result.actualFormat,
+                                                   to: dirURL.appendingPathComponent(fileName))
         } catch {
             MSnipLog.error(.export, "Quick save (\(result.actualFormat.fileExtension)) failed", error: error)
             return nil
         }
     }
 
-    /// 弹出原生保存对话框（支持切换任意目录、修改后缀格式 PNG/JPG/HEIC/AVIF/BMP/TIFF 或文件名），成功返回保存后的文件 `URL` 与所在目录路径
+    /// 用户确认后在快存队列完成编码和落盘，退出前也会等待这个任务。
     @MainActor
     static func savePNGInteractive(
         cgImage: CGImage,
@@ -237,8 +228,9 @@ enum ClipboardAndSave {
         initialDirectory: String?,
         format: CaptureExportFormat = .png,
         exportAt1x: Bool = false,
-        filenameTemplate: String = SaveFilenameTemplate.defaultTemplate
-    ) -> (url: URL, dir: String)? {
+        filenameTemplate: String = SaveFilenameTemplate.defaultTemplate,
+        completion: @escaping @MainActor @Sendable (URL) -> Void
+    ) {
         let effectiveDefault = format.resolvedForCurrentOS
         let defaultName = SaveFilenameTemplate.render(
             template: filenameTemplate,
@@ -258,30 +250,28 @@ enum ClipboardAndSave {
         panel.directoryURL = resolveQuickSaveDirectory(preferred: initialDirectory)
 
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else {
-            return nil
-        }
-        let requestedFmt = CaptureExportFormat.from(fileExtension: url.pathExtension) ?? effectiveDefault
-        guard let result = CaptureImageExporter.encodeWithFallback(
-            cgImage: cgImage, scaleFactor: scaleFactor, format: requestedFmt, exportAt1x: exportAt1x
-        ) else {
-            MSnipLog.error(.export, "Image encoding failed format=\(requestedFmt.rawValue) \(cgImage.width)×\(cgImage.height)")
-            return nil
-        }
-        let finalURL: URL = (result.actualFormat != requestedFmt)
-            ? url.deletingPathExtension().appendingPathExtension(result.actualFormat.fileExtension)
-            : url
-        do {
-            try result.data.write(to: finalURL, options: .atomic)
-            return (finalURL, finalURL.deletingLastPathComponent().standardizedFileURL.path)
-        } catch {
-            MSnipLog.error(.export, "Save panel write (\(result.actualFormat.fileExtension)) failed", error: error)
-            let alert = NSAlert()
-            alert.messageText = L("保存图片失败")
-            alert.informativeText = error.localizedDescription
-            alert.alertStyle = .warning
-            alert.runModal()
-            return nil
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let requested = CaptureExportFormat.from(fileExtension: url.pathExtension) ?? effectiveDefault
+        // 新文件在编码期间也可能被其他保存任务占用。只有面板确认过的旧文件允许覆盖。
+        let overwrite = FileManager.default.fileExists(atPath: url.path) ? requested : nil
+        quickSaveQueue.async {
+            do {
+                guard let result = CaptureImageExporter.encodeWithFallback(
+                    cgImage: cgImage, scaleFactor: scaleFactor, format: requested, exportAt1x: exportAt1x
+                ) else { throw CocoaError(.fileWriteUnknown) }
+                let saved = try CaptureImageExporter.write(result.data, actualFormat: result.actualFormat,
+                                                            to: url, confirmedFormat: overwrite)
+                DispatchQueue.main.async { completion(saved) }
+            } catch {
+                MSnipLog.error(.export, "Save panel write (\(requested.fileExtension)) failed", error: error)
+                DispatchQueue.main.async {
+                    let alert = NSAlert()
+                    alert.messageText = L("保存图片失败")
+                    alert.informativeText = error.localizedDescription
+                    alert.alertStyle = .warning
+                    alert.runModal()
+                }
+            }
         }
     }
 }

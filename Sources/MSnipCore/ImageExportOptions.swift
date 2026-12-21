@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -204,7 +205,10 @@ public enum CaptureImageExporter {
         exportAt1x: Bool = false
     ) -> (data: Data, actualFormat: CaptureExportFormat)? {
         let prepared = prepareImage(cgImage, scaleFactor: scaleFactor, exportAt1x: exportAt1x)
-        let resolved = format.resolvedForCurrentOS
+        // 超长外部图片会让系统 HEIF 编码器长时间阻塞，JPEG 也无法表达这个尺寸。
+        let tooLong = max(prepared.image.width, prepared.image.height) > 65_535
+        let resolved: CaptureExportFormat = tooLong && (format == .jpeg || format == .heic || format == .avif)
+            ? .png : format.resolvedForCurrentOS
         if let encoded = encodePrepared(prepared.image, effectiveScale: prepared.effectiveScale, format: resolved) {
             return (encoded, resolved)
         }
@@ -212,6 +216,38 @@ public enum CaptureImageExporter {
             return (fallback, .png)
         }
         return nil
+    }
+
+    /// 面板只授权覆盖用户实际选中的路径。转为另一格式、快存时独占创建，重名自动递增。
+    public static func write(_ data: Data, actualFormat: CaptureExportFormat, to url: URL,
+                             confirmedFormat: CaptureExportFormat? = nil) throws -> URL {
+        let sameExtension = CaptureExportFormat.from(fileExtension: url.pathExtension) == actualFormat
+        if sameExtension && confirmedFormat == actualFormat {
+            try data.write(to: url, options: .atomic)
+            return url
+        }
+        let stem = url.deletingPathExtension()
+        let ext = sameExtension ? url.pathExtension : actualFormat.fileExtension
+        let temp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try data.write(to: temp, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var candidate = stem.appendingPathExtension(ext)
+        var suffix = 2
+        while renamex_np(temp.path, candidate.path, UInt32(RENAME_EXCL)) != 0 {
+            let code = errno
+            if code == ENOTSUP || code == EINVAL {
+                // 不支持排他重命名的外部卷仍不允许覆盖。
+                do {
+                    try data.write(to: candidate, options: .withoutOverwriting)
+                    return candidate
+                } catch CocoaError.fileWriteFileExists {}
+            } else if code != EEXIST {
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            candidate = stem.deletingLastPathComponent().appendingPathComponent("\(stem.lastPathComponent)-\(suffix)").appendingPathExtension(ext)
+            suffix += 1
+        }
+        return candidate
     }
 
     public static func encode(

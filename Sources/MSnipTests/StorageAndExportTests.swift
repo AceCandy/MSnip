@@ -112,6 +112,39 @@ func testStorageAndExportFailures() {
           && latex.save(to: latexURL, secretStore: vault, useKeychain: false, previous: latex)
           && OCRRecognitionConfig.load(from: ocrURL) == ocr && LatexRecognitionConfig.load(from: latexURL) == latex
           && vault.entries.isEmpty, "经用户关闭钥匙串后，重启应能独立从本地文件读取凭据")
+    testSafeImageWrite(in: dir)
+}
+
+private func testSafeImageWrite(in directory: URL) {
+    do {
+        let requested = directory.appendingPathComponent("a.jpg")
+        let sibling = directory.appendingPathComponent("a.png")
+        let duplicate = directory.appendingPathComponent("a-2.png")
+        let original = Data([42]), replacement = Data([18])
+        try original.write(to: sibling)
+        try original.write(to: duplicate)
+        let saved = try CaptureImageExporter.write(replacement, actualFormat: .png, to: requested, confirmedFormat: .jpeg)
+        check(saved.lastPathComponent == "a-3.png" && (try? Data(contentsOf: saved)) == replacement
+              && (try? Data(contentsOf: sibling)) == original && (try? Data(contentsOf: duplicate)) == original,
+              "回退的 PNG 不能覆盖用户没有选择的文件")
+        let quick = try CaptureImageExporter.write(replacement, actualFormat: .png, to: sibling)
+        check(quick.lastPathComponent == "a-4.png", "快存重名时递增序号")
+        let confirmed = try CaptureImageExporter.write(replacement, actualFormat: .png, to: sibling, confirmedFormat: .png)
+        check(confirmed == sibling && (try? Data(contentsOf: sibling)) == replacement, "确认过的同格式目标允许覆盖")
+        let jpeg = directory.appendingPathComponent("image.JPEG")
+        try original.write(to: jpeg)
+        let late = try CaptureImageExporter.write(replacement, actualFormat: .jpeg, to: jpeg)
+        check(late.lastPathComponent == "image-2.JPEG" && (try? Data(contentsOf: jpeg)) == original,
+              "编码期间新出现的同名文件也应避让，并保留用户选用的扩展名")
+        let ctx = CGContext(data: nil, width: 16, height: 66_000, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let tall = ctx?.makeImage() else { check(false, "无法构建细长图"); return }
+        for format in [CaptureExportFormat.jpeg, .heic, .avif] {
+            let r = CaptureImageExporter.encodeWithFallback(cgImage: tall, scaleFactor: 1, format: format)
+            check(r?.actualFormat == .png && r?.data.starts(with: [137,80,78,71]) == true,
+                  "超长图编码器必须回退到 PNG")
+        }
+    } catch { check(false, "图片导出回归测试异常：\(error)") }
 }
 
 func testTranslationCacheProvenance() {

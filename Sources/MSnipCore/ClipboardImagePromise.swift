@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
-import UniformTypeIdentifiers
 
 /// 剪贴板数据消费探针（用于判断前台编辑器在收到 ⌘V 时是否读取了图像数据）
 public final class ClipboardConsumptionProbe: @unchecked Sendable {
@@ -161,18 +160,7 @@ public enum ClipboardImagePromise {
 
     /// 使用原生 `ImageIO` 将 `CGImage` 编码为保留 Retina 逻辑 DPI 的标准 PNG 数据
     public static func encodePNG(cgImage: CGImage, scaleFactor: CGFloat) -> Data? {
-        let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        let dpi = 72.0 * max(1.0, Double(scaleFactor))
-        let props: [CFString: Any] = [
-            kCGImagePropertyDPIWidth: dpi,
-            kCGImagePropertyDPIHeight: dpi
-        ]
-        CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return out as Data
+        CaptureImageExporter.encode(cgImage: cgImage, scaleFactor: scaleFactor, format: .png)
     }
 
     /// 使用 `NSBitmapImageRep` 生成保留逻辑点尺寸的 TIFF 数据（供 Keynote / Pages / 预览等原生应用粘贴）
