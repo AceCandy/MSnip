@@ -155,7 +155,10 @@ extension TranslationSettingsWindow {
             : L("将密钥转存至系统钥匙串（提示：建议先运行 scripts/setup-cert.sh 配置固定证书以免升级弹窗）")
         keychainSwitch = addSwitchRow(L("钥匙串加密存储 API 密钥"), row: 3, tip: kcTip, in: fmtCard) { [weak self] on in
             guard let self else { return }
-            self.withAutoCloseSuppressed { self.changeCredentialStorage(to: on) }
+            let saved = self.withAutoCloseSuppressed { self.changeCredentialStorage(to: on) }
+            if !saved {
+                ToastHUD.show(message: L("密钥存储方式未完全切换"), subtitle: L("请检查钥匙串和配置目录的访问权限"), essential: true)
+            }
         }
 
         let bottomY = appendRecordingAndBackupCards(in: content, startY: fmtCard.frame.maxY + sectionGap, cardX: cardX, cardW: cardW)
@@ -348,42 +351,6 @@ extension TranslationSettingsWindow {
         pill.onSelect = onSelect
         card.addSubview(pill)
         return pill
-    }
-
-    func changeCredentialStorage(to keychain: Bool) {
-        guard draft.preferKeychainStorage != keychain else { return }
-        // 在旧存储模式下读取所有凭据，包括从未打开过的识字页。
-        reloadRecognitionConfigs()
-        if !keychain {
-            // 先让两份 JSON 可独立读取，再关闭钥匙串读取。途中失败仍能用旧模式打开。
-            let ocrWritten = persistence.saveOCR(ocrLatex.ocrConfig, false)
-            let latexWritten = persistence.saveLatex(ocrLatex.latexConfig, false)
-            guard ocrWritten && latexWritten else {
-                restoreKeychainAfterFailedMigration(ocr: ocrWritten, latex: latexWritten)
-                return
-            }
-        }
-        draft.preferKeychainStorage = keychain
-        guard persistDraft(notify: false) else {
-            draft.preferKeychainStorage = !keychain
-            if !keychain { restoreKeychainAfterFailedMigration(ocr: true, latex: true) }
-            keychainSwitch?.isOn = draft.preferKeychainStorage
-            return
-        }
-        if keychain {
-            // 先允许读钥匙串，再逐个迁入。即使部分失败，尚未迁入的 JSON 仍可读取。
-            ocrLatex.savedOCR = nil; ocrLatex.savedLatex = nil
-            saveOCRAndLatexConfigs(notifyForTranslation: true)
-        } else {
-            ocrLatex.savedOCR = ocrLatex.ocrConfig; ocrLatex.savedLatex = ocrLatex.latexConfig
-            persistence.notify()
-        }
-    }
-
-    private func restoreKeychainAfterFailedMigration(ocr: Bool, latex: Bool) {
-        if ocr && !persistence.saveOCR(ocrLatex.ocrConfig, true) { ocrLatex.savedOCR = nil }
-        if latex && !persistence.saveLatex(ocrLatex.latexConfig, true) { ocrLatex.savedLatex = nil }
-        keychainSwitch?.isOn = true
     }
 
     func revealConfigDirectory() {

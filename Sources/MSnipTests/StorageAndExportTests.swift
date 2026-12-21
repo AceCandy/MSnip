@@ -1,0 +1,115 @@
+import CoreGraphics
+import Foundation
+import MSnipCore
+
+/// 受控返回读取不到、写入失败和清除失败。仅在本测试线程上操作。
+private final class TestCredentialStore: CredentialStoring, @unchecked Sendable {
+    var entries: [String: String] = [:]
+    var readUnavailable = false
+    var refusedWrite: String?
+    var refuseDelete = false
+
+    func readSecret(account: String) -> String? { try? checkedSecret(account: account) }
+    func checkedSecret(account: String) throws -> String? {
+        if readUnavailable { throw CocoaError(.fileReadNoPermission) }
+        return entries[account]
+    }
+    func writeSecret(_ secret: String, account: String) -> Bool {
+        guard refusedWrite != account else { return false }
+        entries[account] = secret
+        return true
+    }
+    func deleteSecret(account: String) -> Bool {
+        guard !refuseDelete else { return false }
+        entries[account] = nil
+        return true
+    }
+}
+
+func testStorageAndExportFailures() {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = TestCredentialStore()
+    let url = dir.appendingPathComponent("providers.json")
+    let profile = TranslationProviderProfile.makePreset(.openAICompatible)
+    let account = "translation.profile.\(profile.id.uuidString)"
+    var cfg = TranslationSettingsConfig(preferKeychainStorage: true, profiles: [profile])
+    cfg.profiles[0].apiKey = "fixture-key"
+    vault.refusedWrite = account
+    check(!cfg.save(to: url, secretStore: vault) && !FileManager.default.fileExists(atPath: url.path),
+          "钥匙串拒绝写入时不能回落到明文 JSON")
+    vault.refusedWrite = nil
+    check(cfg.save(to: url, secretStore: vault), "密钥保存成功")
+    let original = try? Data(contentsOf: url)
+    vault.readUnavailable = true
+    var changed = TranslationSettingsConfig.load(from: url, secretStore: vault)
+    var leaving = changed
+    leaving.preferKeychainStorage = false
+    check(!leaving.save(to: url, secretStore: vault, previous: changed) && (try? Data(contentsOf: url)) == original,
+          "凭据仓拒绝读取时不得关闭唯一的读取通道")
+    vault.readUnavailable = false
+    check(!leaving.save(to: url, secretStore: vault, previous: changed) && vault.entries[account] == "fixture-key",
+          "加载空值后恢复授权也不能将空值当成主动清空")
+    changed.autoMergeLineBreaks.toggle()
+    check(changed.save(to: url, secretStore: vault) && vault.entries[account] == "fixture-key",
+          "读取失败后保存无关字段不删除唯一密钥")
+    check(TranslationSettingsConfig.load(from: url, secretStore: vault).profiles[0].apiKey == "fixture-key",
+          "下次读取应能恢复密钥")
+    let second = TranslationProviderProfile.makePreset(.openAICompatible)
+    cfg.profiles[0].apiKey = "updated-key"
+    cfg.profiles.append(second)
+    cfg.profiles[1].apiKey = "second-key"
+    vault.refusedWrite = "translation.profile.\(second.id.uuidString)"
+    let saved = try? Data(contentsOf: url)
+    check(original != nil && !cfg.save(to: url, secretStore: vault) && vault.entries[account] == "fixture-key"
+          && (try? Data(contentsOf: url)) == saved, "多条凭据部分写入失败须回滚")
+    var ocr = OCRRecognitionConfig()
+    ocr.baiduSecretKey = "ocr-fixture"
+    let ocrURL = dir.appendingPathComponent("ocr.json")
+    vault.refusedWrite = "ocr.baidu.secret"
+    check(!ocr.save(to: ocrURL, secretStore: vault, useKeychain: true)
+          && !FileManager.default.fileExists(atPath: ocrURL.path), "OCR 拒绝写入时不保存明文")
+    var latex = LatexRecognitionConfig()
+    latex.simpleTexToken = "latex-fixture"
+    let latexURL = dir.appendingPathComponent("latex.json")
+    vault.refusedWrite = "latex.simpletex.token"
+    check(!latex.save(to: latexURL, secretStore: vault, useKeychain: true)
+          && !FileManager.default.fileExists(atPath: latexURL.path), "公式拒绝写入时不保存明文")
+    vault.refusedWrite = nil
+    let restored = TranslationSettingsConfig.load(from: url, secretStore: vault)
+    let renameBlocked = dir.appendingPathComponent("blocked-destination")
+    try? FileManager.default.createDirectory(at: renameBlocked, withIntermediateDirectories: false)
+    check(!cfg.save(to: renameBlocked, secretStore: vault, previous: restored) && vault.entries == [account: "fixture-key"],
+          "发布配置文件失败应恢复已修改的旧值，并移除刚新建的密钥")
+    var cleared = restored
+    cleared.profiles[0].apiKey = ""
+    vault.refuseDelete = true
+    check(!cleared.save(to: url, secretStore: vault, previous: restored) && vault.entries[account] == "fixture-key"
+          && (try? Data(contentsOf: url)) == saved, "拒绝清空密钥时需恢复原文件")
+    vault.refuseDelete = false
+    let bad = url.appendingPathComponent("not-a-directory")
+    let reduced = TranslationSettingsConfig(preferKeychainStorage: true)
+    check(!reduced.save(to: bad, secretStore: vault, previous: restored) && vault.entries[account] != nil,
+          "移除服务时文件提交失败仍保留其密钥")
+    check(cleared.save(to: url, secretStore: vault, previous: restored) && vault.entries[account] == nil,
+          "只有确实清空的已有密钥才被删除")
+    check(restored.save(to: url, secretStore: vault) && reduced.save(to: url, secretStore: vault, previous: restored)
+          && vault.entries[account] == nil, "移除服务成功后清理对应的钥匙串条目")
+    check(ocr.save(to: ocrURL, secretStore: vault, useKeychain: true)
+          && latex.save(to: latexURL, secretStore: vault, useKeychain: true), "识字和公式成功迁入")
+    vault.readUnavailable = true
+    let missingOCR = OCRRecognitionConfig.load(from: ocrURL, secretStore: vault)
+    let missingLatex = LatexRecognitionConfig.load(from: latexURL, secretStore: vault)
+    vault.readUnavailable = false
+    check(!missingOCR.save(to: ocrURL, secretStore: vault, useKeychain: false, previous: missingOCR)
+          && !missingLatex.save(to: latexURL, secretStore: vault, useKeychain: false, previous: missingLatex),
+          "之前未读出识字和公式凭据时不能误关闭钥匙串")
+    check(missingOCR.save(to: ocrURL, secretStore: vault, useKeychain: true, previous: missingOCR)
+          && missingLatex.save(to: latexURL, secretStore: vault, useKeychain: true, previous: missingLatex)
+          && vault.entries["ocr.baidu.secret"] == ocr.baiduSecretKey
+          && vault.entries["latex.simpletex.token"] == latex.simpleTexToken, "读取失败后保存识字和公式配置仍保留凭据")
+    check(ocr.save(to: ocrURL, secretStore: vault, useKeychain: false, previous: ocr)
+          && latex.save(to: latexURL, secretStore: vault, useKeychain: false, previous: latex)
+          && OCRRecognitionConfig.load(from: ocrURL) == ocr && LatexRecognitionConfig.load(from: latexURL) == latex
+          && vault.entries.isEmpty, "经用户关闭钥匙串后，重启应能独立从本地文件读取凭据")
+}

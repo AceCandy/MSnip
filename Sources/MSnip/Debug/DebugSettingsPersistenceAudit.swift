@@ -14,20 +14,25 @@ enum DebugSettingsPersistenceAudit {
         ocr.baiduSecretKey = " fixture-ocr "
         latex.simpleTexToken = " fixture-latex "
         var writes: [String] = [], notifications = 0
-        var failOCR = false, readModes: [Bool] = []
+        var failOCR = false, failTranslation = false, readModes: [Bool] = []
         let settings = TranslationSettingsWindow()
         settings.persistence = SettingsPersistence(
             loadTranslation: { translation },
             loadOCR: { readModes.append(translation.preferKeychainStorage); return ocr },
             loadLatex: { readModes.append(translation.preferKeychainStorage); return latex },
-            saveTranslation: { translation = $0; writes.append("translation"); return true },
-            saveOCR: { config, keychain in
+            saveTranslation: {
+                writes.append("translation")
+                guard !failTranslation else { return false }
+                translation = $0
+                return true
+            },
+            saveOCR: { config, keychain, _ in
                 writes.append(keychain ? "ocr.keychain" : "ocr.file")
                 guard !failOCR else { return false }
                 ocr = config
                 return true
             },
-            saveLatex: { config, keychain in latex = config; writes.append(keychain ? "latex.keychain" : "latex.file"); return true },
+            saveLatex: { config, keychain, _ in latex = config; writes.append(keychain ? "latex.keychain" : "latex.file"); return true },
             notify: { notifications += 1 }, saveWindowSize: { _ in })
         var appConfig = AppConfig()
         appConfig.hotKeysEnabled = false  // 扫描页不向 Carbon 注册任何热键
@@ -82,11 +87,21 @@ enum DebugSettingsPersistenceAudit {
         expectEvents([], 0, "Browsing, losing focus and closing must not save")
         expect(translation.profiles == [profile], "Browsing must preserve disabled services and their original fields")
 
+        let second = TranslationProviderProfile.makePreset(.googleFree)
+        translation.profiles.append(second)
         settings.prepareToShow(tab: .translation)
+        // 翻译窗在设置打开期间独立更新偏好，改名不能将旧快照写回。
+        translation.targetLang = .ja
+        translation.autoMergeLineBreaks = true
+        translation.activeProfileID = second.id
+        translation.compareProfileIDs = [second.id, profile.id]
         settings.nameField.stringValue = "Renamed fixture"
         settings.controlTextDidEndEditing(Notification(name: NSText.didEndEditingNotification, object: settings.nameField))
         settings.switchTab(.ocrAndLatex)
         expectEvents(["translation"], 1, "Editing a service must save and notify once")
+        expect(translation.targetLang == .ja && translation.autoMergeLineBreaks &&
+               translation.activeProfileID == second.id && translation.compareProfileIDs == [second.id, profile.id],
+               "Renaming a profile must preserve changes from another window")
         expect(translation.profiles[0].name == "Renamed fixture" && translation.profiles[0].apiKey == profile.apiKey,
                "Renaming must preserve the original credential")
 
@@ -102,9 +117,15 @@ enum DebugSettingsPersistenceAudit {
         settings.switchTab(.general)
         expectEvents(["ocr.file", "latex.file"], 1, "One form commit must coalesce two changed domains into one notification")
 
+        failTranslation = true
+        expect(!settings.changeCredentialStorage(to: true) && !translation.preferKeychainStorage &&
+               !settings.keychainSwitch.isOn && settings.footerTipLabel.stringValue == L("自动保存"),
+               "A rejected storage change must reset the switch and the draft")
+        expectEvents(["translation"], 0, "A rejected storage change must not migrate OCR or LaTeX")
+        failTranslation = false
         readModes.removeAll()
         failOCR = true
-        settings.changeCredentialStorage(to: true)
+        expect(!settings.changeCredentialStorage(to: true), "Partial migration must be reported")
         expect(readModes == [false, false] && translation.preferKeychainStorage, "Migration must read both domains in their original mode")
         expectEvents(["translation", "ocr.keychain", "latex.keychain"], 1, "Enabling keychain must migrate both domains")
         settings.isPinned = false
@@ -115,17 +136,19 @@ enum DebugSettingsPersistenceAudit {
         expect(settings.canAutoCloseSettings, "A successful retry must release the draft protection")
         readModes.removeAll()
         failOCR = true
-        settings.changeCredentialStorage(to: false)
+        expect(!settings.changeCredentialStorage(to: false), "Failed migration out must be reported")
         expect(translation.preferKeychainStorage && readModes == [true, true], "Failed migration must keep the former read mode")
         expectEvents(["ocr.file", "latex.file", "latex.keychain"], 0, "A partial migration out must restore the previously committed domain")
         failOCR = false
-        settings.changeCredentialStorage(to: false)
+        expect(settings.changeCredentialStorage(to: false), "Retry migration after restoring access")
         expectEvents(["ocr.file", "latex.file", "translation"], 1, "Disable vault reads after durable file writes")
         expect(!translation.preferKeychainStorage && ocr.baiduSecretKey == " fixture-ocr " && latex.simpleTexToken == " fixture-latex ",
                "Migrating both ways must preserve recognition credentials")
         settings.windowWillClose(event)
         expectEvents([], 0, "Closing after migration must not write again")
 
+        // 下一组单服务用例不沿用上面的双引擎和默认服务。
+        translation = TranslationSettingsConfig(profiles: [profile])
         // 每个入口各用一个新窗口。普通切页、权限通知都不能顺带构建或扫描别的页面。
         typealias Tab = TranslationSettingsWindow.SettingsTab
         for tab in Tab.allCases {
@@ -217,7 +240,7 @@ enum DebugSettingsPersistenceAudit {
         picker.persistence = SettingsPersistence(
             loadTranslation: { pickConfig }, loadOCR: { ocr }, loadLatex: { latex },
             saveTranslation: { pickConfig = $0; return true },
-            saveOCR: { _, _ in true }, saveLatex: { _, _ in true },
+            saveOCR: { _, _, _ in true }, saveLatex: { _, _, _ in true },
             notify: {}, saveWindowSize: { _ in })
         picker.appConfigProvider = { appConfig }
         picker.prepareToShow(tab: .ocrAndLatex)
@@ -283,7 +306,7 @@ enum DebugSettingsPersistenceAudit {
                 saved = value
                 return true
             },
-            saveOCR: { _, _ in true }, saveLatex: { _, _ in true }, notify: {}, saveWindowSize: { _ in })
+            saveOCR: { _, _, _ in true }, saveLatex: { _, _, _ in true }, notify: {}, saveWindowSize: { _ in })
         settings.persistence.saveApp = { _ in allowSave }
         settings.onWindowClosed = { closes += 1 }
         settings.prepareToShow(tab: .translation)

@@ -492,6 +492,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
         let status = unsaved ? L("未保存") : L("自动保存")
         guard footerTipLabel.stringValue != status else { return }
         footerTipLabel.stringValue = status
+        footerTipLabel.toolTip = unsaved ? L("请检查钥匙串和配置目录的访问权限") : nil
         footerTipLabel.textColor = unsaved ? GeekTheme.danger : GeekTheme.inkMuted
         layoutFooterBar(width: footerBarView.bounds.width)
     }
@@ -511,8 +512,10 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     func persistDraft(notify: Bool = true) -> Bool {
         defer { refreshSaveStatus() }
         guard draft != savedDraft else { return true }
-        guard persistence.saveTranslation(draft) else { return false }
-        savedDraft = draft
+        let next = persistence.mergingLivePreferences(into: draft, basedOn: savedDraft)
+        guard persistence.saveTranslation(next) else { return false }
+        draft = next
+        savedDraft = next
         if notify { persistence.notify() }
         return true
     }
