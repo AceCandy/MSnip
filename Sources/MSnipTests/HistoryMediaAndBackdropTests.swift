@@ -668,6 +668,10 @@ private func testAsyncEditorClipboardProjectionStateMachine(sampleImage: CGImage
               "路径投影写入失败应立即清理状态")
         drv.failsWrite = false
         check(mgr.writeImage(sampleImage, scaleFactor: 2), "失败后可以重新复制图像")
+        let original = mgr.ownedClipboardImage()
+        check(original?.0.width == sampleImage.width && original?.1 == 2, "主动暂存剪贴板图片应使用原图及原始倍率")
+        drv.changeCount += 1
+        check(mgr.ownedClipboardImage() == nil, "剪贴板被覆盖后不得暂存上次的截图")
         mgr.clearTrackedState()
     }
 

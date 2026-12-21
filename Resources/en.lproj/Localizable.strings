@@ -246,7 +246,9 @@
 "保存文件名模板" = "File name template";
 "拖动进度条精细调节贴图默认发光边（0% 为关闭，双击滑条复位 45%），与贴图 ⌥+滚轮实时双向同步" = "Drag to set the default glow border for pins (0% is off, double-click to reset to 45%). Stays in sync with ⌥-scroll on a pin";
 "贴图默认发光边" = "Pin glow border";
-"悬停展开（推荐）：贴顶停留 0.55 秒或拖文件到顶边下拉，截图静默收录不自动弹窗打扰；快捷键切换：仅热键或右键菜单呼出；常驻显示：紧凑悬浮条常驻顶部" = "Hover (recommended): opens when the pointer rests at the top edge for 0.55 s or you drag a file there; screenshots are added quietly. Shortcut: opens only with the shortcut or menu. Always: a compact bar stays at the top";
+"悬停展开：鼠标在屏幕顶边停留 0.55 秒，或将文件拖到顶边。也可用快捷键切换，或让暂存架常驻顶部。" = "Hover at the top edge for 0.55 s or drag a file there. You can also use a shortcut or keep the Shelf visible.";
+"截图自动加入暂存架" = "Automatically add screenshots to the Shelf";
+"关闭后，可在截图工具栏点「暂存」，或在最近截图的「更多」中手动加入。录屏和最近截图不受影响。" = "When off, use Add to Shelf in the capture toolbar or the More menu in Recent Screenshots. Recordings and capture history are unaffected.";
 "顶部暂存架显示方式" = "Top Shelf";
 "保存与录屏" = "Save & Rec";
 "全部截图" = "All";
@@ -1238,17 +1240,20 @@
 
 /* Shelf/ShelfPanelController.swift */
 "已挂架 %@ 个文件" = "Added %@ file(s) to the Shelf";
-"已将图片挂上暂存架" = "Added the image to the Shelf";
+"暂存截图，保留剪贴板内容" = "Add to Shelf without changing the clipboard";
+"加入暂存架" = "Add to Shelf";
+"已加入暂存架" = "Added to Shelf";
+"暂存架已满，请先移除一张图片" = "Shelf full. Remove an image first.";
+"未能加入暂存架，请重试" = "Couldn’t add to Shelf. Try again.";
+"未能从暂存架移除，请重试" = "Couldn’t remove from Shelf. Try again.";
 "已将文本挂上暂存架" = "Added the text to the Shelf";
 "剪贴板暂无可加入的图片、文件或文本" = "The clipboard has no image, file or text to add";
 "向左翻页" = "Previous page";
 "向右翻页" = "Next page";
-"暂无条目 · 截图与录屏自动收录于此，或直接拖入文件 / 文字" = "Nothing here yet · Screenshots and recordings appear here, or drag in files and text";
+"可拖入图片、文件或文字" = "Drag images, files, or text here";
 
 /* Shelf/ShelfStoreAndWatcher.swift */
 "文本片段" = "Text snippet";
-"已挂架 %@ 个剪贴板文件" = "Added %@ clipboard file(s) to the Shelf";
-"已将剪贴板图片挂上暂存架" = "Added the clipboard image to the Shelf";
 "已将剪贴板文本挂上暂存架" = "Added the clipboard text to the Shelf";
 "并排对比" = "Side by side";
 "文件" = "File";
@@ -1912,7 +1917,7 @@
 "输入水印文字（默认 MSnip）" = "Watermark text (default: MSnip)";
 /* 通知停留时间与历史截图保留数量 */
 "保留历史截图数量" = "Capture history limit";
-"最多保留的历史截图张数（0–200），设为 0 不保留并清空" = "Max recent captures kept in history (0–200); set to 0 to disable and clear";
+"最近截图保留 0–200 张。设为 0 清空并关闭历史记录，手动暂存的图片仍会保留。" = "Keep 0–200 recent captures. Set to 0 to clear and disable history. Images you manually added to the Shelf are kept.";
 "张" = "items";
 "输入 0–200，回车或失焦保存" = "Enter 0–200; press Return or click away to save";
 "减少历史截图数量" = "Decrease capture history limit";
@@ -1923,7 +1928,6 @@
 "输入 0–30（支持小数如 1.5），回车或失焦保存" = "Enter 0–30 (decimals like 1.5 allowed); press Return or click away to save";
 "减少通知停留时间" = "Decrease notification duration";
 "增加通知停留时间" = "Increase notification duration";
-"已关闭历史截图保留，无法暂存图片" = "Capture history is off; can't add image to Shelf";
 /* 默认翻译服务未就绪校验与回退提示 (#37) */
 "未启用" = "is disabled";
 "缺少接口地址" = "is missing an endpoint URL";

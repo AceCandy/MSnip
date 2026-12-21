@@ -309,6 +309,7 @@ extension AppController {
 
     @objc func clearCaptureHistory() {
         historyRing.clearAll()
+        if hasShelfInitialized { shelfController.refreshIfVisible() }
         rebuildMenu()
         ToastHUD.show(message: L("已清空最近截图记录"))
     }
@@ -340,6 +341,7 @@ extension AppController {
 
     func makeHistoryPreviewController() -> HistoryPreviewController {
         let c = HistoryPreviewController()
+        c.shelf = shelfController
         c.onPinImage = { [weak self] img, scale in
             guard let self, let scr = MSnipUITheme.activeScreen else { return }
             self.pinManager.pin(cgImage: img, scaleFactor: scale, topLeftOnScreen: nil, screen: scr)

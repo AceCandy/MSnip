@@ -14,6 +14,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     var onOCRImage: ((CGImage, CGFloat) -> Void)?
     var onQuickSaveImage: ((CGImage, CGFloat) -> Void)?
     var onSaveImageAs: ((CGImage, CGFloat) -> Void)?
+    weak var shelf: ShelfPanelController?
     var isWindowVisible: Bool { window?.isVisible ?? false }
 
     struct Source {
@@ -22,6 +23,8 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         let pixelHeight: Int
         let scaleFactor: CGFloat
         var fileURL: URL? = nil
+        var historyID: UUID? = nil
+        var shelvedEditID: UUID? = nil
         var thumbnail: (() -> NSImage?)? = nil
         var dragWriter: (() -> NSPasteboardWriting?)? = nil
         var onApplyEditedImage: ((CGImage) -> Void)? = nil
@@ -101,7 +104,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
 
     static func historySource(_ entry: CaptureHistoryEntry, in ring: CaptureHistoryRing) -> Source {
         Source(title: nil, pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight, scaleFactor: entry.scaleFactor,
-               fileURL: ring.plannedFileURL(for: entry),
+               fileURL: ring.plannedFileURL(for: entry), historyID: entry.id,
                thumbnail: { [weak ring] in ring?.shelfThumbnail(for: entry) },
                dragWriter: { [weak ring] in ring?.dragWriter(for: entry) },
                loadImage: { [weak ring] in ring?.loadCGImage(for: entry) })
@@ -510,6 +513,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         guard let view = liveImageView else { return }
         copyButton.resetCopyFeedback()
         transformedImages[currentIndex] = restoringOriginal ? nil : next
+        sources[currentIndex].shelvedEditID = nil
         if sources.count > 1 {
             filmstripView?.updateThumbnail(ImageOrientationLoader.makeThumbnailNSImage(from: next, maxPixelSize: 120), at: currentIndex)
         }

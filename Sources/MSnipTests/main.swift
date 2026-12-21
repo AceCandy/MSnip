@@ -419,6 +419,7 @@ func testToastDurationAndHistoryLimit() {
 
 testStorageAndExportFailures()
 testHistoryWriteFailures()
+testManualScreenshotShelf()
 testTranslationCacheProvenance()
 testGeometry()
 testWindowPlacementFollowsTargetScreen()

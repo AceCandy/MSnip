@@ -163,9 +163,13 @@ extension ToolbarView {
 
             x = appendDivider(at: x, into: &list)
 
-            // 4) 终态输出组：贴图 / 保存 / 关闭 / 醒目蓝色复制主胶囊
+            // 4) 仅手动收录模式在贴图与保存之间显示暂存。
             let pinTip = pinHint.isEmpty ? L("贴到桌面 (%@)", keyUpper(.pin)) : L("贴到桌面 (%@ / %@)", keyUpper(.pin), pinHint)
             list.append(iconAction(x: &x, y: y, h: h, symbol: "pin", tip: pinTip, enabled: true, action: .pin))
+            if showsShelfButton {
+                list.append(iconAction(x: &x, y: y, h: h, symbol: "tray.and.arrow.down",
+                                       tip: L("暂存截图，保留剪贴板内容"), enabled: true, action: .shelve))
+            }
             let saveIconRect = CGRect(x: x, y: y, width: 24, height: h)
             x += 24
             list.append(HitItem(

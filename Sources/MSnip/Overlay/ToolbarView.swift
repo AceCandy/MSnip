@@ -29,6 +29,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
         case confirmBeginRecording
         case exitRecordingMode
         case pin
+        case shelve
         case save
         case quickSave
         case cancel
@@ -74,6 +75,7 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     /// 撤销 / 重做收起时它们本该占的宽度；显示时为 0
     var hiddenUndoWidth: CGFloat = 0
     var pinHint: String = "⌥T" { didSet { if oldValue != pinHint { markItemsDirty() } } }
+    var showsShelfButton = false { didSet { if oldValue != showsShelfButton { markItemsDirty() } } }
     var canvasKeyMap: [CanvasAction: String] = CanvasAction.defaultMap { didSet { if oldValue != canvasKeyMap { markItemsDirty() } } }
     var isPinEditorMode: Bool = false { didSet { if oldValue != isPinEditorMode { markItemsDirty() } } }
     /// 拼图内嵌标注已在窗口顶部提供返回和完成。

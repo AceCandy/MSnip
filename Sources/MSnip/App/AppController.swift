@@ -363,6 +363,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
             let session = OverlaySession()
             self.activeSession = session
+            if !self.config.autoAddScreenshotsToShelf { session.manualShelf = self.shelfController }
 
             session.onStyleUpdated = { [weak self] cIdx, width in
                 guard let self else { return }
@@ -496,7 +497,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             startLongShotSession(screen: screen, rect: rect, initialFrame: initialImg)
         case .startRecording(let screen, let rect, let initialImg):
             startRecordingSession(screen: screen, rect: rect, initialFrame: initialImg)
-        case .cancelled:
+        case .shelved, .cancelled:
             break
         }
     }
@@ -504,7 +505,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     @discardableResult
     func recordHistoryAndRefresh(img: CGImage, scale: CGFloat, isCollage: Bool = false) -> CaptureHistoryEntry? {
         let entry = historyRing.record(cgImage: img, scaleFactor: scale, isCollage: isCollage)
-        if hasShelfInitialized || config.topShelfTriggerMode == .alwaysShown {
+        if config.autoAddScreenshotsToShelf && (hasShelfInitialized || config.topShelfTriggerMode == .alwaysShown) {
             shelfController.notifyNewCaptureRecorded()
         }
         rebuildMenu()

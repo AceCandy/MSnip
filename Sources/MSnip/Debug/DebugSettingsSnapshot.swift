@@ -10,7 +10,6 @@ import MSnipCore
 enum DebugSettingsSnapshot {
     /// 为 true 时三个设置弹窗只构建内容、不真正弹出（供离屏渲染）
     nonisolated(unsafe) static var suppressPopoverPresentation = false
-
     @MainActor
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
@@ -259,7 +258,8 @@ enum DebugSettingsSnapshot {
             toolbar.appearance = app
             let toolStates: [(String, (ToolbarView) -> Void)] = [
                 ("idle", { _ in }),
-                ("rect", { $0.activeTool = .rect; $0.canUndo = true }),
+                ("manual-shelf", { $0.showsShelfButton = true }),
+                ("rect", { $0.showsShelfButton = false; $0.activeTool = .rect; $0.canUndo = true }),
                 ("text", { $0.activeTool = .text }),
                 ("mosaic", { $0.activeTool = .mosaic }),
                 ("eraser", { $0.activeTool = .eraser }),

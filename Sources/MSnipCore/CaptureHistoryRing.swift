@@ -29,6 +29,10 @@ public struct CaptureHistoryEntry: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+private extension Array where Element == CaptureHistoryEntry {
+    func index(ofID id: UUID) -> Int? { firstIndex { $0.id == id } }
+}
+
 /// 历史截图保留数量规则与解析（纯逻辑，可单测）
 public enum CaptureHistoryLimitPolicy {
     public static let defaultLimit = 15
@@ -141,14 +145,72 @@ public final class CaptureHistoryRing: @unchecked Sendable {
     // 按入队顺序串行提交。待写入的图可以立即预览，原图和索引都写成后才淘汰上一张。
     private var committed: [CaptureHistoryEntry] = []
     private var pending: [Pending] = []
+    // 暂存架与历史共用 PNG。手动暂存独立持有原图，自动收录时移除的只记 ID。
+    private struct ShelfIndex: Codable {
+        var kept: [CaptureHistoryEntry] = []
+        var hidden: [UUID] = []
+    }
+    private var shelf = ShelfIndex()
+    private var shelfURL: URL { directoryURL.appendingPathComponent("shelf.json") }
+    public enum ShelfResult: Sendable {
+        case success(UUID), full, failed
+        public var entryID: UUID? {
+            if case .success(let id) = self { return id }
+            return nil
+        }
+    }
+    public typealias ShelfCompletion = @MainActor @Sendable (ShelfResult) -> Void
     /// 暂存架读过的大缩略图，暂存架闲置销毁时由 `releaseShelfThumbnailCache()` 清空
     private var thumbCache: [UUID: CGImage] = [:]
     private var menuIconCache: [UUID: NSImage] = [:]
 
     public var entries: [CaptureHistoryEntry] {
         stateLock.lock(); defer { stateLock.unlock() }
+        return recentLocked()
+    }
+
+    private func recentLocked() -> [CaptureHistoryEntry] {
         if pending.isEmpty { return committed }
         return pending.map(\.entry) + committed.prefix(_maxCount - pending.count)
+    }
+
+    private func pendingIndexLocked(_ id: UUID) -> Int? {
+        pending.firstIndex { $0.entry.id == id }
+    }
+
+    private func pendingItemLocked(_ id: UUID) -> Pending? {
+        guard let i = pendingIndexLocked(id) else { return nil }
+        return pending[i]
+    }
+
+    public static let shelfImageLimit = 24
+
+    public func shelfEntries(includingRecent: Bool) -> [CaptureHistoryEntry] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard includingRecent else { return shelf.kept }
+        var result = shelf.kept
+        for entry in recentLocked() {
+            if result.count >= shelf.kept.count + Self.shelfImageLimit { break }
+            if !shelf.hidden.contains(entry.id) && shelf.kept.index(ofID: entry.id) == nil {
+                result.append(entry)
+            }
+        }
+        return result
+    }
+
+    public func isKeptOnShelf(_ id: UUID) -> Bool {
+        stateLock.withLock { shelf.kept.index(ofID: id) != nil }
+    }
+
+    /// 识别从预览或速览卡拖回来的截图。外部同名文件不能与历史共用删除和保留规则。
+    public func managedEntry(for url: URL) -> CaptureHistoryEntry? {
+        guard url.isFileURL, url.deletingLastPathComponent().standardizedFileURL.path == directoryURL.standardizedFileURL.path
+        else { return nil }
+        let name = url.lastPathComponent
+        return stateLock.withLock {
+            pending.first { $0.entry.fileName == name }?.entry
+                ?? committed.first { $0.fileName == name } ?? shelf.kept.first { $0.fileName == name }
+        }
     }
 
     public var originalEntries: [CaptureHistoryEntry] {
@@ -223,8 +285,12 @@ public final class CaptureHistoryRing: @unchecked Sendable {
     }
 
     @discardableResult
-    public func record(cgImage: CGImage, scaleFactor: CGFloat, date: Date = Date(), isCollage: Bool = false) -> CaptureHistoryEntry? {
-        guard cgImage.width > 0, cgImage.height > 0, maxCount > 0 else { return nil }
+    public func record(cgImage: CGImage, scaleFactor: CGFloat, date: Date = Date(), isCollage: Bool = false,
+                       forShelf completion: ShelfCompletion? = nil) -> CaptureHistoryEntry? {
+        guard cgImage.width > 0, cgImage.height > 0, completion != nil || maxCount > 0 else {
+            if let completion { DispatchQueue.main.async { completion(.failed) } }
+            return nil
+        }
         let id = UUID(), normScale = max(1.0, scaleFactor)
         let entry = CaptureHistoryEntry(
             id: id, createdAt: date, pixelWidth: cgImage.width, pixelHeight: cgImage.height,
@@ -235,27 +301,57 @@ public final class CaptureHistoryRing: @unchecked Sendable {
         let menuNS = thumbCG.flatMap { Self.makeMenuNSImage(from: $0) }
         let item = Pending(entry: entry, image: cgImage, thumb: thumbCG)
         stateLock.lock(); defer { stateLock.unlock() }
-        guard _maxCount > 0 else { return nil }
-        if let menuNS { menuIconCache[id] = menuNS }
-        pending.insert(item, at: 0)
-        if pending.count > _maxCount { purgeCachesLocked(pending.removeLast().entry.id) }
-        // 只捕获元数据。排队期间被移除、清空或淘汰的原图不再被闭包持有。
-        ioQueue.async(group: item.finished) { [self] in persist(entry) }
+        if _maxCount > 0 {
+            if let menuNS { menuIconCache[id] = menuNS }
+            pending.insert(item, at: 0)
+            if pending.count > _maxCount { purgeCachesLocked(pending.removeLast().entry.id) }
+        } else if completion == nil { return nil }
+        // 只有手动暂存需要在历史被清空或淘汰后继续写入。普通历史只捕获元数据。
+        let retained = completion == nil ? nil : item
+        ioQueue.async(group: item.finished) { [self] in
+            persist(entry, retained: retained, completion: completion)
+        }
         return entry
     }
 
-    private func persist(_ entry: CaptureHistoryEntry) {
+    private func persist(_ entry: CaptureHistoryEntry, retained: Pending?, completion: ShelfCompletion?) {
         let id = entry.id
-        guard let item = stateLock.withLock({ pending.first { $0.entry.id == id } }) else { return }
+        guard let item = retained ?? stateLock.withLock({ pendingItemLocked(id) }) else { return }
+        var shelfResult = ShelfResult.failed
+        defer {
+            if let completion { DispatchQueue.main.async { [shelfResult] in completion(shelfResult) } }
+        }
         do {
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-            try writePNG(item.image, scale: entry.scaleFactor, to: plannedFileURL(for: entry))
+            let original = plannedFileURL(for: entry)
+            try writePNG(item.image, scale: entry.scaleFactor, to: original)
+            // 剪贴板与原始图片拖放没有历史 ID。只在主动暂存时比较同尺寸 PNG，比较在写盘队列进行。
+            if completion != nil {
+                let candidates = stateLock.withLock { shelf.kept + committed.prefix(Self.shelfImageLimit) }
+                if let duplicate = candidates.first(where: { old in
+                    old.pixelWidth == entry.pixelWidth && old.pixelHeight == entry.pixelHeight &&
+                        FileManager.default.contentsEqual(atPath: original.path, andPath: plannedFileURL(for: old).path)
+                }) {
+                    _ = stateLock.withLock { discardPendingLocked(id) }
+                    deleteFiles(entry)
+                    shelfResult = try changeShelf(duplicate, keep: true)
+                    return
+                }
+            }
             if let thumb = item.thumb {
                 // 缩略图缺失时可以用原图按需补建。
                 try? writePNG(thumb, scale: 2, to: directoryURL.appendingPathComponent(entry.thumbFileName))
             }
+            if completion != nil {
+                shelfResult = try changeShelf(entry, keep: true)
+                guard shelfResult.entryID != nil else {
+                    _ = stateLock.withLock { discardPendingLocked(id) }
+                    deleteFiles(entry)
+                    return
+                }
+            }
             let next: [CaptureHistoryEntry]? = stateLock.withLock {
-                guard pending.contains(where: { $0.entry.id == id }) else { return nil }
+                guard pendingIndexLocked(id) != nil else { return nil }
                 return [entry] + committed.prefix(_maxCount - 1)
             }
             guard let next else { deleteFiles(entry); return }
@@ -263,7 +359,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
         } catch {
             let failed = stateLock.withLock { discardPendingLocked(id) }
             deleteFiles(entry)
-            if failed {
+            if failed && (completion == nil || shelfResult.entryID != nil) {
                 MSnipLog.warning(.capture, "History write failed", error: error)
                 if let onWriteFailure { DispatchQueue.main.async { onWriteFailure() } }
             }
@@ -271,7 +367,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
         }
         // 写索引时也可能清空、调整上限或删除。不能把旧快照整体覆盖回内存。
         let evicted: [CaptureHistoryEntry]? = stateLock.withLock {
-            guard let index = pending.firstIndex(where: { $0.entry.id == id }) else { return nil }
+            guard let index = pendingIndexLocked(id) else { return nil }
             pending.remove(at: index)
             committed.insert(entry, at: 0)
             return trimCommittedLocked()
@@ -286,9 +382,47 @@ public final class CaptureHistoryRing: @unchecked Sendable {
 
     public func flushPendingWrites() { ioQueue.sync {} }
 
+    /// 与写入和清理共用串行队列，刚截完就加入时，等同一份原图落盘后才提交暂存记录。
+    public func setKeptOnShelf(_ entry: CaptureHistoryEntry, keep: Bool, completion: @escaping ShelfCompletion) {
+        ioQueue.async { [self] in
+            let result = (try? changeShelf(entry, keep: keep)) ?? .failed
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    private func changeShelf(_ entry: CaptureHistoryEntry, keep: Bool) throws -> ShelfResult {
+        let id = entry.id
+        guard entry.fileName == "shot-\(id.uuidString).png" else { return .failed }
+        let (snapshot, inHistory) = stateLock.withLock {
+            var next = shelf
+            next.hidden.removeAll { old in old == id || committed.index(ofID: old) == nil }
+            return (next, committed.index(ofID: id) != nil || pendingIndexLocked(id) != nil)
+        }
+        var next = snapshot
+        let keptIndex = next.kept.index(ofID: id)
+        if keep {
+            guard isValidEntry(entry) else { return .failed }
+            if keptIndex != nil { return .success(id) }
+            guard next.kept.count < Self.shelfImageLimit else { return .full }
+            next.kept.insert(entry, at: 0)
+        } else {
+            if let index = keptIndex {
+                next.kept.remove(at: index)
+            } else if !inHistory { return .success(id) }
+            if inHistory { next.hidden.append(id) }
+        }
+        try JSONEncoder().encode(next).write(to: shelfURL, options: .atomic)
+        stateLock.withLock { shelf = next }
+        if !keep && !inHistory {
+            stateLock.withLock { purgeCachesLocked(id) }
+            deleteFiles(entry)
+        }
+        return .success(id)
+    }
+
     public func loadCGImage(for entry: CaptureHistoryEntry) -> CGImage? {
         stateLock.lock()
-        if let item = pending.first(where: { $0.entry.id == entry.id }) { stateLock.unlock(); return item.image }
+        if let item = pendingItemLocked(entry.id) { stateLock.unlock(); return item.image }
         stateLock.unlock()
 
         let url = directoryURL.appendingPathComponent(entry.fileName)
@@ -305,10 +439,10 @@ public final class CaptureHistoryRing: @unchecked Sendable {
     /// 普通路径查询不等待。只有拖放接收方真正请求文件时，才等这一项完成。
     public func fileURL(for entry: CaptureHistoryEntry, waitForWrite: Bool = false) -> URL? {
         if waitForWrite {
-            let finished = stateLock.withLock { pending.first { $0.entry.id == entry.id }?.finished }
+            let finished = stateLock.withLock { pendingItemLocked(entry.id)?.finished }
             finished?.wait()
         }
-        guard stateLock.withLock({ committed.contains(where: { $0.id == entry.id }) }) else { return nil }
+        guard stateLock.withLock({ containsLocked(entry.id) }) else { return nil }
         let url = plannedFileURL(for: entry)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -323,7 +457,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
     public func menuThumbnail(for entry: CaptureHistoryEntry) -> NSImage? {
         stateLock.lock()
         if let cached = menuIconCache[entry.id] { stateLock.unlock(); return cached }
-        let item = pending.first { $0.entry.id == entry.id }
+        let item = pendingItemLocked(entry.id)
         let cachedThumb = thumbCache[entry.id] ?? item?.thumb
         let pendingFull = item?.image
         stateLock.unlock()
@@ -355,7 +489,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
         }
         guard let srcCG, let icon = Self.makeMenuNSImage(from: srcCG) else { return nil }
         stateLock.withLock {
-            if committed.contains(where: { $0.id == entry.id }) { menuIconCache[entry.id] = icon }
+            if committed.index(ofID: entry.id) != nil { menuIconCache[entry.id] = icon }
         }
         return icon
     }
@@ -363,7 +497,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
     private func resolveThumbCG(for entry: CaptureHistoryEntry) -> CGImage? {
         stateLock.lock()
         if let cached = thumbCache[entry.id] { stateLock.unlock(); return cached }
-        let item = pending.first { $0.entry.id == entry.id }
+        let item = pendingItemLocked(entry.id)
         stateLock.unlock()
         if let item { return item.thumb ?? Self.makeThumbnailCGImage(from: item.image) }
 
@@ -387,7 +521,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
               let bakedCG = Self.makeThumbnailCGImage(from: downCG) else { return nil }
         cacheThumbnail(bakedCG, for: entry)
         ioQueue.async { [weak self] in
-            guard let self, self.stateLock.withLock({ self.committed.contains { $0.id == entry.id } }) else { return }
+            guard let self, self.stateLock.withLock({ self.containsLocked(entry.id) }) else { return }
             try? self.writePNG(bakedCG, scale: 2, to: thumbURL)
         }
         return bakedCG
@@ -395,12 +529,16 @@ public final class CaptureHistoryRing: @unchecked Sendable {
 
     private func cacheThumbnail(_ image: CGImage, for entry: CaptureHistoryEntry) {
         stateLock.withLock {
-            if committed.contains(where: { $0.id == entry.id }) { thumbCache[entry.id] = image }
+            if containsLocked(entry.id) { thumbCache[entry.id] = image }
         }
     }
 
+    private func containsLocked(_ id: UUID) -> Bool {
+        committed.index(ofID: id) != nil || shelf.kept.index(ofID: id) != nil
+    }
+
     private func discardPendingLocked(_ id: UUID) -> Bool {
-        guard let i = pending.firstIndex(where: { $0.entry.id == id }) else { return false }
+        guard let i = pendingIndexLocked(id) else { return false }
         pending.remove(at: i)
         purgeCachesLocked(id)
         return true
@@ -408,7 +546,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
 
     public func remove(id: UUID) {
         stateLock.lock(); defer { stateLock.unlock() }
-        guard !discardPendingLocked(id), let i = committed.firstIndex(where: { $0.id == id }) else { return }
+        guard !discardPendingLocked(id), let i = committed.index(ofID: id) else { return }
         purgeCachesLocked(id)
         enqueueRemovalLocked([committed.remove(at: i)])
     }
@@ -428,6 +566,7 @@ public final class CaptureHistoryRing: @unchecked Sendable {
     }
 
     private func deleteFiles(_ entry: CaptureHistoryEntry) {
+        guard !isKeptOnShelf(entry.id) else { return }
         try? FileManager.default.removeItem(at: plannedFileURL(for: entry))
         try? FileManager.default.removeItem(at: directoryURL.appendingPathComponent(entry.thumbFileName))
     }
@@ -492,12 +631,19 @@ public final class CaptureHistoryRing: @unchecked Sendable {
         try data.write(to: url, options: .atomic)
     }
 
+    private func isValidEntry(_ entry: CaptureHistoryEntry) -> Bool {
+        entry.fileName == "shot-\(entry.id.uuidString).png" && FileManager.default.fileExists(atPath: plannedFileURL(for: entry).path)
+    }
+
     private func loadIndex() {
+        if let data = try? Data(contentsOf: shelfURL), let decoded = try? JSONDecoder().decode(ShelfIndex.self, from: data) {
+            var seen = Set<UUID>()
+            shelf.kept = decoded.kept.filter { isValidEntry($0) && seen.insert($0.id).inserted }
+            shelf.hidden = decoded.hidden
+        }
         guard let data = try? Data(contentsOf: indexURL),
               let decoded = try? JSONDecoder().decode([CaptureHistoryEntry].self, from: data) else { return }
-        committed = decoded.filter {
-            $0.fileName == "shot-\($0.id.uuidString).png" && FileManager.default.fileExists(atPath: plannedFileURL(for: $0).path)
-        }
+        committed = decoded.filter(isValidEntry)
         let excess = trimCommittedLocked()
         if committed.count != decoded.count { enqueueRemovalLocked(excess) }
     }

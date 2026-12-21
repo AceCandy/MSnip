@@ -205,6 +205,14 @@ extension HistoryPreviewController {
             menu.addActionItem(L("标注与编辑"), symbol: editButton.symbolName, target: self, action: #selector(ctxEdit), key: "e", mods: [])
         }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+        if let shelf, sources.indices.contains(currentIndex), let originalID = sources[currentIndex].historyID {
+            let id = sources[currentIndex].shelvedEditID ?? (transformedImages[currentIndex] == nil ? originalID : nil)
+            if let id, shelf.historyRing.isKeptOnShelf(id) {
+                menu.addActionItem(L("已加入暂存架"), symbol: "checkmark").isEnabled = false
+            } else {
+                menu.addActionItem(L("加入暂存架"), symbol: "tray.and.arrow.down", target: self, action: #selector(ctxShelve))
+            }
+        }
         if context || saveButton.isHidden {
             menu.addActionItem(L("一键保存到默认目录"), symbol: saveButton.symbolName, target: self, action: #selector(ctxQuickSave), key: "s")
         }
@@ -234,6 +242,23 @@ extension HistoryPreviewController {
     @objc private func ctxOCR() { ocrCurrent() }
     @objc private func ctxPin() { pinCurrent() }
     @objc private func ctxEdit() { enterInlineEditor() }
+    @objc private func ctxShelve() {
+        guard let shelf, let currentImage, sources.indices.contains(currentIndex),
+              let url = sources[currentIndex].fileURL else { return }
+        if transformedImages[currentIndex] == nil, let entry = shelf.historyRing.managedEntry(for: url) {
+            shelf.shelve(entry)
+        } else {
+            // 旋转、标注或历史已经轮换时，保留眼前这一版，不修改原图。
+            let index = currentIndex
+            shelf.shelve(currentImage, scale: currentScale) { [weak self] id in
+                guard let self, self.sources.indices.contains(index),
+                      self.sources[index].fileURL == url,
+                      (self.transformedImages[index] ?? (self.currentIndex == index ? self.currentImage : nil)) === currentImage else { return }
+                self.sources[index].shelvedEditID = id
+            }
+        }
+    }
+
     @objc private func ctxQuickSave() { quickSaveCurrent() }
     @objc private func ctxSaveAs() { saveCurrentAs() }
     @objc private func ctxRotateCW() { rotateCurrent(clockwise: true) }

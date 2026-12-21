@@ -47,6 +47,18 @@ enum DebugSettingsPersistenceAudit {
         }
 
         settings.prepareToShow(tab: .general)
+        if let toggle = settings.modeControls.extra.autoAddScreenshotsToShelfSwitch {
+            let legacy = try? JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
+            expect(toggle.isOn && legacy?.autoAddScreenshotsToShelf == true, "Existing configurations should include screenshots")
+            for on in [false, true] {
+                toggle.onToggle?(on)
+                settings.refreshGeneralPageUI()
+                let data = try? JSONEncoder().encode(appConfig)
+                let roundTrip = data.flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
+                expect(toggle.isOn == on && roundTrip?.autoAddScreenshotsToShelf == on, "Shelf setting must round-trip")
+                expectEvents(["app"], 0, "Save each shelf change once")
+            }
+        } else { failures.append("Missing screenshot automation switch") }
         // 只有一个持久化选项。旧开关与未知值都能回退，不把刷新 UI 当成用户操作。
         func decodedMode(_ json: String) -> AutoSnapMode? {
             (try? JSONDecoder().decode(AppConfig.self, from: Data(json.utf8)))?.autoSnapMode

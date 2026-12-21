@@ -2,6 +2,104 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
+/// 检查两套保留规则始终指向同一份图片，不读写真实暂存架或系统剪贴板。
+func testManualScreenshotShelf() {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let queue = DispatchQueue(label: "msnip.shelf.tests")
+    let ring = CaptureHistoryRing(directoryURL: dir, maxCount: 2, ioQueue: queue)
+    defer { ring.flushPendingWrites(); try? fm.removeItem(at: dir) }
+    let context = CGContext(data: nil, width: 84, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    func frame(_ index: Int) -> CGImage {
+        context.setFillColor(gray: CGFloat(index) / 100, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 84, height: 48))
+        return context.makeImage()!
+    }
+    let image = frame(0)
+    func staged() -> [CaptureHistoryEntry] { ring.shelfEntries(includingRecent: false) }
+    func all() -> [CaptureHistoryEntry] { ring.shelfEntries(includingRecent: true) }
+    func change(_ entry: CaptureHistoryEntry, keep: Bool) {
+        ring.setKeptOnShelf(entry, keep: keep) { _ in }
+        ring.flushPendingWrites()
+    }
+    func capture() -> CaptureHistoryEntry { ring.record(cgImage: image, scaleFactor: 2)! }
+    var sequence = 0
+    func manual() -> CaptureHistoryEntry {
+        sequence += 1
+        return ring.record(cgImage: frame(sequence), scaleFactor: 2, forShelf: { _ in })!
+    }
+    do {
+        let first = capture()
+        check(staged().isEmpty && all() == [first], "关闭自动收录后普通截图只进最近截图")
+        change(first, keep: false)
+        check(all().isEmpty && ring.entries == [first] && ring.fileURL(for: first) != nil, "移出暂存架保留历史")
+        let reloaded = CaptureHistoryRing(directoryURL: dir)
+        check(reloaded.shelfEntries(includingRecent: true).isEmpty, "重启后不能重新出现已移除的卡片")
+        change(first, keep: true)
+        change(first, keep: true)
+        check(all() == [first] && staged() == [first] && ring.entries == [first], "预览暂存不重复加入或重排历史")
+        ring.record(cgImage: image, scaleFactor: 2, forShelf: { _ in })
+        ring.flushPendingWrites()
+        check(staged() == [first] && ring.entries == [first], "剪贴板重复暂存相同原图不生成重复卡片")
+        check(ring.managedEntry(for: ring.plannedFileURL(for: first)) == first &&
+              ring.managedEntry(for: dir.appendingPathComponent("elsewhere").appendingPathComponent(first.fileName)) == nil,
+              "拖回原图复用历史，外部同名文件不串图")
+        let files = try fm.contentsOfDirectory(atPath: dir.path)
+        check(files.filter { $0.hasSuffix(".png") }.count == 2, "暂存只复用一份原图和缩略图")
+
+        let second = manual()
+        ring.flushPendingWrites()
+        check(staged() == [second, first] && ring.entries == [second, first], "主动暂存同时可在历史中找到")
+        change(second, keep: false)
+        check(all() == [first] && ring.loadCGImage(for: second)?.width == 84, "移除手动暂存也不影响原图")
+        _ = capture()
+        ring.flushPendingWrites()
+        check(!ring.entries.contains(first) && ring.fileURL(for: first) != nil, "历史轮换不淘汰手动暂存")
+        check(all().count == 2 && all().filter { $0.id == first.id }.count == 1, "自动与手动收录去重")
+        ring.updateMaxCount(0)
+        ring.flushPendingWrites()
+        check(ring.entries.isEmpty && staged() == [first] && ring.shelfThumbnail(for: first) != nil, "关闭历史保留暂存缩略图")
+        let third = manual()
+        ring.flushPendingWrites()
+        check(ring.entries.isEmpty && staged() == [third, first] && ring.record(cgImage: image, scaleFactor: 2) == nil,
+              "历史为零时只有主动暂存可写入")
+        let restored = CaptureHistoryRing(directoryURL: dir, maxCount: 0)
+        check(restored.shelfEntries(includingRecent: false) == staged() && restored.loadCGImage(for: first)?.width == 84,
+              "没有历史索引也能重新加载手动暂存")
+        change(third, keep: false)
+        check(!fm.fileExists(atPath: ring.plannedFileURL(for: third).path), "两处都不再保留时回收原图")
+
+        ring.updateMaxCount(1)
+        queue.suspend()
+        let inflight = manual()
+        ring.clearAll()
+        queue.resume()
+        ring.flushPendingWrites()
+        check(ring.entries.isEmpty && staged() == [inflight, first], "写入中清空历史不撤销主动暂存")
+        let ordinary = capture()
+        ring.flushPendingWrites()
+        let shelfURL = dir.appendingPathComponent("shelf.json")
+        try fm.moveItem(at: shelfURL, to: dir.appendingPathComponent("previous"))
+        try fm.createDirectory(at: shelfURL, withIntermediateDirectories: false)
+        let rejected = manual()
+        ring.flushPendingWrites()
+        check(ring.entries == [ordinary] && staged() == [inflight, first]
+              && !fm.fileExists(atPath: ring.plannedFileURL(for: rejected).path), "暂存索引写失败不丢旧图、不留新文件")
+        change(first, keep: false)
+        check(staged().contains(first) && ring.fileURL(for: first) != nil, "移除写盘失败保留暂存内容")
+        try fm.removeItem(at: shelfURL)
+        ring.updateMaxCount(0)
+        for _ in staged().count..<CaptureHistoryRing.shelfImageLimit { _ = manual() }
+        ring.flushPendingWrites()
+        let full = staged()
+        let extra = manual()
+        ring.flushPendingWrites()
+        check(full.count == CaptureHistoryRing.shelfImageLimit && staged() == full && ring.fileURL(for: first) != nil &&
+              !fm.fileExists(atPath: ring.plannedFileURL(for: extra).path), "满架时拒绝写入，不顶掉用户主动保留的原图")
+    } catch { check(false, "暂存架测试文件操作失败") }
+}
+
 /// 受控返回读取不到、写入失败和清除失败。仅在本测试线程上操作。
 private final class TestCredentialStore: CredentialStoring, @unchecked Sendable {
     var entries: [String: String] = [:]

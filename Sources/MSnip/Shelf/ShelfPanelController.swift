@@ -22,7 +22,6 @@ final class ShelfPanelController: NSObject {
     var onPinText: ((String) -> Void)?
     var onOpenCollageStudio: (([CaptureHistoryEntry], [(String, CGImage, CGFloat)]) -> Void)?
     var onPreviewImages: (([HistoryPreviewController.Source], Int) -> Void)?
-    var onOpenSettings: (() -> Void)?
     var onHistoryMutated: (() -> Void)?
 
     private(set) lazy var store = ShelfStore()
@@ -72,7 +71,7 @@ final class ShelfPanelController: NSObject {
         edgeWatcher.onTriggerHide = { [weak self] in self?.hide(manual: false) }
         edgeWatcher.hasItemsProvider = { [weak self] in
             guard let self else { return false }
-            return !self.historyRing.entries.isEmpty || !self.store.customItems.isEmpty
+            return !self.store.customItems.isEmpty || !self.historyRing.shelfEntries(includingRecent: self.store.includesRecent).isEmpty
         }
         edgeWatcher.panelFrameProvider = { [weak self] in self?.panel?.frame }
         edgeWatcher.panelScreenFrameProvider = { [weak self] in self?.activeScreenFrame }
@@ -276,18 +275,10 @@ final class ShelfPanelController: NSObject {
         root.autoresizingMask = [.width, .height]
         root.onPointerMoved = { [weak self] in self?.syncHoverWithCurrentMouse() }
         root.onPointerExited = { [weak self] in self?.clearAllHoverStates() }
-        root.onDropFiles = { [weak self] urls in
-            guard let self else { return }
-            let n = self.store.addFileURLs(urls)
-            if n > 0 { self.reloadCards(); ToastHUD.show(message: L("已挂架 %@ 个文件", n)) }
-        }
+        root.onDropFiles = { [weak self] urls in self?.addFiles(urls) }
         root.onDropImage = { [weak self] cg in
             guard let self else { return }
-            if self.historyRing.record(cgImage: cg, scaleFactor: NSScreen.main?.backingScaleFactor ?? 2.0) != nil {
-                self.reloadCards(); self.onHistoryMutated?(); ToastHUD.show(message: L("已将图片挂上暂存架"))
-            } else {
-                self.showHistoryDisabledToast()
-            }
+            self.shelve(cg, scale: NSScreen.main?.backingScaleFactor ?? 2.0)
         }
         root.onDropText = { [weak self] txt in
             guard let self else { return }
@@ -312,17 +303,7 @@ final class ShelfPanelController: NSObject {
             }
         }
         rail.onClose = { [weak self] in self?.isPinnedOpen = false; self?.railView?.isPinned = false; self?.hide(manual: true) }
-        rail.onAddClipboard = { [weak self] in
-            guard let self else { return }
-            switch self.store.addFromClipboard(historyRing: self.historyRing) {
-            case .added(let msg):
-                self.reloadCards(); self.onHistoryMutated?(); ToastHUD.show(message: msg)
-            case .historyDisabled:
-                self.showHistoryDisabledToast()
-            case .empty:
-                ToastHUD.show(message: L("剪贴板暂无可加入的图片、文件或文本"))
-            }
-        }
+        rail.onAddClipboard = { [weak self] in self?.addFromClipboard() }
         rail.onOpenCollage = { [weak self] in self?.triggerCollageStudio() }
         root.addSubview(rail)
 
@@ -346,7 +327,7 @@ final class ShelfPanelController: NSObject {
         let lBtn = makeNavArrow(symbol: "chevron.left", tip: L("向左翻页"), deltaX: -340); root.addSubview(lBtn)
         let rBtn = makeNavArrow(symbol: "chevron.right", tip: L("向右翻页"), deltaX: 340); root.addSubview(rBtn)
 
-        let empty = NSTextField(labelWithString: L("暂无条目 · 截图与录屏自动收录于此，或直接拖入文件 / 文字"))
+        let empty = NSTextField(labelWithString: L("可拖入图片、文件或文字"))
         empty.font = .systemFont(ofSize: 11.5, weight: .regular); empty.alignment = .center; root.addSubview(empty)
 
         p.contentView = host
@@ -354,13 +335,6 @@ final class ShelfPanelController: NSObject {
         railView = rail; leftNavBtn = lBtn; rightNavBtn = rBtn; emptyLabel = empty
     }
 
-    private func showHistoryDisabledToast() {
-        ToastHUD.show(
-            message: L("已关闭历史截图保留，无法暂存图片"),
-            actionTitle: L("打开设置 ›"),
-            essential: true
-        ) { [weak self] in self?.onOpenSettings?() }
-    }
 }
 
 // MARK: - 暂存架视觉容器与卡片网格

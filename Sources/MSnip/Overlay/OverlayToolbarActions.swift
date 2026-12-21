@@ -89,6 +89,8 @@ extension OverlayView {
             setRecordingMode(false, notifySiblings: true)
         case .pin:
             exportAndFinish(mode: .pin)
+        case .shelve:
+            exportAndFinish(mode: .shelve)
         case .save:
             toggleSaveDirectoryMenu()
         case .quickSave:

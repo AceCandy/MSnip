@@ -100,6 +100,12 @@ public final class SmartClipboardProjectionManager {
     }
 
     public var currentProjectionMode: ClipboardProjectionMode { lastMode }
+    /// 用户主动加入暂存架时使用原图，避免向剪贴板索取会过期的终端 / 访达临时文件。
+    public func ownedClipboardImage() -> (CGImage, CGFloat)? {
+        guard let trackedBacking, currentPasteboardChangeCount() == trackedChangeCount,
+              let image = trackedBacking.obtainTransientCGImage() else { return nil }
+        return (image, trackedBacking.scaleFactor)
+    }
     public var currentEditorFocus: EditorFocusClassification { activeEditorFocus }
 
     /// 供测试驱动模拟焦点切换、按键与编辑器切入时序

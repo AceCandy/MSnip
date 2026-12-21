@@ -275,6 +275,15 @@ bash scripts/install.sh --rebuild
 
 </details>
 
+<details>
+<summary><strong>怎样只把选中的截图放到暂存架？</strong></summary>
+
+在「设置 › 通用」关闭「截图自动加入暂存架」。框选后点贴图与保存之间的托盘图标，暂存成功后会退出截图，剪贴板内容保持不变。也可以打开「最近截图」的大图预览，选择「更多 › 加入暂存架」。
+
+「最近截图」默认保留 15 张，超出后移除最早的截图。手动暂存最多可保留 24 张图片，清空或关闭历史也能在架上找到它们。从暂存架移除图片不会删除最近截图。两处共用本机缓存，需要长期保留的图片请另存为文件。
+
+</details>
+
 <a id="selection-button-help"></a>
 <details>
 <summary><strong>为什么有些网页或应用选了字，划词工具条却没出现？</strong></summary>

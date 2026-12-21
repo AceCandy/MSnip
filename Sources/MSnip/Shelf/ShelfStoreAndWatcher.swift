@@ -39,6 +39,7 @@ final class ShelfStore {
     }()
 
     private(set) var customItems: [ShelfCustomItem] = []
+    var includesRecent = true
 
     init() {
         load()
@@ -47,10 +48,18 @@ final class ShelfStore {
     /// 合并最近截图与自定义挂架项（按创建时间倒序，最新在前）
     func mergedItems(historyRing: CaptureHistoryRing) -> [ShelfCardItem] {
         pruneInvalidFiles()
-        var list: [ShelfCardItem] = historyRing.entries.map { .history($0) }
+        let images = historyRing.shelfEntries(includingRecent: includesRecent)
+        var list: [ShelfCardItem] = images.map { .history($0) }
         list.append(contentsOf: customItems.map { .custom($0) })
         list.compactSort { $0.createdAt > $1.createdAt }
-        return Array(list.prefix(24))
+        // 自动收录仍显示最近 24 项。手动选中的原图不能被较新的自动截图挤出。
+        let limit = CaptureHistoryRing.shelfImageLimit
+        if includesRecent && list.count > limit {
+            for i in (limit..<list.count).reversed() where !historyRing.isKeptOnShelf(list[i].id) {
+                list.remove(at: i)
+            }
+        }
+        return list
     }
 
     @discardableResult
@@ -77,31 +86,6 @@ final class ShelfStore {
         customItems.insert(ShelfCustomItem(kind: .text, title: previewTitle, textContent: trimmed), at: 0)
         trimAndSave()
         return true
-    }
-
-    enum ClipboardAddResult { case added(String), historyDisabled, empty }
-
-    /// 将当前系统剪贴板内容（文件 / 图片 / 文本）一键挂上暂存架
-    func addFromClipboard(historyRing: CaptureHistoryRing) -> ClipboardAddResult {
-        let pb = NSPasteboard.general
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty {
-            let n = addFileURLs(urls)
-            return n > 0 ? .added(L("已挂架 %@ 个剪贴板文件", n)) : .empty
-        }
-        if let nsImg = ClipboardAndSave.readImageFromClipboard(),
-           let cg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-            guard historyRing.record(cgImage: cg, scaleFactor: scale) != nil else { return .historyDisabled }
-            return .added(L("已将剪贴板图片挂上暂存架"))
-        }
-        if let str = pb.string(forType: .string) {
-            if let fileURL = Self.resolveClipboardLocalFileURL(from: str), addFileURLs([fileURL]) > 0 {
-                return .added(L("已挂架 %@ 个剪贴板文件", 1))
-            }
-            if addText(str) { return .added(L("已将剪贴板文本挂上暂存架")) }
-        }
-        return .empty
     }
 
     static func resolveClipboardLocalFileURL(from raw: String) -> URL? {
@@ -155,6 +139,60 @@ final class ShelfStore {
 
 /// 晾衣架卡片装配、复制/贴图/识字/拖拽分发与屏幕定位扩展
 extension ShelfPanelController {
+    /// 只有主动加入的图片需要独立保留。通知不唤起暂存架，不向剪贴板写入。
+    private func didShelve(_ result: CaptureHistoryRing.ShelfResult) {
+        refreshIfVisible()
+        onHistoryMutated?()
+        switch result {
+        case .success: ToastHUD.show(message: L("已加入暂存架"))
+        case .full: ToastHUD.show(message: L("暂存架已满，请先移除一张图片"), essential: true)
+        case .failed: ToastHUD.show(message: L("未能加入暂存架，请重试"), essential: true)
+        }
+    }
+
+    func shelve(_ image: CGImage, scale: CGFloat, finished: ((UUID?) -> Void)? = nil) {
+        historyRing.record(cgImage: image, scaleFactor: scale, forShelf: { [weak self] result in
+            finished?(result.entryID)
+            self?.didShelve(result)
+        })
+    }
+
+    func shelve(_ entry: CaptureHistoryEntry) {
+        historyRing.setKeptOnShelf(entry, keep: true) { [weak self] in self?.didShelve($0) }
+    }
+
+    func addFiles(_ urls: [URL]) {
+        var external: [URL] = []
+        for url in urls {
+            if let entry = historyRing.managedEntry(for: url) {
+                shelve(entry)
+            } else {
+                external.append(url)
+            }
+        }
+        guard !external.isEmpty else { return }
+        let count = store.addFileURLs(external)
+        if count > 0 { reloadCards(); ToastHUD.show(message: L("已挂架 %@ 个文件", count)) }
+    }
+
+    func addFromClipboard() {
+        let pb = NSPasteboard.general
+        if let (image, scale) = SmartClipboardProjectionManager.shared.ownedClipboardImage() {
+            shelve(image, scale: scale)
+        } else if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                  !urls.isEmpty {
+            addFiles(urls)
+        } else if let image = ClipboardAndSave.readImageFromClipboard(),
+                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            shelve(cg, scale: NSScreen.main?.backingScaleFactor ?? 2.0)
+        } else if let text = pb.string(forType: .string), let url = ShelfStore.resolveClipboardLocalFileURL(from: text) {
+            addFiles([url])
+        } else if let text = pb.string(forType: .string), store.addText(text) {
+            reloadCards()
+            ToastHUD.show(message: L("已将剪贴板文本挂上暂存架"))
+        } else { ToastHUD.show(message: L("剪贴板暂无可加入的图片、文件或文本")) }
+    }
+
     func recordMediaFile(_ url: URL) {
         if store.addFileURLs([url]) > 0 { notifyNewCaptureRecorded() }
     }
@@ -258,9 +296,10 @@ extension ShelfPanelController {
             store.removeCustom(id: c.id)
             reloadCards()
         case .history(let e):
-            historyRing.remove(id: e.id)
-            onHistoryMutated?()
-            reloadCards()
+            historyRing.setKeptOnShelf(e, keep: false) { [weak self] result in
+                if result.entryID == nil { ToastHUD.show(message: L("未能从暂存架移除，请重试"), essential: true) }
+                self?.refreshIfVisible()
+            }
         }
     }
 

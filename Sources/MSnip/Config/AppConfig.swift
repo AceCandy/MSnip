@@ -47,6 +47,7 @@ struct AppConfig: Codable {
     var topShelfHoverEnabled: Bool = true
     var topShelfTriggerMode: TopShelfTriggerMode = .topEdgeHover
     var topShelfTriggerZone: TopShelfTriggerZone = .auto
+    var autoAddScreenshotsToShelf = true
     var showQuickAccessOverlay: Bool = true
     var quickAccessMode: QuickAccessDisplayMode = .saveAndCapture
     var toastDurationSeconds: Double = ToastDurationPolicy.defaultSeconds
@@ -62,7 +63,7 @@ struct AppConfig: Codable {
         case selectionBubbleEnabled, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
         case filenameTemplate, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
-        case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone
+        case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone, autoAddScreenshotsToShelf
         case showQuickAccessOverlay, quickAccessMode, toastDurationSeconds, captureHistoryLimit, collageOptions
     }
 
@@ -163,6 +164,7 @@ struct AppConfig: Codable {
             ?? (legacyShelfHover ? .topEdgeHover : .manualOnly)
         topShelfHoverEnabled = (topShelfTriggerMode != .manualOnly)
         topShelfTriggerZone = Self.decodeVal(c, TopShelfTriggerZone.self, .topShelfTriggerZone) ?? .auto
+        autoAddScreenshotsToShelf = Self.decodeBool(c, .autoAddScreenshotsToShelf, true)
         let legacyQuickAccess = Self.decodeBool(c, .showQuickAccessOverlay, true)
         quickAccessMode = Self.decodeVal(c, QuickAccessDisplayMode.self, .quickAccessMode)
             ?? (legacyQuickAccess ? .saveAndCapture : .off)
@@ -226,6 +228,7 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, topShelfTriggerMode != .manualOnly, .topShelfHoverEnabled)
         try Self.encodeVal(&c, topShelfTriggerMode, .topShelfTriggerMode)
         try Self.encodeVal(&c, topShelfTriggerZone, .topShelfTriggerZone)
+        try Self.encodeVal(&c, autoAddScreenshotsToShelf, .autoAddScreenshotsToShelf)
         try Self.encodeVal(&c, quickAccessMode != .off, .showQuickAccessOverlay)
         try Self.encodeVal(&c, quickAccessMode, .quickAccessMode)
         try Self.encodeVal(&c, ToastDurationPolicy.clamped(toastDurationSeconds), .toastDurationSeconds)
@@ -493,7 +496,7 @@ enum AppConfigPortability {
 
     private static let knownConfigKeys: Set<String> = """
     hotKeyPreset colorCopyFormat exportImageFormat appearanceMode surfaceStyle recordingOptions ocrPresentation \
-    preferredRecordingFormat topShelfTriggerMode topShelfTriggerZone pinGlowStrength terminalPasteAdaptEnabled
+    preferredRecordingFormat topShelfTriggerMode topShelfTriggerZone autoAddScreenshotsToShelf pinGlowStrength terminalPasteAdaptEnabled
     """.wordSet
 
     private static func looksLikeMSnipConfig(_ dict: [String: Any]) -> Bool {

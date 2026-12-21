@@ -373,6 +373,7 @@ struct GeneralExtraControls {
     var pinGlowSlider: GeekProgressSlider?
     var shelfTriggerSeg: GeekSegmentControl?
     var shelfTriggerZoneSeg: GeekSegmentControl?
+    var autoAddScreenshotsToShelfSwitch: GeekToggleSwitch?
 }
 
 /// 设置「通用」页扩展：录屏参数卡片 + 导出美化/命名/反馈卡片 + 配置迁移与诊断卡片
@@ -492,7 +493,7 @@ extension TranslationSettingsWindow {
         // 2) 命名、贴图与反馈（装入容器随「MP4 双路音频」展开/收起平滑联动）
         let below = GeekFlippedView(frame: NSRect(x: 0, y: recCard.frame.maxY + sectionGap, width: content.bounds.width, height: 10))
         below.autoresizingMask = [.width]; content.addSubview(below); modeControls.belowRecContainer = below
-        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 7, y: 0, cardX: cardX, cardW: cardW, in: below)
+        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 8, y: 0, cardX: cardX, cardW: cardW, in: below)
 
         let rightColW: CGFloat = 276
         let rightColX = cardW - insetX - rightColW
@@ -537,7 +538,7 @@ extension TranslationSettingsWindow {
 
         modeControls.extra.shelfTriggerSeg = addSegmentRow(
             L("顶部暂存架显示方式"), row: 2, width: rightColW, items: TopShelfTriggerMode.allCases.map(\.title),
-            tip: L("悬停展开（推荐）：贴顶停留 0.55 秒或拖文件到顶边下拉，截图静默收录不自动弹窗打扰；快捷键切换：仅热键或右键菜单呼出；常驻显示：紧凑悬浮条常驻顶部"), in: extCard
+            tip: L("悬停展开：鼠标在屏幕顶边停留 0.55 秒，或将文件拖到顶边。也可用快捷键切换，或让暂存架常驻顶部。"), in: extCard
         ) { [weak self] idx in
             let all = TopShelfTriggerMode.allCases
             guard all.indices.contains(idx) else { return }
@@ -554,8 +555,13 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.topShelfTriggerZone = all[idx] }
         }
 
+        modeControls.extra.autoAddScreenshotsToShelfSwitch = addBoolSwitchRow(
+            L("截图自动加入暂存架"), row: 4, isOn: true,
+            tip: L("关闭后，可在截图工具栏点「暂存」，或在最近截图的「更多」中手动加入。录屏和最近截图不受影响。"),
+            in: extCard, \.autoAddScreenshotsToShelf
+        )
         modeControls.extra.quickAccessModeSeg = addSegmentRow(
-            L("右下角预览速览卡"), row: 4, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
+            L("右下角预览速览卡"), row: 5, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
             tip: L("关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡"), in: extCard
         ) { [weak self] idx in
             let all = QuickAccessDisplayMode.allCases
@@ -563,12 +569,12 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.quickAccessMode = all[idx]; $0.showQuickAccessOverlay = (all[idx] != .off) }
         }
 
-        // Row 5 & 6: 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
+        // 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
         let stepperW: CGFloat = MSnipL10n.usesEnglish ? 156 : 138
 
-        let histTip = L("最多保留的历史截图张数（0–200），设为 0 不保留并清空")
+        let histTip = L("最近截图保留 0–200 张。设为 0 清空并关闭历史记录，手动暂存的图片仍会保留。")
         modeControls.extra.historyLimitStepper = addGeneralNumericStepperRow(
-            L("保留历史截图数量"), row: 5, width: stepperW, unit: L("张"), tip: histTip,
+            L("保留历史截图数量"), row: 6, width: stepperW, unit: L("张"), tip: histTip,
             inputHint: L("输入 0–200，回车或失焦保存"), minusLabel: L("减少历史截图数量"), plusLabel: L("增加历史截图数量"), in: extCard,
             onStep: { [weak self] delta in self?.stepHistoryLimit(delta) },
             onCommitRaw: { [weak self] raw in
@@ -579,7 +585,7 @@ extension TranslationSettingsWindow {
 
         let toastTip = L("底部轻提示停留秒数（0–30），设为 0 仅静音日常提示，错误与权限提醒仍保留")
         modeControls.extra.toastDurationStepper = addGeneralNumericStepperRow(
-            L("通知停留时间"), row: 6, width: stepperW, unit: L("秒"), tip: toastTip,
+            L("通知停留时间"), row: 7, width: stepperW, unit: L("秒"), tip: toastTip,
             inputHint: L("输入 0–30（支持小数如 1.5），回车或失焦保存"), minusLabel: L("减少通知停留时间"), plusLabel: L("增加通知停留时间"), in: extCard,
             onStep: { [weak self] delta in self?.stepToastDuration(delta) },
             onCommitRaw: { [weak self] raw in
@@ -674,6 +680,7 @@ extension TranslationSettingsWindow {
         if let sIdx = TopShelfTriggerMode.allCases.firstIndex(of: cfg.topShelfTriggerMode) { modeControls.extra.shelfTriggerSeg?.selectedIndex = sIdx }
         if let zIdx = TopShelfTriggerZone.allCases.firstIndex(of: cfg.topShelfTriggerZone) { modeControls.extra.shelfTriggerZoneSeg?.selectedIndex = zIdx }
         modeControls.extra.shelfTriggerZoneSeg?.alphaValue = (cfg.topShelfTriggerMode == .topEdgeHover) ? 1.0 : 0.55
+        modeControls.extra.autoAddScreenshotsToShelfSwitch?.isOn = cfg.autoAddScreenshotsToShelf
         syncHistoryLimitControls(cfg.captureHistoryLimit)
         if let qIdx = QuickAccessDisplayMode.allCases.firstIndex(of: cfg.quickAccessMode) { modeControls.extra.quickAccessModeSeg?.selectedIndex = qIdx }
         syncToastDurationControls(cfg.toastDurationSeconds)

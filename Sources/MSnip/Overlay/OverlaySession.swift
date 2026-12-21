@@ -14,6 +14,7 @@ final class OverlaySession {
     enum Outcome {
         case copied(CGImage, CGFloat)
         case copiedWithPath(CGImage, CGFloat)
+        case shelved
         case saved(CGImage, CGFloat)
         case quickSaved(CGImage, CGFloat)
         case savedToFolder(CGImage, CGFloat, String)
@@ -51,6 +52,7 @@ final class OverlaySession {
     var onWatermarkConfigUpdated: ((CaptureWatermarkConfig) -> Void)?
     var onCornerRadiusUpdated: ((CGFloat) -> Void)?
     var onQuickSaveInPlace: ((CGImage, CGFloat) -> Void)?
+    weak var manualShelf: ShelfPanelController?
     var onComplete: ((Outcome) -> Void)?
 
     private var windows: [OverlayWindow] = []
@@ -60,6 +62,7 @@ final class OverlaySession {
     private var interactiveActivityToken: NSObjectProtocol?
     private var finished = false
     private var requestingMicrophone = false
+    private var shelving = false
 
     func start(
         snapshots: [ScreenSnapshot],
@@ -103,6 +106,7 @@ final class OverlaySession {
             view.style.textCapsule = textCapsule
             view.toolbar.textCapsule = textCapsule
             view.toolbar.recordingSetup = recordingSetup
+            view.toolbar.showsShelfButton = manualShelf != nil
             view.toolbar.canvasKeyMap = canvasKeyMap
             view.toolbar.ocrPresentation = ocrPresentation
             view.toolbar.translateAutoOpenDualPane = translateAutoOpenDualPane
@@ -180,6 +184,25 @@ final class OverlaySession {
             view.onFinishCopyWithPath = { [weak self] img, scale, rect in
                 Self.rememberSelection(rect, on: snap.displayID)
                 self?.finish(.copiedWithPath(img, scale))
+            }
+            view.onShelve = { [weak self, weak view] image, scale, rect in
+                guard let self, !self.finished, !self.shelving, let shelf = self.manualShelf else { return }
+                self.shelving = true
+                FloatingTooltipHUD.hideAll()
+                // 后台写入时收起冻结层，失败则原样恢复，保留选区、标注和撤销记录。
+                self.windows.forEach { $0.orderOut(nil) }
+                shelf.shelve(image, scale: scale) { [weak self, weak view] id in
+                    guard let self, !self.finished, let view else { return }
+                    self.shelving = false
+                    if id != nil {
+                        Self.rememberSelection(rect, on: view.snapshot.displayID)
+                        self.finish(.shelved)
+                    } else {
+                        self.windows.forEach { $0.orderFrontRegardless() }
+                        view.window?.makeKey()
+                        view.window?.makeFirstResponder(view)
+                    }
+                }
             }
             view.onFinishSave = { [weak self] img, scale, rect in
                 Self.rememberSelection(rect, on: snap.displayID)
@@ -285,7 +308,7 @@ final class OverlaySession {
             keyWindow: keyWin,
             initialView: initialView
         ) { [weak self] in
-            guard let self, !self.requestingMicrophone else { return }
+            guard let self, !self.requestingMicrophone, !self.shelving else { return }
             self.cancel()
         }
         NSCursor.crosshair.push()
@@ -335,6 +358,7 @@ final class OverlaySession {
     }
 
     func pinCurrentSelectionIfPossible() -> Bool {
+        if shelving { return true }
         guard let view = activeView ?? views.first(where: { ($0.selection ?? $0.hoveredAutoRect) != nil }),
               (view.selection ?? view.hoveredAutoRect) != nil else {
             return false
@@ -392,7 +416,7 @@ final class OverlaySession {
         AnnotationRenderer.purgeCaches()
         MemoryRelief.schedule()
         let shouldRestorePrev: Bool = switch outcome {
-        case .copied, .copiedWithPath, .quickSaved, .savedToFolder, .copiedColor, .copiedCoordinate, .silentExtractText, .cancelled: true
+        case .copied, .copiedWithPath, .shelved, .quickSaved, .savedToFolder, .copiedColor, .copiedCoordinate, .silentExtractText, .cancelled: true
         default: false
         }
         focusGuard.teardown(restorePreviousApp: shouldRestorePrev); onComplete?(outcome)

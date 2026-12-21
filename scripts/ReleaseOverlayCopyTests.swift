@@ -92,6 +92,7 @@ enum ReleaseOverlayCopyTests {
         )
         checkCaptureState()
         checkHistoryDrag(image)
+        await checkManualShelf(view.snapshot)
         checkAutoSnapModes(view.snapshot)
         checkRecordingSetup(view.snapshot)
         checkWindowShortcutRouting(sample: image)
@@ -186,6 +187,105 @@ enum ReleaseOverlayCopyTests {
         view.barcodeScanTask?.cancel()
         view.clearSessionCallbacks()
         print("  ✓ 区域截图拖拽后的外部复制保护")
+    }
+
+    private static func checkManualShelf(_ snapshot: ScreenSnapshot) async {
+        let detector = RegionDetector(windows: [], chrome: .empty, primaryScreenHeight: snapshot.screen.frame.height, snapMode: .off)
+        let view = OverlayView(snapshot: snapshot, regionDetector: detector, initialColorIndex: 0, initialLineWidth: 2,
+                               colorCopyFormat: .hex, showShortcutTips: false, lastHistorySelection: nil, pinHint: "")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let ring = CaptureHistoryRing(directoryURL: dir, maxCount: 2)
+        let shelf = ShelfPanelController(historyRing: ring)
+        let duration = ToastHUD.configuredDurationSeconds
+        ToastHUD.configuredDurationSeconds = 0
+        defer {
+            ToastHUD.configuredDurationSeconds = duration
+            view.clearSessionCallbacks()
+            view.stopOverlayVSync()
+            detector.cancelBackgroundWork()
+            ring.flushPendingWrites()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let bar = view.toolbar
+        func button() -> ToolbarView.HitItem? {
+            bar.refreshState()
+            return bar.items.first { if case .shelve = $0.action { return true }; return false }
+        }
+        check(button() == nil, "自动收录不应占用工具栏")
+        bar.showsShelfButton = true
+        bar.isRecordingMode = true
+        check(button() == nil, "录屏准备栏不应出现暂存")
+        bar.isRecordingMode = false
+        bar.isPinEditorMode = true
+        check(button() == nil, "内嵌编辑器不应出现暂存")
+        bar.isPinEditorMode = false
+        let area = CGRect(x: 60, y: 70, width: 260, height: 170)
+        view.selection = area
+        let mark = Annotation(payload: .rect(area.insetBy(dx: 15, dy: 15)), style: view.style)
+        view.doc.append(mark)
+        var other = false
+        view.onFinishCopy = { _, _, _ in other = true }
+        view.onFinishCopyWithPath = { _, _, _ in other = true }
+        view.onQuickSaveInPlace = { _, _, _ in other = true }
+        view.onFinishSave = { _, _, _ in other = true }
+        guard let item = button() else { ReleaseTranslationTests.fail("手动模式缺少暂存按钮") }
+        let position = bar.convert(CGPoint(x: item.rect.midX, y: item.rect.midY), to: nil)
+        func click() {
+            bar.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: position, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        let blocked = dir.appendingPathComponent("shelf.json")
+        try? FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        var attempts = 0
+        let failure: CaptureHistoryRing.ShelfResult = await withCheckedContinuation { reply in
+            view.onShelve = { img, scale, _ in
+                attempts += 1
+                ring.record(cgImage: img, scaleFactor: scale, forShelf: { reply.resume(returning: $0) })
+            }
+            click()
+            check(attempts == 1, "暂存按钮未分发操作")
+        }
+        check(failure.entryID == nil && view.selection == area && view.doc.objects == [mark] && view.doc.canUndo && ring.entries.isEmpty,
+              "暂存失败不能清除选区、标注和撤销记录")
+        try? FileManager.default.removeItem(at: blocked)
+        let success: Bool = await withCheckedContinuation { reply in
+            view.onShelve = { img, scale, _ in
+                attempts += 1
+                shelf.shelve(img, scale: scale) { reply.resume(returning: $0 != nil) }
+            }
+            click()
+            check(attempts == 2, "失败后无法再次暂存")
+        }
+        guard let entry = ring.entries.first, let file = ring.fileURL(for: entry) else { ReleaseTranslationTests.fail("暂存重试未写入") }
+        check(success && !other && !shelf.isVisible && ring.isKeptOnShelf(entry.id), "暂存不得走复制、保存或自动弹出")
+        shelf.handleRemove(.history(entry))
+        ring.flushPendingWrites()
+        check(ring.entries == [entry] && ring.shelfEntries(includingRecent: true).isEmpty, "移除暂存不删除最近截图")
+        let preview = HistoryPreviewController()
+        preview.shelf = shelf
+        preview.sources = [HistoryPreviewController.historySource(entry, in: ring)]
+        preview.currentImage = ring.loadCGImage(for: entry)
+        let menu = preview.buildMoreMenu()
+        guard let add = menu.item(withTitle: L("加入暂存架")), let action = add.action else { ReleaseTranslationTests.fail("预览更多菜单缺少暂存") }
+        NSApp.sendAction(action, to: add.target, from: add)
+        ring.flushPendingWrites()
+        check(preview.buildMoreMenu().item(withTitle: L("已加入暂存架"))?.isEnabled == false, "已加入的截图不应重复暂存")
+        shelf.addFiles([file])
+        ring.clearAll()
+        ring.flushPendingWrites()
+        check(ring.shelfEntries(includingRecent: false) == [entry] && ring.fileURL(for: entry) == file, "预览拖回暂存架应复用原图")
+        guard let original = preview.currentImage, let rotated = ImageTransform.rotateClockwise90(original)
+        else { ReleaseTranslationTests.fail("预览旋转样图失败") }
+        preview.transformedImages[0] = rotated
+        preview.currentImage = rotated
+        NSApp.sendAction(action, to: add.target, from: add)
+        ring.flushPendingWrites()
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        let kept = ring.shelfEntries(includingRecent: false)
+        check(kept.count == 2 && kept.first?.pixelWidth == original.height && kept.last == entry &&
+              preview.buildMoreMenu().item(withTitle: L("已加入暂存架"))?.isEnabled == false,
+              "暂存编辑后的预览应保留当前版本和原图，完成后显示已加入")
+        print("  ✓ 暂存按钮、失败重试、预览补存、拖回去重与历史独立清理")
     }
 
     private static func checkRecordingSetup(_ snapshot: ScreenSnapshot) {

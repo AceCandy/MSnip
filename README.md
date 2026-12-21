@@ -274,6 +274,15 @@ Everyday updates and restarts preserve your permissions. If you rebuild from sou
 
 </details>
 
+<details>
+<summary><strong>How do I choose which screenshots appear on the Shelf?</strong></summary>
+
+In **Settings › General**, turn off **Automatically add screenshots to the Shelf**. After selecting an area, click the tray icon between Pin and Save. The capture closes once the image is on the Shelf, leaving your clipboard unchanged. You can also open a preview in **Recent Screenshots** and choose **More › Add to Shelf**.
+
+Recent Screenshots keeps the last 15 captures by default. You can add up to 24 images to the Shelf manually. They stay there even if you clear or disable history. Removing an image from the Shelf leaves it in Recent Screenshots. Both use the same local cache, so save anything you want to keep long term as a file.
+
+</details>
+
 <a id="selection-button-help"></a>
 <details>
 <summary><strong>Why doesn’t the selection action bar appear in some apps or webpages?</strong></summary>

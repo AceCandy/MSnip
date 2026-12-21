@@ -352,7 +352,7 @@ extension OverlayView {
 
 /// 覆盖层的标注草稿构建、取色/坐标复制、1px 边缘微调与导出烘焙扩展
 extension OverlayView {
-    enum FinishMode: Equatable { case copy, copyWithPath, save, quickSave, saveToFolder(String), pin, extractText, silentOCR(reviewsLongResult: Bool), recognizeLatex, translateWindow }
+    enum FinishMode: Equatable { case copy, copyWithPath, save, quickSave, saveToFolder(String), pin, shelve, extractText, silentOCR(reviewsLongResult: Bool), recognizeLatex, translateWindow }
 
     /// 识字统一入口：按「默认展示方式」与选区大小决定静默直拷还是打开双栏，`optionHeld` 换成另一种（见 `OCRDefaultPresentation.decide`）
     func runOCR(optionHeld: Bool) {
@@ -437,11 +437,15 @@ extension OverlayView {
         }
         guard let targetRect = selection ?? hoveredAutoRect,
               targetRect.width >= 2, targetRect.height >= 2,
-              let baked = currentExportableImage(for: targetRect, plainForOCR: isPlainOCR) else { return }
+              let baked = currentExportableImage(for: targetRect, plainForOCR: isPlainOCR) else {
+            if mode == .shelve { ToastHUD.show(message: L("未能加入暂存架，请重试"), essential: true) }
+            return
+        }
 
         switch mode {
         case .copy:            onFinishCopy?(baked, snapshot.scaleFactor, targetRect)
         case .copyWithPath:    onFinishCopyWithPath?(baked, snapshot.scaleFactor, targetRect)
+        case .shelve:          onShelve?(baked, snapshot.scaleFactor, targetRect)
         case .save:              onFinishSave?(baked, snapshot.scaleFactor, targetRect)
         case .quickSave:         onQuickSaveInPlace?(baked, snapshot.scaleFactor, targetRect)
         case .saveToFolder(let d): onFinishSaveToFolder?(baked, snapshot.scaleFactor, d, targetRect)

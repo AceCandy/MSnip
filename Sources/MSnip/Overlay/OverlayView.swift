@@ -33,6 +33,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onFinishCopy: ((CGImage, CGFloat, CGRect) -> Void)?
     var onFinishCopyWithPath: ((CGImage, CGFloat, CGRect) -> Void)?
     var onFinishSave: ((CGImage, CGFloat, CGRect) -> Void)?
+    var onShelve: ((CGImage, CGFloat, CGRect) -> Void)?
     var onFinishSaveToFolder: ((CGImage, CGFloat, String, CGRect) -> Void)?
     var onQuickSaveInPlace: ((CGImage, CGFloat, CGRect) -> Void)?
     var onFinishPin: ((CGImage, CGFloat, CGPoint, NSScreen, CGRect) -> Void)?
@@ -82,7 +83,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     func clearSessionCallbacks() {
         onSelectionActivated = nil; onHoverFocusRequest = nil; onFinishCopy = nil; onFinishCopyWithPath = nil
-        onFinishSave = nil; onFinishSaveToFolder = nil; onQuickSaveInPlace = nil; onFinishPin = nil
+        onFinishSave = nil; onFinishSaveToFolder = nil; onQuickSaveInPlace = nil; onFinishPin = nil; onShelve = nil
         onFinishIsolatedWindow = nil; onFinishCopyColor = nil; onFinishCopyText = nil
         onFinishExtractText = nil; onFinishSilentOCR = nil; onFinishRecognizeLatex = nil
         onFinishTranslateWindow = nil; onFinishOpenBarcodeURL = nil; onOpenTranslationSettings = nil; onStartLongShot = nil
