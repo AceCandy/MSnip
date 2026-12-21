@@ -112,8 +112,7 @@ enum SelectionTextGrabber {
             return GrabResult(text: nil, sourceApp: frontApp, needsAccessibilityHint: false, copyBlocked: blocked)
         }
         let copied = await copyViaControlledCommand(
-            selectAllFirst: false, waitModifiers: false,
-            menuItem: command.menuItem, allowKeystroke: command.plan != .menuPress
+            target: frontApp, menuItem: command.menuItem, allowKeystroke: command.plan != .menuPress
         )
         releaseOnReturn = !copied.watchingLateCopy
         let editable = copied.text != nil && SelectionAXReader.isFocusedElementEditable(pid: pid)
@@ -147,20 +146,23 @@ enum SelectionTextGrabber {
         guard !trimmed.isEmpty, let app = targetApp, !app.isTerminated, AXIsProcessTrusted() else {
             return false
         }
-        ClipboardAndSave.copyText(text)
+        guard ClipboardAndSave.copyText(text) else { return false }
+        let expectedCount = NSPasteboard.general.changeCount
         app.activate(options: [])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
             Task { @MainActor in
                 let command = await planClipboardCommand(
                     pid: app.processIdentifier, bundleID: app.bundleIdentifier, commandKey: "V", pointer: nil
                 )
+                guard currentExternalFrontmostApp()?.processIdentifier == app.processIdentifier,
+                      NSPasteboard.general.changeCount == expectedCount else { onCompleted?(); return }
                 switch command.plan {
                 case .menuPress, .menuPressThenKey:
                     // 点菜单无法从剪贴板确认是否贴上；超时也可能已经贴上，所以不再补发 ⌘V，以免贴两遍
                     if let item = command.menuItem, SelectionAXReader.pressMenuItem(item) { break }
                     showManualPasteHint()
                 case .keyOnly:
-                    EditorPasteMonitor.postSyntheticCommandV()
+                    if !postSyntheticCommandKey(kVK_ANSI_V, to: app.processIdentifier) { showManualPasteHint() }
                 case .skip:
                     MSnipLog.info(.translation, "Paste back skipped synthetic ⌘V: no paste menu item and focus is not a text element")
                     showManualPasteHint()
@@ -176,14 +178,6 @@ enum SelectionTextGrabber {
     }
 
     // MARK: - Tier 2: Controlled ⌘C Fallback & Lossless Pasteboard Restore
-
-    /// 供「翻译并原地替换」使用的受控剪贴板取词（支持先 `⌘A` 再 `⌘C`），完成后无损还原原剪贴板
-    static func copyFromFocusedInput(selectAllFirst: Bool) async -> String? {
-        guard reserve() else { return nil }
-        let copied = await copyViaControlledCommand(selectAllFirst: selectAllFirst, waitModifiers: true)
-        if !copied.watchingLateCopy { isBusy = false }
-        return copied.text
-    }
 
     /// 仅在终端或已确认的编辑器内置终端接受选中即复制。此路径从不改写剪贴板。
     static func terminalSelection(before: Int, bundleID: String?) -> String? {
@@ -204,62 +198,45 @@ enum SelectionTextGrabber {
         if case .text = current { return current }
         guard current == .unavailable, NSPasteboard.general.types?.contains(concealedType) != true else { return nil }
         let copied = await copyViaControlledCommand(
-            selectAllFirst: false, waitModifiers: false,
-            waitSeconds: 0.16, lateWatchSeconds: 0.35,
-            menuItem: command.menuItem, allowKeystroke: command.plan == .keyOnly, automatic: app, expectedCount: before
+            target: app, waitSeconds: 0.16, lateWatchSeconds: 0.35,
+            menuItem: command.menuItem, allowKeystroke: command.plan == .keyOnly, expectedCount: before
         )
         releaseOnReturn = !copied.watchingLateCopy
         return copied.text.map { .text($0) }
     }
 
-    /// 统一受控复制通道（划词兜底、悬浮译标与原地替换共用，消除重复异步状态机）；`watchingLateCopy` 为真时由迟到观察任务还原剪贴板并释放 `isBusy`。
+    /// 划词和悬浮工具条的受控复制通道；`watchingLateCopy` 为真时由迟到观察任务还原剪贴板并释放 `isBusy`。
     /// 给了 `menuItem` 时先点菜单项；`allowKeystroke` 为假时不发任何按键
     private static func copyViaControlledCommand(
-        selectAllFirst: Bool,
-        waitModifiers: Bool,
+        target: NSRunningApplication,
         waitSeconds: Double = copyWaitSeconds,
         lateWatchSeconds: Double = lateCopyWatchSeconds,
         menuItem: AXUIElement? = nil,
         allowKeystroke: Bool = true,
-        automatic: NSRunningApplication? = nil,
         expectedCount: Int? = nil
     ) async -> (text: String?, watchingLateCopy: Bool) {
-        let pb = NSPasteboard.general
-        let before = expectedCount ?? pb.changeCount
-        guard !Task.isCancelled, pb.changeCount == before else { return (nil, false) }
-        let owned = SmartClipboardProjectionManager.shared.beginTransientPasteboardBorrow()
-        let snapshot = owned ? nil : snapshotPasteboard(pb)
-        // 快照读取也可能触发延迟提供，期间换了剪贴板就终止，不拿旧快照恢复新内容。
-        guard (owned || snapshot != nil), !Task.isCancelled, pb.changeCount == before, automatic?.isActive != false else {
-            if !owned && snapshot == nil {
-                MSnipLog.info(.translation, "Selection grab skipped: clipboard too large to restore")
-            }
-            finishBorrow(pb, owned: owned, snapshot: nil)
-            return (nil, false)
-        }
-        if let menuItem, !selectAllFirst {
+        let automatic = expectedCount == nil ? nil : target
+        guard target.isActive, let borrow = PasteboardBorrow(.general, expecting: expectedCount) else { return (nil, false) }
+        let pb = borrow.board, before = borrow.before
+        guard target.isActive else { borrow.finish(); return (nil, false) }
+        if let menuItem {
             SelectionAXReader.pressMenuItem(menuItem)
             if await waitForChange(of: pb, from: before, seconds: allowKeystroke ? min(0.12, waitSeconds) : waitSeconds) {
-                return (finishCopy(pb, before: before, automatic: automatic, owned: owned, snapshot: snapshot), false)
+                return (finishCopy(borrow, automatic: automatic), false)
             }
         }
         if allowKeystroke {
-            if waitModifiers { await waitForPhysicalModifiersRelease() }
-            if selectAllFirst && !Task.isCancelled {
-                postSyntheticCommandKey(kVK_ANSI_A)
-                try? await Task.sleep(nanoseconds: 55_000_000)
-            }
-            guard !Task.isCancelled, pb.changeCount == before, automatic?.isActive != false else {
-                finishBorrow(pb, owned: owned, snapshot: nil)
+            guard !Task.isCancelled, pb.changeCount == before, target.isActive,
+                  postSyntheticCommandKey(kVK_ANSI_C, to: target.processIdentifier) else {
+                borrow.finish()
                 return (nil, false)
             }
-            postSyntheticCommandKey(kVK_ANSI_C, to: automatic?.processIdentifier)
             if await waitForChange(of: pb, from: before, seconds: waitSeconds) {
-                return (finishCopy(pb, before: before, automatic: automatic, owned: owned, snapshot: snapshot), false)
+                return (finishCopy(borrow, automatic: automatic), false)
             }
         }
         guard !Task.isCancelled else {
-            finishBorrow(pb, owned: owned, snapshot: nil)
+            borrow.finish()
             return (nil, false)
         }
         // 迟到的写入不能单凭 changeCount 认领。用户继续操作后，旧任务不再恢复。
@@ -269,9 +246,9 @@ enum SelectionTextGrabber {
             if await waitForChange(of: pb, from: before, seconds: lateWatchSeconds),
                keys == CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown),
                clicks == CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown) {
-                _ = finishCopy(pb, before: before, automatic: automatic, owned: owned, snapshot: snapshot, late: true)
+                _ = finishCopy(borrow, automatic: automatic, late: true)
             } else {
-                finishBorrow(pb, owned: owned, snapshot: nil)
+                borrow.finish()
             }
             isBusy = false
         }
@@ -291,8 +268,8 @@ enum SelectionTextGrabber {
         return text
     }
 
-    private static func finishCopy(_ pb: NSPasteboard, before: Int, automatic: NSRunningApplication?,
-                                   owned: Bool, snapshot: [PasteboardItemSnapshot]?, late: Bool = false) -> String? {
+    private static func finishCopy(_ borrow: PasteboardBorrow, automatic: NSRunningApplication?, late: Bool = false) -> String? {
+        let pb = borrow.board, before = borrow.before
         let text: String?
         if let automatic {
             text = automatic.isActive && !Task.isCancelled ? automatic.bundleIdentifier.flatMap {
@@ -302,7 +279,7 @@ enum SelectionTextGrabber {
             text = pb.string(forType: .string)
         }
         let restore = !Task.isCancelled && (automatic == nil || text != nil) && pb.changeCount == (before &+ 1)
-        finishBorrow(pb, owned: owned, snapshot: snapshot, restoreAt: restore ? before &+ 1 : nil)
+        borrow.finish(restoreAt: restore ? before &+ 1 : nil)
         guard restore, let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return text
     }
@@ -318,51 +295,120 @@ enum SelectionTextGrabber {
         return false
     }
 
-    private static func finishBorrow(_ pb: NSPasteboard, owned: Bool, snapshot: [PasteboardItemSnapshot]?,
-                                     restoreAt count: Int? = nil) {
-        if let count, !owned, let snapshot { restorePasteboard(pb, from: snapshot, at: count) }
-        SmartClipboardProjectionManager.shared.endTransientPasteboardBorrow(
-            restoreOwnedProjection: owned && count == pb.changeCount
-        )
+    /// 复制和回填都用同一个版本号保护原剪贴板。取快照时延迟提供者也可能更换内容。
+    @MainActor
+    private struct PasteboardBorrow {
+        let board: NSPasteboard
+        let before: Int
+        private let usesManager: Bool
+        private let owned: Bool
+        private let snapshot: [PasteboardItemSnapshot]?
+
+        init?(_ board: NSPasteboard, expecting: Int? = nil) {
+            self.board = board
+            before = expecting ?? board.changeCount
+            guard !Task.isCancelled, before == board.changeCount, board.types?.contains(concealedType) != true else { return nil }
+            usesManager = board.name == NSPasteboard.general.name
+            owned = usesManager && SmartClipboardProjectionManager.shared.beginTransientPasteboardBorrow()
+            snapshot = owned ? nil : snapshotPasteboard(board)
+            guard owned || snapshot != nil, !Task.isCancelled, board.changeCount == before else {
+                finish()
+                return nil
+            }
+        }
+
+        func finish(restoreAt count: Int? = nil) {
+            if let count, let snapshot { restorePasteboard(board, from: snapshot, at: count) }
+            if usesManager {
+                SmartClipboardProjectionManager.shared.endTransientPasteboardBorrow(
+                    restoreOwnedProjection: owned && count == board.changeCount
+                )
+            }
+        }
     }
 
-    /// 供「翻译并原地替换」使用的无损粘贴写回：借用剪贴板写入瞬态译文 → 可选 `⌘A` → 发送 `⌘V` → 等待目标读取后还原原剪贴板
-    @discardableResult
-    static func pasteTextLosslessly(_ text: String, selectAllFirst: Bool) async -> Bool {
-        guard AXIsProcessTrusted(), reserve() else { return false }
-        defer { isBusy = false }
-        let pb = NSPasteboard.general
-        let before = pb.changeCount
-        let ownedByMSnip = SmartClipboardProjectionManager.shared.beginTransientPasteboardBorrow()
-        let snapshot: [PasteboardItemSnapshot]? = ownedByMSnip ? nil : snapshotPasteboard(pb)
+    /// 按键投递和输入目标的检查由同一个请求提供。测试可注入独立剪贴板与记录按键的替身。
+    @MainActor
+    struct ReplacementInput {
+        let isCurrent: () -> Bool
+        let verify: (_ afterSelectAll: Bool) async -> InputReplacementFailure?
+        let send: (Int) -> Bool
+        var bundleID: String? = nil
+        var board: NSPasteboard = .general
+        var copyTimeout: Double = copyWaitSeconds + lateCopyWatchSeconds
 
-        guard (ownedByMSnip || snapshot != nil), await waitForPhysicalModifiersRelease(), pb.changeCount == before else {
-            finishBorrow(pb, owned: ownedByMSnip, snapshot: nil)
-            return false
+        func check(afterSelectAll: Bool = false) async -> InputReplacementFailure? {
+            guard !Task.isCancelled, isCurrent() else { return .focusChanged }
+            let failure = await verify(afterSelectAll)
+            guard !Task.isCancelled, isCurrent() else { return .focusChanged }
+            return failure
         }
+    }
+
+    /// 两次尝试共用一次借用。第一次的迟到写入观察也在借用内，避免误把用户的新复制当成全选结果。
+    static func copyFromFocusedInput(_ input: ReplacementInput, allowSelectAll: Bool) async
+        -> Result<InputReplacementSnapshot, InputReplacementFailure> {
+        guard reserve() else { return .failure(.unreadable) }
+        defer { isBusy = false }
+        guard let borrow = PasteboardBorrow(input.board) else { return .failure(.unreadable) }
+        let pb = borrow.board, before = borrow.before
+        var restoreAt: Int?
+        defer { borrow.finish(restoreAt: restoreAt) }
+        guard await waitForPhysicalModifiersRelease() else { return .failure(.unreadable) }
+        for all in [false, true] {
+            if all {
+                guard allowSelectAll else { break }
+                if let failure = await input.check() { return .failure(failure) }
+                guard pb.changeCount == before, input.send(kVK_ANSI_A) else { return .failure(.unreadable) }
+                try? await Task.sleep(nanoseconds: 55_000_000)
+            }
+            if let failure = await input.check() { return .failure(failure) }
+            guard pb.changeCount == before, input.send(kVK_ANSI_C) else { return .failure(.unreadable) }
+            if await waitForChange(of: pb, from: before, seconds: input.copyTimeout) {
+                guard !Task.isCancelled, input.isCurrent(),
+                      let text = automaticText(pb, before: before, bundleID: input.bundleID ?? "", late: false)
+                else { return .failure(.unreadable) }
+                restoreAt = before &+ 1
+                if let failure = await input.check() { return .failure(failure) }
+                guard pb.changeCount == restoreAt else { return .failure(.unreadable) }
+                return InputReplacementSnapshot.makeFromClipboard(text: text, replacesWholeInput: all)
+            }
+            guard !Task.isCancelled, pb.changeCount == before else { break }
+        }
+        return .failure(.emptyContent)
+    }
+
+    /// 在取完原剪贴板、松开修饰键之后核对目标，全选后再核对一次整个选区。
+    static func pasteTextLosslessly(_ text: String, selectAllFirst: Bool,
+                                    into input: ReplacementInput) async -> InputReplacementFailure? {
+        guard reserve() else { return .unreadable }
+        defer { isBusy = false }
+        guard let borrow = PasteboardBorrow(input.board) else { return .unreadable }
+        let pb = borrow.board, before = borrow.before
+        var restoreAt: Int?
+        defer { borrow.finish(restoreAt: restoreAt) }
+        guard await waitForPhysicalModifiersRelease() else { return .unreadable }
+        if let failure = await input.check() { return failure }
         if selectAllFirst {
-            postSyntheticCommandKey(kVK_ANSI_A)
+            guard pb.changeCount == before, input.send(kVK_ANSI_A) else { return .unreadable }
             try? await Task.sleep(nanoseconds: 55_000_000)
+            if let failure = await input.check(afterSelectAll: true) { return failure }
         }
-        guard !Task.isCancelled, pb.changeCount == before else {
-            finishBorrow(pb, owned: ownedByMSnip, snapshot: nil)
-            return false
-        }
-        pb.clearContents()
+        guard !Task.isCancelled, input.isCurrent(), pb.changeCount == before else { return .focusChanged }
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
         item.setData(Data(), forType: transientType)
         item.setData(Data(), forType: autoGeneratedType)
-        guard pb.writeObjects([item]), pb.changeCount == (before &+ 1) else {
-            finishBorrow(pb, owned: ownedByMSnip, snapshot: snapshot, restoreAt: before &+ 1)
-            return false
+        let cleared = pb.clearContents()
+        guard cleared == before &+ 1 else { return .unreadable }
+        restoreAt = cleared
+        guard pb.writeObjects([item]), pb.changeCount == cleared, !Task.isCancelled,
+              input.isCurrent(), input.send(kVK_ANSI_V) else { return .unreadable }
+        // 已发出粘贴后即使新任务取消本次请求，也要给目标应用留出读取时间。
+        await withCheckedContinuation { done in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { done.resume() }
         }
-
-        EditorPasteMonitor.postSyntheticCommandV()
-        // 留足时间让 Electron / Chromium / 原生应用异步读取剪贴板，再无损恢复用户原剪贴板
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        finishBorrow(pb, owned: ownedByMSnip, snapshot: snapshot, restoreAt: before &+ 1)
-        return true
+        return nil
     }
 
     /// 等待用户松开触发快捷键时按住的物理修饰键（如 `⇧⌥`），避免快速离线译完时与合成 `⌘A / ⌘V` 叠加成 `⇧⌥⌘V`
@@ -377,23 +423,20 @@ enum SelectionTextGrabber {
         return false
     }
 
-    private static func postSyntheticCommandKey(_ keyCode: Int, to pid: pid_t? = nil) {
+    @discardableResult
+    static func postSyntheticCommandKey(_ keyCode: Int, to pid: pid_t) -> Bool {
         let src = CGEventSource(stateID: .privateState)
         guard let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(keyCode), keyDown: true),
               let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(keyCode), keyDown: false) else {
-            return
+            return false
         }
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.setIntegerValueField(.eventSourceUserData, value: EditorPasteMonitor.syntheticPasteTag)
         up.setIntegerValueField(.eventSourceUserData, value: EditorPasteMonitor.syntheticPasteTag)
-        if let pid {
-            down.postToPid(pid)
-            up.postToPid(pid)
-        } else {
-            down.post(tap: .cgSessionEventTap)
-            up.post(tap: .cgSessionEventTap)
-        }
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
     }
 
     private static func snapshotPasteboard(_ pb: NSPasteboard) -> [PasteboardItemSnapshot]? {

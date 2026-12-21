@@ -136,7 +136,8 @@ public struct InputReplacementSnapshot: Equatable, Sendable {
         placeholder: String? = nil
     ) -> Result<InputReplacementSnapshot, InputReplacementFailure> {
         let sel = selectedText ?? ""
-        let hasSelection = !sel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // 空白也是一个选区，不能把它当成光标并扩大到整个输入框。
+        let hasSelection = !sel.isEmpty
         if !hasSelection, let placeholder, !placeholder.isEmpty, documentText == placeholder {
             return .failure(.emptyContent)
         }
@@ -167,15 +168,27 @@ public struct InputReplacementSnapshot: Equatable, Sendable {
     /// 写回前核验输入框文本与选区未在翻译等待期间发生变化，避免用户在异步等待时继续输入导致错位覆盖
     public static func validateUnchanged(
         before: InputReplacementSnapshot,
-        after: InputReplacementSnapshot
+        after: InputReplacementSnapshot,
+        afterSelectAll: Bool = false
     ) -> InputReplacementFailure? {
-        if before.captureKind == .clipboardFallback { return nil }
         if !before.fullText.utf16.elementsEqual(after.fullText.utf16) {
             return .contentChanged
         }
-        if let r0 = before.utf16Range, let r1 = after.utf16Range, r0 != r1 {
-            return .selectionChanged
+        guard before.captureKind == after.captureKind else { return .selectionChanged }
+        if before.captureKind == .clipboardFallback {
+            // 只能与同一个输入框再次复制出的实际选区比较，不能把未读出的 AX 值当成没变化。
+            guard before.sourceText.utf16.elementsEqual(after.sourceText.utf16) else { return .selectionChanged }
+            return nil
         }
+        if afterSelectAll {
+            if let range = after.utf16Range, range != NSRange(location: 0, length: before.fullText.utf16.count) {
+                return .selectionChanged
+            }
+            guard before.replacesWholeInput, !after.replacesWholeInput,
+                  before.fullText.utf16.elementsEqual(after.sourceText.utf16) else { return .selectionChanged }
+            return nil
+        }
+        if let original = before.utf16Range, original != after.utf16Range { return .selectionChanged }
         if before.replacesWholeInput != after.replacesWholeInput
             || !before.sourceText.utf16.elementsEqual(after.sourceText.utf16) {
             return .selectionChanged

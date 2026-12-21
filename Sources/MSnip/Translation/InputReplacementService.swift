@@ -10,15 +10,21 @@ import MSnipCore
 /// - 写回走带瞬态标记的 `⌘V` 并在目标应用读取后无损还原原剪贴板，完整保留外部应用的 `⌘Z` 撤销栈。
 @MainActor
 enum InputReplacementService {
-    private struct ResolvedTarget: @unchecked Sendable {
-        let pid: pid_t
-        let element: AXUIElement
-        let snapshot: InputReplacementSnapshot
+    /// 读不到选区坐标时，用实际输入活动拒绝已经过期的写回。合成按键投到指定进程。
+    private struct InputActivity: Equatable {
+        let keys = CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)
+        let left = CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown)
+        let right = CGEventSource.counterForEventType(.hidSystemState, eventType: .rightMouseDown)
     }
 
-    private enum AXReadOutcome: @unchecked Sendable {
-        case resolved(AXUIElement, InputReplacementSnapshot)
-        case editableNeedsClipboard(AXUIElement)
+    private struct InputFocus: Sendable {
+        let pid: pid_t
+        let element: SelectionAXReader.Identity
+    }
+
+    private enum AXReadOutcome: Sendable {
+        case resolved(SelectionAXReader.Identity, InputReplacementSnapshot)
+        case editableNeedsClipboard(SelectionAXReader.Identity)
         case failure(InputReplacementFailure)
     }
 
@@ -80,37 +86,31 @@ enum InputReplacementService {
         onRecordHistory: ((TextTranslationHistoryItem) -> Void)?
     ) async {
         // 1) 在后台线程读取目标进程 AX 焦点输入框与文本快照，避免跨进程 IPC 阻塞主线程
+        let activity = InputActivity()
         let initialRead: AXReadOutcome = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async { cont.resume(returning: readEditableInput(pid: pid)) }
         }
         guard !Task.isCancelled, activeToken == token else { return }
 
-        let target: ResolvedTarget
+        let focus: InputFocus
+        let snapshot: InputReplacementSnapshot
         switch initialRead {
-        case .resolved(let element, let snapshot):
-            target = ResolvedTarget(pid: pid, element: element, snapshot: snapshot)
+        case .resolved(let element, let value):
+            focus = InputFocus(pid: pid, element: element)
+            snapshot = value
         case .editableNeedsClipboard(let element):
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-                showFailure(.focusChanged); return
-            }
-            let selected = await SelectionTextGrabber.copyFromFocusedInput(selectAllFirst: false)
+            focus = InputFocus(pid: pid, element: element)
+            let input = commands(for: focus, activity: activity, expected: nil)
+            let copied = await SelectionTextGrabber.copyFromFocusedInput(input, allowSelectAll: true)
             guard !Task.isCancelled, activeToken == token else { return }
-            let clipResult: Result<InputReplacementSnapshot, InputReplacementFailure>
-            if let sel = selected {
-                clipResult = InputReplacementSnapshot.makeFromClipboard(text: sel, replacesWholeInput: false)
-            } else if let all = await SelectionTextGrabber.copyFromFocusedInput(selectAllFirst: true) {
-                clipResult = InputReplacementSnapshot.makeFromClipboard(text: all, replacesWholeInput: true)
-            } else {
-                clipResult = .failure(.emptyContent)
-            }
-            guard !Task.isCancelled, activeToken == token else { return }
-            switch clipResult {
-            case .success(let snap): target = ResolvedTarget(pid: pid, element: element, snapshot: snap)
-            case .failure(let err):  showFailure(err); return
+            switch copied {
+            case .success(let value): snapshot = value
+            case .failure(let err): showFailure(err); return
             }
         case .failure(let err):
             showFailure(err); return
         }
+        guard isCurrent(focus, activity: activity) else { showFailure(.focusChanged); return }
 
         // 2) 非激活轻提示（不抢外部焦点）+ 复用统一翻译引擎（自动跟随默认引擎与默认目标语言）
         let pending = ToastHUD.showPending(message: L("正在翻译并替换…"), actionTitle: L("取消")) {
@@ -119,13 +119,13 @@ enum InputReplacementService {
         defer { pending.dismiss() }
         let resolved = TranslationService.shared.resolveReplaceTarget(
             appKey: appKey,
-            draftText: target.snapshot.sourceText
+            draftText: snapshot.sourceText
         )
         let targetLang = resolved.target
         let res: TranslationService.RunResult
         do {
             res = try await TranslationService.shared.translateDocument(
-                text: target.snapshot.sourceText,
+                text: snapshot.sourceText,
                 sourceOverride: .auto,
                 targetOverride: targetLang,
                 mode: .translate,
@@ -147,31 +147,34 @@ enum InputReplacementService {
         }
 
         // 保留选区首尾水平空白，避免句中选中带空格词条替换后与邻词黏连
-        let leadingWS = target.snapshot.sourceText.prefix(while: { $0 == " " || $0 == "\t" })
-        let trailingWS = String(target.snapshot.sourceText.reversed().prefix(while: { $0 == " " || $0 == "\t" }).reversed())
+        let leadingWS = snapshot.sourceText.prefix(while: { $0 == " " || $0 == "\t" })
+        let trailingWS = String(snapshot.sourceText.reversed().prefix(while: { $0 == " " || $0 == "\t" }).reversed())
         let finalText = "\(leadingWS)\(trimmedResult)\(trailingWS)"
 
-        // 3) 写回前核验：前台应用、焦点控件、输入框原文与选区均未变化
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid {
-            pending.dismiss(); showFailure(.focusChanged); return
-        }
-        let verifyFailure: InputReplacementFailure? = await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async { cont.resume(returning: verifyAXTargetUnchanged(target)) }
-        }
-        guard !Task.isCancelled, activeToken == token else { return }
-        if let verifyFailure {
-            pending.dismiss(); showFailure(verifyFailure); return
+        let input = commands(for: focus, activity: activity, expected: snapshot)
+        // 剪贴板取全段时已经选中过整段。只允许复读现有选区，绝不再次全选后来输入的内容。
+        if snapshot.captureKind == .clipboardFallback {
+            let reread = await SelectionTextGrabber.copyFromFocusedInput(input, allowSelectAll: false)
+            guard !Task.isCancelled, activeToken == token else { return }
+            let failure: InputReplacementFailure?
+            switch reread {
+            case .success(let after): failure = InputReplacementSnapshot.validateUnchanged(before: snapshot, after: after)
+            case .failure(let err): failure = err
+            }
+            if let failure { pending.dismiss(); offerCopy(finalText, reason: failure); return }
         }
 
-        // 4) 无损写回并还原用户原剪贴板，保留外部应用的 ⌘Z 撤销栈与输入焦点
-        let ok = await SelectionTextGrabber.pasteTextLosslessly(
-            finalText,
-            selectAllFirst: target.snapshot.replacesWholeInput
+        let failure = await SelectionTextGrabber.pasteTextLosslessly(
+            finalText, selectAllFirst: snapshot.replacesWholeInput && snapshot.captureKind != .clipboardFallback,
+            into: input
         )
         guard !Task.isCancelled, activeToken == token else { return }
-        if ok {
+        if let failure {
+            pending.dismiss()
+            offerCopy(finalText, reason: failure)
+        } else {
             onRecordHistory?(TextTranslationHistoryItem(
-                sourceText: target.snapshot.sourceText.trimmingCharacters(in: .whitespacesAndNewlines),
+                sourceText: snapshot.sourceText.trimmingCharacters(in: .whitespacesAndNewlines),
                 translatedText: trimmedResult,
                 sourceLang: .auto,
                 targetLang: targetLang,
@@ -187,26 +190,46 @@ enum InputReplacementService {
                 subtitle: res.skippedDefault?.localizedMessage(using: res.providerName),
                 essential: res.skippedDefault != nil
             )
-            MSnipLog.info(.translation, "Translate & Replace succeeded kind=\(target.snapshot.captureKind.rawValue) whole=\(target.snapshot.replacesWholeInput)")
-        } else {
-            pending.dismiss()
-            showFailure(.unreadable)
+            MSnipLog.info(.translation, "Translate & Replace succeeded kind=\(snapshot.captureKind.rawValue) whole=\(snapshot.replacesWholeInput)")
         }
     }
 
-    private nonisolated static func verifyAXTargetUnchanged(_ target: ResolvedTarget) -> InputReplacementFailure? {
-        guard let currentFocus = resolveFocusedEditableElement(pid: target.pid).element,
-              CFEqual(currentFocus, target.element) else {
-            return .controlChanged
-        }
-        guard target.snapshot.captureKind != .clipboardFallback else { return nil }
-        switch readSnapshot(from: target.element) {
+    private static func isCurrent(_ focus: InputFocus, activity: InputActivity) -> Bool {
+        !Task.isCancelled && InputActivity() == activity &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == focus.pid
+    }
+
+    private static func commands(for focus: InputFocus, activity: InputActivity,
+                                 expected: InputReplacementSnapshot?) -> SelectionTextGrabber.ReplacementInput {
+        SelectionTextGrabber.ReplacementInput(
+            isCurrent: { isCurrent(focus, activity: activity) },
+            verify: { all in await verifyFocus(focus, expected: expected, afterSelectAll: all) },
+            send: { key in
+                isCurrent(focus, activity: activity) && AXIsProcessTrusted()
+                    && SelectionTextGrabber.postSyntheticCommandKey(key, to: focus.pid)
+            },
+            bundleID: NSRunningApplication(processIdentifier: focus.pid)?.bundleIdentifier
+        )
+    }
+
+    private nonisolated static func verifyFocus(_ focus: InputFocus, expected: InputReplacementSnapshot?,
+                                                afterSelectAll: Bool) async -> InputReplacementFailure? {
+        let resolved = resolveFocusedEditableElement(pid: focus.pid)
+        if let failure = resolved.failure { return failure }
+        guard let current = resolved.element, SelectionAXReader.Identity(current) == focus.element else { return .controlChanged }
+        // 剪贴板模式在发送前另做二次复制比对。原先能通过 AX 读取的控件必须仍然可读。
+        guard let expected, expected.captureKind != .clipboardFallback else { return nil }
+        switch readSnapshot(from: current) {
         case .success(let after):
-            return InputReplacementSnapshot.validateUnchanged(before: target.snapshot, after: after)
-        case .failure(.emptyContent), .failure(.textTooLong):
-            return .contentChanged
-        case .failure:
-            return nil
+            return InputReplacementSnapshot.validateUnchanged(before: expected, after: after, afterSelectAll: afterSelectAll)
+        case .failure(.emptyContent), .failure(.textTooLong): return .contentChanged
+        case .failure(let error): return error
+        }
+    }
+
+    private static func offerCopy(_ text: String, reason: InputReplacementFailure) {
+        ToastHUD.show(message: reason.userMessage, actionTitle: L("复制译文"), essential: true) {
+            ClipboardAndSave.copyText(text)
         }
     }
 
@@ -224,9 +247,9 @@ enum InputReplacementService {
 
         switch readSnapshot(from: editable) {
         case .success(let snap):
-            return .resolved(editable, snap)
+            return .resolved(.init(editable), snap)
         case .failure(.unreadable):
-            return .editableNeedsClipboard(editable)
+            return .editableNeedsClipboard(.init(editable))
         case .failure(let err):
             return .failure(err)
         }
@@ -339,10 +362,10 @@ enum InputReplacementService {
               let documentText = axParameterized("AXStringForTextMarkerRange", param: fieldRange, of: element) as? String else {
             return nil
         }
-        let selectedText: String? = {
-            guard let selRange = axAttribute("AXSelectedTextMarkerRange", of: element) else { return nil }
-            return axParameterized("AXStringForTextMarkerRange", param: selRange, of: element) as? String
-        }()
+        // 读取失败不能证明没有选区。首次读取走受控复制，写回前复读失败则停止。
+        guard let selRange = axAttribute("AXSelectedTextMarkerRange", of: element),
+              let selectedText = axParameterized("AXStringForTextMarkerRange", param: selRange, of: element) as? String
+        else { return nil }
         return InputReplacementSnapshot.makeFromMarkers(
             documentText: documentText,
             selectedText: selectedText,

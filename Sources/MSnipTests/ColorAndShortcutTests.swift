@@ -450,6 +450,8 @@ func testInputReplacementCore() {
     }
     check(InputReplacementSnapshot.makeFromMarkers(documentText: "请输入", selectedText: nil, placeholder: "请输入") == .failure(.emptyContent),
           "TextMarkers 占位符应被过滤为空内容")
+    check(InputReplacementSnapshot.makeFromMarkers(documentText: "a   b", selectedText: "   ") == .failure(.emptyContent),
+          "只选中空白时不能自动扩大为整段替换")
     check(InputReplacementSnapshot.makeFromClipboard(text: "   \n ", replacesWholeInput: false) == .failure(.emptyContent),
           "纯空白剪贴板兜底文本应返回 emptyContent")
 
@@ -461,7 +463,21 @@ func testInputReplacementCore() {
     let moved = InputReplacementSnapshot(fullText: "你好世界", sourceText: "你好", utf16Range: NSRange(location: 0, length: 2), replacesWholeInput: false, captureKind: .axRange)
     check(InputReplacementSnapshot.validateUnchanged(before: before, after: moved) == .selectionChanged, "选区移动时应阻止写回并返回 selectionChanged")
     let clipSnap = InputReplacementSnapshot(fullText: "hello", sourceText: "hello", utf16Range: nil, replacesWholeInput: true, captureKind: .clipboardFallback)
-    check(InputReplacementSnapshot.validateUnchanged(before: clipSnap, after: edited) == nil, "剪贴板兜底快照应跳过 AX 原文比对")
+    check(InputReplacementSnapshot.validateUnchanged(before: clipSnap, after: edited) == .contentChanged, "剪贴板兜底内容改变也不能覆盖")
+    let copyAgain = InputReplacementSnapshot(fullText: "hello", sourceText: "hello", utf16Range: nil, replacesWholeInput: false, captureKind: .clipboardFallback)
+    check(InputReplacementSnapshot.validateUnchanged(before: clipSnap, after: copyAgain) == nil, "全选取词后必须再次复制到相同内容")
+    let caret = InputReplacementSnapshot(fullText: "你好世界", sourceText: "你好世界", utf16Range: NSRange(location: 2, length: 0), replacesWholeInput: true, captureKind: .axRange)
+    let selectedAll = InputReplacementSnapshot(fullText: "你好世界", sourceText: "你好世界", utf16Range: NSRange(location: 0, length: 4), replacesWholeInput: false, captureKind: .axRange)
+    check(InputReplacementSnapshot.validateUnchanged(before: caret, after: selectedAll, afterSelectAll: true) == nil, "全选后确认原文及整段选区")
+    check(InputReplacementSnapshot.validateUnchanged(before: caret, after: before, afterSelectAll: true) == .selectionChanged, "全选后仅部分选中应停止")
+    check(InputReplacementSnapshot.validateUnchanged(before: caret, after: caret, afterSelectAll: true) == .selectionChanged, "全选未生效也应停止")
+    check(InputReplacementSnapshot.validateUnchanged(before: caret, after: edited, afterSelectAll: true) == .contentChanged, "全选等待期间原文变化不能写回")
+    let partial = InputReplacementSnapshot(fullText: "你好世界", sourceText: "你好世界", utf16Range: NSRange(location: 0, length: 2), replacesWholeInput: false, captureKind: .axRange)
+    check(InputReplacementSnapshot.validateUnchanged(before: caret, after: partial, afterSelectAll: true) == .selectionChanged,
+          "控件报告整段文本但实际选区长度不符，必须停止写回")
+    let markers = InputReplacementSnapshot(fullText: "你好世界", sourceText: "你好世界", utf16Range: nil, replacesWholeInput: false, captureKind: .axTextMarkers)
+    check(InputReplacementSnapshot.validateUnchanged(before: caret, after: markers, afterSelectAll: true) == .selectionChanged,
+          "复核期间丢失了原有坐标不可放行")
 
     // 4) 角色可编辑性与密码框保护
     check(InputReplacementSnapshot.isEditableRole(role: "AXTextField", subrole: nil, isValueSettable: true, isAXEditable: nil),

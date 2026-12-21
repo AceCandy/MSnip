@@ -5,21 +5,28 @@ import MSnipCore
 /// 在目标进程的辅助功能树里读选区。坐标用 Quartz 屏幕点（主屏左上为原点）。
 /// 跨进程查询可能等到超时，放在非主执行器上运行，鼠标监听与悬浮窗仍能响应下一次手势。
 enum SelectionAXReader {
-    struct Probe {
+    /// 跨执行器只传递不可变身份，外部不能通过身份对象读写 AX 属性或修改超时。
+    struct Identity: @unchecked Sendable, Equatable {
+        private let element: AXUIElement
+        init(_ element: AXUIElement) { self.element = element }
+        static func == (lhs: Self, rhs: Self) -> Bool { CFEqual(lhs.element, rhs.element) }
+    }
+
+    struct Probe: Sendable {
         var selection: SelectionReading = .unavailable
-        var window: AXUIElement?
+        var window: Identity?
         var frame: CGRect?
-        var element: AXUIElement?
+        var element: Identity?
         var isEditable = false
 
         func sameWindow(as other: Probe) -> Bool {
-            if let window, let previous = other.window, !CFEqual(window, previous) { return false }
+            if let window, let previous = other.window, window != previous { return false }
             return !SelectionGestureFilter.didWindowGeometryChange(before: other.frame, after: frame)
         }
 
         func differentElement(from other: Probe) -> Bool {
             guard let element, let previous = other.element else { return false }
-            return !CFEqual(element, previous)
+            return element != previous
         }
     }
 
@@ -41,13 +48,6 @@ enum SelectionAXReader {
     }
 
     private static let timeout: Float = 0.06
-    private static let ancestryAttributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute,
-                                             "AXContainsProtectedContent"] as CFArray
-    private static let menuItemShortcutAttributes = [kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute,
-                                                     kAXEnabledAttribute] as CFArray
-    private static let frameAttributes = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
-    private static let selectionAttributes = ["AXSelectedTextMarkerRange", kAXSelectedTextAttribute,
-                                               kAXSelectedTextRangeAttribute] as CFArray
 
     static func read(pid: pid_t, at point: CGPoint? = nil) async -> Probe {
         let blocked = Probe(selection: .blocked)
@@ -56,7 +56,7 @@ enum SelectionAXReader {
         AXUIElementSetMessagingTimeout(app, timeout)
         var probe = Probe()
         if point != nil, let window = focusedWindow(of: app) {
-            probe.window = window
+            probe.window = Identity(window)
             probe.frame = windowFrame(window)
         }
         guard !Task.isCancelled else { return blocked }
@@ -75,6 +75,7 @@ enum SelectionAXReader {
 
         // 命中的字块、承载选区的文档、焦点输入框可能是不同节点。先检查两条父链的密码保护，再取任何文字。
         // GPU/Metal 终端（如 Ghostty）对 hit 节点的批量查询可能超时或不支持，此时应跳出当前链继续检查 focused，而非直接放弃。
+        let ancestryAttributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute, "AXContainsProtectedContent"] as CFArray
         var candidates: [(element: AXUIElement, role: String)] = []
         for leaf in [hit, focused] {
             var current = leaf
@@ -104,7 +105,7 @@ enum SelectionAXReader {
             let reading = selectedText(of: node.element, role: node.role, needBounds: point != nil)
             if case .text = reading {
                 probe.selection = reading
-                probe.element = node.element
+                probe.element = Identity(node.element)
                 probe.isEditable = isEditableElement(node.element, role: node.role)
                 return probe
             }
@@ -139,6 +140,7 @@ enum SelectionAXReader {
     /// 读取目标进程前台窗口的几何矩形（用于校验拖选前后窗口未移动或缩放，排除标题栏拖拽与缩放分栏）
     private static func windowFrame(_ win: AXUIElement) -> CGRect? {
         var values: CFArray?
+        let frameAttributes = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
         guard AXUIElementCopyMultipleAttributeValues(win, frameAttributes, [], &values) == .success,
               let attrs = values as? [AnyObject], attrs.count == 2,
               CFGetTypeID(attrs[0]) == AXValueGetTypeID(), CFGetTypeID(attrs[1]) == AXValueGetTypeID() else { return nil }
@@ -239,6 +241,7 @@ enum SelectionAXReader {
             return .unavailable
         }
         // macOS 标准菜单栏顺序为 Apple(0) / 应用(1) / 文件(2) / 编辑(3)，优先查编辑位以在 1 次遍历内命中
+        let menuItemShortcutAttributes = [kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute, kAXEnabledAttribute] as CFArray
         let probeOrder = [3, 2, 4, 1].filter { $0 < topItems.count }
         for idx in probeOrder {
             if Task.isCancelled { return .unavailable }
@@ -275,6 +278,7 @@ enum SelectionAXReader {
     private static func selectedText(of node: AXUIElement, role: String, needBounds: Bool) -> SelectionReading {
         // 选中文字、范围和网页 marker 一次读取，减少跨进程往返。部分应用只支持单项查询。
         var values: CFArray?
+        let selectionAttributes = ["AXSelectedTextMarkerRange", kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute] as CFArray
         let status = AXUIElementCopyMultipleAttributeValues(node, selectionAttributes, [], &values)
         let batch = status == .success ? values as? [AnyObject] : nil
         func read(_ index: Int, _ name: String) -> CFTypeRef? {

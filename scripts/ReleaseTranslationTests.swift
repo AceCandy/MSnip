@@ -1,5 +1,6 @@
 // 仅在临时测试目录与 AppleNativeTranslator.swift 同文件编译，可在新版 macOS 上复测私有的 15.x 桥接。
 import AppKit
+import Carbon
 import Translation
 
 @main @MainActor
@@ -19,12 +20,94 @@ struct ReleaseTranslationTests {
                 if all || CommandLine.arguments.contains("--overlay-copy") { ReleaseOverlayCopyTests.run() }
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
+                await checkInputReplacement()
                 if #available(macOS 15.0, *) { try await checkTranslation() }
                 else { print("跳过原生翻译，需 macOS 15+") }
                 exit(0)
             } catch { fail(error.localizedDescription) }
         }
         app.run()
+    }
+
+    /// 使用真正的借用、等待、还原逻辑，所有按键只写入测试数组。
+    static func checkInputReplacement() async {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        func put(_ text: String) {
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+        }
+        let a = kVK_ANSI_A, c = kVK_ANSI_C, v = kVK_ANSI_V
+        var keys: [Int] = [], current = true, pasted = ""
+        var failAfterSelect = false, changeDuringCheck = false, selectLate = false
+        var unreadable = false, foreignCopy = false, copyAfterPaste = false
+        let input = SelectionTextGrabber.ReplacementInput(
+            isCurrent: { current },
+            verify: { all in
+                await Task.yield()
+                if changeDuringCheck { current = false }
+                if unreadable { return .unreadable }
+                return all && failAfterSelect ? .selectionChanged : nil
+            },
+            send: { key in
+                keys.append(key)
+                if key == c && keys == [c, a, c] { put("whole") }
+                if key == c && foreignCopy {
+                    put("outside")
+                    pb.setString("test.other", forType: .init("org.nspasteboard.source"))
+                }
+                if key == a && selectLate { put("external") }
+                if key == v {
+                    pasted = pb.string(forType: .string) ?? ""
+                    if copyAfterPaste { put("keep-new") }
+                }
+                return true
+            }, bundleID: "test.input", board: pb, copyTimeout: 0.02)
+        put("original")
+        let clipped = await SelectionTextGrabber.copyFromFocusedInput(input, allowSelectAll: true)
+        guard case .success(let clip) = clipped, clip.sourceText == "whole", clip.replacesWholeInput,
+              keys == [c, a, c], pb.string(forType: .string) == "original", !SelectionTextGrabber.isBusy
+        else { fail("复制无选区后的全选重试和剪贴板还原") }
+        keys = []
+        _ = await SelectionTextGrabber.copyFromFocusedInput(input, allowSelectAll: false)
+        guard keys == [c], !SelectionTextGrabber.isBusy else { fail("复核时不得再次全选") }
+        keys = []; foreignCopy = true
+        let foreign = await SelectionTextGrabber.copyFromFocusedInput(input, allowSelectAll: true)
+        guard case .failure = foreign, keys == [c], pb.string(forType: .string) == "outside"
+        else { fail("不应使用或还原其他进程写入的剪贴板") }
+        keys = []; foreignCopy = false; unreadable = true
+        put("original")
+        let failed = await SelectionTextGrabber.pasteTextLosslessly("result", selectAllFirst: false, into: input)
+        guard failed == .unreadable, keys.isEmpty, pb.string(forType: .string) == "original"
+        else { fail("复核原文失败仍写回") }
+        unreadable = false
+        keys = []; changeDuringCheck = true
+        _ = await SelectionTextGrabber.pasteTextLosslessly("result", selectAllFirst: true, into: input)
+        guard keys.isEmpty else { fail("异步复核期间切窗仍发出按键") }
+        current = true; changeDuringCheck = false; failAfterSelect = true
+        _ = await SelectionTextGrabber.pasteTextLosslessly("result", selectAllFirst: true, into: input)
+        guard keys == [a], pb.string(forType: .string) == "original" else { fail("选区改变仍写回") }
+        keys = []; failAfterSelect = false; selectLate = true
+        _ = await SelectionTextGrabber.pasteTextLosslessly("result", selectAllFirst: true, into: input)
+        guard keys == [a], pb.string(forType: .string) == "external" else { fail("覆盖了用户新复制的内容") }
+        keys = []; selectLate = false
+        let cancelled = Task { @MainActor in
+            await SelectionTextGrabber.pasteTextLosslessly("result", selectAllFirst: true, into: input)
+        }
+        cancelled.cancel()
+        _ = await cancelled.value
+        guard keys.isEmpty, !SelectionTextGrabber.isBusy else { fail("取消后仍全选") }
+        let result = await SelectionTextGrabber.pasteTextLosslessly("result", selectAllFirst: true, into: input)
+        guard result == nil, keys == [a, v], pasted == "result", pb.string(forType: .string) == "external",
+              !SelectionTextGrabber.isBusy else { fail("原地翻译写回和还原") }
+        keys = []; copyAfterPaste = true
+        _ = await SelectionTextGrabber.pasteTextLosslessly("next", selectAllFirst: false, into: input)
+        guard keys == [v], pb.string(forType: .string) == "keep-new" else { fail("粘贴完成后覆盖了用户新复制的内容") }
+        keys = []
+        pb.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        _ = await SelectionTextGrabber.copyFromFocusedInput(input, allowSelectAll: true)
+        guard keys.isEmpty, !SelectionTextGrabber.isBusy else { fail("不应借用带保密标记的剪贴板") }
+        print("  ✓ 原地替换全选重试、切窗、选区变化、取消与并发复制保护")
     }
 
     static func checkConfig() throws {
