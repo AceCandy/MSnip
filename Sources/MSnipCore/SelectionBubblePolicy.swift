@@ -12,6 +12,37 @@ public enum SelectionBubbleStep: Equatable, Sendable {
 }
 
 extension SelectionGestureFilter {
+    public static func canRestoreParagraphs(in text: String) -> Bool {
+        (2...16_384).contains(text.utf16.count)
+    }
+
+    /// 只在网页返回的每段文字都与选区逐个 UTF-16 码元吻合时补换行。
+    /// 返回 nil 让调用方保留整份原文，不能把校验过的半截当作选区。
+    public static func restoringParagraphs(in text: String, next: () -> String?) -> String? {
+        guard canRestoreParagraphs(in: text) else { return nil }
+        let source = text as NSString
+        // Safari 已用制表符分隔同行表格单元格，不能再把每个单元格拆成一行。
+        func separated(_ ch: Character?) -> Bool { ch?.isNewline == true || ch == "\t" }
+        var offset = 0
+        var result = ""
+        for _ in 0..<64 {
+            guard let part = next(), !part.isEmpty else { return nil }
+            let count = (part as NSString).length
+            guard count <= source.length - offset,
+                  source.compare(part, options: .literal, range: NSRange(location: offset, length: count)) == .orderedSame
+            else { return nil }
+            if offset > 0, !separated(result.last), !separated(part.first) {
+                result.append("\n")
+            }
+            result.append(part)
+            offset += count
+            if offset == source.length {
+                return (result as NSString).length > offset ? result : nil
+            }
+        }
+        return nil
+    }
+
     public static func bubbleStep(
         before: SelectionReading, after: SelectionReading, clickCount: Int, differentElement: Bool, final: Bool
     ) -> SelectionBubbleStep {

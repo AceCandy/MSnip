@@ -9,6 +9,7 @@ func testSelectionActionBar() {
     testRelativePathActions()
     testRelativePathLookup()
     testSelectionCopies()
+    testSelectionParagraphs()
     // 1) 动作清单去重与空列表兜底
     check(SelectionActionKind.sanitized([]) == [.translate], "空动作列表应回退到默认翻译")
     let kinds = SelectionActionKind.allCases
@@ -636,6 +637,41 @@ private func testSelectionFileTargets() {
     } catch {
         check(false, "无法建立划词路径测试目录")
     }
+}
+
+private func testSelectionParagraphs() {
+    func restore(_ raw: String, _ parts: [String]) -> String? {
+        var pieces = parts.makeIterator()
+        return SelectionGestureFilter.restoringParagraphs(in: raw) { pieces.next() }
+    }
+    let release = ["This release improves chat rendering.", "New", "• Plugins", "• Remote", "Fixed", "Fixed a bug."]
+    let raw = release.joined()
+    check(restore(raw, release) == release.joined(separator: "\n"), "网页正文、标题与列表分段，保留原有列表符号")
+    check(restore(raw, [raw]) == nil, "行内链接、加粗和视觉软折行不产生新段落")
+    check(restore("片段👨‍💻新版🇨🇳备注", ["片段👨‍💻", "新版🇨🇳", "备注"]) == "片段👨‍💻\n新版🇨🇳\n备注",
+          "局部选区中的中文和 emoji 必须完整保留")
+    check(restore("A\nB\r\nC\u{2028}DE", ["A", "\nB", "\r\n", "C\u{2028}", "D", "E"]) == "A\nB\r\nC\u{2028}D\nE",
+          "已有换行、段落边界和显式 br 混排时只补缺少的换行")
+    check(restore("A\r\nB", ["A\r", "\nB"]) == nil, "不能拆开 CRLF")
+    check(restore("Title\tValue\nAlpha\tBeta", ["Title", "\tValue", "\nAlpha\t", "Beta"]) == nil,
+          "Safari 表格已有制表符和换行时保持行列不变")
+    check(restore("a  b c ", ["a ", " b", " c "]) == "a \n b\n c ", "保留每一段的首尾空格")
+    check(restore("abc", ["a", "X", "c"]) == nil && restore("abc", ["a", ""]) == nil,
+          "游标错位、停滞时丢弃全部已恢复的段落")
+    check(restore("abc", ["a", "b"]) == nil && restore("abc", ["a", "bcd"]) == nil,
+          "选区未覆盖完整或超出末尾时使用原文")
+    check(restore("e\u{301}xy", ["é", "xy"]) == nil, "不能用 Unicode 规范等价掩盖码元差异")
+    check(restore("\u{212B}xy", ["Å", "xy"]) == nil, "同长度的规范等价字符也必须逐码元匹配")
+    let rows = (0..<40).map { "• 第 \($0) 项 👩🏽‍💻" }
+    let restored = restore(rows.joined(), rows)
+    check(restored == rows.joined(separator: "\n")
+          && restored?.replacingOccurrences(of: "\n", with: "").utf16.elementsEqual(rows.joined().utf16) == true,
+          "长列表只允许插入换行")
+    var calls = 0
+    let tooMany = SelectionGestureFilter.restoringParagraphs(in: String(repeating: "a", count: 65)) { calls += 1; return "a" }
+    check(tooMany == nil && calls == 64, "超过段数上限时不得返回截断的列表")
+    let tooLong = SelectionGestureFilter.restoringParagraphs(in: String(repeating: "a", count: 16_385)) { calls += 1; return "a" }
+    check(tooLong == nil && calls == 64, "超长选区不进行段落查询")
 }
 
 private func testSelectionCopies() {

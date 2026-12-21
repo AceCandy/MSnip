@@ -23,6 +23,7 @@ struct ReleaseTranslationTests {
                 if all || CommandLine.arguments.contains("--vision") { try await ReleaseVisionTests.run() }
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
+                checkWebSelection()
                 checkSpeechVoices()
                 checkDualPaneSpeech()
                 await checkInputReplacement()
@@ -32,6 +33,79 @@ struct ReleaseTranslationTests {
             } catch { fail(error.localizedDescription) }
         }
         app.run()
+    }
+
+    /// 用系统 marker 表示本地样例的选区，不读取真实窗口、辅助功能权限或剪贴板。
+    static func checkWebSelection() {
+        typealias MakeMarker = @convention(c) (CFAllocator?, UnsafePointer<UInt8>, CFIndex) -> Unmanaged<CFTypeRef>
+        typealias MakeRange = @convention(c) (CFAllocator?, CFTypeRef, CFTypeRef) -> Unmanaged<CFTypeRef>
+        let handle = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let marker = dlsym(handle, "AXTextMarkerCreate"), let range = dlsym(handle, "AXTextMarkerRangeCreate")
+        else { print("跳过网页选区回归，当前系统不提供 marker 构造函数"); return }
+        let makeMarker = unsafeBitCast(marker, to: MakeMarker.self)
+        let makeRange = unsafeBitCast(range, to: MakeRange.self)
+        let doc = "_helloWorldEnd_tail" as NSString
+        let points = (0...doc.length).map { index -> CFTypeRef in
+            var byte = UInt8(index)
+            return makeMarker(nil, &byte, 1).takeRetainedValue()
+        }
+        func span(_ start: Int, _ end: Int) -> CFTypeRef {
+            makeRange(nil, points[start], points[end]).takeRetainedValue()
+        }
+        func index(_ marker: CFTypeRef) -> Int? { points.firstIndex { CFEqual(marker, $0) } }
+        var ranges: [(value: CFTypeRef, start: Int, end: Int)] = []
+        var stalled = false
+        var gap = 0
+        var selection = span(1, 14)
+        func query(_ key: String, _ argument: CFTypeRef?) -> CFTypeRef? {
+            if key == "AXSelectedTextMarkerRange" { return selection }
+            guard let argument else { return nil }
+            switch key {
+            case "AXTextMarkerRangeForUnorderedTextMarkers":
+                guard let pair = argument as? [AnyObject], pair.count == 2,
+                      let left = index(pair[0]), let right = index(pair[1]) else { return nil }
+                let start = min(left, right), end = max(left, right)
+                let value = span(start, end)
+                ranges.append((value, start, end))
+                return value
+            case "AXNextParagraphEndTextMarkerForTextMarker":
+                guard let i = index(argument) else { return nil }
+                if i == 0 || stalled && i == 6 { return argument }
+                return [6, 11, doc.length].first(where: { $0 > i }).map { points[$0] }
+            case "AXUIElementForTextMarker": return index(argument) == 0 ? AXUIElementCreateApplication(getpid()) : nil
+            case "AXTextMarkerRangeForUIElement": return span(1, 14)
+            case "AXLengthForTextMarkerRange": return gap as NSNumber
+            case "AXStringForTextMarkerRange":
+                if gap != 0 { fail("容器起点早于选区时不应读取原文") }
+                guard let r = ranges.first(where: { CFEqual($0.value, argument) }) else { return nil }
+                if r.start < 1 || r.end > 14 { fail("读取了选区外的网页文字") }
+                return doc.substring(with: NSRange(location: r.start, length: r.end - r.start)) as NSString
+            default: return nil
+            }
+        }
+        for (start, end) in [(1, 14), (14, 1), (0, 14), (14, 0), (3, 13)] {
+            selection = span(start, end)
+            let full = start != 3
+            let raw = full ? "helloWorldEnd" : "lloWorldEn"
+            let expected = full ? "hello\nWorld\nEnd" : "llo\nWorld\nEn"
+            guard SelectionAXReader.paragraphText(raw, markers: span(start, end), query: query) == expected
+            else { fail("网页段落还原失败 \(start) → \(end)") }
+        }
+        guard SelectionAXReader.paragraphText("helloWorldEnd", markers: span(1, 14), query: query) == nil
+        else { fail("读取途中选区已变，不能沿用旧选区的段落") }
+        selection = span(0, 14)
+        gap = 1
+        guard SelectionAXReader.paragraphText("helloWorldEnd", markers: selection, query: query) == nil
+        else { fail("错误地扩大了网页选区") }
+        gap = 0
+        selection = span(1, 14)
+        stalled = true
+        guard SelectionAXReader.paragraphText("helloWorldEnd", markers: span(1, 14), query: query) == nil,
+              SelectionAXReader.paragraphText("stale", markers: span(0, 14), query: query) == nil,
+              SelectionAXReader.paragraphText("hello", markers: points[1], query: query) == nil,
+              SelectionAXReader.paragraphText("hello", markers: span(1, 6), query: { _, _ in nil }) == nil
+        else { fail("网页选区失效时应保留原文") }
+        print("  ✓ 网页选区正反向、容器起点、局部选择与查询失败回退")
     }
 
     /// 使用本机可用声音与独立的内存偏好，只构造朗读请求，不播放、不下载或更改系统设置。

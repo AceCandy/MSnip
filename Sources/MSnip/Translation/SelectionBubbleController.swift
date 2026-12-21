@@ -120,12 +120,12 @@ final class SelectionBubbleController: NSObject {
                 dragCount: NSPasteboard(name: .drag).changeCount
             )
             downProbe = Task {
-                var result = await SelectionAXReader.read(pid: pid, at: point)
+                var result = await SelectionAXReader.read(pid: pid, at: point, preflight: true)
                 // 已经拖开或松手时，读到的可能就是这次新选的文字，不能拿来当作旧选区过滤。
-                if case .text = result.selection {
+                if case .text = result.rawSelection {
                     let now = flipY(NSEvent.mouseLocation)
                     if NSEvent.pressedMouseButtons & 1 == 0 || hypot(now.x - point.x, now.y - point.y) >= 6 {
-                        result.selection = .unavailable
+                        result.rawSelection = .unavailable
                     }
                 }
                 return result
@@ -156,7 +156,7 @@ final class SelectionBubbleController: NSObject {
                     }
                 }
                 let prior = await before.value
-                guard prior.selection != .blocked, !Task.isCancelled else { return }
+                guard prior.rawSelection != .blocked, !Task.isCancelled else { return }
                 // 两次读取都以松手为起点，按下时的慢查询不会额外叠加固定延迟。
                 var allowFallback = true
                 for delay in [40, 120] {
@@ -168,12 +168,12 @@ final class SelectionBubbleController: NSObject {
                     let reading: SelectionReading
                     let isEditable: Bool
                     switch SelectionGestureFilter.bubbleStep(
-                        before: prior.selection, after: current.selection, clickCount: clicks,
+                        before: prior.rawSelection, after: current.rawSelection, clickCount: clicks,
                         differentElement: current.differentElement(from: prior), final: delay == 120
                     ) {
                     case .stop: return
                     case .retry:
-                        allowFallback = current.selection == .unavailable
+                        allowFallback = current.rawSelection == .unavailable
                         continue
                     case .show:
                         reading = current.selection
