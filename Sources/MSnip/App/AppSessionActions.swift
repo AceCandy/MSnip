@@ -67,14 +67,13 @@ extension AppController {
     func setupSelectionBubble() {
         selectionBubbleController.isSuppressed = { [weak self] in
             guard let self else { return true }
-            return self.activeSession != nil || self.activeLongShot != nil
-                || self.activeRecording != nil || self.isCapturing || self.isStatusMenuOpen
+            return self.hasActiveCapture || self.isStatusMenuOpen
                 || (self.settingsSlot.loaded?.isRecordingHotKey == true)
         }
         selectionBubbleController.configuredActionsProvider = { [weak self] in self?.config.selectionBubbleActions ?? SelectionActionKind.defaultEnabled }
         selectionBubbleController.searchEngineProvider = { [weak self] in self?.config.selectionSearchEngine ?? .bing }
         selectionBubbleController.onOpenTranslateWindow = { [weak self] text, app, anchor, mode, editable in
-            guard let self, self.activeSession == nil, self.activeLongShot == nil, !self.isCapturing else { return }
+            guard let self, !self.isTakingScreenshot else { return }
             self.textTranslateController.present(
                 initialText: text, sourceApp: app, needsAccessibilityHint: false,
                 anchorPoint: anchor, initialMode: mode, isEditableSelection: editable
@@ -224,8 +223,7 @@ extension AppController {
         let s = ShelfPanelController(historyRing: historyRing)
         s.isSuppressed = { [weak self] in
             guard let self else { return true }
-            return self.activeSession != nil || self.activeLongShot != nil
-                || self.activeRecording != nil || self.isCapturing || self.isStatusMenuOpen
+            return self.hasActiveCapture || self.isStatusMenuOpen
         }
         s.onCopyHistory = { [weak self] entry in
             guard let self, let cg = self.historyRing.loadCGImage(for: entry) else { NSSound.beep(); return }
@@ -436,7 +434,7 @@ extension AppController {
         anchorPoint: NSPoint,
         allowToggleClose: Bool
     ) {
-        guard activeSession == nil, activeLongShot == nil, !isCapturing else { return }
+        guard !isTakingScreenshot else { return }
         selectionBubbleController.dismissImmediate()
         if allowToggleClose,
            let loaded = textTranslateSlot.loaded,
@@ -454,7 +452,7 @@ extension AppController {
         guard SelectionTextGrabber.reserve() else { return }
         Task { @MainActor [weak self] in
             let grab = await SelectionTextGrabber.grabSelection(preferredFrontApp: frontApp)
-            guard let self, self.activeSession == nil, self.activeLongShot == nil, !self.isCapturing else { return }
+            guard let self, !self.isTakingScreenshot else { return }
             self.textTranslateController.present(
                 initialText: grab.text,
                 sourceApp: grab.sourceApp,
@@ -517,7 +515,7 @@ extension AppController {
     }
 
     private func launchTranslateReplace(frontApp: NSRunningApplication?) {
-        guard activeSession == nil, activeLongShot == nil, activeRecording == nil, !isCapturing else { return }
+        guard !hasActiveCapture else { return }
         selectionBubbleController.dismissImmediate()
         InputReplacementService.trigger(
             preferredFrontApp: frontApp,
@@ -538,26 +536,15 @@ extension AppController {
             runAfterStatusMenuDismissed(fromMenuClick: fromMenu) { [weak self] in self?.repeatLastCapture(nil) }
             return
         }
-        if let rec = activeRecording {
-            if rec.focusTrimWindowIfNeeded() {
-                ToastHUD.show(message: L("请先完成或关闭当前录屏剪辑窗口"))
-            } else {
-                ToastHUD.show(message: L("正在录屏中 · 可在菜单栏结束或按 Esc 取消"))
-            }
-            return
-        }
-        guard activeSession == nil, activeLongShot == nil, !isCapturing else { return }
         guard let target = OverlaySession.lastCaptureTarget else {
             startCapture()
             return
         }
-        ToastHUD.dismissImmediate()
-        if hasQuickAccessInitialized { quickAccessOverlay.dismissImmediate() }
-        isCapturing = true
+        guard beginScreenRead() else { return }
         Task { @MainActor [weak self] in
             let snap = await ScreenCapturer.captureScreen(displayID: target.displayID)
             guard let self else { return }
-            self.isCapturing = false
+            self.endScreenRead()
             guard let snap else {
                 self.permissionGuide.show(opening: .screenRecording)
                 return
@@ -639,8 +626,10 @@ extension AppController {
         origin: CGPoint,
         screen: NSScreen
     ) {
+        guard beginScreenRead() else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.endScreenRead() }
             guard let winImg = await ScreenCapturer.captureIsolatedWindow(
                 windowID: windowID,
                 scaleFactor: scale,
@@ -772,7 +761,7 @@ extension AppController {
     @objc func handlePinHotKey() {
         if let ls = activeLongShot, ls.pinCurrentIfPossible() { return }
         if let session = activeSession, session.pinCurrentSelectionIfPossible() { return }
-        guard activeSession == nil, activeLongShot == nil, activeRecording == nil else { return }
+        guard !hasActiveCapture else { return }
         pinManager.pinFromClipboard()
     }
 }

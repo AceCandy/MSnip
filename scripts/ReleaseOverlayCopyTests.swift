@@ -9,6 +9,24 @@ enum ReleaseOverlayCopyTests {
         if !result { fputs("❌ 截图回归失败：\(message)\n", stderr); exit(1) }
     }
 
+    private static func checkCaptureState() {
+        let owner = AppController(config: AppConfig())
+        check(owner.beginScreenRead() && owner.hasActiveCapture && !owner.beginScreenRead(), "抓屏尚未完成时允许重复进入")
+        owner.endScreenRead()
+        owner.activeSession = OverlaySession()
+        check(!owner.beginScreenRead(), "框选期间允许重复抓屏")
+        owner.activeSession = nil
+        owner.activeLongShot = LongShotSession()
+        check(!owner.beginScreenRead(), "长截图期间允许重复抓屏")
+        owner.activeLongShot = nil
+        owner.activeRecording = RegionRecordingSession()
+        check(owner.hasActiveCapture && !owner.isTakingScreenshot, "录屏与文本翻译应能共存")
+        owner.activeRecording = nil
+        check(!owner.hasActiveCapture && owner.beginScreenRead(), "会话结束后无法重新抓屏")
+        owner.endScreenRead()
+        print("  ✓ 抓屏、框选、长图与录屏的互斥检查")
+    }
+
     static func checkHotKeyDelivery() async {
         let delivery = HotKeyDelivery()
         var events: [GlobalHotKeyAction] = []
@@ -46,6 +64,7 @@ enum ReleaseOverlayCopyTests {
             showShortcutTips: false, lastHistorySelection: nil, pinHint: "",
             hardwareCommandDown: { hardwareCommandDown }
         )
+        checkCaptureState()
         checkAutoSnapModes(view.snapshot)
         checkWindowShortcutRouting(sample: image)
         view.setAutoSnapEnabled(false)

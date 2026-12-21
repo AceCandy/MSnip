@@ -258,7 +258,7 @@ extension AppController {
     }
 
     /// 退出自身状态栏菜单模态追踪循环（`NSEventTrackingRunLoopMode`）并待菜单淡出后再执行抓屏，彻底避免自锁与截进自身菜单
-    func runAfterStatusMenuDismissed(fromMenuClick: Bool = false, _ work: @escaping @MainActor () -> Void) {
+    func runAfterStatusMenuDismissed(fromMenuClick: Bool = false, _ work: @escaping @MainActor @Sendable () -> Void) {
         if isStatusMenuOpen {
             (trackingRootMenu ?? statusMenu)?.cancelTrackingWithoutAnimation()
             finishStatusMenuTrackingIfNeeded()

@@ -2,7 +2,7 @@ import AppKit
 
 /// 关窗即释放的窗口控制器：窗口关闭后由 `OnDemandWindowSlot` 丢弃整个控制器（视图树、布局约束与图层），下次打开再重建
 @MainActor
-protocol ReleasableWindowOwner: AnyObject {
+protocol ReleasableWindowOwner: AnyObject, Sendable {
     /// 在 `windowWillClose` 的最后一行调用
     var onWindowClosed: (() -> Void)? { get set }
     /// 窗口是否仍在屏幕上（关闭后又被立刻重新打开时不应释放）

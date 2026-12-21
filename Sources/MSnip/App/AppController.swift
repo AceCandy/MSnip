@@ -19,7 +19,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var historyRootItem: NSMenuItem?
     var historySubmenu: NSMenu?
     var renderedHistoryMenuIDs: [UUID] = []
-    var config = AppConfig.load()
+    var config: AppConfig
     let hotKeyManager = HotKeyManager()
     lazy var historyRing = CaptureHistoryRing(maxCount: config.captureHistoryLimit)
     let pinManager = PinManager()
@@ -65,7 +65,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var activeLongShot: LongShotSession?
     var activeRecording: RegionRecordingSession?
     var pendingLaunchSettingsWork: DispatchWorkItem?
-    var isCapturing = false
+    // 文本翻译可以和录屏共存。抓屏、框选和长图拼接期间则不能抢走焦点。
+    private var isCapturing = false
+    var isTakingScreenshot: Bool { isCapturing || activeSession != nil || activeLongShot != nil }
+    var hasActiveCapture: Bool { isTakingScreenshot || activeRecording != nil }
     var isStatusMenuOpen = false
     var needsMenuRebuild = false
     weak var trackingRootMenu: NSMenu?
@@ -73,6 +76,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var statusBarMouseMonitor: Any?
     private var lastObservedAXTrusted = false
     private var axRefreshWorkItem: DispatchWorkItem?
+
+    init(config: AppConfig = .load()) {
+        self.config = config
+        super.init()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         pendingLaunchSettingsWork?.cancel()
@@ -127,8 +135,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.pendingLaunchSettingsWork = nil
-                    guard self.activeSession == nil, self.activeLongShot == nil,
-                          self.activeRecording == nil, !self.isCapturing else { return }
+                    guard !self.hasActiveCapture else { return }
                     self.openGeneralPreferences()
                 }
             }
@@ -296,13 +303,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     @objc func startCapture(_ sender: Any? = nil) { beginCaptureSession(mode: .standard, fromMenuClick: sender is NSMenuItem) }
     @objc func startQuickOCR(_ sender: Any? = nil) { beginCaptureSession(mode: .quickOCR, fromMenuClick: sender is NSMenuItem) }
 
-    func beginCaptureSession(mode: OverlayQuickLaunchMode = .standard, fromMenuClick: Bool = false) {
-        if isStatusMenuOpen || fromMenuClick {
-            runAfterStatusMenuDismissed(fromMenuClick: fromMenuClick) { [weak self] in
-                self?.beginCaptureSession(mode: mode, fromMenuClick: false)
-            }
-            return
-        }
+    /// 在接触屏幕前占用抓屏状态，所有入口都遵循相同的互斥和隐藏规则。
+    func beginScreenRead() -> Bool {
         if hasDelayedCapture { delayedCapture.cancel() }
         if let rec = activeRecording {
             if rec.focusTrimWindowIfNeeded() {
@@ -310,14 +312,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             } else {
                 ToastHUD.show(message: L("正在录屏中 · 可在菜单栏结束或按 Esc 取消"))
             }
-            return
+            return false
         }
-        guard activeSession == nil, activeLongShot == nil, !isCapturing else { return }
+        guard !isTakingScreenshot else { return false }
+        isCapturing = true
         ToastHUD.dismissImmediate()
         selectionBubbleController.dismissImmediate()
         if hasQuickAccessInitialized { quickAccessOverlay.dismissImmediate() }
+        return true
+    }
 
-        isCapturing = true
+    func endScreenRead() { isCapturing = false }
+
+    func beginCaptureSession(mode: OverlayQuickLaunchMode = .standard, fromMenuClick: Bool = false) {
+        if isStatusMenuOpen || fromMenuClick {
+            runAfterStatusMenuDismissed(fromMenuClick: fromMenuClick) { [weak self] in
+                self?.beginCaptureSession(mode: mode, fromMenuClick: false)
+            }
+            return
+        }
+        guard beginScreenRead() else { return }
         let primaryH = NSScreen.screens.first?.frame.height ?? 0
         let frontApp = SelectionTextGrabber.currentExternalFrontmostApp()
         let frontPID = frontApp?.processIdentifier ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -332,7 +346,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             async let snapshotsTask = ScreenCapturer.captureAllScreens()
             let (regionDetector, snapshots) = await (detectorTask, snapshotsTask)
             guard let self else { return }
-            self.isCapturing = false
+            self.endScreenRead()
             guard !snapshots.isEmpty else {
                 ScreenCapturer.runtimeVerifiedAccess = false
                 self.permissionGuide.show(opening: .screenRecording)
@@ -500,16 +514,6 @@ extension AppController {
             }
             return
         }
-        if hasDelayedCapture { delayedCapture.cancel() }
-        if let rec = activeRecording {
-            if rec.focusTrimWindowIfNeeded() {
-                ToastHUD.show(message: L("请先完成或关闭当前录屏剪辑窗口"))
-            } else {
-                ToastHUD.show(message: L("正在录屏中 · 可在菜单栏结束或按 Esc 取消"))
-            }
-            return
-        }
-        guard activeSession == nil, activeLongShot == nil, !isCapturing else { return }
         let mouse = NSEvent.mouseLocation
         let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
             ?? NSScreen.main
@@ -518,16 +522,13 @@ extension AppController {
               let displayID = ScreenCapturer.screenDisplayID(screen) else {
             return
         }
-        ToastHUD.dismissImmediate()
-        selectionBubbleController.dismissImmediate()
-        if hasQuickAccessInitialized { quickAccessOverlay.dismissImmediate() }
-        isCapturing = true
+        guard beginScreenRead() else { return }
         Task { @MainActor [weak self] in
             // 仅菜单点击触发时稍等 40ms 待顶部菜单收起，全局快捷键触发零延迟直抓
             if fromMenu { try? await Task.sleep(nanoseconds: 40_000_000) }
             let snap = await ScreenCapturer.captureScreen(displayID: displayID)
             guard let self else { return }
-            self.isCapturing = false
+            self.endScreenRead()
             guard let snap else {
                 ScreenCapturer.runtimeVerifiedAccess = false
                 self.permissionGuide.show(opening: .screenRecording)
