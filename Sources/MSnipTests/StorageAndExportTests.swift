@@ -113,3 +113,38 @@ func testStorageAndExportFailures() {
           && OCRRecognitionConfig.load(from: ocrURL) == ocr && LatexRecognitionConfig.load(from: latexURL) == latex
           && vault.entries.isEmpty, "经用户关闭钥匙串后，重启应能独立从本地文件读取凭据")
 }
+
+func testTranslationCacheProvenance() {
+    var cache = TranslationSessionCache()
+    let a = UUID(), b = UUID()
+    func lookup(_ id: UUID) -> String? {
+        cache.lookup(source: "abc", sourceLang: .auto, targetLang: .ja, mode: .translate, polishTone: .natural,
+                     profileID: id, isParallel: true)?.text
+    }
+    func store(_ text: String, requested: UUID, actual: UUID) {
+        cache.store(text: text, parallelBadge: "time", singleBadge: "provider",
+                    source: "abc", sourceLang: .auto, targetLang: .ja, mode: .translate, polishTone: .natural,
+                    requestedID: requested, actualID: actual)
+    }
+    store("old", requested: a, actual: a)
+    store("from B", requested: a, actual: b)
+    check(lookup(a) == nil && lookup(b) == "from B", "回退只缓存到实际返回译文的引擎，重试后不能命中旧的主引擎结果")
+    store("from A", requested: a, actual: a)
+    check(lookup(a) == "from A" && lookup(b) == "from B", "主服务恢复后两个引擎独立命中")
+    cache.store(text: "word\u{1F}word", parallelBadge: "timer", singleBadge: "service\u{1F}name",
+                source: "abc", sourceLang: .auto, targetLang: .ja, mode: .polish, polishTone: .natural,
+                requestedID: b, actualID: b)
+    func polish(_ tone: PolishTone) -> (badge: String, text: String)? {
+        cache.lookup(source: "abc", sourceLang: .auto, targetLang: .ja, mode: .polish, polishTone: tone,
+                     profileID: b, isParallel: false)
+    }
+    check(polish(.natural)?.badge == "service\u{1F}name" && polish(.natural)?.text == "word\u{1F}word"
+          && polish(.concise) == nil && lookup(b) == "from B", "同源润色和翻译按任务、风格分开，服务名不影响译文")
+    for _ in 0..<22 {
+        let id = UUID()
+        store("later", requested: id, actual: id)
+    }
+    check(lookup(b) == nil && lookup(a) == "from A", "第 25 条只淘汰最早的缓存")
+    cache.removeAll()
+    check(lookup(a) == nil && lookup(b) == nil, "清空会话不保留译文")
+}
