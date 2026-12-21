@@ -13,10 +13,10 @@ public enum TextTranslationPipeline {
     public static func mergeLineBreaks(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if !trimmed.contains("\n") && !trimmed.contains("\r") {
+        if trimmed.rangeOfCharacter(from: .newlines) == nil {
             return OCRTextFormatter.sanitizeLine(trimmed)
         }
-        return OCRTextFormatter.mergeTranscriptLines(trimmed)
+        return OCRTextFormatter.mergeTranscriptLines(trimmed.replacingOccurrences(of: "\r\n", with: "\n"))
     }
 
     /// 逐行拆分代码标识符（`camelCase` / `PascalCase` / `HTTPRequest` / `snake_case` / `kebab-case`），保留原有换行与标点结构
@@ -32,7 +32,15 @@ public enum TextTranslationPipeline {
     /// 判断文本是否包含适合一键合并的多行硬换行
     public static func hasMultipleLines(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.contains("\n") || trimmed.contains("\r")
+        return trimmed.rangeOfCharacter(from: .newlines) != nil
+    }
+
+    /// 只在两段交界处补一个换行，保留选区本身的缩进和空白。
+    public static func appendingSelection(_ text: String, to previous: String) -> String {
+        guard let last = previous.last, let first = text.first, !last.isNewline, !first.isNewline else {
+            return previous + text
+        }
+        return previous + "\n" + text
     }
 
     /// 密码管理器与凭据库前缀名单：划词 `⌘C` 兜底必须跳过，避免把敏感口令读入翻译框或写入剪贴板

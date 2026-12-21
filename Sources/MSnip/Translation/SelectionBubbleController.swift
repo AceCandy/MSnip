@@ -12,6 +12,7 @@ final class SelectionBubbleController: NSObject {
     var searchEngineProvider: (() -> SelectionSearchEngine)?
     var onOpenTranslateWindow: ((String, NSRunningApplication?, NSPoint, TranslationTaskMode, Bool) -> Void)?
     var onPinText: ((String, NSPoint) -> Void)?
+    var onShelveText: ((String) -> Void)?
     var onPinColor: ((RGBAColor, NSPoint) -> Void)?
     var onPinImageFile: ((URL, NSPoint) -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -288,16 +289,16 @@ final class SelectionBubbleController: NSObject {
         pendingIsEditable = isEditable
         pendingActions = resolved
 
-        let barSize = SelectionActionBarView.preferredSize(for: resolved)
+        let barView = SelectionActionBarView(actions: resolved)
+        let barSize = barView.bounds.size
         let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let bubbleFrame = SelectionBubblePlacement.frame(near: cursor, screenVisibleFrame: vf, bubbleSize: barSize, selection: selection)
 
         let p = Self.makePanel(frame: bubbleFrame)
 
-        let barView = SelectionActionBarView(actions: resolved)
         barView.isHostedOverGlassBackdrop = true
-        barView.onTrigger = { [weak self] action in self?.executeAction(action) }
+        barView.onTrigger = { [weak self] action, option in self?.executeAction(action, option: option) }
         barView.onCancel = { [weak self] in self?.hideBubble() }
         barView.onHoverChanged = { [weak self] hovering in
             guard let self else { return }
@@ -343,8 +344,9 @@ final class SelectionBubbleController: NSObject {
         scheduleAutoHide(after: NSWorkspace.shared.isVoiceOverEnabled ? 15 : 4.5)
     }
 
-    private func executeAction(_ action: SelectionResolvedAction) {
+    private func executeAction(_ action: SelectionResolvedAction, option: Bool = false) {
         guard let raw = pendingRawText else { return dismissImmediate() }
+        if case .copyMenu = action { return presentCopyMenu(for: raw) }
         let localPath = pendingLocalPath
         let app = pendingApp
         let anchor = pendingAnchor
@@ -383,8 +385,9 @@ final class SelectionBubbleController: NSObject {
         case .standard(.explain):
             onOpenTranslateWindow?(text, app, anchor, .explain, editable)
         case .standard(.copy):
-            ClipboardAndSave.copyText(raw)
-            ToastHUD.show(message: L("已复制选中文字"))
+            copySelection(raw, mode: option ? .append : .plain)
+        case .standard(.shelf):
+            onShelveText?(text)
         case .standard(.search):
             let engine = searchEngineProvider?() ?? .bing
             if let url = engine.searchURL(for: text) {
@@ -394,9 +397,67 @@ final class SelectionBubbleController: NSObject {
             onPinText?(text, anchor)
         case .standard(.speak):
             speakSelection(text)
-        case .openRelativePath, .standard(.openLink), .standard(.openPath):
+        case .copyMenu, .openRelativePath, .standard(.openLink), .standard(.openPath):
             break
         }
+    }
+
+    private enum CopyMode { case plain, append, merge }
+
+    private func copySelection(_ text: String, mode: CopyMode) {
+        if mode == .append {
+            let ok = SelectionTextGrabber.appendSelection(text)
+            ToastHUD.show(message: ok ? L("已追加到剪贴板") : L("无法追加，请先复制普通文本"), compact: true, essential: !ok)
+            return
+        }
+        let result = mode == .merge ? TextTranslationPipeline.mergeLineBreaks(text) : text
+        guard !result.isEmpty, ClipboardAndSave.copyText(result) else {
+            return ToastHUD.show(message: L("未能复制，请重试"), essential: true)
+        }
+        ToastHUD.show(message: mode == .merge ? L("已合并断行并复制") : L("已复制选中文字"), compact: true)
+    }
+
+    static func copyChoices(for text: String) -> [MSnipOptionItem] {
+        var items = [MSnipOptionItem(id: "append", title: L("追加复制"), symbol: "plus.rectangle.on.rectangle")]
+        if TextTranslationPipeline.hasMultipleLines(text) {
+            items.append(MSnipOptionItem(id: "merge", title: L("合并断行后复制"), symbol: "text.alignleft"))
+        }
+        return items
+    }
+
+    private func presentCopyMenu(for text: String) {
+        guard let panel, let anchor = panel.contentView, let bar = panel.initialFirstResponder as? SelectionActionBarView,
+              let rect = bar.copyMenuAnchor else { return }
+        let picker = MSnipOptionPopover.shared
+        if bar.copyMenuOpen { return picker.closeIfAnchored(to: anchor) }
+        autoHideWorkItem?.cancel()
+        let keyboard = panel.allowKey
+        bar.copyMenuOpen = true
+        isContextMenuOpen = true
+        panel.allowKey = true
+        panel.makeKey()
+        // 往选区外侧弹出。关闭时只还原当前工具条，不影响随后划出的新选区。
+        let close = { [weak self, weak bar] in
+            guard let self, let bar, let panel = self.panel, bar.window === panel else { return }
+            bar.copyMenuOpen = false
+            self.isContextMenuOpen = false
+            if !keyboard {
+                panel.makeFirstResponder(nil)
+                panel.allowKey = false
+                if panel.isKeyWindow { panel.resignKey() }
+                self.scheduleAutoHide(after: 1.8)
+            }
+        }
+        picker.showSingleSelect(
+            anchoredTo: anchor, preferredEdge: panel.frame.midY > pendingAnchor.y ? .minY : .maxY,
+            dark: GeekTheme.isDark, items: Self.copyChoices(for: text), minWidth: 128,
+            animates: false, compactAnchor: bar.convert(rect, to: anchor), onDidClose: close
+        ) { [weak self, weak bar] _, item in
+            guard let self, let bar, let panel = self.panel, bar.window === panel else { return }
+            self.hideBubble()
+            self.copySelection(text, mode: item.id == "append" ? .append : .merge)
+        }
+        if !picker.isActive { close() }
     }
 
     private func openLocal(_ file: SelectionLocalPath, action: SelectionResolvedAction, reveal: Bool, near anchor: NSPoint) {
@@ -531,7 +592,10 @@ final class SelectionBubbleController: NSObject {
             MainActor.assumeIsolated { self?.dismissImmediate() }
         }
         dismissLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
-            if let self, self.panel == nil || event.window !== self.panel { self.dismissImmediate() }
+            if let self, self.panel == nil || event.window !== self.panel {
+                if self.isContextMenuOpen, let window = event.window, window === MSnipOptionPopover.shared.window { return event }
+                self.dismissImmediate()
+            }
             return event
         }
         appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -574,13 +638,14 @@ final class SelectionBubbleController: NSObject {
             }
             if !keepingPanel {
                 panel = nil
-                if let anchor = p.contentView, pendingRawText == nil {
+                if let anchor = p.contentView, pendingRawText == nil || isContextMenuOpen {
                     MSnipOptionPopover.shared.closeIfAnchored(to: anchor)
                 }
                 p.orderOut(nil)
                 p.contentView = nil
             }
         }
+        isContextMenuOpen = false
         pendingRawText = nil
         pendingLocalPath = nil
         pendingApp = nil

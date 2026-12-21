@@ -92,7 +92,7 @@ extension TranslationSettingsWindow {
         selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
 
         // 划词动作自定义（左侧淡灰摘要 + 右侧固定「自定义…」按钮，彻底避免增减项时宽度跳动）
-        let actTip = L("自定义划词工具条的按钮和顺序，只留一项时收成单个图标；网址、文件路径等按钮仅在选中对应内容时出现。")
+        let actTip = L("勾选划词按钮并拖动排序。选中网址或文件路径时才会显示对应按钮。")
         let actRow = makeOCRLatexDynRow(L("划词工具条动作"), cardW: cardW, in: selCard, tip: actTip)
         let actBtn = GeekButton(title: L("自定义…"), style: .subtle)
         let actBtnW = actBtn.widthFitting(atLeast: 72)
@@ -277,13 +277,14 @@ extension TranslationSettingsWindow {
     }
 
     func presentSelectionActionsPopover(anchoredTo anchor: NSView) {
-        let currentState: () -> (order: [SelectionActionKind], enabled: Set<SelectionActionKind>) = { [weak self] in
+        // 只有十个动作，直接沿用配置里的有序列表，避免每次刷新构建一份哈希表。
+        let currentState: () -> (order: [SelectionActionKind], enabled: [SelectionActionKind]) = { [weak self] in
             let cfg = self?.appConfigProvider?() ?? AppConfig()
             let active = SelectionActionKind.sanitized(cfg.selectionBubbleActions)
             let order = SelectionActionKind.fullOrder(cfg.selectionBubbleActionOrder.isEmpty ? active : cfg.selectionBubbleActionOrder)
-            return (order, Set(active))
+            return (order, active)
         }
-        let commitState: ([SelectionActionKind], Set<SelectionActionKind>, Bool) -> Void = { [weak self, weak anchor] order, enabled, announce in
+        let commitState: ([SelectionActionKind], [SelectionActionKind], Bool) -> Void = { [weak self, weak anchor] order, enabled, announce in
             guard let self else { return }
             let full = SelectionActionKind.fullOrder(order)
             let active = SelectionActionKind.sanitized(full.filter { enabled.contains($0) })
@@ -328,27 +329,27 @@ extension TranslationSettingsWindow {
             },
             onBatchToggle: { pickedItems, targetSelected in
                 var (order, enabled) = currentState()
-                let before = enabled
-                let kinds = pickedItems.compactMap { SelectionActionKind(rawValue: $0.id) }
-                if targetSelected {
-                    enabled.formUnion(kinds)
-                } else {
-                    for kind in kinds where enabled.contains(kind) {
+                let before = enabled.count
+                for item in pickedItems {
+                    guard let kind = SelectionActionKind(rawValue: item.id) else { continue }
+                    if targetSelected {
+                        if !enabled.contains(kind) { enabled.append(kind) }
+                    } else if let idx = enabled.firstIndex(of: kind) {
                         guard enabled.count > 1 else { break }
-                        enabled.remove(kind)
+                        enabled.remove(at: idx)
                     }
                 }
-                guard enabled != before else { return }
+                guard enabled.count != before else { return }
                 commitState(order, enabled, true)
             },
             onToggle: { _, picked in
                 guard let kind = SelectionActionKind(rawValue: picked.id) else { return }
                 var (order, enabled) = currentState()
-                if enabled.contains(kind) {
+                if let idx = enabled.firstIndex(of: kind) {
                     guard enabled.count > 1 else { NSSound.beep(); return }
-                    enabled.remove(kind)
+                    enabled.remove(at: idx)
                 } else {
-                    enabled.insert(kind)
+                    enabled.append(kind)
                 }
                 commitState(order, enabled, true)
             }

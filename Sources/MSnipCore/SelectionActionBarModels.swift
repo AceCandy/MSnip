@@ -10,6 +10,7 @@ public enum SelectionActionKind: String, CaseIterable, Codable, Equatable, Hasha
     case copy
     case search
     case pin
+    case shelf
     case polish
     case explain
     case speak
@@ -29,6 +30,7 @@ public enum SelectionActionKind: String, CaseIterable, Codable, Equatable, Hasha
         case .copy:      return L("复制")
         case .search:    return L("搜索")
         case .pin:       return L("贴便签")
+        case .shelf:     return L("加入暂存架")
         case .polish:    return L("AI 润色")
         case .explain:   return L("AI 解释")
         case .speak:     return L("朗读")
@@ -40,9 +42,10 @@ public enum SelectionActionKind: String, CaseIterable, Codable, Equatable, Hasha
         case .openLink:  return L("选中网址时直接打开")
         case .openPath:  return L("选文件路径时打开或在访达显示")
         case .translate: return L("弹窗翻译与查词")
-        case .copy:      return L("复制选中内容")
+        case .copy:      return L("点箭头可追加或合并断行")
         case .search:    return L("在浏览器中搜索")
         case .pin:       return L("钉到桌面；色值贴色卡，图片贴原图")
+        case .shelf:     return L("暂存选中文字，稍后使用")
         case .polish:    return L("用 AI 润色改写文字")
         case .explain:   return L("用 AI 解释词句含义")
         case .speak:     return L("朗读选中文字")
@@ -57,6 +60,7 @@ public enum SelectionActionKind: String, CaseIterable, Codable, Equatable, Hasha
         case .copy:      return "doc.on.doc"
         case .search:    return "magnifyingglass"
         case .pin:       return "pin"
+        case .shelf:     return "bookmark"
         case .polish:    return "wand.and.stars"
         case .explain:   return "lightbulb"
         case .speak:     return "speaker.wave.2"
@@ -65,13 +69,13 @@ public enum SelectionActionKind: String, CaseIterable, Codable, Equatable, Hasha
 
     /// 去重并保证至少保留 1 项有效动作
     public static func sanitized(_ raw: [SelectionActionKind]) -> [SelectionActionKind] {
-        // 动作总共只有九项，直接检查已保留的短列表。
+        // 动作不多，直接检查已保留的短列表。
         var deduped: [SelectionActionKind] = []
         for kind in raw where !deduped.contains(kind) { deduped.append(kind) }
         return deduped.isEmpty ? [.translate] : deduped
     }
 
-    /// 补齐全部 9 项动作的完整显示顺序（勾选与取消勾选时原地保持行位置，不跳到底部或顶部）
+    /// 补齐全部动作的完整显示顺序（勾选与取消勾选时原地保持行位置，不跳到底部或顶部）
     public static func fullOrder(_ preferred: [SelectionActionKind]) -> [SelectionActionKind] {
         var order: [SelectionActionKind] = []
         for kind in preferred where !order.contains(kind) { order.append(kind) }
@@ -168,6 +172,7 @@ public enum SelectionResolvedAction: Equatable, Sendable {
     case revealInFinder(URL)
     case pinImageFile(URL)
     case pinColor(RGBAColor)
+    case copyMenu
     case standard(SelectionActionKind)
 
     public var title: String {
@@ -178,6 +183,7 @@ public enum SelectionResolvedAction: Equatable, Sendable {
         case .revealInFinder:              return L("在访达中显示")
         case .pinImageFile:                return L("贴图到桌面")
         case .pinColor:                    return L("贴成色卡")
+        case .copyMenu:                    return L("更多复制方式")
         case .standard(let k):             return k.title
         }
     }
@@ -189,13 +195,16 @@ public enum SelectionResolvedAction: Equatable, Sendable {
         case .revealInFinder, .openRelativePath: return "folder"
         case .pinImageFile:                return "photo.on.rectangle"
         case .pinColor:                    return "pin"
+        case .copyMenu:                    return "chevron.down"
         case .standard(let k):             return k.symbolName
         }
     }
 
     public var isContextInjected: Bool {
-        if case .standard = self { return false }
-        return true
+        switch self {
+        case .standard, .copyMenu: return false
+        default: return true
+        }
     }
 }
 

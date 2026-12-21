@@ -162,6 +162,7 @@ final class GeekClickableTableView: NSTableView {
 }
 
 final class OptionPopoverTableView: NSTableView, GeekAXItemOwner {
+    var isActionMenu = false
     var onRowClicked: ((Int, Bool) -> Bool)?
     var onReorder: ((Int, Int) -> Void)?
     var onMoveHighlight: ((Int, Bool) -> Void)?
@@ -183,7 +184,7 @@ final class OptionPopoverTableView: NSTableView, GeekAXItemOwner {
 
     // NSTableView 的 AXRow 是 AppKit 生成的代理，不会转发行视图的标签与按下动作。
     // 直接把逻辑选项暴露为单选 / 复选按钮；只在辅助工具请求时生成，无需实例化屏幕外的行视图。
-    override func accessibilityRole() -> NSAccessibility.Role? { multiSelect ? .list : .radioGroup }
+    override func accessibilityRole() -> NSAccessibility.Role? { multiSelect || isActionMenu ? .list : .radioGroup }
     override func accessibilityChildren() -> [Any]? {
         if choices == nil {
             choices = options.indices.map {
@@ -195,6 +196,7 @@ final class OptionPopoverTableView: NSTableView, GeekAXItemOwner {
     func axIsElement(at row: Int, id: String?) -> Bool { options.indices.contains(row) && options[row].id == id }
     func axRole(at row: Int) -> NSAccessibility.Role? {
         guard options.indices.contains(row) else { return nil }
+        if isActionMenu { return .button }
         return options[row].isSectionHeader ? .staticText : (multiSelect ? .checkBox : .radioButton)
     }
     func axLabel(at row: Int) -> String? { options.indices.contains(row) ? options[row].title : nil }
@@ -403,6 +405,8 @@ private struct OptionReorderPreview {
 }
 
 final class OptionRowView: NSView {
+    static let compactFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private let compact: Bool
     let item: MSnipOptionItem
     let multiSelect: Bool
     let showLeadingGutter: Bool
@@ -421,7 +425,7 @@ final class OptionRowView: NSView {
     init(
         item: MSnipOptionItem, multiSelect: Bool, showLeadingGutter: Bool,
         keyboardFocused: Bool, dark: Bool, isFirstRow: Bool = false,
-        showsGrip: Bool = false, preview: Bool = false
+        showsGrip: Bool = false, preview: Bool = false, compact: Bool = false
     ) {
         self.item = item
         self.multiSelect = multiSelect
@@ -430,9 +434,10 @@ final class OptionRowView: NSView {
         self.dark = dark
         self.isFirstRow = isFirstRow
         self.showsGrip = showsGrip
+        self.compact = compact
         super.init(frame: .zero)
         guard !preview else { return }
-        toolTip = item.isSectionHeader ? nil : rowTip
+        toolTip = item.isSectionHeader || compact ? nil : rowTip
         var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
         if showsGrip { opts.insert(.mouseMoved) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: opts, owner: self, userInfo: nil))
@@ -512,7 +517,7 @@ final class OptionRowView: NSView {
             )
             return
         }
-        let r = bounds.insetBy(dx: 6, dy: 1.5)
+        let r = bounds.insetBy(dx: compact ? 4 : 6, dy: compact ? 0 : 1.5)
         let accent = dark ? GeekTheme.accent : MSnipUITheme.accent
         let showHover = hovered || keyboardFocused
 
@@ -534,7 +539,7 @@ final class OptionRowView: NSView {
             }
         }
 
-        var leftX: CGFloat = showLeadingGutter ? 32 : 14
+        var leftX: CGFloat = compact ? 28 : (showLeadingGutter ? 32 : 14)
         if multiSelect {
             let boxSize: CGFloat = 14
             let boxRect = CGRect(x: 13, y: round((bounds.height - boxSize) * 0.5), width: boxSize, height: boxSize)
@@ -552,7 +557,8 @@ final class OptionRowView: NSView {
             GeekTheme.drawSymbol("checkmark", pointSize: 11.0, weight: .bold, in: CGRect(x: 13, y: 0, width: 14, height: bounds.height), alpha: 1.0, tint: accent)
         } else if let sym = item.symbol {
             let tint = item.isEnabled ? (dark ? GeekTheme.inkSecondary : MSnipUITheme.inkSecondary) : (dark ? GeekTheme.inkMuted : MSnipUITheme.inkMuted)
-            GeekTheme.drawSymbol(sym, pointSize: 11.5, weight: .medium, in: CGRect(x: 13, y: 0, width: 15, height: bounds.height), alpha: 0.9, tint: tint)
+            GeekTheme.drawSymbol(sym, pointSize: compact ? 12 : 11.5, weight: .medium,
+                                 in: CGRect(x: compact ? 8 : 13, y: 0, width: 15, height: bounds.height), alpha: 0.9, tint: tint)
         }
 
         let titleColor: NSColor
@@ -566,9 +572,9 @@ final class OptionRowView: NSView {
             titleColor = dark ? GeekTheme.inkPrimary : MSnipUITheme.inkPrimary
         }
 
-        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: item.isSelected ? .semibold : .medium)
+        let titleFont = compact ? Self.compactFont : NSFont.systemFont(ofSize: 12.5, weight: item.isSelected ? .semibold : .medium)
         if showsGrip { drawGrip(ctx, accent: accent) }
-        let rightEdge = showsGrip ? gripRect.minX - 4 : bounds.width - 14
+        let rightEdge = showsGrip ? gripRect.minX - 4 : bounds.width - (compact ? 10 : 14)
         var maxTitleRight = rightEdge
         if let sub = item.subtitle, !sub.isEmpty {
             let subFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)

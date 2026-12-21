@@ -305,6 +305,17 @@ While the bar is visible, press Control twice to focus it. Use the arrow keys, T
 </details>
 
 <details>
+<summary><strong>How do I save selected text, combine excerpts, or remove PDF line breaks?</strong></summary>
+
+Enable **Add to Shelf** and **Copy** in **Settings › OCR & Translate › Selection › Selection bar actions**.
+
+- Click the bookmark to keep the selection on the Shelf without replacing the clipboard. Saving the same text again moves it to the front.
+- Click **Copy** for the first excerpt. For each additional excerpt, Option-click **Copy** or use the arrow next to it and choose **Append to Clipboard**. Paste once with `⌘V` to get all excerpts on separate lines. Append leaves images and files on the clipboard untouched.
+- For a multiline selection, use the arrow and choose **Unwrap and Copy** to join broken lines. Regular **Copy** keeps the original line breaks.
+
+</details>
+
+<details>
 <summary><strong>How do I open relative paths?</strong></summary>
 
 Select `Sources/MSnip/main.swift:183`, `./scripts/bundle.sh`, or `README.md` and click **Find Local Path** (the folder with a magnifying glass) on the selection bar. Option-click to reveal a file in Finder. MSnip only reveals scripts, executables, and app bundles.

@@ -9,16 +9,25 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     static let barHeight: CGFloat = 28
     private static let horizontalPad: CGFloat = 4
     private static let slotWidth: CGFloat = 28
+    private static let copyWidth: CGFloat = 22
+    private static let menuWidth: CGFloat = 18
     private static let dividerGap: CGFloat = 7
 
     let actions: [SelectionResolvedAction]
-    var onTrigger: ((SelectionResolvedAction) -> Void)?
+    var onTrigger: ((SelectionResolvedAction, Bool) -> Void)?
     var onCancel: (() -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var onContextMenu: ((NSEvent) -> Void)?
     var isHostedOverGlassBackdrop = false
-
-    private(set) var slotRects: [NSRect] = []
+    var copyMenuOpen = false {
+        didSet {
+            if copyMenuOpen { FloatingTooltipHUD.hide(for: self) }
+            needsDisplay = true
+        }
+    }
+    /// 小箭头与弹窗共用视觉位置，实际点击范围由 slotRects 决定。
+    let copyMenuAnchor: NSRect?
+    let slotRects: [NSRect]
     private lazy var buttons = actions.indices.map { GeekActionAXItem(parent: self, role: .button, index: $0) }
     func axLabel(at i: Int) -> String? { actions.indices.contains(i) ? actions[i].title : nil }
     func axEnabled(at i: Int) -> Bool { window != nil && onTrigger != nil }
@@ -29,7 +38,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
     func axPress(at i: Int) -> Bool {
         guard actions.indices.contains(i), let onTrigger else { return false }
-        onTrigger(actions[i]); return true
+        onTrigger(actions[i], false); return true
     }
     private(set) var keyboardIndex: Int? {
         didSet {
@@ -39,7 +48,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
             }
         }
     }
-    private var dividerXs: [CGFloat] = []
+    private let dividerXs: [CGFloat]
     private var hoveredIndex: Int? {
         didSet {
             guard oldValue != hoveredIndex else { return }
@@ -57,30 +66,42 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    static func preferredSize(for actions: [SelectionResolvedAction]) -> NSSize {
-        if actions.count <= 1 { return singleSize }
-        let dividerCount = dividerIndices(for: actions).count
-        let width = horizontalPad * 2 + CGFloat(actions.count) * slotWidth + CGFloat(dividerCount) * dividerGap
-        return NSSize(width: width, height: barHeight)
-    }
-
-    private static func dividerIndices(for actions: [SelectionResolvedAction]) -> Set<Int> {
-        guard actions.count >= 2 else { return [] }
-        var set = Set<Int>()
-        for i in 0..<(actions.count - 1) where actions[i].isContextInjected != actions[i + 1].isContextInjected {
-            set.insert(i)
-        }
-        return set
-    }
-
     init(actions: [SelectionResolvedAction]) {
-        let resolved = actions.isEmpty ? [.standard(.translate)] : actions
+        var resolved = actions.isEmpty ? [.standard(.translate)] : actions
+        // 复制的副按钮跟随主按钮移动，不作为单独的设置项。
+        if let copy = resolved.firstIndex(of: .standard(.copy)) {
+            resolved.insert(.copyMenu, at: copy + 1)
+        }
+        // 同一遍排版确定窗口尺寸、鼠标热区和旁白位置。
+        let single = resolved.count == 1
+        let height = single ? Self.singleSize.height : Self.barHeight
+        let pad = single ? 0 : Self.horizontalPad
+        var x = pad, slots: [NSRect] = [], dividers: [CGFloat] = []
+        var menu: NSRect?
+        for (index, action) in resolved.enumerated() {
+            if index > 0, resolved[index - 1].isContextInjected != action.isContextInjected {
+                dividers.append(x + Self.dividerGap * 0.5)
+                x += Self.dividerGap
+            }
+            let width: CGFloat
+            switch action {
+            case .standard(.copy): width = Self.copyWidth
+            case .copyMenu:
+                width = Self.menuWidth
+                menu = NSRect(x: x, y: 0, width: 10, height: height)
+            default: width = single ? Self.singleSize.width : Self.slotWidth
+            }
+            slots.append(NSRect(x: x, y: 0, width: width, height: height))
+            x += width
+        }
         self.actions = resolved
-        super.init(frame: NSRect(origin: .zero, size: Self.preferredSize(for: resolved)))
+        self.slotRects = slots
+        self.dividerXs = dividers
+        self.copyMenuAnchor = menu
+        super.init(frame: NSRect(x: 0, y: 0, width: x + pad, height: height))
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(L("划词工具条动作"))
-        rebuildSlotGeometry()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -106,32 +127,13 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         let current = keyboardIndex ?? 0
         if event.keyCode == 53 { onCancel?(); return }
         if GeekAccessibility.isActivationKey(event) {
-            if !event.isARepeat { onTrigger?(actions[current]) }
+            if !event.isARepeat { onTrigger?(actions[current], event.modifierFlags.contains(.option)) }
             return
         }
         let tab = event.keyCode == 48 && event.modifierFlags.intersection([.control, .command, .option]).isEmpty
         let step = tab ? (event.modifierFlags.contains(.shift) ? -1 : 1) : GeekAccessibility.arrowStep(event)
         guard let step else { return super.keyDown(with: event) }
         keyboardIndex = (current + step + actions.count) % actions.count
-    }
-
-    private func rebuildSlotGeometry() {
-        slotRects.removeAll()
-        dividerXs.removeAll()
-        if actions.count <= 1 {
-            slotRects = [bounds]
-            return
-        }
-        let dividers = Self.dividerIndices(for: actions)
-        var x = Self.horizontalPad
-        for i in actions.indices {
-            slotRects.append(NSRect(x: x, y: 0, width: Self.slotWidth, height: bounds.height))
-            x += Self.slotWidth
-            if dividers.contains(i) {
-                dividerXs.append(x + Self.dividerGap * 0.5)
-                x += Self.dividerGap
-            }
-        }
     }
 
     override func updateTrackingAreas() {
@@ -189,7 +191,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         let target = (pressedIndex != nil && pressedIndex == hit) ? hit : nil
         pressedIndex = nil
         if let target, actions.indices.contains(target) {
-            onTrigger?(actions[target])
+            onTrigger?(actions[target], event.modifierFlags.contains(.option))
         }
     }
 
@@ -209,13 +211,17 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
 
     private func syncTooltipForHover() {
-        guard isMouseInside, let idx = hoveredIndex, actions.indices.contains(idx) else {
+        guard !copyMenuOpen, isMouseInside, let idx = hoveredIndex, actions.indices.contains(idx) else {
             FloatingTooltipHUD.hide(for: self)
             return
         }
-        let text = actions.count == 1
-            ? L("%@（右键可自定义或关闭）", actions[idx].title)
-            : actions[idx].title
+        let title: String
+        switch actions[idx] {
+        case .standard(.copy): title = L("复制（⌥ 点按追加）")
+        case .standard(.shelf): title = L("放入顶部暂存架")
+        default: title = actions[idx].title
+        }
+        let text = actions.count == 1 ? L("%@（右键可自定义或关闭）", title) : title
         FloatingTooltipHUD.show(text, anchorRectInView: slotRects[idx], of: self)
     }
 
@@ -264,20 +270,36 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
             ctx.strokePath()
         }
 
+        let hotIndex = keyboardIndex ?? hoveredIndex
         for (idx, action) in actions.enumerated() {
             // 鼠标与旁白都使用整高热区，绘制时保留原有的上下留白。
-            let rect = slotRects[idx].insetBy(dx: 0, dy: isSingle ? 0 : 3)
-            let isHot = ((keyboardIndex ?? hoveredIndex) == idx || pressedIndex == idx)
+            var rect = slotRects[idx].insetBy(dx: 0, dy: isSingle ? 0 : 3)
             let isDown = (pressedIndex == idx)
+            let isHot = hotIndex == idx || isDown
             let accent = ResultTheme.accent
-            if keyboardIndex == idx {
-                ctx.strokeRoundedRect(rect.insetBy(dx: 1.5, dy: 1.5), radius: rect.height * 0.5 - 1.5,
-                                      color: accent.cgColor, lineWidth: 1.5)
+            if case .copyMenu = action, let copyMenuAnchor {
+                GeekTheme.drawSymbol("chevron.down", pointSize: 7.5, weight: .medium, in: copyMenuAnchor,
+                                     alpha: isDown ? 0.75 : 1, tint: copyMenuOpen || isHot ? accent : ResultTheme.inkSecondary)
+                continue
             }
 
-            if !isSingle && isHot {
-                let pillRect = rect.insetBy(dx: 1.5, dy: 0.5)
-                let fill = accent.withAlphaComponent(isDown ? 0.24 : 0.15)
+            // 复制与箭头共用底色和焦点框，只点亮当前动作。主图标仍与前一项相距 28 pt。
+            var group = rect
+            var highlighted = hotIndex == idx
+            var pressed = isDown
+            if case .standard(.copy) = action {
+                rect.size.width = Self.slotWidth
+                group.size.width += Self.menuWidth
+                highlighted = highlighted || hotIndex == idx + 1
+                pressed = pressed || pressedIndex == idx + 1
+            }
+            if keyboardIndex != nil && highlighted {
+                ctx.strokeRoundedRect(group.insetBy(dx: 1.5, dy: 1.5), radius: group.height * 0.5 - 1.5,
+                                      color: accent.cgColor, lineWidth: 1.5)
+            }
+            if !isSingle && (highlighted || pressed) {
+                let pillRect = group.insetBy(dx: 1.5, dy: 0.5)
+                let fill = accent.withAlphaComponent(pressed ? 0.24 : 0.15)
                 ctx.fillRoundedRect(pillRect, radius: pillRect.height * 0.5, color: GeekTheme.resolvedCGColor(fill, for: self))
             }
 
@@ -286,7 +308,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
             } else {
                 // 静止态统一克制单色，悬停或单标态统一亮主题蓝；按各 SF Symbol 真实墨迹包围盒做视觉字号校准
                 let iconTint: NSColor = (isHot || isSingle) ? accent : ResultTheme.inkPrimary
-                let pt = Self.opticalPointSize(for: action.symbolName, isSingle: isSingle)
+                let pt = Self.opticalPointSize(for: action, isSingle: isSingle)
                 let alpha: CGFloat = isDown ? 0.82 : 0.94
                 if case .openRelativePath = action {
                     // 原生符号没有文件夹搜索组合。给镜片留出透明间隙，适配磨砂和深浅色背景。
@@ -307,18 +329,17 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
 
     /// 消除不同 SF Symbol 同字号下的墨迹落差（如 `arrow.up.forward.app` 12pt vs `doc.on.doc` 16pt），让整排视觉高度齐平
-    private static func opticalPointSize(for symbol: String, isSingle: Bool) -> CGFloat {
+    private static func opticalPointSize(for action: SelectionResolvedAction, isSingle: Bool) -> CGFloat {
         let base: CGFloat
-        switch symbol {
-        case "arrow.up.forward.app": base = 14.2
-        case "safari", "magnifyingglass", "wand.and.stars": base = 13.2
-        case "folder": base = 12.8
-        case "speaker.wave.2": base = 12.6
-        case "character.bubble": base = 12.5
-        case "lightbulb": base = 12.2
-        case "pin": base = 12.0
-        case "photo.on.rectangle": base = 11.5
-        case "doc.on.doc": base = 11.2
+        switch action {
+        case .openFile(_, false): base = 14.2
+        case .openURL, .standard(.openLink), .standard(.search), .standard(.polish): base = 13.2
+        case .openFile, .revealInFinder, .openRelativePath, .standard(.openPath): base = 12.8
+        case .standard(.speak): base = 12.6
+        case .standard(.explain): base = 12.2
+        case .standard(.pin): base = 12.0
+        case .pinImageFile: base = 11.5
+        case .standard(.copy): base = 11.2
         default: base = 12.5
         }
         return isSingle ? max(11.0, base - 0.6) : base

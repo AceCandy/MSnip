@@ -30,7 +30,7 @@ enum ShelfCardItem: Identifiable {
 final class ShelfStore {
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "tiff", "tif", "bmp", "avif", "jfif"]
     private static let maxCustomCount = 16
-    private static let storeURL: URL = {
+    private static let defaultStoreURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         let dir = base.appendingPathComponent("MSnip", isDirectory: true)
@@ -38,11 +38,16 @@ final class ShelfStore {
         return dir.appendingPathComponent("shelf.json")
     }()
 
+    private let storeURL: URL
     private(set) var customItems: [ShelfCustomItem] = []
     var includesRecent = true
 
-    init() {
-        load()
+    init(storeURL: URL? = nil) {
+        let storeURL = storeURL ?? Self.defaultStoreURL
+        self.storeURL = storeURL
+        guard let data = try? Data(contentsOf: storeURL),
+              let decoded = try? JSONDecoder().decode([ShelfCustomItem].self, from: data) else { return }
+        customItems = decoded.filter(\.isValidOnDisk)
     }
 
     /// 合并最近截图与自定义挂架项（按创建时间倒序，最新在前）
@@ -64,6 +69,7 @@ final class ShelfStore {
 
     @discardableResult
     func addFileURLs(_ urls: [URL]) -> Int {
+        let previous = customItems
         var added = 0
         for url in urls where url.isFileURL {
             let stdPath = url.standardizedFileURL.path
@@ -73,19 +79,18 @@ final class ShelfStore {
             customItems.insert(item, at: 0)
             added += 1
         }
-        trimAndSave()
-        return added
+        return trimAndSave(revertingTo: previous) ? added : 0
     }
 
     @discardableResult
     func addText(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        let previous = customItems
         let previewTitle = trimmed.splitLines().first.map { String($0.prefix(26)) } ?? L("文本片段")
         customItems.removeAll { $0.kind == .text && $0.textContent == trimmed }
         customItems.insert(ShelfCustomItem(kind: .text, title: previewTitle, textContent: trimmed), at: 0)
-        trimAndSave()
-        return true
+        return trimAndSave(revertingTo: previous)
     }
 
     static func resolveClipboardLocalFileURL(from raw: String) -> URL? {
@@ -121,19 +126,21 @@ final class ShelfStore {
         if customItems.count != before { save() }
     }
 
-    private func trimAndSave() {
+    private func trimAndSave(revertingTo previous: [ShelfCustomItem]) -> Bool {
         if customItems.count > Self.maxCustomCount { customItems = Array(customItems.prefix(Self.maxCustomCount)) }
-        save()
+        if save() { return true }
+        customItems = previous
+        return false
     }
 
-    private func load() {
-        guard let data = try? Data(contentsOf: Self.storeURL),
-              let decoded = try? JSONDecoder().decode([ShelfCustomItem].self, from: data) else { return }
-        customItems = decoded.filter(\.isValidOnDisk)
-    }
-
-    private func save() {
-        if let data = try? JSONEncoder().encode(customItems) { try? data.write(to: Self.storeURL, options: .atomic) }
+    @discardableResult private func save() -> Bool {
+        do {
+            try JSONEncoder().encode(customItems).write(to: storeURL, options: .atomic)
+            return true
+        } catch {
+            MSnipLog.warning(.export, "Shelf write failed", error: error)
+            return false
+        }
     }
 }
 
@@ -173,24 +180,6 @@ extension ShelfPanelController {
         guard !external.isEmpty else { return }
         let count = store.addFileURLs(external)
         if count > 0 { reloadCards(); ToastHUD.show(message: L("已挂架 %@ 个文件", count)) }
-    }
-
-    func addFromClipboard() {
-        let pb = NSPasteboard.general
-        if let (image, scale) = SmartClipboardProjectionManager.shared.ownedClipboardImage() {
-            shelve(image, scale: scale)
-        } else if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-                  !urls.isEmpty {
-            addFiles(urls)
-        } else if let image = ClipboardAndSave.readImageFromClipboard(),
-                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            shelve(cg, scale: NSScreen.main?.backingScaleFactor ?? 2.0)
-        } else if let text = pb.string(forType: .string), let url = ShelfStore.resolveClipboardLocalFileURL(from: text) {
-            addFiles([url])
-        } else if let text = pb.string(forType: .string), store.addText(text) {
-            reloadCards()
-            ToastHUD.show(message: L("已将剪贴板文本挂上暂存架"))
-        } else { ToastHUD.show(message: L("剪贴板暂无可加入的图片、文件或文本")) }
     }
 
     func recordMediaFile(_ url: URL) {

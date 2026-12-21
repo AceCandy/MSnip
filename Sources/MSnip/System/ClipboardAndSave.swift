@@ -46,10 +46,9 @@ extension CaptureHistoryRing {
 enum ClipboardAndSave {
     /// 将纯文本（如色值、坐标、OCR 识别结果）写入系统剪贴板
     @discardableResult
-    static func copyText(_ text: String) -> Bool {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        return pb.setString(text, forType: .string)
+    static func copyText(_ text: String, to pb: NSPasteboard = .general) -> Bool {
+        let cleared = pb.clearContents()
+        return pb.changeCount == cleared && pb.setString(text, forType: .string)
     }
 
     /// 从剪贴板文本尝试解析颜色值（支持 `#RRGGBB` / `#RGB` / `rgb(r, g, b)`）

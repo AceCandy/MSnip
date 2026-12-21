@@ -452,10 +452,10 @@ enum DebugSettingsSnapshot {
         LanguagePickerPopover.shared.showSource(anchoredTo: anchor, current: .auto, dark: true, onPick: { _ in })
         render(LanguagePickerPopover.shared.debugContentView, "source-language")
 
+        failures += auditSelectionCopyMenu(dir: dir, suffix: suffix)
         failures += auditPathChooser(anchor: anchor, dir: dir, suffix: suffix)
         failures += auditComparePopover(anchor: anchor, dir: dir, suffix: suffix)
         failures += auditSelectionOptions(anchor: anchor)
-
         var selectedIDs: [String] = []
         MSnipOptionPopover.shared.showSingleSelect(
             anchoredTo: anchor,

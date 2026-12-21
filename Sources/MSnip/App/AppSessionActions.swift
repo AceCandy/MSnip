@@ -80,6 +80,7 @@ extension AppController {
             )
         }
         selectionBubbleController.onPinText = { [weak self] text, anchor in self?.pinManager.pinText(text, near: anchor) }
+        selectionBubbleController.onShelveText = { [weak self] text in self?.shelfController.shelveText(text) }
         selectionBubbleController.onPinColor = { [weak self] color, anchor in self?.pinManager.pinColor(color, near: anchor) }
         selectionBubbleController.onPinImageFile = { [weak self] url, anchor in self?.pinManager.pinImageFile(url, near: anchor) }
         selectionBubbleController.onOpenSettings = { [weak self] in self?.translationSettings.revealSelectionSettingsSection() }

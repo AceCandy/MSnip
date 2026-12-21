@@ -217,6 +217,31 @@ final class ShelfPanelController: NSObject {
 
     func refreshIfVisible() { if isVisible { reloadCards() } }
 
+    /// 拖入和划词统一存为文字，不经过剪贴板或文件路径识别。
+    func shelveText(_ text: String) {
+        guard store.addText(text) else { return ToastHUD.show(message: L("未能加入暂存架，请重试"), essential: true) }
+        refreshIfVisible()
+        ToastHUD.show(message: L("已加入暂存架"))
+    }
+
+    func addFromClipboard() {
+        let pb = NSPasteboard.general
+        if let (image, scale) = SmartClipboardProjectionManager.shared.ownedClipboardImage() {
+            shelve(image, scale: scale)
+        } else if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                  !urls.isEmpty {
+            addFiles(urls)
+        } else if let image = ClipboardAndSave.readImageFromClipboard(),
+                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            shelve(cg, scale: NSScreen.main?.backingScaleFactor ?? 2.0)
+        } else if let text = pb.string(forType: .string), let url = ShelfStore.resolveClipboardLocalFileURL(from: text) {
+            addFiles([url])
+        } else if let text = pb.string(forType: .string), store.addText(text) {
+            reloadCards()
+            ToastHUD.show(message: L("已将剪贴板文本挂上暂存架"))
+        } else { ToastHUD.show(message: L("剪贴板暂无可加入的图片、文件或文本")) }
+    }
+
     func reloadCards() {
         let items = store.mergedItems(historyRing: historyRing)
         if isVisible, let scr = NSScreen.screens.first(where: { activeScreenFrame == $0.frame }) ?? screenUnderCursor() {
@@ -280,10 +305,7 @@ final class ShelfPanelController: NSObject {
             guard let self else { return }
             self.shelve(cg, scale: NSScreen.main?.backingScaleFactor ?? 2.0)
         }
-        root.onDropText = { [weak self] txt in
-            guard let self else { return }
-            if self.store.addText(txt) { self.reloadCards(); ToastHUD.show(message: L("已将文本挂上暂存架")) }
-        }
+        root.onDropText = { [weak self] txt in self?.shelveText(txt) }
         host.addSubview(root)
 
         let sv = ShelfHorizontalScrollView(frame: .zero)

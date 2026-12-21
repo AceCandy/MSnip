@@ -8,10 +8,18 @@ extension DebugSettingsSnapshot {
     static func auditSelectionBar() -> [String] {
         var failures = SelectionTextGrabber.auditAutomaticCopy()
         guard let input = SelectionRelativePath("src/main.swift:42") else { return ["Selection: relative path not recognized"] }
-        for actions in [[SelectionResolvedAction.standard(.translate)],
+        for configured in [[SelectionResolvedAction.standard(.translate)],
+                        [.standard(.copy)],
                         [.openRelativePath(input), .standard(.copy)],
-                        [.standard(.copy), .standard(.translate), .standard(.speak)]] {
-            let bar = SelectionActionBarView(actions: actions)
+                        [.standard(.copy), .standard(.translate), .standard(.speak), .standard(.shelf)]] {
+            let bar = SelectionActionBarView(actions: configured)
+            var actions = configured
+            if let copy = configured.firstIndex(of: .standard(.copy)) {
+                actions.insert(.copyMenu, at: copy + 1)
+            }
+            if bar.actions != actions || bar.slotRects.last?.maxX ?? .infinity > bar.bounds.width {
+                failures.append("Selection: wrong copy menu placement")
+            }
             let panel = SelectionBubbleController.makePanel(frame: bar.bounds)
             panel.contentView = bar
             panel.initialFirstResponder = bar
@@ -20,7 +28,8 @@ extension DebugSettingsSnapshot {
                 failures.append("Selection: expected a nonactivating toolbar above popup windows, got level \(panel.level.rawValue)")
             }
             var fired: [SelectionResolvedAction] = []
-            bar.onTrigger = { fired.append($0) }
+            var optionHeld = false
+            bar.onTrigger = { action, option in fired.append(action); optionHeld = option }
             guard !panel.canBecomeKey, !bar.acceptsFirstResponder, bar.keyboardIndex == nil, bar.accessibilityRole() == .toolbar,
                   let buttons = bar.accessibilityChildren() as? [NSAccessibilityElement], buttons.count == actions.count else {
                 failures.append("Selection: missing toolbar buttons or unexpected keyboard capture")
@@ -29,7 +38,13 @@ extension DebugSettingsSnapshot {
             for (index, button) in buttons.enumerated() {
                 let frame = button.accessibilityFrame()
                 let hit = bar.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY))
-                if frame.height != bar.bounds.height || (actions.count > 1 && frame.width != 28) {
+                let width: CGFloat
+                switch actions[index] {
+                case .standard(.copy): width = 22
+                case .copyMenu: width = 18
+                default: width = 28
+                }
+                if frame.height != bar.bounds.height || (actions.count > 1 && frame.width != width) {
                     failures.append("Selection: button \(index) does not use the full toolbar height")
                 }
                 if button.accessibilityRole() != .button || button.accessibilityLabel() != actions[index].title
@@ -39,19 +54,39 @@ extension DebugSettingsSnapshot {
             }
             if fired != actions { failures.append("Selection: wrong actions via VoiceOver") }
             fired.removeAll()
+            func mouse(_ type: NSEvent.EventType, at point: NSPoint, flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: bar.convert(point, to: nil), modifierFlags: flags,
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            }
             for rect in bar.slotRects {
                 let top = NSPoint(x: rect.midX, y: 1)
                 let bottom = NSPoint(x: rect.midX, y: bar.bounds.height - 1)
-                func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
-                    NSEvent.mouseEvent(with: type, location: bar.convert(point, to: nil), modifierFlags: [],
-                        timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-                }
                 if let down = mouse(.leftMouseDown, at: top), let up = mouse(.leftMouseUp, at: bottom) {
                     bar.mouseDown(with: down)
                     bar.mouseUp(with: up)
                 }
             }
             if fired != actions { failures.append("Selection: missed toolbar button edges") }
+            if let copy = actions.firstIndex(of: .standard(.copy)), let arrow = bar.copyMenuAnchor {
+                let rect = bar.slotRects[copy]
+                let center = NSPoint(x: rect.minX + 14, y: rect.midY)
+                let chevron = NSPoint(x: arrow.midX, y: arrow.midY)
+                if !bar.slotRects[copy + 1].contains(arrow) || chevron.x - center.x != 13 {
+                    failures.append("Selection: arrow detached from copy or outside its hit area")
+                }
+                fired.removeAll()
+                for (start, end) in [(center, chevron), (chevron, center), (chevron, chevron), (center, center)] {
+                    let flags: NSEvent.ModifierFlags = start == center ? [.option] : []
+                    if let down = mouse(.leftMouseDown, at: start, flags: flags),
+                       let up = mouse(.leftMouseUp, at: end, flags: flags) {
+                        bar.mouseDown(with: down)
+                        bar.mouseUp(with: up)
+                    }
+                }
+                if !optionHeld || fired != [.copyMenu, .standard(.copy)] {
+                    failures.append("Selection: wrong action on Option-click or crossing split button")
+                }
+            }
             fired.removeAll()
             panel.allowKey = true
             guard bar.acceptsFirstResponder, panel.makeFirstResponder(bar) else {
@@ -69,6 +104,60 @@ extension DebugSettingsSnapshot {
             }
         }
         return failures
+    }
+
+    @MainActor
+    static func auditSelectionCopyMenu(dir: URL, suffix: String) -> [String] {
+        let bar = SelectionActionBarView(actions: [.standard(.translate), .standard(.pin), .standard(.shelf), .standard(.copy)])
+        guard let anchor = bar.copyMenuAnchor else { return ["Selection: missing copy arrow"] }
+        bar.appearance = GeekTheme.windowAppearance
+        writePNG(bar, named: "\(suffix)-bar-selection-copy-idle", to: dir, background: GeekTheme.windowBg)
+        for (name, x) in [("main", anchor.minX - 8), ("arrow", anchor.midX)] {
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: x, y: anchor.midY),
+                modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+            else { return ["Selection: could not simulate hover"] }
+            bar.mouseMoved(with: event)
+            writePNG(bar, named: "\(suffix)-bar-selection-copy-\(name)", to: dir, background: GeekTheme.windowBg)
+            bar.mouseExited(with: event)
+        }
+        bar.copyMenuOpen = true
+        writePNG(bar, named: "\(suffix)-bar-selection-copy", to: dir, background: GeekTheme.windowBg)
+        for (text, expected) in [("One line", ["append"]), ("A broken\r\nline", ["append", "merge"])] {
+            var picked = ""
+            let items = SelectionBubbleController.copyChoices(for: text)
+            let picker = MSnipOptionPopover.shared
+            picker.showSingleSelect(anchoredTo: bar, dark: GeekTheme.isDark, items: items, minWidth: 128,
+                                    animates: false, compactAnchor: anchor) { _, item in picked = item.id }
+            guard items.map(\.id) == expected, let root = picker.debugContentView,
+                  let table = root.subviews.compactMap({ ($0 as? NSScrollView)?.documentView as? OptionPopoverTableView }).first,
+                  root.bounds.height == CGFloat(expected.count * 24 + 8), root.bounds.width >= 128 else {
+                return ["Selection: wrong copy options or menu size"]
+            }
+            root.appearance = GeekTheme.windowAppearance
+            table.reloadData()
+            table.layoutSubtreeIfNeeded()
+            writePNG(root, named: "\(suffix)-pop-selection-copy-\(items.count)", to: dir, background: GeekTheme.cardBg)
+            guard let rows = table.accessibilityChildren() as? [NSAccessibilityElement], rows.count == expected.count else {
+                return ["Selection: inaccessible copy options"]
+            }
+            for (index, item) in items.enumerated() {
+                guard table.rect(ofRow: index).height == 24,
+                      rows[index].accessibilityRole() == .button, rows[index].accessibilityLabel() == item.title,
+                      let symbol = item.symbol, NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil,
+                      GeekTheme.measureTextWidth(item.title, font: OptionRowView.compactFont) <= root.bounds.width - 38 else {
+                    return ["Selection: copy option clipped or missing button \(index)"]
+                }
+            }
+            if items.count == 1 {
+                _ = rows[0].accessibilityPerformPress()
+            } else {
+                table.onMoveHighlight?(1, false)
+                table.onMoveHighlight?(1, false)
+                table.onConfirmHighlight?(false)
+            }
+            guard picked == expected.last else { return ["Selection: wrong copy action"] }
+        }
+        return []
     }
 
     /// 用虚构的同名路径验证候选面板，不查询 Spotlight，也不打开任何真实文件。
@@ -269,6 +358,16 @@ extension DebugSettingsSnapshot {
         press(126, .option)
         guard config.selectionBubbleActions == [.openLink, .openPath, .search, .translate] else {
             return ["Selection: Option-Up did not reorder in place"]
+        }
+        guard let shelf = table.options.firstIndex(where: { $0.id == SelectionActionKind.shelf.rawValue }),
+              let copy = table.options.firstIndex(where: { $0.id == SelectionActionKind.copy.rawValue }),
+              table.onRowClicked?(shelf, false) == true,
+              table.onRowClicked?(copy, false) == true,
+              let encoded = try? JSONEncoder().encode(config),
+              let restored = try? JSONDecoder().decode(AppConfig.self, from: encoded),
+              restored.selectionBubbleActions == [.openLink, .openPath, .search, .translate, .copy, .shelf],
+              restored.selectionBubbleActionOrder == config.selectionBubbleActionOrder else {
+            return ["Selection: shelf/copy configuration did not round-trip in display order"]
         }
 
         // 批量勾选到达上限，原目标被禁用后，确认与排序键都不能误改第一行。

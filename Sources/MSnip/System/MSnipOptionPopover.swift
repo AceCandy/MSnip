@@ -125,6 +125,9 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
 
     var isShown: Bool { popover.isShown }
     var isActive: Bool { popover.isShown && !isClosing }
+    var window: NSWindow? { popover.contentViewController?.view.window }
+    private var compactAnchor: NSRect?
+    private var listInset: CGFloat { compactAnchor == nil ? 5 : 4 }
 
     func closeIfShown() {
         if popover.isShown { popover.performClose(nil) }
@@ -152,6 +155,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         maxWidth: CGFloat = 340,
         maxListHeight: CGFloat? = nil,
         animates: Bool = true,
+        compactAnchor: NSRect? = nil,
         onDidClose: (() -> Void)? = nil,
         onSelect: @escaping (Int, MSnipOptionItem) -> Void
     ) {
@@ -159,6 +163,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         resetState()
         self.isDark = dark
         self.isMultiSelect = false
+        self.compactAnchor = compactAnchor
         self.reordersAllItems = false
         self.maxSelectionCount = nil
         self.headerTitle = headerTitle
@@ -267,7 +272,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     }
 
     private var listTopY: CGFloat {
-        headerAreaHeight + (isSearchable ? 44 : 5)
+        headerAreaHeight + (isSearchable ? 44 : listInset)
     }
 
     private func present(anchoredTo anchor: NSView, preferredEdge: NSRectEdge, minWidth: CGFloat?, maxWidth: CGFloat, animates: Bool = true) {
@@ -278,13 +283,14 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         filteredIndices = Array(allItems.indices)
         highlightedRow = -1
 
-        let rawListH: CGFloat = allItems.isEmpty ? 42 : allItems.reduce(0) { $0 + ($1.isSectionHeader ? 25 : 31) }
+        let rawListH: CGFloat = compactAnchor != nil ? CGFloat(allItems.count * 24) :
+            (allItems.isEmpty ? 42 : allItems.reduce(0) { $0 + ($1.isSectionHeader ? 25 : 31) })
         fixedListHeight = isSearchable
             ? min(max(rawListH, 124), maxListHeight)
             : min(rawListH, maxListHeight)
         let totalH: CGFloat = hasFooterSlot
             ? (listTopY + fixedListHeight + 4 + 36)
-            : (listTopY + fixedListHeight + 5)
+            : (listTopY + fixedListHeight + listInset)
 
         let vc = NSViewController()
         let root = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: totalH))
@@ -309,7 +315,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         #endif
         guard anchor.window != nil else { return }
         // 给翻转坐标按钮底部留 2pt 呼吸空隙，避免弹窗顶边贴压按钮边框或上方标题行
-        var anchorRect = anchor.bounds
+        var anchorRect = compactAnchor ?? anchor.bounds
         if anchor.isFlipped && preferredEdge == .maxY {
             anchorRect.size.height += 2
         }
@@ -322,7 +328,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
     }
 
     private func computeIdealWidth(minWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        let titleFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        let titleFont = compactAnchor == nil ? NSFont.systemFont(ofSize: 12.5, weight: .semibold) : OptionRowView.compactFont
         let subFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
         let leadW: CGFloat = showLeadingGutter ? 34 : 16
         var needed = minWidth
@@ -339,7 +345,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
                 needed = max(needed, 28 + GeekTheme.measureTextWidth(item.title, font: .systemFont(ofSize: 10.5, weight: .semibold)))
                 continue
             }
-            var rowW = leadW + GeekTheme.measureTextWidth(item.title, font: titleFont) + 20
+            var rowW = (compactAnchor == nil ? leadW + 20 : 40) + GeekTheme.measureTextWidth(item.title, font: titleFont)
             if onReorderMulti != nil { rowW += OptionRowView.gripWidth }
             if let sub = item.subtitle, !sub.isEmpty {
                 rowW += 18 + GeekTheme.measureTextWidth(sub, font: subFont)
@@ -433,7 +439,8 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tv.style = .plain
         tv.headerView = nil
         tv.backgroundColor = .clear
-        tv.intercellSpacing = NSSize(width: 0, height: 1)
+        tv.intercellSpacing = NSSize(width: 0, height: compactAnchor == nil ? 1 : 0)
+        tv.isActionMenu = compactAnchor != nil
         tv.selectionHighlightStyle = .none
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("OptCol"))
         col.width = W
@@ -722,6 +729,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
 
     func numberOfRows(in tableView: NSTableView) -> Int { filteredIndices.count }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if compactAnchor != nil { return 24 }
         guard filteredIndices.indices.contains(row) else { return 30 }
         return allItems[filteredIndices[row]].isSectionHeader ? 24 : 30
     }
@@ -737,7 +745,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
             keyboardFocused: row == highlightedRow,
             dark: isDark,
             isFirstRow: row == 0,
-            showsGrip: row < reorderableSelectedCount
+            showsGrip: row < reorderableSelectedCount, compact: compactAnchor != nil
         )
     }
 
@@ -764,6 +772,7 @@ final class MSnipOptionPopover: NSObject, NSPopoverDelegate, NSTableViewDataSour
         tableView?.cancelReorder()
         isClosing = false
         reordersAllItems = false
+        compactAnchor = nil
         currentAnchorID = nil
         allItems.removeAll()
         filteredIndices.removeAll()

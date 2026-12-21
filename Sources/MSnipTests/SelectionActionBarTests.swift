@@ -8,6 +8,7 @@ func testSelectionActionBar() {
     testSelectionEditorLinks()
     testRelativePathActions()
     testRelativePathLookup()
+    testSelectionCopies()
     // 1) 动作清单去重与空列表兜底
     check(SelectionActionKind.sanitized([]) == [.translate], "空动作列表应回退到默认翻译")
     let kinds = SelectionActionKind.allCases
@@ -21,6 +22,11 @@ func testSelectionActionBar() {
         fullOrder.count == SelectionActionKind.allCases.count && Array(fullOrder.prefix(2)) == [.search, .translate],
         "完整动作排序表应保留用户顺序并补齐全部未选动作，便于原位勾选不跳位"
     )
+    let oldOrder = kinds.filter { $0 != .shelf }
+    check(SelectionActionKind.fullOrder(oldOrder) == oldOrder + [.shelf] && !SelectionActionKind.defaultEnabled.contains(.shelf),
+          "新增暂存动作不应改动已有顺序或默认勾选")
+    check(SelectionActionResolver.resolvedActions(for: "#336699", configured: [.shelf, .copy]) == [.standard(.shelf), .standard(.copy)],
+          "暂存色值时保留文本，不转成色卡")
 
     // 2) URL 检测：支持 https/http/www/常见顶级域名裸链，排除邮箱/本地路径/代码表达式/多词短语
     check(SelectionActionResolver.detectURL(in: "https://msnip.online/en/")?.absoluteString == "https://msnip.online/en/", "标准 HTTPS 链接应识别")
@@ -629,5 +635,24 @@ private func testSelectionFileTargets() {
         }
     } catch {
         check(false, "无法建立划词路径测试目录")
+    }
+}
+
+private func testSelectionCopies() {
+    for (previous, selection, expected) in [
+        ("", "新段落", "新段落"),
+        ("上段", "下段", "上段\n下段"),
+        ("A\r\n", "B", "A\r\nB"),
+        ("A", "\n  B", "A\n  B"),
+        ("  A  ", "  B\n C ", "  A  \n  B\n C "),
+        ("👩‍💻", "🖌️", "👩‍💻\n🖌️"),
+    ] {
+        check(TextTranslationPipeline.appendingSelection(selection, to: previous) == expected, "追加复制保留原文且不多加空行")
+    }
+    check(!TextTranslationPipeline.hasMultipleLines("\n Single line\r\n"), "单行前后的空白不显示合并选项")
+    for separator in ["\n", "\r", "\r\n", "\u{2028}"] {
+        let sample = ["中文", "断行", "", "A broken", "line."].joined(separator: separator)
+        check(TextTranslationPipeline.hasMultipleLines(sample), "不同换行符均可触发合并")
+        check(TextTranslationPipeline.mergeLineBreaks(sample) == "中文断行\n\nA broken line.", "合并断行保留段落、中英文接续与空格")
     }
 }

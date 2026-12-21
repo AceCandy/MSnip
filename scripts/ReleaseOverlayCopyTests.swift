@@ -53,6 +53,38 @@ enum ReleaseOverlayCopyTests {
         print("  ✓ 最近截图和暂存架预览、拖出待写入文件")
     }
 
+    private static func checkSelectionActions() {
+        let board = NSPasteboard.withUniqueName()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = directory.appendingPathComponent("shelf.json")
+        defer {
+            board.releaseGlobally()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let single = SelectionBubbleController.copyChoices(for: "one line\n")
+        let multi = SelectionBubbleController.copyChoices(for: "two\r\nlines")
+        check(single.map(\.id) == ["append"] && multi.map(\.id) == ["append", "merge"], "单行、多行复制选项")
+        check(ClipboardAndSave.copyText("first", to: board), "测试剪贴板写入")
+        let count = board.changeCount
+        let store = ShelfStore(storeURL: file)
+        check(!store.addText("unsaved") && store.customItems.isEmpty, "写入失败后不应保留未保存的卡片")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        check(store.addText("one") && store.addText("two") && store.addText("one"), "文字暂存失败")
+        check(ShelfStore(storeURL: file).customItems.compactMap(\.textContent) == ["one", "two"], "文字暂存去重与重启后的顺序")
+        check(board.changeCount == count && board.string(forType: .string) == "first", "暂存期间剪贴板变更")
+        check(SelectionTextGrabber.appendSelection("second", to: board)
+              && board.string(forType: .string) == "first\nsecond", "追加复制未保留前段文字")
+        for mark in [NSPasteboard.PasteboardType.fileURL, .png, .tiff, .init("org.nspasteboard.ConcealedType")] {
+            board.clearContents()
+            board.setString("placeholder", forType: .string)
+            board.setData(Data(), forType: mark)
+            let before = board.changeCount
+            check(!SelectionTextGrabber.appendSelection("new", to: board) && board.changeCount == before,
+                  "追加覆盖了图片、文件或受保护内容")
+        }
+        print("  ✓ 划词复制菜单、追加保护与文字暂存的去重和持久化")
+    }
+
     static func checkHotKeyDelivery() async {
         let delivery = HotKeyDelivery()
         var events: [GlobalHotKeyAction] = []
@@ -92,6 +124,7 @@ enum ReleaseOverlayCopyTests {
         )
         checkCaptureState()
         checkHistoryDrag(image)
+        checkSelectionActions()
         await checkManualShelf(view.snapshot)
         checkAutoSnapModes(view.snapshot)
         checkRecordingSetup(view.snapshot)
