@@ -49,6 +49,7 @@
 "已将历史截图贴到屏幕" = "Pinned the screenshot to the screen";
 "已恢复历史截图到剪贴板 · %@ × %@" = "Copied the screenshot to the clipboard · %@ × %@";
 "已清空最近截图记录" = "Cleared recent screenshots";
+"未能保存到最近截图" = "Couldn’t save to Recent Screenshots";
 
 /* App/AppSessionActions.swift */
 "✓ 已复制高清拼图到剪贴板 · %@ × %@ px" = "✓ Copied the collage to the clipboard · %@ × %@ px";

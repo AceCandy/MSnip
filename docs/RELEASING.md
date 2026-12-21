@@ -65,7 +65,7 @@ CI 和发版共用 `.github/workflows/release-tests.yml`。测试任务只有仓
 - macOS 26 运行 `bash scripts/test-release.sh`，先用最小工程验证目录冲突、原样导入和反射检查，再用打包的 Swift 优化和链接参数编译单模块单测及截图复制、配置、翻译测试。单测仍使用源码文案，编号后的三语对照由 `bundle.sh` 单独验证。
 - macOS 15 使用 Xcode 26 编译并在 15.x 系统执行 `bash scripts/test-release.sh --translation`，核对 `AppConfig` 编解码、可写键路径、错误文案及实际 SwiftUI 视图的 `translationTask` 回调。两台运行机都在已有中英包时核对有序译文，缺包时验证截图遮罩阻止下载并明确跳过译文校验。
 
-用 `bash scripts/test-release.sh --overlay-copy` 单独检查截图复制。测试在离屏画布上拖拽、移动和缩放选区，模拟松手后的外部 `⌘C` 和手动复制。只检查导出回调，不抓取桌面、不向系统发送按键、不写剪贴板。
+用 `bash scripts/test-release.sh --overlay-copy` 检查抓屏互斥、截图复制和历史拖放。测试在离屏画布上移动和缩放选区，模拟松手后的外部 `⌘C` 和手动复制。历史测试暂停写盘队列，确认预览可用、开始拖放不等写盘，再让接收方读取 PNG 的实际路径。测试只使用合成图和独立剪贴板。
 
 `--translation` 还会用独立剪贴板和按键记录器检查原地替换。复制超时可全选重试，切窗、选区改变、读取失败和取消后不得写回，用户新复制的内容不得被还原覆盖。这项测试不向其他应用发送按键。
 

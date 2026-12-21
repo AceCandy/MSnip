@@ -181,3 +181,84 @@ func testTranslationCacheProvenance() {
     cache.removeAll()
     check(lookup(a) == nil && lookup(b) == nil, "清空会话不保留译文")
 }
+
+func testHistoryWriteFailures() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let fm = FileManager.default
+    let queue = DispatchQueue(label: "msnip.history.tests")
+    let ring = CaptureHistoryRing(directoryURL: directory, maxCount: 1, ioQueue: queue)
+    defer { ring.flushPendingWrites(); try? fm.removeItem(at: directory) }
+    guard let image = CGContext(data: nil, width: 120, height: 72, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+    else { check(false, "无法创建历史测试图"); return }
+    func add() -> CaptureHistoryEntry { ring.record(cgImage: image, scaleFactor: 2)! }
+    func paused(_ work: () throws -> Void) rethrows {
+        queue.suspend()
+        defer { queue.resume() }
+        try work()
+    }
+    do {
+        let blocked = directory.appendingPathComponent("blocked")
+        try Data([1]).write(to: blocked)
+        let unavailable = CaptureHistoryRing(directoryURL: blocked)
+        let failed = unavailable.record(cgImage: image, scaleFactor: 2)!
+        unavailable.flushPendingWrites()
+        check(unavailable.entries.isEmpty && unavailable.menuThumbnail(for: failed) == nil
+              && unavailable.residentShelfThumbnailCount == 0, "历史原图写入失败必须撤回条目及所有缩略图")
+
+        let first = add()
+        ring.flushPendingWrites()
+        let index = directory.appendingPathComponent("index.json")
+        let snapshot = try Data(contentsOf: index)
+        try fm.removeItem(at: index)
+        try fm.createDirectory(at: index, withIntermediateDirectories: false)
+        let next = add()
+        ring.flushPendingWrites()
+        check(ring.entries == [first] && ring.loadCGImage(for: first)?.width == image.width
+              && ring.fileURL(for: next) == nil, "历史索引写入失败不能淘汰原有记录或留下孤立原图")
+        try fm.removeItem(at: index)
+        try snapshot.write(to: index)
+
+        // 停住真正的写盘队列，预览不能等到文件创建后才读取。
+        var staged: CaptureHistoryEntry!
+        try paused {
+            staged = add()
+            check(ring.entries == [staged!] && ring.loadCGImage(for: staged) === image
+                  && !fm.fileExists(atPath: ring.plannedFileURL(for: staged).path),
+                  "写盘排队期间预览直接使用原图和未来路径")
+            let thumb = directory.appendingPathComponent("thumb-\(staged.id.uuidString).png")
+            try fm.createDirectory(at: thumb, withIntermediateDirectories: false)
+        }
+        ring.flushPendingWrites()
+        let thumb = directory.appendingPathComponent("thumb-\(staged.id.uuidString).png")
+        check(ring.entries == [staged!] && ring.fileURL(for: first) == nil && ring.fileURL(for: staged) != nil,
+              "缩略图写不进去也必须提交成功写入的原图")
+        try fm.removeItem(at: thumb)
+        check(ring.shelfThumbnail(for: staged) != nil, "缺失缩略图时从原图补建")
+        ring.flushPendingWrites()
+        check(fm.fileExists(atPath: thumb.path), "补建的缩略图应存回磁盘")
+
+        ring.updateMaxCount(3)
+        paused {
+            let unwanted = add()
+            let keep = add()
+            ring.remove(id: unwanted.id)
+            check(ring.entries.map(\.id) == [keep.id, staged.id], "移除排队中的截图不影响其他条目")
+        }
+        ring.flushPendingWrites()
+        check(CaptureHistoryRing(directoryURL: directory).entries.map(\.id) == ring.entries.map(\.id),
+              "删除排队中的历史后，磁盘索引应与内存一致")
+        paused {
+            _ = add()
+            ring.clearAll()
+            _ = add()
+            ring.updateMaxCount(0)
+        }
+        ring.flushPendingWrites()
+        let files = try fm.contentsOfDirectory(atPath: directory.path)
+        check(files == ["blocked"] && ring.entries.isEmpty && ring.residentShelfThumbnailCount == 0,
+              "写盘中清空或关闭历史不得复活旧条目或残留文件")
+    } catch {
+        check(false, "截图历史故障回归测试异常：\(error)")
+    }
+}

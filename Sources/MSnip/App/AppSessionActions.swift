@@ -236,7 +236,7 @@ extension AppController {
             let tf = DateFormatter(); tf.dateFormat = "HH:mm:ss"
             let title = entry.isCollage ? L("并排对比") : L("截图 %@", tf.string(from: entry.createdAt))
             self.historyPreviewSlot.value.presentForEditing(
-                cgImage: cg, scaleFactor: entry.scaleFactor, title: title, fileURL: self.historyRing.fileURL(for: entry)
+                cgImage: cg, scaleFactor: entry.scaleFactor, title: title, fileURL: self.historyRing.plannedFileURL(for: entry)
             )
         }
         s.onEditImage = { [weak self] cg, scale, title, fileURL in
@@ -739,7 +739,7 @@ extension AppController {
                 let entry = self.recordHistoryAndRefresh(img: img, scale: scale)
                 self.historyPreviewSlot.value.presentForEditing(
                     cgImage: img, scaleFactor: scale, title: L("滚动长截图"),
-                    fileURL: entry.flatMap { self.historyRing.fileURL(for: $0) }
+                    fileURL: entry.map { self.historyRing.plannedFileURL(for: $0) }
                 )
             case .extractText(let img, let scale, let targetScreen):
                 self.recordHistoryAndRefresh(img: img, scale: scale)

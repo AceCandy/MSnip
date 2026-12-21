@@ -27,6 +27,32 @@ enum ReleaseOverlayCopyTests {
         print("  ✓ 抓屏、框选、长图与录屏的互斥检查")
     }
 
+    private static func checkHistoryDrag(_ image: CGImage) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let queue = DispatchQueue(label: "msnip.tests.history-drag")
+        let ring = CaptureHistoryRing(directoryURL: directory, maxCount: 2, ioQueue: queue)
+        let board = NSPasteboard.withUniqueName()
+        let gate = DispatchSemaphore(value: 0)
+        defer {
+            board.releaseGlobally()
+            ring.flushPendingWrites()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        queue.async { _ = gate.wait(timeout: .now() + 2) }
+        let entry = ring.record(cgImage: image, scaleFactor: 2)!
+        let source = HistoryPreviewController.historySource(entry, in: ring)
+        check(source.loadImage() === image && source.thumbnail?() != nil, "排队中的截图不能立即预览")
+        guard let writer = source.dragWriter?() else { ReleaseTranslationTests.fail("拖放项未生成") }
+        board.clearContents()
+        check(board.writeObjects([writer]) && board.types?.contains(.fileURL) == true && ring.fileURL(for: entry) == nil,
+              "开始拖动时等待了历史写盘")
+        gate.signal()
+        let raw = board.data(forType: .fileURL)
+        let delivered = raw.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+        check(delivered != nil && delivered == ring.fileURL(for: entry), "拖放接收方没有取得实际文件")
+        print("  ✓ 最近截图和暂存架预览、拖出待写入文件")
+    }
+
     static func checkHotKeyDelivery() async {
         let delivery = HotKeyDelivery()
         var events: [GlobalHotKeyAction] = []
@@ -65,6 +91,7 @@ enum ReleaseOverlayCopyTests {
             hardwareCommandDown: { hardwareCommandDown }
         )
         checkCaptureState()
+        checkHistoryDrag(image)
         checkAutoSnapModes(view.snapshot)
         checkWindowShortcutRouting(sample: image)
         view.setAutoSnapEnabled(false)

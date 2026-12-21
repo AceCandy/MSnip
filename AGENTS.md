@@ -27,7 +27,7 @@
   - `OCRImagePreprocessor.swift` / `OCRTextFormatter.swift` / `OCRLatexModels.swift`：OCR 图像预处理（小图放大、补同色留白；不放大的竖长图只补上下，左右留白会让 Vision 漏掉一半以上的行；长宽比超过 6 的长图由 `OCRStripPlanner` 切成重叠的段分别识别，整张交给 Vision 超过约 8 倍会一个字都认不出）、排版/表格重组、一键隐码的敏感字段识别（增强图与原图各识字一遍取并集，容忍 @ 被认成 0 等，同一邮箱一处认对处处遮住）与多引擎 OCR/LaTeX 模型配置。
   - `TranslationModels.swift` / `TranslationConfigStore.swift` / `LLMProtocolHelpers.swift` / `TextTranslationPipeline.swift`：多协议翻译配置（每个服务记住上次拉到的模型列表及当时的接口地址，接口地址变了就不再给出）、`0600` 本地隔离与可选系统钥匙串（`Security`）加密凭据仓；文本翻译的断行合并、敏感应用过滤、借剪贴板复制 / 粘贴时能否合成按键的判定（`SelectionGestureFilter.clipboardCommandPlan`）、系统词典解析与内存翻译历史。
   - `CredentialStorage.swift` 统一提交翻译、识字和公式密钥。启用钥匙串后写入失败要保留原配置，不回退到明文。读不到密钥时不能根据空字段删除旧值。保存时带上原配置，确认用户主动清空或移除了服务后，先提交文件再删除密钥。
-  - `ClipboardImagePromise.swift` / `CaptureHistoryRing.swift` / `ColorSampling.swift` / `ShortcutModels.swift`：延迟剪贴板提供器、异步微缩略图环形历史与取色/快捷键模型。
+  - `ClipboardImagePromise.swift` / `CaptureHistoryRing.swift` / `ColorSampling.swift` / `ShortcutModels.swift`：延迟剪贴板提供器、异步微缩略图环形历史与取色/快捷键模型。预览读取待写入的内存图和 `plannedFileURL`，不要在主线程等整批写盘。原图和索引都写入后才淘汰历史，缩略图缺失时从原图补建。
   - `SmartClipboardProjectionManager.swift` / `EditorPasteMonitor.swift`：终端、编辑器与访达粘贴适配（终端里贴出临时 PNG 路径、访达里贴文件、普通应用贴图片；编辑器里只在必要时短暂监听内置终端焦点）。
   - `CommandAndShelfModels.swift` / `HotKeyConflictModels.swift` / `ImageExportOptions.swift` / `TextPinCardRenderer.swift`：识字呈现方式（自动 / 静默直拷 / 双栏面板；`OCRDefaultPresentation.decide` 按图的大小决定，所有识字入口经 `AppController.presentOCR` 统一执行，⌥ 换成另一种；自动选了静默时识别出超过 15 行或表格仍打开双栏核对）与暂存架模型、热键冲突模型、外观与导出选项、剪贴板文字转便签贴图。
   - `VisionWorkerProtocol.swift`：识字子进程的管道协议（请求头、原始 RGBA 像素与识别结果的二进制编解码，不落临时文件），以及模型准备记录与读结果的等待上限。
@@ -90,7 +90,7 @@ swift run -c release Replay --desktop-1x chrome-full-uptop /tmp/chrome-full-upto
 bash scripts/test-release-packaging.sh  # 快速验证导入、路径冲突、反射正反例
 bash scripts/test-release.sh            # 上述检查 + 压缩参数下的单模块单测、截图复制、录屏、配置与翻译。加 --translation 只测配置与翻译
 bash scripts/test-release.sh --recording  # 合成帧实测录屏封装与中断、自动保存与失败恢复、混音提示和剪辑时长
-bash scripts/test-release.sh --overlay-copy  # 只测截图调框后的复制保护，离屏运行，不写系统剪贴板
+bash scripts/test-release.sh --overlay-copy  # 测抓屏互斥、调框复制保护与历史预览拖放，离屏运行，不写系统剪贴板
 bash scripts/bundle.sh                  # 本机单架构极致瘦身打包（约 3.5 MB，上限 3.6 MB）
 bash scripts/bundle.sh --arch x86_64    # 交叉编译 Intel 版（≤ 5.0 MB）；不加参数打本机架构
 bash scripts/bundle.sh --arch arm64 --release  # 发版包：Developer ID 签名 + Apple 公证（需证书与凭据，见 docs/RELEASING.md）

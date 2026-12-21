@@ -21,7 +21,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var renderedHistoryMenuIDs: [UUID] = []
     var config: AppConfig
     let hotKeyManager = HotKeyManager()
-    lazy var historyRing = CaptureHistoryRing(maxCount: config.captureHistoryLimit)
+    lazy var historyRing = CaptureHistoryRing(maxCount: config.captureHistoryLimit) { [weak self] in
+        guard let self else { return }
+        if self.hasShelfInitialized { self.shelfController.refreshIfVisible() }
+        self.rebuildMenu()
+        ToastHUD.show(message: L("未能保存到最近截图"), logFailure: false, essential: true)
+    }
     let pinManager = PinManager()
     let updateChecker = UpdateChecker()
     var hasDelayedCapture = false
@@ -558,9 +563,9 @@ extension AppController {
                   let cg = self.historyRing.loadCGImage(for: entry) else { return nil }
             return (cg, entry.scaleFactor)
         }
-        qa.onResolveHistoryFileURL = { [weak self] id in
+        qa.onResolveHistoryDragWriter = { [weak self] id in
             guard let self, let entry = self.historyRing.entries.first(where: { $0.id == id }) else { return nil }
-            return self.historyRing.fileURL(for: entry)
+            return self.historyRing.dragWriter(for: entry)
         }
         let activeScreen: () -> NSScreen? = {
             let pt = NSEvent.mouseLocation

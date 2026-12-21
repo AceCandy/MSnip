@@ -156,10 +156,11 @@ extension AppController {
         addMenuItem(to: sub, title: L("点击复制（按住 ⌘贴图 / ⇧识字 / ⌥打开）")).isEnabled = false
         sub.addItem(.separator())
 
-        for (idx, entry) in currentEntries.enumerated() {
+        for entry in currentEntries {
             let tag = entry.isCollage ? L("拼图 · ") : ""
             let title = "\(Self.historyTimeFormatter.string(from: entry.createdAt))  ·  \(tag)\(entry.pixelWidth) × \(entry.pixelHeight)"
-            let item = addMenuItem(to: sub, title: title, action: #selector(restoreHistoryItem(_:)), tag: idx)
+            let item = addMenuItem(to: sub, title: title, action: #selector(restoreHistoryItem(_:)))
+            item.representedObject = entry.id
             item.setVisibleImage(historyRing.menuThumbnail(for: entry))
         }
 
@@ -277,12 +278,12 @@ extension AppController {
     }
 
     @objc func restoreHistoryItem(_ sender: NSMenuItem) {
-        let idx = sender.tag
-        guard historyRing.entries.indices.contains(idx) else { return }
-        let entry = historyRing.entries[idx]
+        // 菜单展示后写盘可能失败，按条目身份解析，不能用挪动后的下标复制另一张图。
+        let entries = historyRing.entries
+        guard let id = sender.representedObject as? UUID, let idx = entries.firstIndex(where: { $0.id == id }) else { return }
+        let entry = entries[idx]
         let mods = NSEvent.modifierFlags
         if mods.contains(.option) {
-            let entries = historyRing.entries
             runAfterStatusMenuDismissed(fromMenuClick: true) { [weak self] in
                 guard let self else { return }
                 self.historyPreviewSlot.value.present(entries: entries, startIndex: idx, historyRing: self.historyRing)

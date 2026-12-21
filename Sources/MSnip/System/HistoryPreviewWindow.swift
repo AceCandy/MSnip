@@ -23,6 +23,7 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         let scaleFactor: CGFloat
         var fileURL: URL? = nil
         var thumbnail: (() -> NSImage?)? = nil
+        var dragWriter: (() -> NSPasteboardWriting?)? = nil
         var onApplyEditedImage: ((CGImage) -> Void)? = nil
         let loadImage: () -> CGImage?
     }
@@ -97,13 +98,16 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
     private var isFilmstripVisible: Bool { showsFilmstrip && sources.count > 1 }
     private var filmstripHeight: CGFloat { isFilmstripVisible ? PreviewFilmstripView.barHeight : 0 }
 
+    static func historySource(_ entry: CaptureHistoryEntry, in ring: CaptureHistoryRing) -> Source {
+        Source(title: nil, pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight, scaleFactor: entry.scaleFactor,
+               fileURL: ring.plannedFileURL(for: entry),
+               thumbnail: { [weak ring] in ring?.shelfThumbnail(for: entry) },
+               dragWriter: { [weak ring] in ring?.dragWriter(for: entry) },
+               loadImage: { [weak ring] in ring?.loadCGImage(for: entry) })
+    }
+
     func present(entries: [CaptureHistoryEntry], startIndex: Int, historyRing: CaptureHistoryRing) {
-        let mapped = entries.map { e in
-            Source(title: nil, pixelWidth: e.pixelWidth, pixelHeight: e.pixelHeight, scaleFactor: e.scaleFactor,
-                   fileURL: historyRing.fileURL(for: e),
-                   thumbnail: { [weak historyRing] in historyRing?.shelfThumbnail(for: e) },
-                   loadImage: { [weak historyRing] in historyRing?.loadCGImage(for: e) })
-        }
+        let mapped = entries.map { Self.historySource($0, in: historyRing) }
         present(sources: mapped, startIndex: startIndex)
     }
 
@@ -644,7 +648,9 @@ final class HistoryPreviewController: NSObject, NSWindowDelegate, ReleasableWind
         return !live.hasInteractiveItemNear(atWindowPoint: pt, radius: 4)
     }
     func startFileDrag(with event: NSEvent) {
-        if let img = currentImage { stageView?.startPNGFileDrag(with: event, cgImage: img, scaleFactor: currentScale) }
+        guard let img = currentImage, sources.indices.contains(currentIndex) else { return }
+        let writer = transformedImages[currentIndex] == nil ? sources[currentIndex].dragWriter?() : nil
+        stageView?.startPNGFileDrag(with: event, cgImage: img, scaleFactor: currentScale, writer: writer)
     }
 
     func windowWillClose(_ notification: Notification) {

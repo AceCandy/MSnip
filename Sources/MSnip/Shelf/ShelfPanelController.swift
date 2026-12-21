@@ -562,12 +562,7 @@ extension ShelfPanelController {
         for item in items {
             switch item {
             case .history(let entry):
-                let src = HistoryPreviewController.Source(
-                    title: nil, pixelWidth: entry.pixelWidth, pixelHeight: entry.pixelHeight, scaleFactor: entry.scaleFactor,
-                    fileURL: ring.fileURL(for: entry),
-                    thumbnail: { [weak ring] in ring?.shelfThumbnail(for: entry) },
-                    loadImage: { [weak ring] in ring?.loadCGImage(for: entry) }
-                )
+                let src = HistoryPreviewController.historySource(entry, in: ring)
                 previewPairs.append((item.id, src))
             case .custom(let custom) where custom.kind == .file:
                 guard let path = custom.filePath, FileManager.default.fileExists(atPath: path) else { continue }
@@ -774,6 +769,7 @@ extension ShelfPanelController {
                 if previewed?.count != 2 || previewed?.index != 1 {
                     failures.append("Shelf: right-click on second image card did not open preview at index 1")
                 }
+                ring.flushPendingWrites()
                 if let sampleURL = ring.fileURL(for: e1) {
                     if ShelfStore.resolveClipboardLocalFileURL(from: "'\(sampleURL.path)'")?.standardizedFileURL != sampleURL.standardizedFileURL {
                         failures.append("Shelf: quoted local image path from clipboard was not resolved")

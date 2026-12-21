@@ -78,11 +78,11 @@ final class PreviewStageView: NSView, NSDraggingSource {
         isDraggingFile = false
     }
 
-    func startPNGFileDrag(with event: NSEvent, cgImage: CGImage, scaleFactor: CGFloat) {
-        guard let url = ClipboardAndSave.writeTempPNGFile(cgImage: cgImage, scaleFactor: scaleFactor, prefix: "MSnip-Preview") else {
+    func startPNGFileDrag(with event: NSEvent, cgImage: CGImage, scaleFactor: CGFloat, writer: NSPasteboardWriting?) {
+        guard let writer = writer ?? (ClipboardAndSave.writeTempPNGFile(cgImage: cgImage, scaleFactor: scaleFactor, prefix: "MSnip-Preview") as NSURL?) else {
             NSSound.beep(); return
         }
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let item = NSDraggingItem(pasteboardWriter: writer)
         let aspect = CGFloat(cgImage.width) / max(1.0, CGFloat(cgImage.height))
         let maxSide: CGFloat = 140
         let sz = aspect >= 1.0

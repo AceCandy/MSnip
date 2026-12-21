@@ -14,6 +14,34 @@ struct QuickSaveFolder: Equatable {
     let isDefault: Bool
 }
 
+/// 保留标准文件 URL 拖放。刚截完时只声明格式，不在 mouseDragged 中等整张 PNG 编码。
+private final class PendingHistoryFile: NSObject, NSPasteboardWriting {
+    let ring: CaptureHistoryRing
+    let entry: CaptureHistoryEntry
+
+    init(_ ring: CaptureHistoryRing, _ entry: CaptureHistoryEntry) {
+        self.ring = ring
+        self.entry = entry
+    }
+
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] { [.fileURL] }
+    func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
+        .promised
+    }
+
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        ring.fileURL(for: entry, waitForWrite: true)?.dataRepresentation
+    }
+}
+
+extension CaptureHistoryRing {
+    func dragWriter(for entry: CaptureHistoryEntry) -> NSPasteboardWriting? {
+        if let url = fileURL(for: entry) { return url as NSURL }
+        guard entries.contains(where: { $0.id == entry.id }) else { return nil }
+        return PendingHistoryFile(self, entry)
+    }
+}
+
 /// 剪贴板读写、临时拖拽文件生成与 PNG / 动图导出工具
 enum ClipboardAndSave {
     /// 将纯文本（如色值、坐标、OCR 识别结果）写入系统剪贴板
