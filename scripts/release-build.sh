@@ -152,6 +152,10 @@ release_flags() {
     fi
     # 按当前工具链支持情况按需启用较新的 Swift 前端优化选项（兼容 Swift 6.2 CI 与 Swift 6.3 本机工具链）。
     help="$(swiftc -frontend -help-hidden 2>/dev/null || true)"
+    # Intel 默认在每个调用点加载选择子。让相同方法共用链接器的消息桩，保留结构体返回的独立调用约定。
+    if [ "$arch" = "x86_64" ] && [[ "$help" == *"-enable-objc-msgsend-selector-stubs"* ]]; then
+        RELEASE_SWIFT_FLAGS+=(-Xfrontend -enable-objc-msgsend-selector-stubs)
+    fi
     if [ "$arch" != "x86_64" ] && [[ "$help" == *"-enable-objc-msgsend-class-selector-stubs"* ]]; then
         RELEASE_SWIFT_FLAGS+=(-Xfrontend -enable-objc-msgsend-class-selector-stubs)
     fi
