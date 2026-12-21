@@ -90,7 +90,8 @@ final class SpeechPronouncer: NSObject, AVSpeechSynthesizerDelegate {
             for key in ["SpokenContentDefaultVoiceSelectionsByLanguage", "QuickSpeakDefaultVoiceByLanguage"] {
                 let ids = SpeechVoiceSelector.preferredVoiceIdentifiers(for: langID, from: preferences.object(forKey: key))
                 for id in ids {
-                    if let voice = AVSpeechSynthesisVoice(identifier: id),
+                    // macOS 15 查不到编号时可能返回同语种的默认声音，仍需继续尝试下一项偏好。
+                    if let voice = AVSpeechSynthesisVoice(identifier: id), voice.identifier == id,
                        SpeechVoiceSelector.isLanguageCompatible(voice.language, for: langID) { return voice }
                 }
             }

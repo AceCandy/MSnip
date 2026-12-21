@@ -67,11 +67,15 @@ struct ReleaseTranslationTests {
             let missing = "msnip.test.missing"
             let region = [byLanguage: ["en-GB": other.identifier]]
             let fallback = [byLanguage: ["en-US": missing, "en": other.identifier]]
-            guard voice("en", region) == other.identifier,
-                  voice("en", [byLanguage: ["en": standard.identifier]]) == standard.identifier,
-                  voice("en", fallback) == other.identifier,
-                  voice("en", [byLanguage: ["en": missing], quickSpeak: ["en": other.identifier]]) == other.identifier,
-                  voice("en") == standard.identifier else { fail("切换、删除朗读偏好或声音失效后未重新选音") }
+            guard voice("en", region) == other.identifier else { fail("未采用指定的英语地区音色") }
+            guard voice("en", [byLanguage: ["en": standard.identifier]]) == standard.identifier else {
+                fail("切换朗读偏好后未重新选音")
+            }
+            guard voice("en", fallback) == other.identifier else { fail("地区音色失效后未尝试通用偏好") }
+            guard voice("en", [byLanguage: ["en": missing], quickSpeak: ["en": other.identifier]]) == other.identifier else {
+                fail("朗读音色失效后未尝试 QuickSpeak 偏好")
+            }
+            guard voice("en") == standard.identifier else { fail("删除朗读偏好后未恢复默认音色") }
             if let chinese = AVSpeechSynthesisVoice(language: "zh-CN") {
                 guard voice("en", [byLanguage: ["en": chinese.identifier]]) == standard.identifier else {
                     fail("不能使用错误语种的朗读偏好")
