@@ -9,7 +9,30 @@ enum ReleaseOverlayCopyTests {
         if !result { fputs("❌ 截图回归失败：\(message)\n", stderr); exit(1) }
     }
 
-    static func run() {
+    static func checkHotKeyDelivery() async {
+        let delivery = HotKeyDelivery()
+        var events: [GlobalHotKeyAction] = []
+        delivery.onTrigger = {
+            check(Thread.isMainThread, "快捷键动作不在主线程")
+            events.append($0)
+        }
+        delivery.enqueue(.capture)
+        check(events.isEmpty, "系统回调内同步执行了截图动作")
+        await Task.detached {
+            delivery.enqueue(.pin)
+            delivery.enqueue(.repeatCapture)
+        }.value
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        check(events == [.capture, .pin, .repeatCapture], "快捷键动作乱序、丢失或重复")
+        delivery.enqueue(.record)
+        delivery.onTrigger = nil
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        check(events.count == 3, "解除回调后仍触发了排队中的动作")
+        print("  ✓ 快捷键按序交付与解除回调")
+    }
+
+    static func run() async {
+        await checkHotKeyDelivery()
         guard let screen = NSScreen.main else { fatalError("缺少测试屏幕") }
         let height = screen.frame.height
         let image = CGContext(data: nil, width: Int(screen.frame.width), height: Int(height),

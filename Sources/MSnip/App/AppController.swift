@@ -271,7 +271,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     private func setupCallbacks() {
-        hotKeyManager.onTrigger = { [weak self] action in runOnMain { self?.handleGlobalHotKey(action) } }
+        hotKeyManager.delivery.onTrigger = { [weak self] action in self?.handleGlobalHotKey(action) }
         pinManager.onCountChanged = { [weak self] _ in self?.rebuildMenu() }
         pinManager.onSaveImage = { [weak self] img, scale in self?.performInteractiveSave(img: img, scale: scale) }
         pinManager.onQuickSaveImage = { [weak self] img, scale in self?.performQuickSave(img: img, scale: scale) }

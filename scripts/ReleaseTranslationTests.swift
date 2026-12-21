@@ -17,7 +17,7 @@ struct ReleaseTranslationTests {
             do {
                 let all = CommandLine.arguments.count == 1
                 if all || CommandLine.arguments.contains("--recording") { try await ReleaseRecordingTests.run() }
-                if all || CommandLine.arguments.contains("--overlay-copy") { ReleaseOverlayCopyTests.run() }
+                if all || CommandLine.arguments.contains("--overlay-copy") { await ReleaseOverlayCopyTests.run() }
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
                 await checkInputReplacement()

@@ -4,6 +4,18 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
+/// 三种系统回调只交付动作，监听器及其可变状态不跨队列。下一轮主线程才执行，避免重入按键处理。
+@MainActor
+final class HotKeyDelivery {
+    var onTrigger: ((GlobalHotKeyAction) -> Void)?
+
+    nonisolated init() {}
+
+    nonisolated func enqueue(_ action: GlobalHotKeyAction) {
+        DispatchQueue.main.async { [weak self] in self?.onTrigger?(action) }
+    }
+}
+
 /// 双模全局快捷键管理器（同时原生支持单次快捷键、双击修饰键 `⌘⌘ / ⌥⌥` 与双击组合键 `⌘C ×2`）：
 /// - 单次常规模式：零权限、零开销的 Carbon `RegisterEventHotKey`；
 /// - 强制优先接管模式 / 双击组合键：`CGEventTap` 监听（双击组合键放行首击不干扰正常复制，仅在连按第二击时触发动作）；
@@ -11,7 +23,7 @@ import MSnipCore
 final class HotKeyManager {
     private static let signature: OSType = 0x4D53_4E50 // 'MSNP'
 
-    var onTrigger: ((GlobalHotKeyAction) -> Void)?
+    let delivery = HotKeyDelivery()
     private(set) var isPriorityTapActive: Bool = false
     private(set) var failedActions: [GlobalHotKeyAction] = []
     /// 绑定了双击组合键（如 `⌘C ×2`）但尚未授予辅助功能权限时记录，供设置页精准提示
@@ -24,15 +36,11 @@ final class HotKeyManager {
 
     init() {
         installCarbonHandler()
-        priorityTap.onTrigger = { [weak self] action in
-            self?.onTrigger?(action)
-        }
+        priorityTap.onTrigger = delivery.enqueue
         priorityTap.onFreshCopyBeforeDoubleTap = { beforeCount in
             runOnMain { SelectionTextGrabber.noteFreshUserCopy(beforeChangeCount: beforeCount) }
         }
-        fallbackDoubleMonitor.onTrigger = { [weak self] action in
-            self?.onTrigger?(action)
-        }
+        fallbackDoubleMonitor.onTrigger = delivery.enqueue
     }
 
     deinit {
@@ -156,7 +164,7 @@ final class HotKeyManager {
                 }
                 let action = actions[idx]
                 let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
-                DispatchQueue.main.async { manager.onTrigger?(action) }
+                manager.delivery.enqueue(action)
                 return noErr
             },
             1,
@@ -313,7 +321,7 @@ private final class HotKeyEventTapEngine {
                    keyCode: UInt16(clamping: rawCode), activeCarbonModifiers: carbonMods, now: now
                ),
                let action = engine.doubleModifiers[dbl] {
-                DispatchQueue.main.async { [weak engine] in engine?.onTrigger?(action) }
+                engine.onTrigger?(action)
             }
             return Unmanaged.passUnretained(event)
         }
@@ -330,7 +338,7 @@ private final class HotKeyEventTapEngine {
             engine.detector.cancelPending()
             // 长按连发也一并消费防止泄漏给底层冲突应用，但仅在首次按下时触发 MSnip 动作
             if !isRepeat {
-                DispatchQueue.main.async { [weak engine] in engine?.onTrigger?(action) }
+                engine.onTrigger?(action)
             }
             return nil
         }
@@ -344,7 +352,7 @@ private final class HotKeyEventTapEngine {
                 if isCmdC, let before = step.firstTapPasteboardCount {
                     engine.onFreshCopyBeforeDoubleTap?(before)
                 }
-                DispatchQueue.main.async { [weak engine] in engine?.onTrigger?(action) }
+                engine.onTrigger?(action)
                 return nil
             }
         }
@@ -411,7 +419,7 @@ private final class HotKeyFallbackDoubleTapMonitor {
             if case .doubleTapped(let dbl) = detector.feedFlagsChanged(
                 keyCode: event.keyCode, activeCarbonModifiers: mods, now: ProcessInfo.processInfo.systemUptime
             ), let action = doubleModifiers[dbl] {
-                DispatchQueue.main.async { [weak self] in self?.onTrigger?(action) }
+                onTrigger?(action)
             }
             return false
         case .keyDown:
@@ -420,7 +428,7 @@ private final class HotKeyFallbackDoubleTapMonitor {
                 combo: combo, isRepeat: event.isARepeat, now: ProcessInfo.processInfo.systemUptime
             )
             if allowComboTrigger, let dbl = step.doubleTap, let action = localDoubleCombos[dbl] {
-                DispatchQueue.main.async { [weak self] in self?.onTrigger?(action) }
+                onTrigger?(action)
                 return true
             }
             return false
