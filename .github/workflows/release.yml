@@ -25,7 +25,7 @@ jobs:
   release:
     if: vars.MSNIP_RELEASE_SIGNING == 'true'
     needs: release-tests
-    runs-on: macos-26  # 与 CI 一致，用最新工具链，体积与本地打包接近
+    runs-on: xcode-27  # 与 CI 的双架构打包任务保持一致
     environment: release
     timeout-minutes: 60
     permissions:

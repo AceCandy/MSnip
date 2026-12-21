@@ -28,9 +28,8 @@ jobs:
       contents: read
 
   build-and-test:
-    # 发布包在本地用最新的工具链打。macos-15 镜像的 Xcode 16.4 编出的 arm64 主程序比本地大约 180 KB，
-    # 同一份代码本地在 3.6 MB 体积红线内、CI 却超标，所以用最新的镜像让 CI 量到的体积接近用户实际拿到的包
-    runs-on: macos-26
+    # 与本地发布包使用同一代工具链，按实际分发的两个架构检查体积。
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 

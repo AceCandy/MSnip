@@ -60,10 +60,12 @@
 
 ## Release 回归
 
-CI 和发版共用 `.github/workflows/release-tests.yml`。测试任务只有仓库读取权限，两台运行机均通过后才进入签名环境。测试文件和临时模块不进入 App。
+CI 和发版共用 `.github/workflows/release-tests.yml`。测试任务只有仓库读取权限，所有运行机均通过后才进入签名环境。测试文件和临时模块不进入 App。
+
+- `xcode-27` 使用打包工具链运行完整的 `bash scripts/test-release.sh`。CI 和发版都在这款镜像上构建 Apple 芯片和 Intel 两个包并核对体积。
 
 - macOS 26 运行 `bash scripts/test-release.sh`，先用最小工程验证目录冲突、原样导入和反射检查，再用打包的 Swift 优化和链接参数编译单模块单测及截图、录屏、识字子进程、配置与翻译测试。单测仍使用源码文案，编号后的三语对照由 `bundle.sh` 单独验证。
-- macOS 15 使用 Xcode 26 编译并在 15.x 系统执行 `bash scripts/test-release.sh --translation`，核对 `AppConfig` 编解码、可写键路径、错误文案及实际 SwiftUI 视图的 `translationTask` 回调。两台运行机都在已有中英包时核对有序译文，缺包时验证截图遮罩阻止下载并明确跳过译文校验。
+- macOS 15 使用 Xcode 26 编译并在 15.x 系统执行 `bash scripts/test-release.sh --translation`，核对 `AppConfig` 编解码、可写键路径、错误文案及实际 SwiftUI 视图的 `translationTask` 回调。各运行机在已有中英包时核对有序译文，缺包时验证截图遮罩阻止下载并明确跳过译文校验。
 
 用 `bash scripts/test-release.sh --overlay-copy` 检查抓屏互斥、截图复制和历史拖放。测试在离屏画布上移动和缩放选区，模拟松手后的外部 `⌘C` 和手动复制。历史测试暂停写盘队列，确认预览可用、开始拖放不等写盘，再让接收方读取 PNG 的实际路径。测试只使用合成图和独立剪贴板。
 
