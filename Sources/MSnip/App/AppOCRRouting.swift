@@ -35,18 +35,16 @@ extension AppController {
         }
         silentOCRPending = pending
         let started = Date()
-        let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self, self.silentOCRToken == token, pending.isActive else { timer.invalidate(); return }
-                let seconds = Int(Date().timeIntervalSince(started))
-                let preparing = VisionWorkerClient.shared.isPreparationWaitActive
-                if seconds >= 2 {
-                    pending.update(message: L("%@ 已等待 %@ 秒", preparing ? Self.visionPreparationTitle : label, seconds),
-                                   subtitle: preparing ? Self.visionPreparationNote : nil)
-                }
+        let ticker = Self.waitTicker { [weak self] in
+            guard let self, self.silentOCRToken == token, pending.isActive else { return false }
+            let seconds = Int(Date().timeIntervalSince(started))
+            let preparing = VisionWorkerClient.shared.isPreparationWaitActive
+            if seconds >= 2 {
+                pending.update(message: L("%@ 已等待 %@ 秒", preparing ? Self.visionPreparationTitle : label, seconds),
+                               subtitle: preparing ? Self.visionPreparationNote : nil)
             }
+            return true
         }
-        RunLoop.main.add(ticker, forMode: .common)
         let job = SilentOCRJob(token: token, img: img, scale: scale, screen: screen, reviewsLongResult: reviewsLongResult, ticker: ticker, pending: pending)
 
         guard ocrCfg.engineKind != .appleVision else { runAppleVisionSilentOCR(job, fallbackNote: nil); return }
@@ -141,15 +139,21 @@ extension AppController {
         let toast = ToastHUD.showPending(message: L("%@ 已等待 %@ 秒", Self.visionPreparationTitle, 3), actionTitle: L("知道了")) {}
         toast.update(message: L("%@ 已等待 %@ 秒", Self.visionPreparationTitle, 3), subtitle: Self.visionPreparationNote)
         visionPrepToast = toast
+        visionPrepTicker = Self.waitTicker {
+            guard toast.isActive else { return false }
+            toast.update(message: L("%@ 已等待 %@ 秒", Self.visionPreparationTitle, Int(Date().timeIntervalSince(started)) + 3),
+                         subtitle: Self.visionPreparationNote)
+            return true
+        }
+    }
+
+    private static func waitTicker(_ update: @escaping @MainActor @Sendable () -> Bool) -> Timer {
         let ticker = Timer(timeInterval: 1, repeats: true) { timer in
-            MainActor.assumeIsolated {
-                guard toast.isActive else { timer.invalidate(); return }
-                toast.update(message: L("%@ 已等待 %@ 秒", Self.visionPreparationTitle, Int(Date().timeIntervalSince(started)) + 3),
-                             subtitle: Self.visionPreparationNote)
-            }
+            let keep = MainActor.assumeIsolated { update() }
+            if !keep { timer.invalidate() }
         }
         RunLoop.main.add(ticker, forMode: .common)
-        visionPrepTicker = ticker
+        return ticker
     }
 }
 

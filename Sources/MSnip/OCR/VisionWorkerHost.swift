@@ -59,7 +59,6 @@ final class VisionWorkerClient: @unchecked Sendable {
     }
 
     private let queue = DispatchQueue(label: "top.xy.msnip.vision-worker", qos: .userInitiated)
-    private var process: Process?
     private var inPipe: Pipe?
     private var outPipe: Pipe?
     private var sigPipeIgnored = false
@@ -67,6 +66,10 @@ final class VisionWorkerClient: @unchecked Sendable {
     private var workerServedRequest = false
     /// 以下状态跨线程读写，用 `stateLock` 保护：正在等结果的用户请求数、当前请求是否在等系统第一次编译模型、是否已发出等待提示
     private let stateLock = NSLock()
+    // 退出可从主线程打断管道读写。进程的登记、取走和关闭标记共用同一把锁。
+    private var process: Process?
+    private var shuttingDown = false
+    private var isShuttingDown: Bool { stateLock.withLock { shuttingDown } }
     private var userWaiters = 0
     private var preparingInFlight = false
     private var preparationWaitNotified = false
@@ -87,7 +90,7 @@ final class VisionWorkerClient: @unchecked Sendable {
         detectBarcodes: Bool = false,
         includeCharBoxes: Bool = false
     ) async -> VisionWorkerResponse {
-        if Task.isCancelled { return VisionWorkerResponse() }
+        if Task.isCancelled || isShuttingDown { return VisionWorkerResponse() }
         let cancelFlag = AtomicCancelFlag()
         let waitEnded = AtomicCancelFlag()
         beginUserWait()
@@ -95,17 +98,23 @@ final class VisionWorkerClient: @unchecked Sendable {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { cont in
                 queue.async { [self] in
-                    if cancelFlag.isCancelled {
+                    if cancelFlag.isCancelled || isShuttingDown {
                         cont.resume(returning: VisionWorkerResponse())
                         return
                     }
                     let t0 = ProcessInfo.processInfo.systemUptime
                     let result: VisionWorkerResponse
                     let modeTag: String
-                    switch self.sendLocked(
+                    let outcome = self.sendLocked(
                         op: op, image: image, exactCodeMode: exactCodeMode,
                         detectBarcodes: detectBarcodes, includeCharBoxes: includeCharBoxes
-                    ) {
+                    )
+                    // 关窗时已进行的模型准备仍可完成，但取消或退出后不要再启动进程内识别。
+                    if cancelFlag.isCancelled || isShuttingDown {
+                        cont.resume(returning: VisionWorkerResponse())
+                        return
+                    }
+                    switch outcome {
                     case .ok(let resp):
                         result = resp
                         modeTag = "worker"
@@ -149,7 +158,7 @@ final class VisionWorkerClient: @unchecked Sendable {
     /// 启动后在后台把还没编译的模型编好（每次升级系统、新装或缓存被清掉后一次），之后闲置 25 秒照常退出。
     /// 用户请求优先：有用户在等就不再排新的预热；低电量模式下跳过，留到用户第一次识字时再编
     func prewarmIfNeeded() {
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled,
+        guard !isShuttingDown, !ProcessInfo.processInfo.isLowPowerModeEnabled,
               let image = VisionModelPreparation.makeWarmupImage() else { return }
         stateLock.lock()
         let already = prewarmScheduled
@@ -159,11 +168,12 @@ final class VisionWorkerClient: @unchecked Sendable {
         queue.async { [self] in
             defer { stateLock.lock(); prewarmScheduled = false; stateLock.unlock() }
             for group in [VisionModelGroup.text, .formula] where VisionModelPreparation.needs(group) {
-                stateLock.lock(); let busy = userWaiters > 0; stateLock.unlock()
+                stateLock.lock(); let busy = shuttingDown || userWaiters > 0; stateLock.unlock()
                 if busy { return }
                 let op: VisionWorkerOp = group == .formula ? .formula : .ocr
                 let t0 = ProcessInfo.processInfo.systemUptime
                 let outcome = sendLocked(op: op, image: image, exactCodeMode: false, detectBarcodes: group == .text)
+                if isShuttingDown { return }
                 let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
                 if case .ok = outcome {
                     MSnipLog.info(.ocr, "Vision models prewarmed group=\(group.name) in \(ms)ms")
@@ -179,7 +189,7 @@ final class VisionWorkerClient: @unchecked Sendable {
         stateLock.lock(); userWaiters += 1; stateLock.unlock()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
             stateLock.lock()
-            let show = userWaiters > 0 && preparingInFlight && !preparationWaitNotified
+            let show = !shuttingDown && userWaiters > 0 && preparingInFlight && !preparationWaitNotified
             if show { preparationWaitNotified = true }
             stateLock.unlock()
             if show { NotificationCenter.default.post(name: .msnipVisionPreparationWait, object: true) }
@@ -196,7 +206,15 @@ final class VisionWorkerClient: @unchecked Sendable {
     }
 
     func shutdown() {
-        queue.sync { self.teardownLocked(forceKill: false) }
+        stateLock.lock()
+        guard !shuttingDown else { stateLock.unlock(); return }
+        shuttingDown = true
+        let worker = process
+        process = nil
+        stateLock.unlock()
+        // 子进程退出会唤醒 poll。文件句柄仍由原队列关闭，避免跨线程关闭时描述符被复用。
+        Self.stop(worker, forceKill: true)
+        queue.async { self.teardownLocked(forceKill: false) }
     }
 
     private func sendLocked(
@@ -263,6 +281,7 @@ final class VisionWorkerClient: @unchecked Sendable {
                 lastStage = "read-header"
             }
 
+            if isShuttingDown { return .failed }
             let exitDetail = workerExitDetailLocked()
             let timedOutRunning = (lastStage == "read-header" || lastStage == "read-body") && exitDetail == "running"
             teardownLocked(forceKill: timedOutRunning)
@@ -278,7 +297,7 @@ final class VisionWorkerClient: @unchecked Sendable {
     }
 
     private func workerExitDetailLocked() -> String {
-        guard let proc = process else { return "none" }
+        guard let proc = stateLock.withLock({ process }) else { return "none" }
         if proc.isRunning { return "running" }
         if proc.terminationReason == .exit && proc.terminationStatus == 0 { return "idle-exit" }
         let reason = proc.terminationReason == .uncaughtSignal ? "signal" : "exit"
@@ -286,7 +305,8 @@ final class VisionWorkerClient: @unchecked Sendable {
     }
 
     private func ensureWorkerLocked() -> (Int32, Int32)? {
-        if let proc = process, proc.isRunning, let inp = inPipe, let outp = outPipe {
+        guard !isShuttingDown else { return nil }
+        if let proc = stateLock.withLock({ process }), proc.isRunning, let inp = inPipe, let outp = outPipe {
             return (inp.fileHandleForWriting.fileDescriptor, outp.fileHandleForReading.fileDescriptor)
         }
         teardownLocked(forceKill: false)
@@ -315,22 +335,34 @@ final class VisionWorkerClient: @unchecked Sendable {
         let fl = fcntl(inFD, F_GETFL)
         if fl >= 0 { _ = fcntl(inFD, F_SETFL, fl | O_NONBLOCK) }
 
-        process = proc; inPipe = inp; outPipe = outp; workerServedRequest = false
+        // 进程启动期间也可能收到退出，不能留下未登记的子进程。
+        stateLock.lock()
+        if shuttingDown {
+            stateLock.unlock()
+            Self.stop(proc, forceKill: true)
+            inp.fileHandleForWriting.closeFile()
+            outp.fileHandleForReading.closeFile()
+            return nil
+        }
+        process = proc
+        stateLock.unlock()
+        inPipe = inp; outPipe = outp; workerServedRequest = false
         return (inFD, outp.fileHandleForReading.fileDescriptor)
     }
 
     private func teardownLocked(forceKill: Bool) {
         inPipe?.fileHandleForWriting.closeFile()
         outPipe?.fileHandleForReading.closeFile()
-        if let proc = process, proc.isRunning {
-            let pid = proc.processIdentifier
-            proc.terminate()
-            if forceKill && pid > 0 {
-                // 卡死在 ANE/CoreML XPC 内部的子进程可能忽略 SIGTERM，立发 SIGKILL 强制回收
-                _ = Darwin.kill(pid, SIGKILL)
-            }
-        }
-        process = nil; inPipe = nil; outPipe = nil
+        inPipe = nil; outPipe = nil
+        let worker = stateLock.withLock { let current = process; process = nil; return current }
+        Self.stop(worker, forceKill: forceKill)
+    }
+
+    private static func stop(_ worker: Process?, forceKill: Bool) {
+        guard let worker, worker.isRunning else { return }
+        let pid = worker.processIdentifier
+        if forceKill && pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+        else { worker.terminate() }
     }
 }
 

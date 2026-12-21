@@ -23,8 +23,15 @@ enum LiveTextAlignmentAudit {
             box.doc = res.document
             box.done = true
         }
-        let deadline = Date().addingTimeInterval(60)
+        // 系统首次准备模型时按正式识字的上限等待。没有取到文档不能继续做几何判断。
+        let deadline = Date().addingTimeInterval(Double(VisionWorkerTimeouts.preparationMs) / 1_000)
         while !box.done && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        guard box.done else {
+            let message = "FAILED: Live Text analysis timed out before alignment checks.\n"
+            try? message.write(to: reportURL, atomically: true, encoding: .utf8)
+            print("[livetext-audit] " + message, terminator: "")
+            return false
+        }
 
         // 与识字窗口左栏相同：按比例缩放、居中；栏位 460×300，图片 1200×200 像素（逻辑 600×100）
         let paneSize = NSSize(width: 460, height: 300)
@@ -88,6 +95,7 @@ enum LiveTextAlignmentAudit {
         view.configure(cgImage: image, logicalSize: size, highlightBlocks: true)
         let deadline = Date().addingTimeInterval(60)
         while !view.isAnalysisSettled && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        guard view.isAnalysisSettled else { return "Pin analysis timed out before selection checks." }
         guard view.debugHasOverlay, view.highlightBlocks, view.debugSelect(substring: "LAUNCH") else {
             return "Pin did not recognize and highlight the sample text."
         }

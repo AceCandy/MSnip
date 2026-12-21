@@ -11,6 +11,7 @@ struct ReleaseTranslationTests {
     }
 
     static func main() {
+        if CommandLine.arguments.contains("--vision-worker") { ReleaseVisionTests.runBlockedWorker() }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task {
@@ -18,6 +19,7 @@ struct ReleaseTranslationTests {
                 let all = CommandLine.arguments.count == 1
                 if all || CommandLine.arguments.contains("--recording") { try await ReleaseRecordingTests.run() }
                 if all || CommandLine.arguments.contains("--overlay-copy") { await ReleaseOverlayCopyTests.run() }
+                if all || CommandLine.arguments.contains("--vision") { try await ReleaseVisionTests.run() }
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
                 await checkInputReplacement()

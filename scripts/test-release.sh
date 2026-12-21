@@ -23,7 +23,7 @@ if [[ "$#" -eq 0 ]]; then
     )
     "${compile[@]}" "${sources[@]}" -o "$work/MSnipTests"
     "$work/MSnipTests"
-elif [[ "$#" != 1 || ( "$1" != "--translation" && "$1" != "--overlay-copy" && "$1" != "--recording" ) ]]; then
+elif [[ "$#" != 1 || ( "$1" != "--translation" && "$1" != "--overlay-copy" && "$1" != "--recording" && "$1" != "--vision" ) ]]; then
     echo "用法: bash scripts/test-release.sh [--translation | --overlay-copy | --recording]" >&2
     exit 2
 fi
@@ -37,5 +37,5 @@ done < <(find "$PWD/Sources/MSnipCore" "$PWD/Sources/MSnip" -name '*.swift' -pri
 # 附加测试入口只用于访问同一文件的 private 视图，避免为测试调整业务代码的访问级别。
 { cat "$bridge"; echo; cat scripts/ReleaseTranslationTests.swift; } > "$work/AppleNativeTranslator.swift"
 "${compile[@]}" -parse-as-library "${sources[@]}" "$work/AppleNativeTranslator.swift" \
-    scripts/ReleaseOverlayCopyTests.swift scripts/ReleaseRecordingTests.swift -o "$work/AppTests"
+    scripts/ReleaseOverlayCopyTests.swift scripts/ReleaseRecordingTests.swift scripts/ReleaseVisionTests.swift -o "$work/AppTests"
 "$work/AppTests" "$@"

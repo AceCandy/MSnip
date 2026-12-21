@@ -46,7 +46,7 @@
   - `Recording/`：镂空穿透选区录屏会话、倒计时圆环、录制控制栏与裁剪器。开始封装后忽略迟到的采集中断。自动快存失败时，先将原片移到 `~/Library/Application Support/MSnip/Recovered Recordings`，移动失败则记住临时文件名，后续清理跳过它。两种情况均提供另存入口，保留剪贴板。双路混音失败时提示用户保留了原音轨。MP4 转 GIF 上限按剪辑后的显示时长判断。
   - `Collage/`：多图拼接工作室（侧栏分为布局 / 样式 / 角标与水印 / 导出，间距在宽松与紧凑之间按需取值，放不下才滚动；底色用快捷色板与「更多颜色」取色弹窗；导出按 0.25–2× 等比缩放）、内嵌二次标注；看大图交给系统快速查看（`CollageQuickLook` 先写临时 PNG，面板或窗口关闭即删）。
   - `Shelf/`：顶部高密度暂存架（最近截图、录屏、拖拽文件与文本便签）。
-  - `OCR/`：Vision 离线识字提取器（`VisionTextExtractor`：文字、二维码 / 条码与表格结构，超长图分段识别后按归属区合并；识字、扫码与一键隐码由 `VisionWorkerHost` 按需拉起的 `--vision-worker` 子进程执行，闲置 25 秒退出以归还模型内存，子进程不可用时回退到主进程；系统第一次编译模型要 20 秒左右，编译结果按系统版本缓存，`VisionModelPreparation` 记下已为哪个系统版本编好，没编好时等足编译时间（中途结束会丢掉进度），启动约 45 秒后在后台预热，用户等编译超过 3 秒时提示）、双栏 OCR 识字对照窗（左栏原图按比例缩放留白，`LiveTextImageView` 通过 `contentsRect(for:)` 把原图实际区域告诉系统实况文本图层，否则高亮字块与拖选会偏进留白）、多引擎云 OCR 与 LaTeX 公式识别服务及 `WKWebView` KaTeX 预览（先显示离线 MathML；KaTeX 样式表、脚本与这条公式用到的字体都就绪后才替换，否则字体下载期间公式会整块隐形）。
+  - `OCR/`：Vision 离线识字提取器（`VisionTextExtractor`：文字、二维码 / 条码与表格结构，超长图分段识别后按归属区合并；识字、扫码与一键隐码由 `VisionWorkerHost` 按需拉起的 `--vision-worker` 子进程执行，闲置 25 秒退出以归还模型内存，子进程不可用时回退到主进程。应用退出时停止接收新请求，结束子进程以唤醒管道，主线程不等识字队列，也不再启动回退；系统第一次编译模型要 20 秒左右，编译结果按系统版本缓存，`VisionModelPreparation` 记下已为哪个系统版本编好，没编好时等足编译时间（中途结束会丢掉进度），启动约 45 秒后在后台预热，用户等编译超过 3 秒时提示）、双栏 OCR 识字对照窗（左栏原图按比例缩放留白，`LiveTextImageView` 通过 `contentsRect(for:)` 把原图实际区域告诉系统实况文本图层，否则高亮字块与拖选会偏进留白）、多引擎云 OCR 与 LaTeX 公式识别服务及 `WKWebView` KaTeX 预览（先显示离线 MathML；KaTeX 样式表、脚本与这条公式用到的字体都就绪后才替换，否则字体下载期间公式会整块隐形）。
   - `Translation/`：Apple 原生离线翻译桥接、LLM SSE 流式与主流云翻译客户端、翻译调度与语言选择器；文本翻译小窗（`TextTranslateWindow` / `Layout` / `Actions` / `Cards`：源语种只在窗口内生效、不写全局，截图翻译始终自动检测；复制与 `⌥↩` 回填只取已完成的译文；原文、词典与译文卡按内容定高，几个字只占一行高，多引擎放不下时滚动条在卡片右侧的窗口留白里，不压住卡片按钮）、`SelectionTextGrabber` 划词取词（先读辅助功能选区，读不到再借剪贴板复制：先点应用菜单里的「拷贝」，不发按键；只有鼠标下或焦点处是文字元素、或是已知终端 / 编辑器时才合成 `⌘C`，`⌥↩` 回填的 `⌘V` 同理，否则提示用户手动复制或粘贴。合成按键只带 ⌘ 标记，远程桌面、虚拟机会把它转发成裸字符，而它们的画面在本机没有文字元素，所以不需要远程软件名单；剪贴板过大存不下快照时不复制、上一次取词与还原未结束时忽略新触发、等写入 0.5 秒后再观察 1 秒迟到写入并还原）与 `SystemDictionaryAndTTS` 系统词典查词及朗读。
   - `InputReplacementService` 在每次等待后复核原进程、控件和输入活动，全选后再确认整段选区。剪贴板取词要复读选区。复核失败时保留译文供手动复制。单引擎和并行对照共用的 `TranslationSessionCache` 只按实际返回结果的服务存储。
   - `Settings/`：4 标签设置窗口（通用 / 快捷键 / 识字与翻译 / 模型与服务；主控制器沿用旧名 `TranslationSettingsWindow`）、设置读写边界 `SettingsPersistence`（按草稿的改动合并翻译偏好，保留其他窗口刚改过的默认服务、并行顺序和语种）、热键冲突体检与添加服务弹窗，以及设置、拼图、权限引导共用的 Geek 自绘控件和它们的旁白 / 键盘支持（`GeekControlAccessibility`）。
@@ -90,6 +90,7 @@ swift run -c release Replay --desktop-1x chrome-full-uptop /tmp/chrome-full-upto
 bash scripts/test-release-packaging.sh  # 快速验证导入、路径冲突、反射正反例
 bash scripts/test-release.sh            # 上述检查 + 压缩参数下的单模块单测、截图复制、录屏、配置与翻译。加 --translation 只测配置与翻译
 bash scripts/test-release.sh --recording  # 合成帧实测录屏封装与中断、自动保存与失败恢复、混音提示和剪辑时长
+bash scripts/test-release.sh --vision  # 用阻塞的模拟子进程验证识字退出、排队请求和防重启
 bash scripts/test-release.sh --overlay-copy  # 测抓屏互斥、调框复制保护与历史预览拖放，离屏运行，不写系统剪贴板
 bash scripts/bundle.sh                  # 本机单架构极致瘦身打包（约 3.5 MB，上限 3.6 MB）
 bash scripts/bundle.sh --arch x86_64    # 交叉编译 Intel 版（≤ 5.0 MB）；不加参数打本机架构
