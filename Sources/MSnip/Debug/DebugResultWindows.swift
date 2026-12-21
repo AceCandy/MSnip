@@ -34,8 +34,10 @@ extension DebugSettingsSnapshot {
         controller.relayoutContent()
         writePNG(root, named: "\(suffix)-ocr-narrow", to: dir, background: ResultTheme.canvasBg)
         return checkRow([controller.pinButton, controller.tableCopyButton, controller.copySourceFooterBtn, controller.copyButton], "OCR footer")
-            + checkRow([controller.sourceLangPill, controller.swapLangBtn, controller.targetLangPill, controller.enginePill,
-                        controller.retranslateBtn, controller.copyTransMiniBtn], "OCR languages")
+            + checkRow([controller.sourceHeaderLabel, controller.statsLabel, controller.ocrEnginePill, controller.mergeModeButton,
+                        controller.exactModeButton, controller.sourceSpeakBtn, controller.copySourceMiniBtn], "OCR source")
+            + checkRow([controller.transHeaderLabel, controller.sourceLangPill, controller.swapLangBtn, controller.targetLangPill,
+                        controller.enginePill, controller.retranslateBtn, controller.transSpeakBtn, controller.copyTransMiniBtn], "OCR languages")
     }
 
     static func auditFormula(_ controller: LatexResultController, sample: CGImage?, to dir: URL, suffix: String) -> [String] {

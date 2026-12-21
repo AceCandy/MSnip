@@ -124,6 +124,8 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     var mergeModeButton: OCRPillButton!
     var exactModeButton: OCRPillButton!
     var copySourceMiniBtn: OCRPillButton!
+    let speechPronouncer = SpeechPronouncer()
+    var sourceSpeakBtn: OCRPillButton!
     var qrBannerBox: NSView!
     var qrValueLabel: NSTextField!
     var qrCopyBtn: OCRPillButton!
@@ -139,6 +141,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     var sourceLangPill: LightDropdownPill!; var swapLangBtn: OCRPillButton!
     var targetLangPill: LightDropdownPill!; var enginePill: LightDropdownPill!
     var retranslateBtn: OCRPillButton!; var copyTransMiniBtn: OCRPillButton!
+    var transSpeakBtn: OCRPillButton!
     var transScrollView: NSScrollView!; var transTextView: NSTextView!
 
     var tableCopyButton: OCRPillButton!; var pinButton: OCRPillButton!
@@ -166,15 +169,16 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     }
 
     func present(cgImage: CGImage, scaleFactor: CGFloat, screen: NSScreen, autoTranslate: Bool = false, seed: OCRDualPaneSeed? = nil, sourceAppKey: String? = nil) {
-        self.requestToken &+= 1; self.translationToken &+= 1
+        speechPronouncer.stop()
+        resetTranslation()
+        self.requestToken &+= 1
         let token = self.requestToken
-        translationTask?.cancel(); visionOCRTask?.cancel()
+        visionOCRTask?.cancel()
         self.sourceAppKey = sourceAppKey
         self.currentCGImage = cgImage; self.currentScale = max(1.0, scaleFactor); self.currentScreen = screen
         self.currentOutput = nil; self.rawNonAppleText = nil; self.nonAppleQRPayloads = []
         self.userEditedManually = false; self.isTranslationActive = autoTranslate; self.lastTranslationFailed = false
         self.selectedEngineID = seed?.preTranslatedEngineID; self.selectedSourceLang = nil; self.selectedTargetLang = seed?.preTranslatedTargetLang
-        self.lastTranslatedSignature = nil
         self.selectedOCREngine = seed?.nonAppleEngine ?? OCRRecognitionConfig.load().engineKind
         if autoTranslate { self.layoutMode = .mergeParagraphs }
 
@@ -197,7 +201,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         transTextView.string = autoTranslate ? L("等待文字识别后立即翻译…") : ""
         qrBannerBox.isHidden = true
         tableCopyButton?.isHidden = true
-        updateStatsLabel()
+        sourceTextDidChange()
         relayoutContent()
 
         ResultWindowKind.ocr.place(win, defaultSize: NSSize(width: 840, height: 520), on: screen)
@@ -230,7 +234,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
             transTextView.string = translated
             lastTranslatedSignature = currentTranslationSignature()
             setStatusBadge("✓ \(seed.preTranslatedProvider ?? L("离线翻译"))", color: MSnipUITheme.success)
-            updateStatsLabel(); relayoutContent()
+            sourceTextDidChange(); relayoutContent()
             attachLiveTextAndBarcodes(for: image, token: token)
             return
         }
@@ -265,8 +269,9 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
             ?? rawNonAppleText.map { nextMode == .mergeParagraphs ? OCRTextFormatter.mergeTranscriptLines($0) : $0 }
         if let nextText {
             textView.string = nextText
-            updateStatsLabel()
+            sourceTextDidChange()
             if isTranslationActive { triggerStreamingTranslation() }
+            else { relayoutContent() }
         }
     }
 
@@ -293,7 +298,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         if output.isEmpty {
             setStatusBadge(fallbackWarning ?? L("未识别到文字或二维码"), color: MSnipUITheme.warning)
             textView.string = ""; transTextView.string = ""; qrBannerBox.isHidden = true
-            updateStatsLabel(); relayoutContent(); return
+            sourceTextDidChange(); relayoutContent(); return
         }
 
         let body = output.formattedText(for: layoutMode)
@@ -318,7 +323,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
             qrBannerBox.isHidden = true
         }
         tableCopyButton?.isHidden = (output.tableResult == nil)
-        updateStatsLabel()
+        sourceTextDidChange()
         relayoutContent()
 
         if isTranslationActive {
@@ -326,9 +331,13 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         }
     }
 
+    func selectedText(in editor: NSTextView) -> String? {
+        let range = editor.selectedRange()
+        return range.length > 0 ? (editor.string as NSString).substring(with: range) : nil
+    }
+
     func copySourceText() {
-        let selectedRange = textView.selectedRange()
-        if selectedRange.length > 0, let sub = (textView.string as NSString?)?.substring(with: selectedRange) {
+        if let sub = selectedText(in: textView) {
             ClipboardAndSave.copyText(sub)
             finishUserCopy(message: L("✓ 已复制选中文本（%@ 字）", sub.count))
             return
@@ -340,8 +349,7 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
 
     func copyTranslationText() -> Bool {
         guard isTranslationActive && !lastTranslationFailed else { return false }
-        let selTrans = transTextView.selectedRange()
-        if selTrans.length > 0, let sub = (transTextView.string as NSString?)?.substring(with: selTrans) {
+        if let sub = selectedText(in: transTextView) {
             ClipboardAndSave.copyText(sub)
             finishUserCopy(message: L("✓ 已复制选中译文（%@ 字）", sub.count))
             return true
@@ -377,13 +385,13 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
         }
     }
 
-    func updateStatsLabel() {
+    func sourceTextDidChange() {
+        if speechPronouncer.activeOwnerID == "source" { speechPronouncer.stop() }
         let s = textView?.string ?? ""
         let lines = s.isEmpty ? 0 : s.components(separatedBy: .newlines).filter { !$0.isEmpty }.count
         let txt = L("%@ 行 · %@ 字", lines, s.count)
         statsLabel?.stringValue = txt
         statsLabel?.toolTip = txt
-        if sourceCard != nil, sourceCard.bounds.width > 0 { layoutSourceCardHeader() }
     }
 
     func windowDidResize(_ notification: Notification) { relayoutContent() }
@@ -420,21 +428,23 @@ final class OCRResultController: NSObject, NSWindowDelegate, NSTextViewDelegate,
     }
 
     func teardownWindowState() {
-        requestToken &+= 1; translationToken &+= 1
+        speechPronouncer.stopAndRelease()
+        resetTranslation()
+        textView?.delegate = nil; transTextView?.delegate = nil
+        sourceSpeakBtn = nil; transSpeakBtn = nil
+        requestToken &+= 1
         pendingAutoCloseWork?.cancel(); pendingAutoCloseWork = nil
-        translationTask?.cancel(); translationTask = nil; visionOCRTask?.cancel(); visionOCRTask = nil
+        visionOCRTask?.cancel(); visionOCRTask = nil
         if let obs = ocrConfigObserver { NotificationCenter.default.removeObserver(obs); ocrConfigObserver = nil }
         if let obs = appearanceObserver { NotificationCenter.default.removeObserver(obs); appearanceObserver = nil }
         activationObservers.forEach { NotificationCenter.default.removeObserver($0) }; activationObservers = []
-        currentCGImage = nil; currentScreen = nil; currentOutput = nil; lastTranslatedSignature = nil
+        currentCGImage = nil; currentScreen = nil; currentOutput = nil
         liveImageView?.clearAll()
         textView?.string = ""; transTextView?.string = ""
         window?.delegate = nil; window?.contentView = nil; window = nil
         liveImageView = nil; textView = nil; transTextView = nil
         leftCard = nil; sourceCard = nil; transCard = nil; retranslateBtn = nil
     }
-
-    func textDidChange(_ notification: Notification) { userEditedManually = true; updateStatsLabel() }
 }
 
 // MARK: - 视图树组装与自适应布局
@@ -610,6 +620,7 @@ extension OCRResultController {
 
         // 4) 右下：独立「译文」卡片（归属语种切换、翻译引擎、重译与快捷复制）
         buildTranslationSubtree(in: root)
+        buildSpeechButtons()
 
         // 5) 极简底部动作条（左：贴原图 + 可选表格；右：可选复制原文 + 主 CTA）
         pinButton = ResultWindowChrome.addPill(L("贴原图到桌面"), symbol: "pin", height: 26, fontSize: 11.5, in: root) { [weak self] in
@@ -627,7 +638,7 @@ extension OCRResultController {
 
         for button in [settingsButton!, themeButton!, pinTopButton!, translateButton!, latexButton!,
                        exactModeButton!, mergeModeButton!, copySourceMiniBtn!, copyTransMiniBtn!,
-                       retranslateBtn!, swapLangBtn!, pinButton!] {
+                       sourceSpeakBtn!, transSpeakBtn!, retranslateBtn!, swapLangBtn!, pinButton!] {
             button.isBorderless = true
         }
         for pill in [ocrEnginePill!, sourceLangPill!, targetLangPill!, enginePill!] { pill.isBorderless = true }
@@ -635,6 +646,7 @@ extension OCRResultController {
 
     func relayoutContent() {
         guard let root = window?.contentView else { return }
+        syncSpeechAvailability()
         let W = root.bounds.width, H = root.bounds.height
         let pad = ResultPaneLayout.padding, cardGap = ResultPaneLayout.cardGap
         let topH = ResultPaneLayout.top, botH = ResultPaneLayout.bottom
@@ -726,14 +738,7 @@ extension OCRResultController {
         let hdrY = H - hdrH
 
         let btnY = round(hdrY + (hdrH - 20) * 0.5)
-        var rx = W - 8
-        copySourceMiniBtn.frame = NSRect(x: rx - 20, y: btnY, width: 20, height: 20)
-        rx = copySourceMiniBtn.frame.minX - ResultControlSpacing.tools
-
-        if !exactModeButton.isHidden {
-            exactModeButton.frame = NSRect(x: rx - 20, y: btnY, width: 20, height: 20)
-            rx = exactModeButton.frame.minX - ResultControlSpacing.tools
-        }
+        var rx = layoutCardTools([copySourceMiniBtn, sourceSpeakBtn, exactModeButton], right: W - 8, y: btnY)
 
         let mergeSz = mergeModeButton.intrinsicContentSize
         mergeModeButton.frame = NSRect(x: rx - mergeSz.width, y: btnY, width: mergeSz.width, height: 20)

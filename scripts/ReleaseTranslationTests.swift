@@ -24,6 +24,7 @@ struct ReleaseTranslationTests {
                 guard all || CommandLine.arguments.contains("--translation") else { exit(0) }
                 try checkConfig()
                 checkSpeechVoices()
+                checkDualPaneSpeech()
                 await checkInputReplacement()
                 if #available(macOS 15.0, *) { try await checkTranslation() }
                 else { print("跳过原生翻译，需 macOS 15+") }
@@ -80,6 +81,70 @@ struct ReleaseTranslationTests {
         }
         if checked > 0 { print("  ✓ 朗读采用系统对应音色（本机可用 \(checked)/4）") }
         else { print("  跳过系统音色比对（没有对应的本机声音）") }
+    }
+
+    /// 离屏核对实际传给朗读器的内容及按钮状态，不播放声音，不访问翻译服务。
+    static func checkDualPaneSpeech() {
+        let pane = OCRResultController()
+        pane.ensureWindowCreated()
+        pane.window?.delegate = nil
+        pane.selectedSourceLang = .en
+        pane.selectedTargetLang = .zhHans
+        pane.textView.string = "🌍 Hello world"
+        pane.transTextView.string = "你好，世界"
+        pane.isTranslationActive = true
+        pane.lastTranslatedSignature = pane.currentTranslationSignature()
+        pane.relayoutContent()
+        guard pane.speechRequest(translation: false)?.text == "🌍 Hello world",
+              pane.speechRequest(translation: true)?.text == "你好，世界",
+              pane.sourceSpeakBtn.isEnabled, pane.transSpeakBtn.isEnabled else { fail("双栏全文朗读不可用") }
+
+        pane.textView.setSelectedRange(NSRange(location: 3, length: 5))
+        pane.transTextView.setSelectedRange(NSRange(location: 3, length: 2))
+        let source = pane.speechRequest(translation: false)
+        let result = pane.speechRequest(translation: true)
+        guard source?.text == "Hello", source?.language == "en", result?.text == "世界",
+              result?.language == "zh-Hans" else { fail("双栏选区或朗读语种串栏") }
+        pane.selectedTargetLang = .autoZhEn
+        guard let automatic = pane.speechRequest(translation: true), automatic.language == nil else { fail("自动互译未按实际译文选音") }
+
+        let line = OCRLineObservation(box: CGRect(x: 0.1, y: 0.3, width: 0.8, height: 0.2), text: "Image selection")
+        pane.liveImageView.applyDocument(LiveTextDocument(observations: [line]), highlightBlocks: false)
+        pane.window?.makeFirstResponder(pane.liveImageView)
+        pane.liveImageView.selectAll(nil)
+        guard pane.speechRequest(translation: false)?.text == line.text,
+              pane.speechRequest(translation: true)?.text == "世界" else { fail("左图划词未局限于原文朗读") }
+        pane.window?.makeFirstResponder(pane.textView)
+        guard pane.speechRequest(translation: false)?.text == "Hello" else { fail("左图旧选区抢占了原文选区") }
+
+        let speaker = pane.speechPronouncer
+        speaker.onStateChanged?("source")
+        guard pane.sourceSpeakBtn.symbolName == "stop.circle", !pane.transSpeakBtn.isToggledOn else { fail("原文朗读状态错误") }
+        speaker.onStateChanged?("translation")
+        guard !pane.sourceSpeakBtn.isToggledOn, pane.transSpeakBtn.accessibilityLabel() == L("停止") else { fail("切换译文未同步朗读状态") }
+        speaker.onStateChanged?(nil)
+        guard pane.transSpeakBtn.symbolName == "speaker.wave.2", !pane.transSpeakBtn.isToggledOn else { fail("朗读结束未复位") }
+
+        pane.lastTranslatedSignature = nil
+        pane.relayoutContent()
+        guard !pane.transSpeakBtn.isEnabled, pane.speechRequest(translation: true) == nil else { fail("未完成的译文可以朗读") }
+        pane.lastTranslationFailed = true
+        pane.transTextView.string = "Error"
+        guard pane.speechRequest(translation: true) == nil else { fail("朗读了翻译错误提示") }
+        pane.applyRecognitionOutput(OCRRecognitionOutput(qrPayloads: ["barcode"], preservedText: "", mergedText: "", tableResult: nil))
+        guard pane.sourceSpeakBtn.isHidden, pane.transSpeakBtn.isHidden,
+              pane.speechRequest(translation: false) == nil else { fail("纯二维码不应出现朗读操作") }
+        pane.toggleTranslationPane()
+        pane.applyRecognitionOutput(OCRRecognitionOutput(qrPayloads: [], preservedText: "Hello\nworld", mergedText: "Hello world", tableResult: nil))
+        pane.textView.string = ""
+        pane.textView.didChangeText()
+        guard !pane.sourceSpeakBtn.isEnabled else { fail("清空原文后仍可朗读") }
+        pane.toggleMergeParagraphs()
+        guard pane.sourceSpeakBtn.isEnabled, !pane.sourceSpeakBtn.isHidden,
+              pane.speechRequest(translation: false)?.text == "Hello world" else { fail("合并段落恢复原文后无法朗读") }
+        pane.teardownWindowState()
+        guard speaker.onStateChanged == nil, speaker.activeOwnerID == nil else { fail("双栏关闭后朗读器未释放") }
+        print("  ✓ 双栏原文、译文及实况划词朗读，切换、占位保护与关窗回收")
     }
 
     /// 使用真正的借用、等待、还原逻辑，所有按键只写入测试数组。

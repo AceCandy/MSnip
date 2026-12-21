@@ -128,11 +128,13 @@ extension OCRResultController {
             let text = alreadyCopied ? L("✓ %@ · %@ · 已复制", out.providerName, elapsed) : "✓ \(out.providerName) · \(elapsed)"
             setStatusBadge(text, color: MSnipUITheme.success)
         }
-        updateStatsLabel(); relayoutContent()
+        sourceTextDidChange(); relayoutContent()
         if isTranslationActive { triggerStreamingTranslation() }
     }
 
     func runSelectedOCREngine(on image: CGImage, token: UInt64) {
+        speechPronouncer.stop()
+        resetTranslation()
         visionOCRTask?.cancel(); visionOCRTask = nil
         if selectedOCREngine != .appleVision {
             let engine = selectedOCREngine
@@ -310,10 +312,97 @@ extension OCRResultController {
             minHeight: 60, font: .systemFont(ofSize: editorFontSize), textColor: ResultTheme.text,
             inset: NSSize(width: 3, height: 8), lineSpacing: 4.5
         )
+        tv.delegate = self
         scroll.documentView = tv; card.addSubview(scroll)
         card.targetTextView = tv
         root.addSubview(card)
         self.transCard = card; self.transScrollView = scroll; self.transTextView = tv
+    }
+
+    // MARK: - 双栏朗读
+
+    func buildSpeechButtons() {
+        sourceSpeakBtn = ResultWindowChrome.addPill(in: sourceCard) { [weak self] in self?.toggleSpeech(translation: false) }
+        transSpeakBtn = ResultWindowChrome.addPill(in: transCard) { [weak self] in self?.toggleSpeech(translation: true) }
+        speechPronouncer.onStateChanged = { [weak self] owner in
+            guard let self else { return }
+            @MainActor func update(_ button: OCRPillButton, active: Bool, label: String) {
+                button.isToggledOn = active
+                button.symbolName = active ? "stop.circle" : "speaker.wave.2"
+                button.toolTip = active ? L("停止") : label
+                button.setAccessibilityLabel(button.toolTip)
+            }
+            update(self.sourceSpeakBtn, active: owner == "source", label: L("朗读原文"))
+            update(self.transSpeakBtn, active: owner == "translation", label: L("朗读译文"))
+        }
+        speechPronouncer.onStateChanged?(nil)
+    }
+
+    // 只有收到完整译文才会有签名，等待提示、流式片段与错误说明不能朗读。
+    private var canSpeakTranslation: Bool {
+        isTranslationActive && lastTranslatedSignature != nil && !lastTranslationFailed && (transTextView.textStorage?.length ?? 0) > 0
+    }
+
+    func syncSpeechAvailability() {
+        let hasSource = (textView.textStorage?.length ?? 0) > 0
+        let qrOnly = !hasSource && !qrBannerBox.isHidden && !canSpeakTranslation
+        func update(_ button: OCRPillButton, enabled: Bool) {
+            if button.isHidden != qrOnly { button.isHidden = qrOnly }
+            if button.isEnabled != enabled {
+                button.isEnabled = enabled
+                button.alphaValue = enabled ? 1 : 0.4
+            }
+        }
+        update(sourceSpeakBtn, enabled: hasSource)
+        update(transSpeakBtn, enabled: canSpeakTranslation)
+    }
+
+    func speechRequest(translation: Bool) -> (text: String, language: String?)? {
+        if translation {
+            guard canSpeakTranslation else { return nil }
+            let target = selectedTargetLang ?? TranslationService.shared.settings.targetLang
+            return (selectedText(in: transTextView) ?? transTextView.string,
+                    SpeechVoiceSelector.resultLanguage(for: target, mode: .translate))
+        }
+        guard !textView.string.isEmpty else { return nil }
+        let imageSelection = window?.firstResponder === liveImageView && liveImageView.hasSelection
+        let text = imageSelection ? liveImageView.selectedText : selectedText(in: textView) ?? textView.string
+        return (text, selectedSourceLang?.rawValue)
+    }
+
+    private func toggleSpeech(translation: Bool) {
+        guard let request = speechRequest(translation: translation) else { return }
+        speechPronouncer.toggleSpeak(text: request.text, ownerID: translation ? "translation" : "source",
+                                     preferredLanguageCode: request.language)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard let editor = notification.object as? NSTextView else { return }
+        if editor === transTextView {
+            stopTranslationSpeech()
+        } else if editor === textView {
+            userEditedManually = true
+            sourceTextDidChange()
+        }
+        let wasHidden = sourceSpeakBtn.isHidden
+        syncSpeechAvailability()
+        if wasHidden != sourceSpeakBtn.isHidden { relayoutContent() }
+        else if editor === textView { layoutSourceCardHeader() }
+    }
+
+    private func stopTranslationSpeech() {
+        if speechPronouncer.activeOwnerID == "translation" { speechPronouncer.stop() }
+    }
+
+    // MARK: - 对照卡片布局与翻译
+
+    func layoutCardTools(_ buttons: [OCRPillButton], right: CGFloat, y: CGFloat) -> CGFloat {
+        var x = right
+        for button in buttons where !button.isHidden {
+            button.frame = NSRect(x: x - 20, y: y, width: 20, height: 20)
+            x = button.frame.minX - ResultControlSpacing.tools
+        }
+        return x
     }
 
     func layoutTranslationCardContent() {
@@ -326,8 +415,7 @@ extension OCRResultController {
 
         let btnY = round(hdrY + (hdrH - 20) * 0.5)
         let gap = ResultControlSpacing.tools
-        copyTransMiniBtn.frame = NSRect(x: W - 8 - 20, y: btnY, width: 20, height: 20)
-        retranslateBtn.frame = NSRect(x: copyTransMiniBtn.frame.minX - gap - 20, y: btnY, width: 20, height: 20)
+        let toolsLeft = layoutCardTools([copyTransMiniBtn, transSpeakBtn, retranslateBtn], right: W - 8, y: btnY)
 
         let font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
         let srcTitle = sourceLangPill.customDisplayTitle ?? ""
@@ -340,9 +428,9 @@ extension OCRResultController {
         let groupW = srcW + dstW + swapW + gap * 2 + ResultControlSpacing.actions
 
         // 先让出装饰图标。长语种组合再单独占一行，避免引擎名挤掉语言选择器。
-        let space = retranslateBtn.frame.minX - gap - transHeaderLabel.frame.maxX - 8 - groupW
+        let space = toolsLeft - transHeaderLabel.frame.maxX - 8 - groupW
         let wrapped = desiredEngineW - 16 > space
-        let availRight = wrapped ? W - 8 : retranslateBtn.frame.minX - gap
+        let availRight = wrapped ? W - 8 : toolsLeft
         let available = wrapped ? availRight - 8 - groupW : space
         let showIcon = desiredEngineW <= available
         enginePill.symbolName = showIcon ? "cpu" : nil
@@ -403,6 +491,7 @@ extension OCRResultController {
 
     func toggleTranslationPane() {
         isTranslationActive.toggle()
+        if !isTranslationActive { stopTranslationSpeech() }
         syncTranslationMode()
         relayoutContent()
         if isTranslationActive {
@@ -416,19 +505,25 @@ extension OCRResultController {
         }
     }
 
+    func resetTranslation() {
+        stopTranslationSpeech()
+        translationTask?.cancel(); translationTask = nil; translationToken &+= 1
+        lastTranslatedSignature = nil
+    }
+
     func triggerStreamingTranslation() {
         guard isTranslationActive else { return }
+        resetTranslation()
         let source = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else {
             transTextView.string = L("等待识别原文…")
+            relayoutContent()
             return
         }
 
-        translationTask?.cancel(); translationToken &+= 1
         let tToken = translationToken
         let requestSig = currentTranslationSignature()
         lastTranslationFailed = false
-        lastTranslatedSignature = nil
         transTextView.string = L("正在翻译…")
         setStatusBadge(L("正在请求翻译…"), color: MSnipUITheme.accent)
         relayoutContent()
@@ -473,6 +568,7 @@ extension OCRResultController {
     func debugPrepareForAudit(withTranslation: Bool, sampleImage: CGImage?) {
         ensureWindowCreated()
         isTranslationActive = withTranslation
+        lastTranslatedSignature = withTranslation ? "sample" : nil
         layoutMode = withTranslation ? .mergeParagraphs : .preserveLines
         selectedOCREngine = .appleVision
         mergeModeButton.isToggledOn = (layoutMode == .mergeParagraphs)
@@ -498,7 +594,7 @@ extension OCRResultController {
             transTextView.string = ""
             setStatusBadge(L("✓ 识别完成 · %@ 字", textView.string.count), color: MSnipUITheme.success)
         }
-        updateStatsLabel()
+        sourceTextDidChange()
         relayoutContent()
     }
     #endif
