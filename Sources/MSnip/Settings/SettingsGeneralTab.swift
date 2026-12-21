@@ -5,20 +5,13 @@ import MSnipCore
 /// 通用设置页控件盒
 @MainActor
 final class GeneralModeControls {
-    var exportFmtPill: GeekDropdownPill?
-    var export1xSwitch: GeekToggleSwitch?
-    var terminalAdaptSwitch: GeekToggleSwitch?
-    var appearanceSegment: GeekSegmentControl?
-    var surfaceStyleSegment: GeekSegmentControl?
-    var languagePill: GeekDropdownPill?
-    var themeToggleBtn: GeekButton?
-    var gifPresetSegment: GeekSegmentControl?
-    var mp4ResSegment: GeekSegmentControl?
-    var mp4FpsSegment: GeekSegmentControl?
-    var mp4AudioModeSegment: GeekSegmentControl?
-    var recordCursorSwitch: GeekToggleSwitch?
-    var recordAudioSwitch: GeekToggleSwitch?
-    var recordMicSwitch: GeekToggleSwitch?
+    var exportFmtPill: GeekDropdownPill?; var export1xSwitch: GeekToggleSwitch?; var terminalAdaptSwitch: GeekToggleSwitch?
+    var appearanceSegment: GeekSegmentControl?; var surfaceStyleSegment: GeekSegmentControl?
+    var languagePill: GeekDropdownPill?; var themeToggleBtn: GeekButton?
+    var gifPresetSegment: GeekSegmentControl?; var mp4ResSegment: GeekSegmentControl?
+    var mp4FpsSegment: GeekSegmentControl?; var mp4AudioModeSegment: GeekSegmentControl?
+    var recordCursorSwitch: GeekToggleSwitch?; var recordAudioSwitch: GeekToggleSwitch?; var recordMicSwitch: GeekToggleSwitch?
+    var recCard: GeekCardView?; var mp4AudioModeRow: GeekFlippedView?; var belowRecContainer: GeekFlippedView?
     var extra = GeneralExtraControls()
 }
 
@@ -228,7 +221,7 @@ extension TranslationSettingsWindow {
         parent.addSubview(lbl)
     }
 
-    @inline(never) func addRowLabel(_ text: String, y: CGFloat, height: CGFloat, in card: GeekCardView, toolTip: String? = nil) {
+    @inline(never) func addRowLabel(_ text: String, y: CGFloat, height: CGFloat, in card: NSView, toolTip: String? = nil) {
         let lbl = NSTextField.msnipLabel(text, size: 13.5, color: GeekTheme.inkPrimary); lbl.sizeToFit()
         lbl.toolTip = toolTip
         GeekTheme.placeCentered(lbl, x: 16, width: lbl.frame.width + 6, centerY: y + height * 0.5)
@@ -420,8 +413,9 @@ extension TranslationSettingsWindow {
     func appendRecordingAndBackupCards(in content: GeekFlippedView, startY: CGFloat, cardX: CGFloat, cardW: CGFloat) -> CGFloat {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, segH: CGFloat = 28, segY: CGFloat = 8, sectionGap: CGFloat = 20
 
-        // 1) 录屏参数（7 行）
+        // 1) 录屏参数（默认 6 行，同时开启系统音频与麦克风时展开第 7 行「MP4 双路音频」）
         let recCard = makeSettingsCard(title: L("录屏参数"), rows: 7, y: startY, cardX: cardX, cardW: cardW, in: content)
+        modeControls.recCard = recCard
 
         modeControls.gifPresetSegment = addSegmentRow(
             L("GIF 清晰度与帧率"), row: 0, width: 276,
@@ -511,18 +505,27 @@ extension TranslationSettingsWindow {
                 }
             }
         }
-        modeControls.mp4AudioModeSegment = addSegmentRow(
-            L("MP4 双路音频"), row: 6, width: 276, items: MP4AudioTrackMode.allCases.map(\.title), selectedIndex: 0,
-            tip: L("仅同时开启系统音频与麦克风时生效。混音单轨（推荐）：录完自动将两路合为一条立体声轨，微信、IINA 与网页播放器均可同时听见双路声音（建议佩戴耳机避免外放回声）；独立双轨：保留原分轨便于剪映、Final Cut Pro 等后期分别调音"), in: recCard
-        ) { [weak self] idx in
+        let dualRow = GeekFlippedView(frame: NSRect(x: 0, y: rowH * 6, width: cardW, height: rowH))
+        dualRow.autoresizingMask = [.width]
+        let dualDiv = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
+        dualDiv.autoresizingMask = [.width]; dualRow.addSubview(dualDiv)
+        let dualTip = L("仅同时开启系统音频与麦克风时生效。混音单轨（推荐）：录完自动将两路合为一条立体声轨，微信、IINA 与网页播放器均可同时听见双路声音（建议佩戴耳机避免外放回声）；独立双轨：保留原分轨便于剪映、Final Cut Pro 等后期分别调音")
+        addRowLabel(L("MP4 双路音频"), y: 0, height: rowH, in: dualRow, toolTip: dualTip)
+        let dualSeg = GeekSegmentControl(items: MP4AudioTrackMode.allCases.map(\.title), selectedIndex: 0)
+        dualSeg.toolTip = dualTip; dualSeg.frame = NSRect(x: cardW - insetX - 276, y: segY, width: 276, height: segH)
+        dualSeg.autoresizingMask = [.minXMargin]
+        dualSeg.onSelect = { [weak self] idx in
             let modes = MP4AudioTrackMode.allCases
             guard modes.indices.contains(idx) else { return }
             self?.onAppConfigMutated? { $0.recordingOptions.mp4AudioTrackMode = modes[idx] }
         }
+        dualRow.addSubview(dualSeg); recCard.addSubview(dualRow)
+        modeControls.mp4AudioModeRow = dualRow; modeControls.mp4AudioModeSegment = dualSeg
 
-        // 2) 命名、贴图与反馈（7 行，右侧 276pt 统一圆角控件列对齐 + 文件名实时预览）
-        let yMid = recCard.frame.maxY + sectionGap
-        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 7, y: yMid, cardX: cardX, cardW: cardW, in: content)
+        // 2) 命名、贴图与反馈（装入容器随「MP4 双路音频」展开/收起平滑联动）
+        let below = GeekFlippedView(frame: NSRect(x: 0, y: recCard.frame.maxY + sectionGap, width: content.bounds.width, height: 10))
+        below.autoresizingMask = [.width]; content.addSubview(below); modeControls.belowRecContainer = below
+        let extCard = makeSettingsCard(title: L("命名、贴图与反馈"), rows: 7, y: 0, cardX: cardX, cardW: cardW, in: below)
 
         let rightColW: CGFloat = 276
         let rightColX = cardW - insetX - rightColW
@@ -598,15 +601,8 @@ extension TranslationSettingsWindow {
 
         let histTip = L("最多保留的历史截图张数（0–200），设为 0 不保留并清空")
         modeControls.extra.historyLimitStepper = addGeneralNumericStepperRow(
-            L("保留历史截图数量"),
-            row: 5,
-            width: stepperW,
-            unit: L("张"),
-            tip: histTip,
-            inputHint: L("输入 0–200，回车或失焦保存"),
-            minusLabel: L("减少历史截图数量"),
-            plusLabel: L("增加历史截图数量"),
-            in: extCard,
+            L("保留历史截图数量"), row: 5, width: stepperW, unit: L("张"), tip: histTip,
+            inputHint: L("输入 0–200，回车或失焦保存"), minusLabel: L("减少历史截图数量"), plusLabel: L("增加历史截图数量"), in: extCard,
             onStep: { [weak self] delta in self?.stepHistoryLimit(delta) },
             onCommitRaw: { [weak self] raw in
                 let fb = self?.appConfigProvider?().captureHistoryLimit ?? CaptureHistoryLimitPolicy.defaultLimit
@@ -616,15 +612,8 @@ extension TranslationSettingsWindow {
 
         let toastTip = L("底部轻提示停留秒数（0–30），设为 0 仅静音日常提示，错误与权限提醒仍保留")
         modeControls.extra.toastDurationStepper = addGeneralNumericStepperRow(
-            L("通知停留时间"),
-            row: 6,
-            width: stepperW,
-            unit: L("秒"),
-            tip: toastTip,
-            inputHint: L("输入 0–30（支持小数如 1.5），回车或失焦保存"),
-            minusLabel: L("减少通知停留时间"),
-            plusLabel: L("增加通知停留时间"),
-            in: extCard,
+            L("通知停留时间"), row: 6, width: stepperW, unit: L("秒"), tip: toastTip,
+            inputHint: L("输入 0–30（支持小数如 1.5），回车或失焦保存"), minusLabel: L("减少通知停留时间"), plusLabel: L("增加通知停留时间"), in: extCard,
             onStep: { [weak self] delta in self?.stepToastDuration(delta) },
             onCommitRaw: { [weak self] raw in
                 let fb = self?.appConfigProvider?().toastDurationSeconds ?? ToastDurationPolicy.defaultSeconds
@@ -634,7 +623,7 @@ extension TranslationSettingsWindow {
 
         // 3) 配置与诊断（2 行，4 枚按钮等宽排成严格 2×2 网格）
         let y2 = extCard.frame.maxY + sectionGap
-        let bakCard = makeSettingsCard(title: L("配置与诊断"), rows: 2, y: y2, cardX: cardX, cardW: cardW, in: content)
+        let bakCard = makeSettingsCard(title: L("配置与诊断"), rows: 2, y: y2, cardX: cardX, cardW: cardW, in: below)
 
         let exportBtn = GeekButton(title: L("导出配置"), style: .subtle)
         let importBtn = GeekButton(title: L("导入配置"), style: .subtle)
@@ -677,12 +666,21 @@ extension TranslationSettingsWindow {
             ToastHUD.show(message: L("✓ 已复制诊断信息（含最近日志）到剪贴板"))
         }
 
-        return bakCard.frame.maxY
+        below.frame.size.height = bakCard.frame.maxY
+        syncDualAudioModeControlAlpha()
+        return below.frame.maxY
     }
 
     private func syncDualAudioModeControlAlpha() {
         let dualOn = (modeControls.recordAudioSwitch?.isOn ?? false) && (modeControls.recordMicSwitch?.isOn ?? false)
-        modeControls.mp4AudioModeSegment?.alphaValue = dualOn ? 1.0 : 0.55
+        guard let recCard = modeControls.recCard, let row = modeControls.mp4AudioModeRow,
+              let below = modeControls.belowRecContainer, let content = recCard.superview else { return }
+        row.isHidden = !dualOn
+        let newH: CGFloat = 44 * (dualOn ? 7 : 6)
+        guard abs(recCard.frame.height - newH) > 0.5 else { return }
+        recCard.frame.size.height = newH; recCard.needsDisplay = true
+        below.frame.origin.y = recCard.frame.maxY + 20
+        content.frame.size.height = below.frame.maxY + 24
     }
 
     private func updateFilenamePreview() {
