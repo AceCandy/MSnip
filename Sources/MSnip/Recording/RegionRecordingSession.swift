@@ -133,9 +133,9 @@ final class RegionRecordingSession {
         var activeOptions = recordingOptions
         let wantMic = (fmt == .mp4 && recordingOptions.captureMicrophone && MicrophoneCapture.isAuthorized)
         activeOptions.captureMicrophone = wantMic
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MSnipClips", isDirectory: true)
+        let dir = TemporaryMedia.recordings.directory()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        pruneStaleTempClips(in: dir)
+        ClipboardAndSave.scheduleMediaCleanup(atLaunch: false)
         let stamp = Int(Date().timeIntervalSince1970 * 1000)
         let outURL = dir.appendingPathComponent("MSnip-\(stamp).\(fmt.rawValue)")
 
@@ -452,8 +452,9 @@ extension RegionRecordingSession {
     func quickSaveMedia(tempURL: URL, format: RecordingFormat) -> URL? {
         let dirURL = ClipboardAndSave.resolveQuickSaveDirectory(preferred: saveDirHint)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        let dst = dirURL.appendingPathComponent("MSnip-\(df.string(from: Date())).\(format.rawValue)")
+        let name = SaveFilenameTemplate.render(template: SaveFilenameTemplate.defaultTemplate,
+                                               fileExtension: format.rawValue, appendMillisIfNoMillis: true)
+        let dst = dirURL.appendingPathComponent(name)
         do {
             try FileManager.default.moveItem(at: tempURL, to: dst)
         } catch {
@@ -470,8 +471,8 @@ extension RegionRecordingSession {
 
     static func promptSaveMedia(tempURL: URL, format: RecordingFormat, preferred: String?) -> URL? {
         let panel = NSSavePanel()
-        let df = DateFormatter(); df.dateFormat = "yyyyMMdd-HHmmss"
-        panel.nameFieldStringValue = "MSnip-\(df.string(from: Date())).\(format.rawValue)"
+        panel.nameFieldStringValue = SaveFilenameTemplate.render(template: SaveFilenameTemplate.defaultTemplate,
+                                                                fileExtension: format.rawValue)
         panel.allowedContentTypes = [format == .gif ? .gif : .mpeg4Movie]
         panel.canCreateDirectories = true
         panel.level = .modalPanel

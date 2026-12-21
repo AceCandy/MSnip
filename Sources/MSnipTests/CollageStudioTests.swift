@@ -66,10 +66,14 @@ func testCollageAlignmentAndAspectRatios() {
     }
 
     if let pngData = ClipboardImagePromise.encodePNG(cgImage: small, scaleFactor: 2.0) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
         let box = ClipboardFileBox()
-        let url = box.materializeURL(pngData: pngData)
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in _ = box.materializeURL(pngData: pngData, in: root) }
+        let url = box.materializeURL(pngData: pngData, in: root)
         check(url != nil && FileManager.default.fileExists(atPath: url!.path), "ClipboardFileBox 应支持由已压缩 PNG Data 直接落盘复用")
-        if let url { try? FileManager.default.removeItem(at: url) }
+        let files = try? FileManager.default.contentsOfDirectory(atPath: TemporaryMedia.clipboard.directory(in: root).path)
+        check(files?.count == 1 && files?.first == url?.lastPathComponent, "多路并发索取路径时只保留一份临时 PNG")
     } else {
         check(false, "encodePNG 不应失败")
     }

@@ -68,6 +68,54 @@ enum ReleaseRecordingTests {
         print("  ✓ 倒计时 Esc 返回、× 直接取消、回车和小键盘 Enter 立即开始")
     }
 
+    private static func checkCleanup(in root: URL, suite: String, board: NSPasteboard) throws {
+        final class FilePromise: NSObject, NSPasteboardItemDataProvider {
+            var requested = false
+            func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+                requested = true
+            }
+        }
+        let fm = FileManager.default
+        let defaults = UserDefaults(suiteName: suite)!
+        func sample(_ type: TemporaryMedia, _ name: String) throws -> URL {
+            let folder = type.directory(in: root)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(name)
+            try Data([1]).write(to: url)
+            return url
+        }
+        func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
+        func prune(after hours: Int, launch: Bool) {
+            ClipboardAndSave.pruneTemporaryMedia(in: root, atLaunch: launch, board: board,
+                defaults: UserDefaults(suiteName: suite)!, now: Date(timeIntervalSinceNow: Double(hours * 3600)))
+        }
+        let original = try sample(.recordings, "MSnip-1700000000000.mp4")
+        let edited = try sample(.recordings, "MSnip-edit-1700000000001.gif")
+        let terminal = try sample(.clipboard, "MSnip-20261221-110000-100.png")
+        let dragged = try sample(.drag, "MSnip-Preview-110000-200.png")
+        prune(after: 3, launch: false)
+        guard exists(original), exists(edited), exists(terminal), exists(dragged)
+        else { ReleaseTranslationTests.fail("新录屏不应清理 3 小时的旧视频或扫描其他目录") }
+        ClipboardAndSave.copyMediaFileToClipboard(fileURL: original, board: board, defaults: defaults, root: root)
+        let count = board.changeCount
+        prune(after: 25, launch: true)
+        guard board.changeCount == count, board.types?.contains(.fileURL) == true,
+              exists(original), !exists(edited), !exists(terminal), !exists(dragged)
+        else { ReleaseTranslationTests.fail("启动清理应保留剪贴板中的录屏，回收其他过期临时文件") }
+        let promise = FilePromise(), item = NSPasteboardItem()
+        item.setDataProvider(promise, forTypes: [.fileURL, .string])
+        board.clearContents()
+        board.writeObjects([item])
+        prune(after: 26, launch: false)
+        guard exists(original), !promise.requested else { ReleaseTranslationTests.fail("清理不能读取其他应用的文件或文字") }
+        board.clearContents()
+        board.setString("text", forType: .string)
+        prune(after: 26, launch: false)
+        guard !exists(original), board.string(forType: .string) == "text"
+        else { ReleaseTranslationTests.fail("剪贴板变化后应回收已过期录屏，保留新内容") }
+        print("  ✓ 启动清理、24 小时录屏保留、剪贴板文件保护及再次回收")
+    }
+
     static func run() async throws {
         checkPreRecordControls()
         let config = try JSONDecoder().decode(AppConfig.self, from: Data("""
@@ -84,6 +132,9 @@ enum ReleaseRecordingTests {
         let root = fm.temporaryDirectory.appendingPathComponent("MSnipRecordingTests-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try checkCleanup(in: root, suite: suite, board: board)
         let saveDir = root.appendingPathComponent("saved", isDirectory: true)
         let recovery = root.appendingPathComponent("recovery", isDirectory: true)
         let blocked = root.appendingPathComponent("not-a-directory")
@@ -95,9 +146,14 @@ enum ReleaseRecordingTests {
 
         func record(_ format: RecordingFormat, reason: RecordingAutoStopReason?, failSave: Bool = false,
                     failRecovery: Bool = false) async throws {
-            let temp = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let sandbox = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let temp = TemporaryMedia.recordings.directory(in: sandbox)
             try fm.createDirectory(at: temp, withIntermediateDirectories: true)
-            let source = temp.appendingPathComponent("MSnip-\(UUID().uuidString).\(format.rawValue)")
+            let source = temp.appendingPathComponent("MSnip-1700000000001.\(format.rawValue)")
+            func prune() {
+                ClipboardAndSave.pruneTemporaryMedia(in: sandbox, atLaunch: true, board: board,
+                    defaults: UserDefaults(suiteName: suite)!, now: Date(timeIntervalSinceNow: 90000))
+            }
             let session = RegionRecordingSession(recoveryDirectory: failRecovery ? blocked : recovery, recoveryDefaults: defaults)
             session.controlBar.format = format
             session.controlBar.isRecording = true
@@ -137,16 +193,16 @@ enum ReleaseRecordingTests {
                 guard destination == .recovered, notice == expected,
                       url.deletingLastPathComponent().path == (failRecovery ? temp : recovery).path
                 else { ReleaseTranslationTests.fail("自动保存失败必须报告恢复路径") }
-                let stale = temp.appendingPathComponent("MSnip-old.mp4")
+                let stale = temp.appendingPathComponent("MSnip-1700000000002.mp4")
                 let unrelated = temp.appendingPathComponent("keep.txt")
                 try Data([1]).write(to: stale)
                 try Data([2]).write(to: unrelated)
-                let next = RegionRecordingSession(recoveryDirectory: recovery, recoveryDefaults: UserDefaults(suiteName: suite)!)
-                next.pruneStaleTempClips(in: temp, maxAgeSeconds: -1)
+                prune()
                 guard !fm.fileExists(atPath: stale.path), fm.fileExists(atPath: unrelated.path), try Data(contentsOf: blocked) == Data([42])
                 else { ReleaseTranslationTests.fail("清理旧文件或保护原有文件") }
             } else {
                 guard destination == .saved, url.deletingLastPathComponent().path == saveDir.path,
+                      url.lastPathComponent.range(of: #"^MSnip-[0-9]{8}-[0-9]{6}-[0-9]{3}\.(gif|mp4)\z"#, options: .regularExpression) != nil,
                       notice == reason?.savedNotice(for: format), reason == nil || notice?.contains(format.badgeTitle) == true
                 else { ReleaseTranslationTests.fail("手动快存或自动保存格式提示") }
             }
@@ -154,9 +210,9 @@ enum ReleaseRecordingTests {
             else { ReleaseTranslationTests.fail("交付的 \(format.badgeTitle) 无法解码") }
             if failRecovery {
                 try fm.moveItem(at: url, to: saveDir.appendingPathComponent(url.lastPathComponent))
-                session.pruneStaleTempClips(in: temp, maxAgeSeconds: -1)
+                prune()
                 try Data([1]).write(to: url)
-                session.pruneStaleTempClips(in: temp, maxAgeSeconds: -1)
+                prune()
                 guard !fm.fileExists(atPath: url.path) else { ReleaseTranslationTests.fail("已移走的录屏仍被标记为待恢复") }
             }
         }

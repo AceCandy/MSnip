@@ -129,6 +129,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         setupStatusBar()
         setupCallbacks()
         setupShelfAndRemoteIPC()
+        ClipboardAndSave.scheduleMediaCleanup(atLaunch: true)
         setupUpdateChecker()
         setupVisionModelPreparation()
         let launchCommand = MSnipLaunchCommand.parse(arguments: CommandLine.arguments)

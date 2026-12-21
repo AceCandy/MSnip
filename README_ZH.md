@@ -284,6 +284,15 @@ bash scripts/install.sh --rebuild
 
 </details>
 
+<details>
+<summary><strong>复制的录屏和截图会一直保留吗？</strong></summary>
+
+录屏点「复制」后，剪贴板和暂存架引用同一份临时 GIF 或 MP4。MSnip 启动或开始录屏时，会清理超过 24 小时的临时录屏，跳过剪贴板仍在使用的文件和自动保存失败的原片。需要长期保留的录屏请点「保存」或「另存为」。
+
+截图按「最近截图」的张数保留。终端粘贴路径或拖放时按需生成的临时 PNG，超过 2 小时后会在启动或下次生成同类文件时清理。
+
+</details>
+
 <a id="selection-button-help"></a>
 <details>
 <summary><strong>为什么有些网页或应用选了字，划词工具条却没出现？</strong></summary>

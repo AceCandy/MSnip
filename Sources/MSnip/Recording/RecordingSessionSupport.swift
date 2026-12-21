@@ -151,8 +151,6 @@ extension RegionRecordingSession {
         complete(url, .copied)
     }
 
-    private static let retainedClipsKey = "MSnipRetainedTemporaryRecordings"
-
     private func recoverRecording(_ url: URL) -> URL {
         let fm = FileManager.default
         let target = recoveryDirectory.appendingPathComponent(url.lastPathComponent)
@@ -163,29 +161,8 @@ extension RegionRecordingSession {
         } catch {
             MSnipLog.warning(.recording, "Cannot move recording into recovery folder", error: error)
             // 原目录也可能无法改名。只记下程序生成的文件名，重启后清理时仍跳过原片。
-            var retained = recoveryDefaults.stringArray(forKey: Self.retainedClipsKey) ?? []
-            retained.append(url.lastPathComponent)
-            recoveryDefaults.set(retained, forKey: Self.retainedClipsKey)
+            ClipboardAndSave.retainTemporaryRecording(url, defaults: recoveryDefaults)
             return url
-        }
-    }
-
-    /// 清理超过 2 小时的历史临时录屏文件，避免仅复制不另存的 GIF/MP4 长期堆积
-    func pruneStaleTempClips(in dir: URL, maxAgeSeconds: TimeInterval = 7200) {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey]) else {
-            return
-        }
-        let retained = recoveryDefaults.stringArray(forKey: Self.retainedClipsKey) ?? []
-        let remaining = retained.filter { name in urls.contains { $0.lastPathComponent == name } }
-        if remaining.count != retained.count { recoveryDefaults.set(remaining, forKey: Self.retainedClipsKey) }
-        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
-        for url in urls {
-            let name = url.lastPathComponent
-            guard name.hasPrefix("MSnip-") || name.hasPrefix(".msnip-"), !remaining.contains(name),
-                  let file = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
-                  file.isRegularFile == true, let mtime = file.contentModificationDate, mtime < cutoff else { continue }
-            try? fm.removeItem(at: url)
         }
     }
 
@@ -267,7 +244,12 @@ extension AppController {
                           notice: String? = nil) {
         shelfController.recordMediaFile(url)
         if destination == .saved {
-            config.recordSaveDirectory(url.deletingLastPathComponent().path)
+            let dir = url.deletingLastPathComponent()
+            // 即使用户在另存时选回了原来的临时文件，已确认保存的录屏也不应过期。
+            if dir.standardizedFileURL.path == TemporaryMedia.recordings.directory().standardizedFileURL.path {
+                ClipboardAndSave.retainTemporaryRecording(url, defaults: .standard)
+            }
+            config.recordSaveDirectory(dir.path)
             config.save()
         }
         let copied = destination == .copied

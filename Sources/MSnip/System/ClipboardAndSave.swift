@@ -90,40 +90,74 @@ enum ClipboardAndSave {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: bringFinderFront)
     }
 
-    /// 将本地媒体文件（如录制的 `.gif` / `.mp4`）写入剪贴板，支持直接粘贴到微信/飞书/Slack/Finder
+    private static let copiedRecordingKey = "MSnipCopiedTemporaryRecording"
+    private static let retainedClipsKey = "MSnipRetainedTemporaryRecordings"
+    private static let recoveryLock = NSLock()
+
     static func copyMediaFileToClipboard(fileURL: URL) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([fileURL as NSURL])
+        copyMediaFileToClipboard(fileURL: fileURL, board: .general, defaults: .standard, root: FileManager.default.temporaryDirectory)
+    }
+
+    /// 只记录本程序生成的临时录屏文件名和剪贴板序号，重启后仍可保护同一次复制。
+    static func copyMediaFileToClipboard(fileURL: URL, board: NSPasteboard, defaults: UserDefaults, root: URL) {
+        let count = board.clearContents()
+        guard board.writeObjects([fileURL as NSURL]), board.changeCount == count,
+              fileURL.deletingLastPathComponent().standardizedFileURL.path == TemporaryMedia.recordings.directory(in: root).standardizedFileURL.path
+        else { return }
+        defaults.set([String(count), fileURL.lastPathComponent], forKey: copiedRecordingKey)
+    }
+
+    static func retainTemporaryRecording(_ url: URL, defaults: UserDefaults) {
+        recoveryLock.lock(); defer { recoveryLock.unlock() }
+        var names = defaults.stringArray(forKey: retainedClipsKey) ?? []
+        names.append(url.lastPathComponent)
+        defaults.set(names, forKey: retainedClipsKey)
+    }
+
+    static func scheduleMediaCleanup(atLaunch: Bool) {
+        DispatchQueue.global(qos: .utility).async {
+            pruneTemporaryMedia(in: FileManager.default.temporaryDirectory, atLaunch: atLaunch,
+                                board: .general, defaults: .standard)
+        }
+    }
+
+    static func pruneTemporaryMedia(in root: URL, atLaunch: Bool, board: NSPasteboard, defaults: UserDefaults,
+                                    now: Date = Date()) {
+        // 只看序号和格式，不向其他应用索取剪贴板内容，也不会触发延迟生成 PNG。
+        let count = board.changeCount
+        guard let types = board.types else { return }
+        let copied: String?
+        if types.contains(.fileURL) {
+            // 无法确定其他应用复制的是哪个文件，留到剪贴板变化后的下一次清理。
+            guard let receipt = defaults.stringArray(forKey: copiedRecordingKey),
+                  receipt.count == 2, receipt[0] == String(count) else { return }
+            copied = receipt[1]
+        } else { copied = nil }
+        // 成功列出目录后再更新恢复名单。扫描期间新增的恢复记录不能被旧快照覆盖。
+        let retained = defaults.stringArray(forKey: retainedClipsKey) ?? []
+        func protected(_ files: [String]) -> [String] {
+            var remaining = retained.filter { files.contains($0) }
+            if remaining.count != retained.count {
+                recoveryLock.lock(); defer { recoveryLock.unlock() }
+                if defaults.stringArray(forKey: retainedClipsKey) == retained {
+                    defaults.set(remaining, forKey: retainedClipsKey)
+                }
+            }
+            if let copied { remaining.append(copied) }
+            return remaining
+        }
+        func unchanged() -> Bool { board.changeCount == count }
+        TemporaryMedia.recordings.prune(in: root, now: now, keeping: protected, canDelete: unchanged)
+        if atLaunch {
+            TemporaryMedia.clipboard.prune(in: root, now: now, canDelete: unchanged)
+            TemporaryMedia.drag.prune(in: root, now: now, canDelete: unchanged)
+        }
     }
 
     /// 生成供贴图拖拽直投外部应用（微信/飞书/浏览器/Finder）的临时高清 PNG 文件（自动清理超过 2 小时的旧临时项）
     static func writeTempPNGFile(cgImage: CGImage, scaleFactor: CGFloat, prefix: String = "MSnip-Pin") -> URL? {
         guard let pngData = encodePNG(cgImage: cgImage, scaleFactor: scaleFactor) else { return nil }
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("MSnipDrag", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        if let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
-            let cutoff = Date().addingTimeInterval(-7200)
-            for u in urls {
-                if let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                   mtime < cutoff {
-                    try? fm.removeItem(at: u)
-                }
-            }
-        }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HHmmss-SSS"
-        let outURL = dir.appendingPathComponent("\(prefix)-\(formatter.string(from: Date())).png")
-        do {
-            try pngData.write(to: outURL, options: .atomic)
-            return outURL
-        } catch {
-            MSnipLog.error(.export, "Writing temporary PNG failed", error: error)
-            return nil
-        }
+        return TemporaryMedia.writePNG(pngData, prefix: prefix)
     }
 
     /// 从剪贴板读取图片（用于桌面按 `⌘2` 触发剪贴板贴图）

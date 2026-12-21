@@ -283,6 +283,15 @@ Recent Screenshots keeps the last 15 captures by default. You can add up to 24 i
 
 </details>
 
+<details>
+<summary><strong>How long does MSnip keep copied recordings and screenshots?</strong></summary>
+
+When you copy a recording, the clipboard and the Shelf refer to the same temporary GIF or MP4. At launch and when you start a recording, MSnip removes temporary recordings older than 24 hours. It skips files still on the clipboard and originals that failed to autosave. Choose **Save** or **Save As** to keep a recording long term.
+
+Recent Screenshots uses a count limit. Temporary PNGs created for terminal paths or drag and drop are cleaned up after two hours, at launch or when MSnip creates another file of the same kind.
+
+</details>
+
 <a id="selection-button-help"></a>
 <details>
 <summary><strong>Why doesn’t the selection action bar appear in some apps or webpages?</strong></summary>

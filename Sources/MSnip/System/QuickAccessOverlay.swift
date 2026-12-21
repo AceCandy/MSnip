@@ -187,7 +187,7 @@ final class QuickAccessOverlayController {
             ClipboardAndSave.copyToClipboard(cgImage: img, scaleFactor: scale)
             ToastHUD.show(message: L("✓ 已再次复制截图到剪贴板"))
         case .mediaFile(let url, let fmt):
-            let pb = NSPasteboard.general; pb.clearContents(); pb.writeObjects([url as NSURL])
+            ClipboardAndSave.copyMediaFileToClipboard(fileURL: url)
             ToastHUD.show(message: L("✓ 已复制 %@ 文件到剪贴板", fmt.badgeTitle))
         }
     }
@@ -224,7 +224,7 @@ final class QuickAccessOverlayController {
             switch action {
             case .revealFile: ClipboardAndSave.revealInFinder(url)
             case .copyFile:
-                let pb = NSPasteboard.general; pb.clearContents(); pb.writeObjects([url as NSURL])
+                ClipboardAndSave.copyMediaFileToClipboard(fileURL: url)
                 ToastHUD.show(message: L("✓ 已复制 %@ 文件", fmt.badgeTitle))
             default: break
             }

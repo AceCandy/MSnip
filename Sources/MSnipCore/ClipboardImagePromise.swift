@@ -261,47 +261,15 @@ public final class ClipboardFileBox: @unchecked Sendable {
     }
 
     public func materializeURL(pngData: Data) -> URL? {
-        lock.lock()
-        if let existing = cachedURL, FileManager.default.fileExists(atPath: existing.path) {
-            lock.unlock()
-            return existing
-        }
-        lock.unlock()
-
-        let fm = FileManager.default
-        // 使用系统临时目录（macOS 下为 /var/folders/.../T/，无论用户名是否含空格均无空格）
-        let dir = fm.temporaryDirectory.appendingPathComponent("MSnipClipboard", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        pruneStaleFiles(in: dir)
-
-        let df = DateFormatter()
-        df.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        let outURL = dir.appendingPathComponent("MSnip-\(df.string(from: Date())).png")
-        do {
-            try pngData.write(to: outURL, options: .atomic)
-        } catch {
-            MSnipLog.error(.export, "Clipboard promise PNG write failed", error: error)
-            return nil
-        }
-
-        lock.lock()
-        cachedURL = outURL
-        lock.unlock()
-        return outURL
+        materializeURL(pngData: pngData, in: FileManager.default.temporaryDirectory)
     }
 
-    private func pruneStaleFiles(in dir: URL, maxAgeSeconds: TimeInterval = 7200) {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return
-        }
-        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
-        for u in urls {
-            if let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-               mtime < cutoff {
-                try? fm.removeItem(at: u)
-            }
-        }
+    package func materializeURL(pngData: Data, in root: URL) -> URL? {
+        // fileURL 和 string 可能同时请求同一张图。每个盒子只生成一个临时文件。
+        lock.lock(); defer { lock.unlock() }
+        if let existing = cachedURL, FileManager.default.fileExists(atPath: existing.path) { return existing }
+        cachedURL = TemporaryMedia.writePNG(pngData, in: root)
+        return cachedURL
     }
 }
 

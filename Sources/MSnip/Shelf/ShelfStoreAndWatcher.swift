@@ -247,7 +247,7 @@ extension ShelfPanelController {
                     ClipboardAndSave.copyToClipboard(cgImage: cg, scaleFactor: NSScreen.main?.backingScaleFactor ?? 2.0)
                     ToastHUD.show(message: L("已复制暂存截图 · %@ × %@", cg.width, cg.height))
                 } else {
-                    let pb = NSPasteboard.general; pb.clearContents(); pb.writeObjects([u as NSURL])
+                    ClipboardAndSave.copyMediaFileToClipboard(fileURL: u)
                     ToastHUD.show(message: L("已复制文件：%@", c.title))
                 }
             } else if let txt = c.textContent { ClipboardAndSave.copyText(txt); ToastHUD.show(message: L("已复制暂存文本 (%@ 字)", txt.count)) }

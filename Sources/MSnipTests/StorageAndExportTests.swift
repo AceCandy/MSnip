@@ -2,6 +2,68 @@ import CoreGraphics
 import Foundation
 import MSnipCore
 
+/// 固定时钟，只在本次测试的临时目录里生成空白样本。
+func testTemporaryMediaRetention() {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? fm.removeItem(at: root) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func file(_ group: TemporaryMedia, _ name: String, _ age: TimeInterval) throws -> URL {
+        let dir = group.directory(in: root)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try Data([1]).write(to: url)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: url.path)
+        return url
+    }
+    func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
+    do {
+        let recent = try file(.recordings, "MSnip-1700000000000.mp4", 3 * 3600)
+        let boundary = try file(.recordings, "MSnip-1700000000001.gif", 86400)
+        let expired = try file(.recordings, "MSnip-1700000000002.mp4", 86401)
+        let edit = try file(.recordings, "MSnip-edit-1700000000003.gif", 86401)
+        let retained = try file(.recordings, "MSnip-1700000000004.gif", 90000)
+        let saved = try file(.recordings, "MSnip-20261221-170151-010.mp4", 90000)
+        let other = try file(.recordings, "MSnip-notes.txt", 90000)
+        let spool = try file(.recordings, ".msnip-gifspool-\(UUID().uuidString).bin", 90000)
+        let mixing = try file(.recordings, ".msnip-mix-\(UUID().uuidString).mp4", 90000)
+        let directory = root.appendingPathComponent("MSnipClips/MSnip-1700000000005.mp4")
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-90000)], ofItemAtPath: directory.path)
+        let link = root.appendingPathComponent("MSnipClips/MSnip-1700000000006.mp4")
+        try fm.createSymbolicLink(at: link, withDestinationURL: other)
+        TemporaryMedia.recordings.prune(in: root, now: now, canDelete: { false })
+        check(exists(expired), "清理过程中剪贴板变化应中止删除")
+        TemporaryMedia.recordings.prune(in: root, now: now, keeping: { _ in [retained.lastPathComponent] })
+        check(exists(recent) && exists(boundary) && !exists(expired) && !exists(edit), "临时录屏及剪辑仅清理超过 24 小时的文件")
+        check(!exists(spool) && !exists(mixing) && exists(retained), "遗留转码文件回收，受保护的录屏保留")
+        check(exists(other) && exists(saved) && exists(directory) && exists(link), "保留非临时文件、目录和链接")
+        let old = try file(.clipboard, "MSnip-20261221-171717-000.png", 7201)
+        let current = try file(.clipboard, "MSnip-20261221-171717-001.png", 7200)
+        let drag = try file(.drag, "MSnip-Pin-171717-001.png", 7201)
+        let unrelated = try file(.drag, "MSnip-project.png", 7201)
+        TemporaryMedia.clipboard.prune(in: root, now: now)
+        check(!exists(old) && exists(current) && exists(drag), "剪贴板 PNG 保留两小时，其他目录不受影响")
+        TemporaryMedia.drag.prune(in: root, now: now)
+        check(!exists(drag) && exists(unrelated), "拖动的 PNG 仅回收 MSnip 生成的文件")
+        let png = Data([4, 5, 6])
+        guard let published = TemporaryMedia.writePNG(png, in: root),
+              let shared = TemporaryMedia.writePNG(png, prefix: "MSnip-Share", in: root)
+        else { check(false, "无法生成测试用临时 PNG"); return }
+        let later = Date(timeIntervalSinceNow: 7300)
+        TemporaryMedia.clipboard.prune(in: root, now: later)
+        check(!exists(published) && exists(shared), "剪贴板实际生成的文件名必须符合清理规则")
+        TemporaryMedia.drag.prune(in: root, now: later)
+        check(!exists(shared), "分享实际生成的文件名必须符合清理规则")
+        let external = try file(.drag, "MSnip-1700000000007.mp4", 90000)
+        let redirected = root.appendingPathComponent("redirected", isDirectory: true)
+        try fm.createDirectory(at: redirected, withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: TemporaryMedia.recordings.directory(in: redirected), withDestinationURL: external.deletingLastPathComponent())
+        TemporaryMedia.recordings.prune(in: redirected, now: now)
+        check(exists(external), "临时目录本身被符号链接替换时不能清理目标目录")
+    } catch { check(false, "临时文件清理测试准备失败") }
+}
+
 /// 检查两套保留规则始终指向同一份图片，不读写真实暂存架或系统剪贴板。
 func testManualScreenshotShelf() {
     let fm = FileManager.default
