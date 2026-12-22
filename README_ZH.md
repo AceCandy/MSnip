@@ -56,7 +56,7 @@ brew install --cask xy-tuoren/msnip/msnip
 
 麦截用 Swift 和 macOS 原生框架开发，零第三方依赖。[内存实测](docs/MEMORY_ZH.md)显示，刚启动时占用约 15 MB，日常截图后约 23 MB。离线识字进程闲置 25 秒后自动退出。
 
-| | [macOS 自带](https://msnip.online/guides/free-mac-screenshot-tools/) | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
+| | [macOS 自带](https://msnip.online/guides/free-mac-screenshot-tools/) | [Shottr](https://msnip.online/vs/shottr/) | [Snipaste](https://msnip.online/vs/snipaste-mac/) | [CleanShot X](https://msnip.online/vs/cleanshot-x/) | [PixPin](https://msnip.online/vs/pixpin/) | **MSnip** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **价格** | 免费 | 免费 / $12 | 免费 / Pro $8.99 起 | $35（含 1 年更新） | 免费 / 会员 ¥80/年 | **个人免费** |
 | **体积与技术栈** | 系统内置 | ~2–3 MB · Swift | ~37 MB · Qt | ~70 MB · Swift | ~280 MB · Qt / ONNX | **约 3 MB · 原生 Swift（0 依赖）** |
@@ -77,7 +77,7 @@ brew install --cask xy-tuoren/msnip/msnip
 
 <a href="https://msnip.online/"><img src="docs/showcase/bento-zh.png" width="100%" alt="MSnip 产品全览：截图原位覆盖翻译、划词与多引擎并行对照、双向滚动长截图、同屏多二维码与快捷水印" /></a>
 
-<p align="center"><sub><a href="https://msnip.online/">互动演示</a> · <a href="docs/showcase/README.md">完整图库</a> · <a href="https://msnip.online/guides/mac-scrolling-screenshot/">滚动长截图</a> · <a href="https://msnip.online/guides/mac-screenshot-translate/">截图翻译</a> · <a href="https://msnip.online/guides/claude-code-paste-image/">粘贴到 Claude Code 或 Codex</a></sub></p>
+<p align="center"><sub><a href="https://msnip.online/">互动演示</a> · <a href="docs/showcase/README.md">完整图库</a> · <a href="https://msnip.online/guides/mac-scrolling-screenshot/">滚动长截图</a> · <a href="https://msnip.online/guides/mac-screenshot-translate/">截图翻译</a> · <a href="https://msnip.online/guides/">全部教程</a></sub></p>
 
 <details>
 <summary><b>查看全部 14 组演示</b></summary>
@@ -221,12 +221,12 @@ brew install --cask xy-tuoren/msnip/msnip
 | 功能 | 默认快捷键 |
 | --- | --- |
 | [截图与标注](https://msnip.online/guides/mac-screenshot-shortcuts/) | `⌥A` 框选区域、窗口或控件，可用 12 种工具标注，也能在本机一键打码。`⌥W` 延时截图。 |
-| 滚动长截图 | `⌥F` 框选后，上下或左右滚动即可拼接。自动滚动时可随时手动接管。 |
-| 贴图与拼图 | 框选后按 `P` 将截图置顶。按 `⌥Q` 打开暂存架，可将多张图拼成一张。 |
-| 识字与公式 | `⌥E` 离线识字，支持表格转 Markdown。用 `⌥A` 框选公式后按 `⇧T` 转成 LaTeX。 |
-| 翻译 | `⌥D` 截图翻译，`⌥X` 划词翻译。在输入框里按 `⌥⇧X` 可用译文替换原文。 |
-| 录屏 | `⌥R` 录制 GIF 或 MP4，可边录边画，录完再裁剪。MP4 可同时录制系统声音和麦克风。 |
-| 粘贴 | `⌘V` 在聊天窗口贴图片，在访达贴文件。在终端使用 Claude Code 或 Codex 时，贴出的是 PNG 路径。 |
+| [滚动长截图](https://msnip.online/guides/mac-scrolling-screenshot/) | `⌥F` 框选后，上下或左右滚动即可拼接。自动滚动时可随时手动接管。 |
+| [贴图与拼图](https://msnip.online/guides/mac-pin-screenshot/) | 框选后按 `P` 将截图置顶。按 `⌥Q` 打开暂存架，可将多张图拼成一张。 |
+| [识字与公式](https://msnip.online/guides/mac-ocr-latex-table/) | `⌥E` 离线识字，支持表格转 Markdown。用 `⌥A` 框选公式后按 `⇧T` 转成 LaTeX。 |
+| [翻译](https://msnip.online/guides/mac-selection-translate/) | `⌥D` 截图翻译，`⌥X` 划词翻译。在输入框里按 `⌥⇧X` 可用译文替换原文。 |
+| [录屏](https://msnip.online/guides/mac-gif-screen-recorder/) | `⌥R` 录制 GIF 或 MP4，可边录边画，录完再裁剪。MP4 可同时录制系统声音和麦克风。 |
+| [粘贴](https://msnip.online/guides/claude-code-paste-image/) | `⌘V` 在聊天窗口贴图片，在访达贴文件。在终端使用 Claude Code 或 Codex 时，贴出的是 PNG 路径。 |
 
 <a id="安装"></a>
 ## 直接下载与系统权限
@@ -312,7 +312,8 @@ bash scripts/install.sh --rebuild
 
 - 点书签把选中文字放到顶部暂存架，保留剪贴板内容。再次暂存同一段文字会将它移到最前面。
 - 第一段点「复制」，后续每段按住 `⌥` 点「复制」，或点旁边的小箭头选「追加复制」。各段以换行分隔，最后按一次 `⌘V` 即可粘贴。剪贴板中有图片或文件时无法追加。
-- 选中多行文字时，点小箭头选「合并断行后复制」。普通复制会保留原来的换行。
+- 选中多行文字后，按住 `⇧` 点「复制」，或点小箭头选「复制为一行」。换行和空行都会合并，普通点按仍保留原文。
+- 悬停在「复制」上或点旁边的小箭头可以查看快捷操作。用键盘聚焦「复制」后，`⌥↩` 追加，`⇧↩` 复制为一行。
 
 </details>
 

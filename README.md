@@ -55,7 +55,7 @@ If you can’t update, run `brew trust --cask xy-tuoren/msnip/msnip` to trust on
 
 MSnip uses Swift and native macOS frameworks with no third-party dependencies. In our [memory tests](docs/MEMORY.md), it used about 15 MB at launch and 23 MB after taking screenshots. The offline OCR helper exits after 25 seconds of inactivity.
 
-| | [macOS built-in](https://msnip.online/en/guides/free-mac-screenshot-tools/) | Shottr | Snipaste | CleanShot X | PixPin | **MSnip** |
+| | [macOS built-in](https://msnip.online/en/guides/free-mac-screenshot-tools/) | [Shottr](https://msnip.online/en/vs/shottr/) | [Snipaste](https://msnip.online/en/vs/snipaste-mac/) | [CleanShot X](https://msnip.online/en/vs/cleanshot-x/) | [PixPin](https://msnip.online/en/vs/pixpin/) | **MSnip** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Price** | Free | Free / $12 | Free / Pro $8.99+ | $35 (1 yr updates) | Free / ¥80/yr | **Free for personal use** |
 | **Size &amp; stack** | Built-in | ~2–3 MB · Swift | ~37 MB · Qt | ~70 MB · Swift | ~280 MB · Qt / ONNX | **~3 MB · Native Swift (0 deps)** |
@@ -76,7 +76,7 @@ MSnip uses Swift and native macOS frameworks with no third-party dependencies. I
 
 <a href="https://msnip.online/en/"><img src="docs/showcase/bento-en.png" width="100%" alt="MSnip overview: in-place screenshot translation, parallel multi-engine text translation, bidirectional scrolling capture, and multi-QR pills with live tiled watermark" /></a>
 
-<p align="center"><sub><a href="https://msnip.online/en/">Interactive demos</a> · <a href="docs/showcase/README.md">Full gallery</a> · <a href="https://msnip.online/en/guides/mac-scrolling-screenshot/">Scrolling screenshots</a> · <a href="https://msnip.online/en/guides/mac-screenshot-translate/">Screenshot translation</a> · <a href="https://msnip.online/en/guides/claude-code-paste-image/">Paste into Claude Code or Codex</a></sub></p>
+<p align="center"><sub><a href="https://msnip.online/en/">Interactive demos</a> · <a href="docs/showcase/README.md">Full gallery</a> · <a href="https://msnip.online/en/guides/mac-scrolling-screenshot/">Scrolling screenshots</a> · <a href="https://msnip.online/en/guides/mac-screenshot-translate/">Screenshot translation</a> · <a href="https://msnip.online/en/guides/">All guides</a></sub></p>
 
 <details>
 <summary><b>View all 14 demos</b></summary>
@@ -220,12 +220,12 @@ MSnip uses Swift and native macOS frameworks with no third-party dependencies. I
 | Feature | Default shortcuts |
 | --- | --- |
 | [Capture & annotate](https://msnip.online/en/guides/mac-screenshot-shortcuts/) | `⌥A` selects a region, window, or control. Choose from 12 markup tools or redact sensitive details offline. `⌥W` starts a timer. |
-| Scrolling screenshots | `⌥F` lets you capture a page vertically or horizontally. Scroll manually or let MSnip scroll for you. |
-| Pins & collages | After selecting a region, press `P` to pin it above other windows. Use `⌥Q` to combine images from the shelf. |
-| OCR & LaTeX | `⌥E` extracts text offline or copies a table as Markdown. For LaTeX, select an equation with `⌥A`, then press `⇧T`. |
-| Translation | `⌥D` translates a screenshot, `⌥X` translates selected text, and `⌥⇧X` replaces what you typed with the translation. |
-| Screen recording | `⌥R` records a GIF or MP4. Draw as you record, then trim the clip. MP4 supports both system and microphone audio. |
-| Paste | `⌘V` pastes the image in chat, a file in Finder, or a PNG path when using Claude Code or Codex in a terminal. |
+| [Scrolling screenshots](https://msnip.online/en/guides/mac-scrolling-screenshot/) | `⌥F` lets you capture a page vertically or horizontally. Scroll manually or let MSnip scroll for you. |
+| [Pins & collages](https://msnip.online/en/guides/mac-pin-screenshot/) | After selecting a region, press `P` to pin it above other windows. Use `⌥Q` to combine images from the shelf. |
+| [OCR & LaTeX](https://msnip.online/en/guides/mac-ocr-latex-table/) | `⌥E` extracts text offline or copies a table as Markdown. For LaTeX, select an equation with `⌥A`, then press `⇧T`. |
+| [Translation](https://msnip.online/en/guides/mac-selection-translate/) | `⌥D` translates a screenshot, `⌥X` translates selected text, and `⌥⇧X` replaces what you typed with the translation. |
+| [Screen recording](https://msnip.online/en/guides/mac-gif-screen-recorder/) | `⌥R` records a GIF or MP4. Draw as you record, then trim the clip. MP4 supports both system and microphone audio. |
+| [Paste](https://msnip.online/en/guides/claude-code-paste-image/) | `⌘V` pastes the image in chat, a file in Finder, or a PNG path when using Claude Code or Codex in a terminal. |
 
 <a id="install"></a>
 ## Direct Download & Permissions
@@ -311,7 +311,8 @@ Enable **Add to Shelf** and **Copy** in **Settings › OCR & Translate › Selec
 
 - Click the bookmark to keep the selection on the Shelf without replacing the clipboard. Saving the same text again moves it to the front.
 - Click **Copy** for the first excerpt. For each additional excerpt, Option-click **Copy** or use the arrow next to it and choose **Append to Clipboard**. Paste once with `⌘V` to get all excerpts on separate lines. Append leaves images and files on the clipboard untouched.
-- For a multiline selection, use the arrow and choose **Unwrap and Copy** to join broken lines. Regular **Copy** keeps the original line breaks.
+- For multiline text, Shift-click **Copy** or choose **Copy as One Line** from the arrow menu. This joins all lines, including paragraphs separated by blank lines. A regular click preserves the original text.
+- Hover over **Copy** or open the arrow menu for shortcuts. With keyboard focus on **Copy**, press `⌥↩` to append or `⇧↩` to copy as one line.
 
 </details>
 
