@@ -100,7 +100,7 @@ MSnip uses Swift and native macOS frameworks with no third-party dependencies. I
     <td width="50%" valign="top">
       <a id="selection-translation"></a><a id="editor-selection"></a>
       <b>Selection action bar</b><br/>
-      <sub>Select text to translate, search, or pin a note. Press <code>⌥↩</code> to paste back a translation. <a href="#selection-button-help">Help?</a></sub><br/><br/>
+      <sub>Highlight text for a customizable PopClip-style bar: translate, search, open links/paths, pin notes or colors, shelve, and append copy. <a href="#selection-button-help">Help?</a></sub><br/><br/>
       <a href="docs/showcase/selection-translate-browser.gif"><img src="docs/showcase/selection-translate-browser.gif" width="100%" alt="Selection action bar in Chrome"/></a>
     </td>
     <td width="50%" valign="top">
@@ -223,7 +223,7 @@ MSnip uses Swift and native macOS frameworks with no third-party dependencies. I
 | [Scrolling screenshots](https://msnip.online/en/guides/mac-scrolling-screenshot/) | `⌥F` lets you capture a page vertically or horizontally. Scroll manually or let MSnip scroll for you. |
 | [Pins & collages](https://msnip.online/en/guides/mac-pin-screenshot/) | After selecting a region, press `P` to pin it above other windows. Use `⌥Q` to combine images from the shelf. |
 | [OCR & LaTeX](https://msnip.online/en/guides/mac-ocr-latex-table/) | `⌥E` extracts text offline or copies a table as Markdown. For LaTeX, select an equation with `⌥A`, then press `⇧T`. |
-| [Translation](https://msnip.online/en/guides/mac-selection-translate/) | `⌥D` translates a screenshot, `⌥X` translates selected text, and `⌥⇧X` replaces what you typed with the translation. |
+| [Selection & translate](https://msnip.online/en/guides/mac-selection-translate/) | `⌥D` translates a screenshot, `⌥X` translates selected text, and `⌥⇧X` replaces what you typed. Highlighting text opens a customizable PopClip-style action bar to search, open links or paths, pin notes/colors, shelve, or append/unwrap copy. |
 | [Screen recording](https://msnip.online/en/guides/mac-gif-screen-recorder/) | `⌥R` records a GIF or MP4. Draw as you record, then trim the clip. MP4 supports both system and microphone audio. |
 | [Paste](https://msnip.online/en/guides/claude-code-paste-image/) | `⌘V` pastes the image in chat, a file in Finder, or a PNG path when using Claude Code or Codex in a terminal. |
 

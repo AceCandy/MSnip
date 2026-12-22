@@ -101,7 +101,7 @@ brew install --cask xy-tuoren/msnip/msnip
     <td width="50%" valign="top">
       <a id="划词翻译"></a><a id="文档划词"></a>
       <b>划词工具条</b><br/>
-      <sub>选中文字后点击「翻译」，用 <code>⌥↩</code> 回填译文。也可搜索或贴便签。<a href="#selection-button-help">没看到工具条？</a></sub><br/><br/>
+      <sub>选中文字弹出类 PopClip 动作条，可排序定制翻译、搜索、开链接/路径、贴便签色卡、暂存与追加复制。<a href="#selection-button-help">没看到工具条？</a></sub><br/><br/>
       <a href="docs/showcase/selection-translate-browser.gif"><img src="docs/showcase/selection-translate-browser.gif" width="100%" alt="划词工具条"/></a>
     </td>
     <td width="50%" valign="top">
@@ -224,7 +224,7 @@ brew install --cask xy-tuoren/msnip/msnip
 | [滚动长截图](https://msnip.online/guides/mac-scrolling-screenshot/) | `⌥F` 框选后，上下或左右滚动即可拼接。自动滚动时可随时手动接管。 |
 | [贴图与拼图](https://msnip.online/guides/mac-pin-screenshot/) | 框选后按 `P` 将截图置顶。按 `⌥Q` 打开暂存架，可将多张图拼成一张。 |
 | [识字与公式](https://msnip.online/guides/mac-ocr-latex-table/) | `⌥E` 离线识字，支持表格转 Markdown。用 `⌥A` 框选公式后按 `⇧T` 转成 LaTeX。 |
-| [翻译](https://msnip.online/guides/mac-selection-translate/) | `⌥D` 截图翻译，`⌥X` 划词翻译。在输入框里按 `⌥⇧X` 可用译文替换原文。 |
+| [划词与翻译](https://msnip.online/guides/mac-selection-translate/) | `⌥D` 截图翻译，`⌥X` 划词翻译，`⌥⇧X` 原地替换输入。拖选文字会弹出类 PopClip 的可定制动作条，支持搜索、开链接与本地路径、贴便签/色卡、暂存及追加/单行复制。 |
 | [录屏](https://msnip.online/guides/mac-gif-screen-recorder/) | `⌥R` 录制 GIF 或 MP4，可边录边画，录完再裁剪。MP4 可同时录制系统声音和麦克风。 |
 | [粘贴](https://msnip.online/guides/claude-code-paste-image/) | `⌘V` 在聊天窗口贴图片，在访达贴文件。在终端使用 Claude Code 或 Codex 时，贴出的是 PNG 路径。 |
 
