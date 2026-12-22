@@ -15,6 +15,7 @@ Capture scrolling pages, pin screenshots, extract text offline, or translate it 
   <a href="#how-it-compares"><img alt="App Size ~3 MB" src="https://img.shields.io/badge/size-~3_MB-16A34A?style=flat-square"></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111827?style=flat-square&logo=apple&logoColor=white">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-PolyForm_Noncommercial-D97706?style=flat-square"></a>
+  <a href="https://ko-fi.com/xyworks"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white"></a>
 </p>
 
 [**Website**](https://msnip.online/en/) · [**Install**](#quick-install) · [Compare](#how-it-compares) · [Overview](#see-it-in-action) · [Features](#features) · [FAQ](#faq) · [简体中文](README_ZH.md)
@@ -405,11 +406,16 @@ bash scripts/bundle.sh --arch x86_64 # cross-compile Intel build (~4–5 MB unpa
 
 ## Support MSnip
 
-If you find MSnip helpful, you can contribute any amount via WeChat Pay or Alipay. Thank you for your support!
+If you find MSnip helpful, you can contribute any amount via [Ko-fi](https://ko-fi.com/xyworks) (cards &amp; PayPal), [PayPal.Me](https://paypal.me/xyworks), WeChat Pay, or Alipay. Thank you for your support!
 
 Contributions help cover the $99 annual Apple Developer Program fee. This lets me sign MSnip with a Developer ID and have Apple notarize it, making installation and updates easier.
 
 Contributions are entirely optional. All features are available whether you contribute or not.
+
+<p align="center">
+  <a href="https://ko-fi.com/xyworks"><img src="https://img.shields.io/badge/Support_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
+  <a href="https://paypal.me/xyworks"><img src="https://img.shields.io/badge/PayPal.Me-xyworks-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Support via PayPal.Me"></a>
+</p>
 
 <p align="center">
   <img src="docs/wechat-pay.jpg" width="280" alt="WeChat Pay QR code to support MSnip">
