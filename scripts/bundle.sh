@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 source scripts/release-build.sh
 
 APP_NAME="MSnip"
-VERSION="1.5.2"
+VERSION="1.5.3"
 BUNDLE_ID="top.xy.msnip"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
