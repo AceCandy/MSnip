@@ -9,12 +9,16 @@ on:
       - 'Casks/**'
       - 'docs/**'
       - '**/*.md'
+      - '.github/FUNDING.yml'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
     branches: [main]
     paths-ignore:
       - 'Casks/**'
       - 'docs/**'
       - '**/*.md'
+      - '.github/FUNDING.yml'
+      - '.github/ISSUE_TEMPLATE/**'
 
 # 同一分支或 PR 有新提交时取消还在排队或运行的旧任务，免得几次运行抢 macOS 运行机
 concurrency:
