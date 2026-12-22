@@ -69,17 +69,16 @@ func testSelectionActionBar() {
         check(!probed, "不能从远程网址、异常文件网址或受限目录提取本地路径：\(text)")
     }
 
-    // 3) 色值检测与选区过滤（支持全数字 #123456 色值，仍拦截纯数字垃圾串）
+    // 3) 普通数字可划词，只有带 # 的十六进制数字才按色值处理。
     check(SelectionActionResolver.detectColor(in: "#3B82F6") != nil, "十六进制色值应识别")
     check(SelectionActionResolver.detectColor(in: "rgb(59, 130, 246)") != nil, "RGB 色值应识别")
     check(SelectionGestureFilter.isValidBubbleSelection("#123456"), "全数字十六进制色值应允许弹出划词栏")
-    check(!SelectionGestureFilter.isValidBubbleSelection("123456---"), "无意义纯数字和符号仍应被过滤")
+    check(SelectionActionResolver.resolvedActions(for: "#123456", configured: [.pin]) == [.pinColor(RGBAColor(18, 52, 86))],
+          "带 # 的六位数字仍应提供色卡")
     for text in ["add", "bad", "ABC", "decade", "123", "123456", "rgb(5,x,12,30)", "rgb(1,,2,3)", "rgb(256,0,1)"] {
         check(SelectionActionResolver.resolvedActions(for: text, configured: [.pin]) == [.standard(.pin)],
               "普通文字或无效色值不能把便签替换为色卡：\(text)")
     }
-    check(!SelectionGestureFilter.isValidBubbleSelection("123") && !SelectionGestureFilter.isValidBubbleSelection("123456"),
-          "无 # 的纯数字不应触发工具条")
     check(SelectionActionResolver.detectColor(in: "  #aBc\n") == RGBAColor(170, 187, 204)
         && SelectionActionResolver.detectColor(in: "RGB(170, 187, 204)") == RGBAColor(170, 187, 204),
           "保留明确的短色值和大小写 RGB 识别")
@@ -340,7 +339,20 @@ private func testSelectionTrigger() {
     check(step(word, .empty, final: false) == .retry && step(word, .empty) == .stop, "明确无选区不得触发复制")
     check(step(.unavailable, .unavailable, final: false) == .retry && step(.unavailable, .unavailable) == .fallback,
           "辅助功能确实不可用才允许进一步判断剪贴板")
-    check(step(.empty, .text("1234")) == .stop, "非法选区不能借剪贴板换成其他文字")
+    let changes = "12-17(+203) → 12-18(+32) → 12-19(+37)"
+    for text in [changes, "0", "123", "1234", "123456", "#6", "#74", "2026/12/19", "18:30", "1.5.2",
+                 "¥1,234.00", "-3.50%", "+86 138 0000 0000", "192.168.0.1:8080", "3+5=8", "１２３", "١٢٣", "①"] {
+        check(step(.empty, .text(text), final: false) == .show && SelectionGestureFilter.isValidBubbleSelection(text),
+              "辅助功能和剪贴板取到的数字选区都应显示工具条：\(text)")
+        check(SelectionActionResolver.resolvedActions(for: text, configured: [.openLink, .openPath, .copy, .pin, .shelf])
+              == [.standard(.copy), .standard(.pin), .standard(.shelf)], "数字选区保留普通动作，不误判链接、路径或色值：\(text)")
+    }
+    check(step(.text(changes), .text(changes)) == .stop && step(.text("42"), .text("42"), clicks: 2) == .show,
+          "数字也要区分未变化的旧选区和主动双击")
+    check(step(.blocked, .text("123456")) == .stop, "受保护控件中的数字不能触发划词")
+    for text in ["", "  \n\t", "---", "→ (+) %", "¥", "🙂", "❤️", "\u{FE0F}", "\u{200B}"] {
+        check(step(.empty, .text(text)) == .stop, "空白、纯符号和不可见字符不弹工具条也不借剪贴板取词")
+    }
     check(SelectionGestureFilter.isIgnoredChromeRole("AXImage") && SelectionGestureFilter.isIgnoredChromeRole("AXSplitter"),
           "拖动图片、拖动分隔栏不取词")
     check(SelectionGestureFilter.shouldInspect(dragDistance: 6, durationSeconds: 0.04, clickCount: 1,
@@ -690,5 +702,26 @@ private func testSelectionCopies() {
         let sample = ["中文", "断行", "", "A broken", "line."].joined(separator: separator)
         check(TextTranslationPipeline.hasMultipleLines(sample), "不同换行符均可触发合并")
         check(TextTranslationPipeline.mergeLineBreaks(sample) == "中文断行\n\nA broken line.", "合并断行保留段落、中英文接续与空格")
+    }
+    for separator in ["\n", "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}"] {
+        let sample = ["第一句。", "  ", "", "第二段", "文本", "。"].joined(separator: separator)
+        check(OCRTextFormatter.singleLineForCopy(sample) == "第一句。第二段文本。", "复制为一行须合并空行和句末断行")
+    }
+    for (source, expected) in [
+        ("纯符号、空白、密码框及敏感应用的过滤仍然保留。\\\n\\\n验证全部通过，包括 31 组原生文本框。",
+         "纯符号、空白、密码框及敏感应用的过滤仍然保留。验证全部通过，包括 31 组原生文本框。"),
+        (" First.\n\nSecond para-\ngraph.\n- List item", "First. Second paragraph. - List item"),
+        ("Key-\n\nvalue", "Key- value"),
+        ("1-\nitem", "1- item"),
+        ("-\nitem", "- item"),
+        ("第一项\n- 下一项", "第一项 - 下一项"),
+        ("C:\\work\\\n\\\nfile.txt", "C:\\work\\\\file.txt"),
+        ("end\\\n\\", "end\\\\"),
+        ("👩‍💻 is\n  here.", "👩‍💻 is here."),
+        ("C:\\work\\\nfile.txt", "C:\\work\\file.txt"),
+        ("A  B\\nC", "A  B\\nC"),
+        ("  \r\n\t ", "")
+    ] {
+        check(OCRTextFormatter.singleLineForCopy(source) == expected, "复制为一行应保留原文中的有效字符：\(source)")
     }
 }

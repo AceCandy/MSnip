@@ -8,17 +8,30 @@ extension DebugSettingsSnapshot {
     static func auditSelectionBar() -> [String] {
         var failures = SelectionTextGrabber.auditAutomaticCopy()
         guard let input = SelectionRelativePath("src/main.swift:42") else { return ["Selection: relative path not recognized"] }
-        for configured in [[SelectionResolvedAction.standard(.translate)],
-                        [.standard(.copy)],
-                        [.openRelativePath(input), .standard(.copy)],
-                        [.standard(.copy), .standard(.translate), .standard(.speak), .standard(.shelf)]] {
-            let bar = SelectionActionBarView(actions: configured)
+        let image = URL(fileURLWithPath: "/tmp/example.png")
+        let row: [SelectionResolvedAction] = [.standard(.translate), .standard(.pin), .standard(.copy), .standard(.search), .standard(.speak)]
+        for items in [row, Array(row.reversed())] {
+            for scale in [1, 2] {
+                failures += auditSelectionSpacing(items, scale: scale)
+            }
+        }
+        let configurations: [[SelectionResolvedAction]] = [
+            [.standard(.translate)], [.standard(.copy)], [.openRelativePath(input), .standard(.copy)],
+            [.standard(.copy), .standard(.translate), .standard(.speak), .standard(.shelf)],
+            row, [.openFile(image, isDirectory: false), .revealInFinder(image), .pinImageFile(image)] + row,
+            [.standard(.search), .standard(.shelf), .standard(.pin), .standard(.copy)]
+        ]
+        for configured in configurations {
+            let bar = SelectionActionBarView(actions: configured, selection: "First.\n\nSecond.")
             var actions = configured
             if let copy = configured.firstIndex(of: .standard(.copy)) {
                 actions.insert(.copyMenu, at: copy + 1)
             }
-            if bar.actions != actions || bar.slotRects.last?.maxX ?? .infinity > bar.bounds.width {
+            let pad: CGFloat = actions.count == 1 ? 0 : 4
+            guard bar.actions == actions, bar.slotRects.count == actions.count,
+                  bar.slotRects.first?.minX == pad, bar.slotRects.last?.maxX == bar.bounds.width - pad else {
                 failures.append("Selection: wrong copy menu placement")
+                continue
             }
             let panel = SelectionBubbleController.makePanel(frame: bar.bounds)
             panel.contentView = bar
@@ -28,30 +41,38 @@ extension DebugSettingsSnapshot {
                 failures.append("Selection: expected a nonactivating toolbar above popup windows, got level \(panel.level.rawValue)")
             }
             var fired: [SelectionResolvedAction] = []
-            var optionHeld = false
-            bar.onTrigger = { action, option in fired.append(action); optionHeld = option }
+            var modes: [SelectionCopyMode] = []
+            bar.onTrigger = { action, mode in fired.append(action); modes.append(mode) }
             guard !panel.canBecomeKey, !bar.acceptsFirstResponder, bar.keyboardIndex == nil, bar.accessibilityRole() == .toolbar,
                   let buttons = bar.accessibilityChildren() as? [NSAccessibilityElement], buttons.count == actions.count else {
                 failures.append("Selection: missing toolbar buttons or unexpected keyboard capture")
                 continue
             }
+            var expectedWidth = pad * 2
             for (index, button) in buttons.enumerated() {
                 let frame = button.accessibilityFrame()
                 let hit = bar.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY))
-                let width: CGFloat
-                switch actions[index] {
-                case .standard(.copy): width = 22
-                case .copyMenu: width = 18
-                default: width = 28
+                let slot = bar.slotRects[index]
+                if index > 0 {
+                    let gap: CGFloat = actions[index - 1].isContextInjected == actions[index].isContextInjected ? 0 : 7
+                    if slot.minX - bar.slotRects[index - 1].maxX != gap { failures.append("Selection: hit area gap or overlap") }
+                    expectedWidth += gap
                 }
-                if frame.height != bar.bounds.height || (actions.count > 1 && frame.width != width) {
-                    failures.append("Selection: button \(index) does not use the full toolbar height")
+                let widthOK: Bool
+                switch actions[index] {
+                case .standard(.copy): widthOK = frame.width == 22; expectedWidth += 22
+                case .copyMenu: widthOK = frame.width == 18; expectedWidth += 18
+                default: widthOK = frame.width >= 22; expectedWidth += actions.count == 1 ? 26 : 28
+                }
+                if frame != panel.convertToScreen(bar.convert(slot, to: nil)) || frame.height != bar.bounds.height || !widthOK {
+                    failures.append("Selection: incorrect hit area for button \(index)")
                 }
                 if button.accessibilityRole() != .button || button.accessibilityLabel() != actions[index].title
                     || frame.isEmpty || hit as? NSAccessibilityElement !== button || !button.accessibilityPerformPress() {
                     failures.append("Selection: inaccessible button \(index)")
                 }
             }
+            if bar.bounds.width != expectedWidth { failures.append("Selection: action bar changed width") }
             if fired != actions { failures.append("Selection: wrong actions via VoiceOver") }
             fired.removeAll()
             func mouse(_ type: NSEvent.EventType, at point: NSPoint, flags: NSEvent.ModifierFlags = []) -> NSEvent? {
@@ -71,20 +92,28 @@ extension DebugSettingsSnapshot {
                 let rect = bar.slotRects[copy]
                 let center = NSPoint(x: rect.minX + 14, y: rect.midY)
                 let chevron = NSPoint(x: arrow.midX, y: arrow.midY)
-                if !bar.slotRects[copy + 1].contains(arrow) || chevron.x - center.x != 13 {
+                if !bar.slotRects[copy + 1].contains(arrow) || chevron.x - center.x != 13 ||
+                    bar.copyHintAnchor != rect.union(bar.slotRects[copy + 1]) {
                     failures.append("Selection: arrow detached from copy or outside its hit area")
                 }
-                fired.removeAll()
-                for (start, end) in [(center, chevron), (chevron, center), (chevron, chevron), (center, center)] {
-                    let flags: NSEvent.ModifierFlags = start == center ? [.option] : []
+                fired.removeAll(); modes.removeAll()
+                let left = NSPoint(x: rect.maxX - 0.5, y: rect.midY)
+                let right = NSPoint(x: rect.maxX + 0.5, y: rect.midY)
+                let clicks: [(NSPoint, NSPoint, NSEvent.ModifierFlags)] = [
+                    (center, chevron, .option), (chevron, center, .shift), (chevron, chevron, .shift),
+                    (center, center, []), (center, center, .option), (center, center, .shift),
+                    (left, left, .option), (right, right, .option)
+                ]
+                for (start, end, flags) in clicks {
                     if let down = mouse(.leftMouseDown, at: start, flags: flags),
                        let up = mouse(.leftMouseUp, at: end, flags: flags) {
                         bar.mouseDown(with: down)
                         bar.mouseUp(with: up)
                     }
                 }
-                if !optionHeld || fired != [.copyMenu, .standard(.copy)] {
-                    failures.append("Selection: wrong action on Option-click or crossing split button")
+                if modes != [.plain, .plain, .append, .merge, .append, .plain] ||
+                    fired != [.copyMenu, .standard(.copy), .standard(.copy), .standard(.copy), .standard(.copy), .copyMenu] {
+                    failures.append("Selection: wrong modifier or crossing split button")
                 }
             }
             fired.removeAll()
@@ -92,6 +121,17 @@ extension DebugSettingsSnapshot {
             guard bar.acceptsFirstResponder, panel.makeFirstResponder(bar) else {
                 failures.append("Selection: cannot focus action bar")
                 continue
+            }
+            if actions.first == .standard(.copy) {
+                modes.removeAll()
+                for flags: NSEvent.ModifierFlags in [.option, .shift, []] {
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                        windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                        isARepeat: false, keyCode: 36) else { continue }
+                    bar.keyDown(with: event)
+                }
+                if modes != [.append, .merge, .plain] { failures.append("Selection: copy keyboard shortcuts") }
+                fired.removeAll()
             }
             for (key, chars) in [(124, "\u{f703}"), (49, " "), (48, "\t"), (36, "\r")] {
                 guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -104,6 +144,40 @@ extension DebugSettingsSnapshot {
             }
         }
         return failures
+    }
+
+    /// 从渲染结果量边缘，不假定不同系统上的 SF Symbols 都是同一个宽度。
+    @MainActor
+    private static func auditSelectionSpacing(_ actions: [SelectionResolvedAction], scale: Int) -> [String] {
+        let bar = SelectionActionBarView(actions: actions, scale: CGFloat(scale))
+        let width = Int(bar.bounds.width) * scale, height = Int(bar.bounds.height) * scale
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0) else { return ["Selection: cannot render action bar"] }
+        bitmap.size = bar.bounds.size
+        bar.cacheDisplay(in: bar.bounds, to: bitmap)
+        guard let background = bitmap.colorAt(x: 5 * scale, y: height / 2)?.greenComponent else {
+            return ["Selection: cannot sample toolbar background"]
+        }
+        var gaps: [Int] = [], previous: Int?
+        for (i, slot) in bar.slotRects.enumerated() {
+            let range = Int(slot.minX * CGFloat(scale))..<Int(slot.maxX * CGFloat(scale))
+            let contrast = range.map { x in
+                (5 * scale..<height - 5 * scale).map { y in
+                    abs((bitmap.colorAt(x: x, y: y)?.greenComponent ?? background) - background)
+                }.max() ?? 0
+            }
+            let threshold = (contrast.max() ?? 0) * 0.38
+            guard let start = contrast.firstIndex(where: { $0 > threshold }),
+                  let end = contrast.lastIndex(where: { $0 > threshold }) else { return ["Selection: missing icon \(i)"] }
+            if let previous, bar.actions[i] != .copyMenu { gaps.append(range.lowerBound + start - previous) }
+            previous = range.lowerBound + end + 1
+        }
+        // 留一像素用于位置取整，另一像素容纳抗锯齿边缘的色差。
+        guard gaps.count == actions.count - 1, let lo = gaps.min(), let hi = gaps.max(), lo > 0, hi - lo <= 2 else {
+            return ["Selection: uneven icon spacing at \(scale)x: \(gaps)"]
+        }
+        return []
     }
 
     @MainActor
@@ -124,7 +198,33 @@ extension DebugSettingsSnapshot {
         writePNG(bar, named: "\(suffix)-bar-selection-copy", to: dir, background: GeekTheme.windowBg)
         for (text, expected) in [("One line", ["append"]), ("A broken\r\nline", ["append", "merge"])] {
             var picked = ""
-            let items = SelectionBubbleController.copyChoices(for: text)
+            let sample = SelectionActionBarView(actions: [.standard(.copy)], selection: text)
+            let items = sample.copyChoices
+            let hint = sample.copyHint
+            guard hint.components(separatedBy: "\n") == items.map({ ($0.subtitle ?? "") + "  " + $0.title }),
+                  sample.axLabel(at: 0) == L("复制"), sample.axHelp(at: 0) == hint else {
+                return ["Selection: copy hint must list only available shortcuts"]
+            }
+            let tip = FloatingTooltipHUD.debugMakeBubbleView(text: hint, style: .callout)
+            writePNG(tip, named: "\(suffix)-tip-selection-copy-\(items.count)", to: dir, background: GeekTheme.cardBg)
+            let flipped = FloatingTooltipHUD.debugMakeBubbleView(text: hint, style: .callout, below: true)
+            writePNG(flipped, named: "\(suffix)-tip-selection-copy-below-\(items.count)", to: dir, background: GeekTheme.cardBg)
+            let screen = CGRect(x: -800, y: 40, width: 800, height: 600)
+            for x in [screen.minX, screen.midX - 20, screen.maxX - 40] {
+                for y in [screen.minY, screen.maxY - 28] {
+                    let button = CGRect(x: x, y: y, width: 40, height: 28)
+                    let placement = FloatingTooltipHUD.placement(size: tip.bounds.size, anchor: button, visibleFrame: screen,
+                                                                 style: .callout)
+                    guard let point = placement.tip, screen.contains(placement.frame) else {
+                        return ["Selection: copy hint clipped or missing its pointer"]
+                    }
+                    let tipY = placement.frame.maxY - point.y
+                    let gap = y == screen.minY ? tipY - button.maxY : button.minY - tipY
+                    guard (button.minX...button.maxX).contains(placement.frame.minX + point.x), (3...5).contains(gap) else {
+                        return ["Selection: copy hint pointing away from its button"]
+                    }
+                }
+            }
             let picker = MSnipOptionPopover.shared
             picker.showSingleSelect(anchoredTo: bar, dark: GeekTheme.isDark, items: items, minWidth: 128,
                                     animates: false, compactAnchor: anchor) { _, item in picked = item.id }
@@ -141,10 +241,12 @@ extension DebugSettingsSnapshot {
                 return ["Selection: inaccessible copy options"]
             }
             for (index, item) in items.enumerated() {
-                guard table.rect(ofRow: index).height == 24,
+                guard let hint = item.subtitle,
+                      table.rect(ofRow: index).height == 24,
                       rows[index].accessibilityRole() == .button, rows[index].accessibilityLabel() == item.title,
                       let symbol = item.symbol, NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil,
-                      GeekTheme.measureTextWidth(item.title, font: OptionRowView.compactFont) <= root.bounds.width - 38 else {
+                      GeekTheme.measureTextWidth(item.title, font: OptionRowView.compactFont)
+                        + GeekTheme.measureTextWidth(hint, font: .systemFont(ofSize: 10.5)) <= root.bounds.width - 48 else {
                     return ["Selection: copy option clipped or missing button \(index)"]
                 }
             }

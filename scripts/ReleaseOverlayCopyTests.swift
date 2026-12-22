@@ -61,9 +61,16 @@ enum ReleaseOverlayCopyTests {
             board.releaseGlobally()
             try? FileManager.default.removeItem(at: directory)
         }
-        let single = SelectionBubbleController.copyChoices(for: "one line\n")
-        let multi = SelectionBubbleController.copyChoices(for: "two\r\nlines")
+        let single = SelectionActionBarView(actions: [.standard(.copy)], selection: "one line\n").copyChoices
+        let raw = "第一段。\r\n\r\n第二段 👩‍💻"
+        let multi = SelectionActionBarView(actions: [.standard(.copy)], selection: raw).copyChoices
         check(single.map(\.id) == ["append"] && multi.map(\.id) == ["append", "merge"], "单行、多行复制选项")
+        check(SelectionCopyMode.plain.write(raw, to: board) && board.string(forType: .string) == raw,
+              "普通复制修改了原文换行")
+        check(SelectionCopyMode(rawValue: multi[1].id)?.write(raw, to: board) == true
+              && board.string(forType: .string) == "第一段。第二段 👩‍💻", "复制为一行仍保留换行或修改了表情")
+        check(SelectionCopyMode(rawValue: multi[0].id)?.write(raw, to: board) == true
+              && board.string(forType: .string) == "第一段。第二段 👩‍💻\n" + raw, "菜单追加没有保留原文")
         check(ClipboardAndSave.copyText("first", to: board), "测试剪贴板写入")
         let count = board.changeCount
         let store = ShelfStore(storeURL: file)
@@ -222,6 +229,31 @@ enum ReleaseOverlayCopyTests {
         print("  ✓ 区域截图拖拽后的外部复制保护")
     }
 
+    /// 用等长样本比较同一次运行的卡片，避免字数、字体版本或屏幕倍率影响判断。
+    private static func checkShelfTextPreview(_ shelf: ShelfPanelController) {
+        let formatter = DateFormatter()
+        func preview(_ text: String, title: String = "Note") -> Data {
+            let item = ShelfCardItem.custom(ShelfCustomItem(kind: .text, title: title, textContent: text))
+            let card = shelf.buildCardView(for: item, timeFormatter: formatter)
+            check(card.dragWriterProvider?(item) as? String == text, "预览截断影响了拖出的原文")
+            guard let rep = card.bitmapImageRepForCachingDisplay(in: card.bounds) else {
+                ReleaseTranslationTests.fail("无法创建暂存文字卡片位图")
+            }
+            card.cacheDisplay(in: card.bounds, to: rep)
+            guard let data = rep.cgImage?.dataProvider?.data else { ReleaseTranslationTests.fail("暂存文字卡片绘制失败") }
+            return data as Data
+        }
+        let start = String(repeating: "文", count: 23)
+        check(preview(start + "甲") != preview(start + "乙"), "一整段文字在首行就被截断")
+        check(preview("#6") == preview("#6", title: "Other"), "短文本卡片底部重复显示标题")
+        let four = "1\n2\n3\n4\n"
+        check(preview(four + "A") != preview(four + "B"), "文字卡片看不到第五行")
+        let five = four + "5"
+        check(preview(five + "\nA") == preview(five + "\nB"), "文字卡片超出五行")
+        _ = preview(String(repeating: "中文👨‍💻", count: 200))
+        print("  ✓ 暂存文字自动换行、五行预览与拖出完整原文")
+    }
+
     private static func checkManualShelf(_ snapshot: ScreenSnapshot) async {
         let detector = RegionDetector(windows: [], chrome: .empty, primaryScreenHeight: snapshot.screen.frame.height, snapMode: .off)
         let view = OverlayView(snapshot: snapshot, regionDetector: detector, initialColorIndex: 0, initialLineWidth: 2,
@@ -229,6 +261,7 @@ enum ReleaseOverlayCopyTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let ring = CaptureHistoryRing(directoryURL: dir, maxCount: 2)
         let shelf = ShelfPanelController(historyRing: ring)
+        checkShelfTextPreview(shelf)
         let duration = ToastHUD.configuredDurationSeconds
         ToastHUD.configuredDurationSeconds = 0
         defer {

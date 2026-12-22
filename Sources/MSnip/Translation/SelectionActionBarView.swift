@@ -11,10 +11,12 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     private static let slotWidth: CGFloat = 28
     private static let copyWidth: CGFloat = 22
     private static let menuWidth: CGFloat = 18
+    private static let chevronWidth: CGFloat = 10
+    private static let chevronSize: CGFloat = 7.5
     private static let dividerGap: CGFloat = 7
 
     let actions: [SelectionResolvedAction]
-    var onTrigger: ((SelectionResolvedAction, Bool) -> Void)?
+    var onTrigger: ((SelectionResolvedAction, SelectionCopyMode) -> Void)?
     var onCancel: (() -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var onContextMenu: ((NSEvent) -> Void)?
@@ -26,10 +28,19 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         }
     }
     /// 小箭头与弹窗共用视觉位置，实际点击范围由 slotRects 决定。
-    let copyMenuAnchor: NSRect?
+    var copyMenuAnchor: NSRect? {
+        guard let copyIndex else { return nil }
+        var anchor = slotRects[copyIndex + 1]
+        anchor.size.width = Self.chevronWidth
+        return anchor
+    }
+    private let copyIndex: Int?
+    private let canMerge: Bool
+    private let iconRects: [NSRect]
     let slotRects: [NSRect]
     private lazy var buttons = actions.indices.map { GeekActionAXItem(parent: self, role: .button, index: $0) }
     func axLabel(at i: Int) -> String? { actions.indices.contains(i) ? actions[i].title : nil }
+    func axHelp(at i: Int) -> String? { i == copyIndex ? copyHint : nil }
     func axEnabled(at i: Int) -> Bool { window != nil && onTrigger != nil }
     func axFocused(at i: Int) -> Bool? { keyboardIndex == i }
     func axFrame(at i: Int) -> NSRect {
@@ -38,7 +49,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
     func axPress(at i: Int) -> Bool {
         guard actions.indices.contains(i), let onTrigger else { return false }
-        onTrigger(actions[i], false); return true
+        onTrigger(actions[i], .plain); return true
     }
     private(set) var keyboardIndex: Int? {
         didSet {
@@ -66,42 +77,84 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    init(actions: [SelectionResolvedAction]) {
+    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2) {
         var resolved = actions.isEmpty ? [.standard(.translate)] : actions
         // 复制的副按钮跟随主按钮移动，不作为单独的设置项。
-        if let copy = resolved.firstIndex(of: .standard(.copy)) {
+        copyIndex = resolved.firstIndex(of: .standard(.copy))
+        if let copy = copyIndex {
             resolved.insert(.copyMenu, at: copy + 1)
-        }
-        // 同一遍排版确定窗口尺寸、鼠标热区和旁白位置。
+            canMerge = TextTranslationPipeline.hasMultipleLines(selection)
+        } else { canMerge = false }
+        // 保持工具条总宽和分隔线位置，在每个分组内单独平衡留白。
         let single = resolved.count == 1
         let height = single ? Self.singleSize.height : Self.barHeight
         let pad = single ? 0 : Self.horizontalPad
         var x = pad, slots: [NSRect] = [], dividers: [CGFloat] = []
-        var menu: NSRect?
+        var start = 0
         for (index, action) in resolved.enumerated() {
             if index > 0, resolved[index - 1].isContextInjected != action.isContextInjected {
+                Self.balance(&slots, from: start, actions: resolved, scale: scale)
+                start = index
                 dividers.append(x + Self.dividerGap * 0.5)
                 x += Self.dividerGap
             }
             let width: CGFloat
             switch action {
             case .standard(.copy): width = Self.copyWidth
-            case .copyMenu:
-                width = Self.menuWidth
-                menu = NSRect(x: x, y: 0, width: 10, height: height)
+            case .copyMenu: width = Self.menuWidth
             default: width = single ? Self.singleSize.width : Self.slotWidth
             }
             slots.append(NSRect(x: x, y: 0, width: width, height: height))
             x += width
         }
+        Self.balance(&slots, from: start, actions: resolved, scale: scale)
         self.actions = resolved
-        self.slotRects = slots
+        self.iconRects = slots
         self.dividerXs = dividers
-        self.copyMenuAnchor = menu
+        // 绘制框移动后，鼠标和旁白共用连续的热区。复制组保留 22 + 18 pt 的独立点击范围。
+        var hits = slots
+        for i in 1..<slots.count where resolved[i].isContextInjected == resolved[i - 1].isContextInjected {
+            let left = slots[i - 1].maxX, right = slots[i].minX
+            let edge: CGFloat
+            if i == copyIndex { edge = right }
+            else if case .copyMenu = resolved[i - 1] { edge = left }
+            else { edge = GeekTheme.snap((left + right) / 2, scale: scale) }
+            hits[i - 1].size.width = edge - hits[i - 1].minX
+            hits[i].origin.x = edge
+            hits[i].size.width = slots[i].maxX - edge
+        }
+        self.slotRects = hits
         super.init(frame: NSRect(x: 0, y: 0, width: x + pad, height: height))
         setAccessibilityElement(true)
         setAccessibilityRole(.toolbar)
         setAccessibilityLabel(L("划词工具条动作"))
+    }
+
+    /// 固定首尾图标，平摊中间的空隙。只在最终位置对齐像素，避免逐项舍入累积误差。
+    private static func balance(_ slots: inout [NSRect], from start: Int, actions: [SelectionResolvedAction], scale: CGFloat) {
+        guard slots.count - start > 2 else { return }
+        var gaps: [CGFloat] = []
+        var lastRight: CGFloat = 0
+        for i in start..<slots.count {
+            let action = actions[i]
+            let menu = action == .copyMenu
+            let size = menu ? chevronSize : opticalPointSize(for: action, isSingle: false)
+            guard let mask = GeekTheme.symbolEntry(action.symbolName, pointSize: size, weight: .medium, scale: scale) else { return }
+            let center = slots[i].minX + (menu ? chevronWidth : slotWidth) / 2
+            if i != start && !menu { gaps.append(center - mask.ink.left - lastRight) }
+            lastRight = center + mask.ink.right
+        }
+        guard gaps.count > 1 else { return }
+        let spacing = gaps.reduce(0, +) / CGFloat(gaps.count)
+        var shift: CGFloat = 0
+        var next = 0
+        for i in (start + 1)..<slots.count {
+            if actions[i] != .copyMenu {
+                shift += spacing - gaps[next]
+                next += 1
+            }
+            slots[i].origin.x += GeekTheme.snap(shift, scale: scale)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -126,8 +179,8 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func keyDown(with event: NSEvent) {
         let current = keyboardIndex ?? 0
         if event.keyCode == 53 { onCancel?(); return }
-        if GeekAccessibility.isActivationKey(event) {
-            if !event.isARepeat { onTrigger?(actions[current], event.modifierFlags.contains(.option)) }
+        if GeekAccessibility.isActivationKey(event, allowOption: current == copyIndex) {
+            if !event.isARepeat { trigger(current, modifiers: event.modifierFlags) }
             return
         }
         let tab = event.keyCode == 48 && event.modifierFlags.intersection([.control, .command, .option]).isEmpty
@@ -191,8 +244,43 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         let target = (pressedIndex != nil && pressedIndex == hit) ? hit : nil
         pressedIndex = nil
         if let target, actions.indices.contains(target) {
-            onTrigger?(actions[target], event.modifierFlags.contains(.option))
+            trigger(target, modifiers: event.modifierFlags)
         }
+    }
+
+    private func trigger(_ index: Int, modifiers: NSEvent.ModifierFlags) {
+        var mode = SelectionCopyMode.plain
+        if index == copyIndex {
+            if modifiers.contains(.option) { mode = .append }
+            else if canMerge && modifiers.contains(.shift) { mode = .merge }
+        }
+        onTrigger?(actions[index], mode)
+    }
+
+    var copyChoices: [MSnipOptionItem] {
+        var items = [MSnipOptionItem(id: SelectionCopyMode.append.rawValue, title: L("追加复制"),
+                                     subtitle: L("⌥ 点按"), symbol: "plus.rectangle.on.rectangle")]
+        if canMerge {
+            items.append(MSnipOptionItem(id: SelectionCopyMode.merge.rawValue, title: L("复制为一行"),
+                                         subtitle: L("⇧ 点按"), symbol: "text.alignleft"))
+        }
+        return items
+    }
+
+    var copyHint: String {
+        var hint = ""
+        for item in copyChoices {
+            guard let shortcut = item.subtitle else { continue }
+            if !hint.isEmpty { hint += "\n" }
+            hint += shortcut + "  " + item.title
+        }
+        return hint
+    }
+
+    /// 主图标和下拉箭头用同一块悬停区域，点击仍各自命中。
+    var copyHintAnchor: CGRect? {
+        guard let copyIndex else { return nil }
+        return slotRects[copyIndex].union(slotRects[copyIndex + 1])
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -217,7 +305,9 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         }
         let title: String
         switch actions[idx] {
-        case .standard(.copy): title = L("复制（⌥ 点按追加）")
+        case .standard(.copy), .copyMenu:
+            guard let anchor = copyHintAnchor else { return }
+            return FloatingTooltipHUD.show(copyHint, anchorRectInView: anchor, of: self, style: .callout)
         case .standard(.shelf): title = L("放入顶部暂存架")
         default: title = actions[idx].title
         }
@@ -273,17 +363,17 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         let hotIndex = keyboardIndex ?? hoveredIndex
         for (idx, action) in actions.enumerated() {
             // 鼠标与旁白都使用整高热区，绘制时保留原有的上下留白。
-            var rect = slotRects[idx].insetBy(dx: 0, dy: isSingle ? 0 : 3)
+            var rect = iconRects[idx].insetBy(dx: 0, dy: isSingle ? 0 : 3)
             let isDown = (pressedIndex == idx)
             let isHot = hotIndex == idx || isDown
             let accent = ResultTheme.accent
             if case .copyMenu = action, let copyMenuAnchor {
-                GeekTheme.drawSymbol("chevron.down", pointSize: 7.5, weight: .medium, in: copyMenuAnchor,
+                GeekTheme.drawSymbol("chevron.down", pointSize: Self.chevronSize, weight: .medium, in: copyMenuAnchor,
                                      alpha: isDown ? 0.75 : 1, tint: copyMenuOpen || isHot ? accent : ResultTheme.inkSecondary)
                 continue
             }
 
-            // 复制与箭头共用底色和焦点框，只点亮当前动作。主图标仍与前一项相距 28 pt。
+            // 复制与箭头共用底色和焦点框，只点亮当前动作。
             var group = rect
             var highlighted = hotIndex == idx
             var pressed = isDown

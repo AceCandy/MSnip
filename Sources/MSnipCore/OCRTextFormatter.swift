@@ -162,7 +162,7 @@ public enum OCRTextFormatter {
             if largeVerticalGap || isListOrHeadingPrefix(curr.text) || (prevShortTail && (prevTerminalPunct || currIndentedOrList)) {
                 paragraphs.append(curr.text)
             } else {
-                appendJoinedLine(curr.text, to: &paragraphs)
+                appendJoinedLine(curr.text, to: &paragraphs[paragraphs.count - 1])
             }
         }
         return paragraphs.joined(separator: "\n\n")
@@ -237,7 +237,7 @@ public enum OCRTextFormatter {
             if prevWasBlank || paragraphs.isEmpty || isListOrHeadingPrefix(line) || prevStoppedShort {
                 paragraphs.append(line)
             } else {
-                appendJoinedLine(line, to: &paragraphs)
+                appendJoinedLine(line, to: &paragraphs[paragraphs.count - 1])
             }
             prevWasBlank = false
             prevVisLen = curVisLen
@@ -245,16 +245,42 @@ public enum OCRTextFormatter {
         return paragraphs.joined(separator: "\n\n")
     }
 
-    private static func appendJoinedLine(_ line: String, to paragraphs: inout [String]) {
-        guard !paragraphs.isEmpty else { paragraphs.append(line); return }
-        let last = paragraphs[paragraphs.count - 1]
-        if last.hasSuffix("-") && !last.hasSuffix("--"),
+    /// 划词复制不保留段落。保留行内空格和组合表情，空行两侧不按英文断词拼接。
+    public static func singleLineForCopy(_ raw: String) -> String {
+        let lines = raw.splitLines(omittingEmpty: false)
+        var result = ""
+        var previous = ""
+        for i in lines.indices {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { previous = ""; continue }
+            // Markdown 连续两个硬换行。路径、转义反斜杠和末尾独立的反斜杠原样保留。
+            if line == "\\", i + 1 < lines.count, previous.hasSuffix("\\"),
+               previous.count > 1, !previous.dropLast().contains("\\") {
+                result.removeLast()
+                previous = ""
+                continue
+            }
+            if !result.isEmpty && isListOrHeadingPrefix(line) {
+                result += " " + line
+            } else {
+                let brokenWord = previous.hasSuffix("-") && previous.dropLast().last?.isLetter == true
+                appendJoinedLine(line, to: &result, joinWord: brokenWord)
+            }
+            previous = line
+        }
+        return result
+    }
+
+    /// 只处理英文断词和中英文间距，不参与段落判断。
+    private static func appendJoinedLine(_ line: String, to text: inout String, joinWord: Bool = true) {
+        if joinWord, text.hasSuffix("-"), !text.hasSuffix("--"),
            let firstChar = line.unicodeScalars.first,
            CharacterSet.lowercaseLetters.contains(firstChar) {
-            paragraphs[paragraphs.count - 1] = String(last.dropLast()) + line
+            text.removeLast()
         } else {
-            paragraphs[paragraphs.count - 1] = last + smartInlineJoiner(left: last, right: line) + line
+            text += smartInlineJoiner(left: text, right: line)
         }
+        text += line
     }
 
     private static func visualWidth(_ s: String) -> Int {

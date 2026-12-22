@@ -528,9 +528,12 @@ func testTranslationConfigAndModels() {
     check(SelectionGestureFilter.isValidBubbleSelection("Hello world")
           && SelectionGestureFilter.isValidBubbleSelection("划词翻译")
           && !SelectionGestureFilter.isValidBubbleSelection("   \n\t ")
-          && !SelectionGestureFilter.isValidBubbleSelection("123456---")
+          && SelectionGestureFilter.isValidBubbleSelection("  123456---  ")
+          && !SelectionGestureFilter.isValidBubbleSelection("---")
+          && SelectionGestureFilter.isValidBubbleSelection(String(repeating: "0", count: 4000))
+          && !SelectionGestureFilter.isValidBubbleSelection(String(repeating: "0", count: 4001))
           && !SelectionGestureFilter.isValidBubbleSelection(String(repeating: "a", count: 4001)),
-          "有效划词文本须包含文字且长度在 1–4000 字符之间")
+          "文字或数字选区去掉首尾空白后允许 1–4000 个字符")
 
     let field = "A😀中文B"
     check(SelectionGestureFilter.selectedSubstring(in: field, range: NSRange(location: 1, length: 4)) == "😀中文",

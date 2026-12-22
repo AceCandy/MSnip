@@ -42,7 +42,7 @@ public enum SelectionActionKind: String, CaseIterable, Codable, Equatable, Hasha
         case .openLink:  return L("选中网址时直接打开")
         case .openPath:  return L("选文件路径时打开或在访达显示")
         case .translate: return L("弹窗翻译与查词")
-        case .copy:      return L("点箭头可追加或合并断行")
+        case .copy:      return L("⌥ 追加 · ⇧ 复制为一行")
         case .search:    return L("在浏览器中搜索")
         case .pin:       return L("钉到桌面；色值贴色卡，图片贴原图")
         case .shelf:     return L("暂存选中文字，稍后使用")

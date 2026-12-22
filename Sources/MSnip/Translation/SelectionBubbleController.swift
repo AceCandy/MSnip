@@ -4,6 +4,17 @@ import Foundation
 import MSnipCore
 import QuartzCore
 
+enum SelectionCopyMode: String {
+    case plain, append, merge
+
+    @MainActor
+    func write(_ text: String, to board: NSPasteboard) -> Bool {
+        if self == .append { return SelectionTextGrabber.appendSelection(text, to: board) }
+        let result = self == .merge ? OCRTextFormatter.singleLineForCopy(text) : text
+        return !result.isEmpty && ClipboardAndSave.copyText(result, to: board)
+    }
+}
+
 /// 划词工具条优先读取辅助功能选区，必要时借用并还原剪贴板。关闭后移除全局监听和窗口。
 @MainActor
 final class SelectionBubbleController: NSObject {
@@ -277,6 +288,8 @@ final class SelectionBubbleController: NSObject {
         return panel
     }
 
+    // 路径探测有同步、异步两个出口，避免在每条路径内联一份工具条和面板的构造代码。
+    @inline(never)
     private func showBubble(text: String, localPath: SelectionLocalPath?, sourceApp: NSRunningApplication,
                             near cursor: NSPoint, selection: CGRect?, isEditable: Bool) {
         let configured = configuredActionsProvider?() ?? SelectionActionKind.defaultEnabled
@@ -289,16 +302,16 @@ final class SelectionBubbleController: NSObject {
         pendingIsEditable = isEditable
         pendingActions = resolved
 
-        let barView = SelectionActionBarView(actions: resolved)
-        let barSize = barView.bounds.size
         let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let barView = SelectionActionBarView(actions: resolved, selection: text, scale: screen?.backingScaleFactor ?? 2)
+        let barSize = barView.bounds.size
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let bubbleFrame = SelectionBubblePlacement.frame(near: cursor, screenVisibleFrame: vf, bubbleSize: barSize, selection: selection)
 
         let p = Self.makePanel(frame: bubbleFrame)
 
         barView.isHostedOverGlassBackdrop = true
-        barView.onTrigger = { [weak self] action, option in self?.executeAction(action, option: option) }
+        barView.onTrigger = { [weak self] action, mode in self?.executeAction(action, copyMode: mode) }
         barView.onCancel = { [weak self] in self?.hideBubble() }
         barView.onHoverChanged = { [weak self] hovering in
             guard let self else { return }
@@ -344,9 +357,9 @@ final class SelectionBubbleController: NSObject {
         scheduleAutoHide(after: NSWorkspace.shared.isVoiceOverEnabled ? 15 : 4.5)
     }
 
-    private func executeAction(_ action: SelectionResolvedAction, option: Bool = false) {
+    private func executeAction(_ action: SelectionResolvedAction, copyMode: SelectionCopyMode = .plain) {
         guard let raw = pendingRawText else { return dismissImmediate() }
-        if case .copyMenu = action { return presentCopyMenu(for: raw) }
+        if case .copyMenu = action { return presentCopyMenu() }
         let localPath = pendingLocalPath
         let app = pendingApp
         let anchor = pendingAnchor
@@ -385,7 +398,7 @@ final class SelectionBubbleController: NSObject {
         case .standard(.explain):
             onOpenTranslateWindow?(text, app, anchor, .explain, editable)
         case .standard(.copy):
-            copySelection(raw, mode: option ? .append : .plain)
+            copySelection(raw, mode: copyMode)
         case .standard(.shelf):
             onShelveText?(text)
         case .standard(.search):
@@ -402,30 +415,20 @@ final class SelectionBubbleController: NSObject {
         }
     }
 
-    private enum CopyMode { case plain, append, merge }
-
-    private func copySelection(_ text: String, mode: CopyMode) {
-        if mode == .append {
-            let ok = SelectionTextGrabber.appendSelection(text)
-            ToastHUD.show(message: ok ? L("已追加到剪贴板") : L("无法追加，请先复制普通文本"), compact: true, essential: !ok)
-            return
+    private func copySelection(_ text: String, mode: SelectionCopyMode) {
+        guard mode.write(text, to: .general) else {
+            return ToastHUD.show(message: mode == .append ? L("无法追加，请先复制普通文本") : L("未能复制，请重试"), essential: true)
         }
-        let result = mode == .merge ? TextTranslationPipeline.mergeLineBreaks(text) : text
-        guard !result.isEmpty, ClipboardAndSave.copyText(result) else {
-            return ToastHUD.show(message: L("未能复制，请重试"), essential: true)
+        let message: String
+        switch mode {
+        case .plain: message = L("已复制选中文字")
+        case .append: message = L("已追加到剪贴板")
+        case .merge: message = L("已复制为一行")
         }
-        ToastHUD.show(message: mode == .merge ? L("已合并断行并复制") : L("已复制选中文字"), compact: true)
+        ToastHUD.show(message: message, compact: true)
     }
 
-    static func copyChoices(for text: String) -> [MSnipOptionItem] {
-        var items = [MSnipOptionItem(id: "append", title: L("追加复制"), symbol: "plus.rectangle.on.rectangle")]
-        if TextTranslationPipeline.hasMultipleLines(text) {
-            items.append(MSnipOptionItem(id: "merge", title: L("合并断行后复制"), symbol: "text.alignleft"))
-        }
-        return items
-    }
-
-    private func presentCopyMenu(for text: String) {
+    private func presentCopyMenu() {
         guard let panel, let anchor = panel.contentView, let bar = panel.initialFirstResponder as? SelectionActionBarView,
               let rect = bar.copyMenuAnchor else { return }
         let picker = MSnipOptionPopover.shared
@@ -450,12 +453,12 @@ final class SelectionBubbleController: NSObject {
         }
         picker.showSingleSelect(
             anchoredTo: anchor, preferredEdge: panel.frame.midY > pendingAnchor.y ? .minY : .maxY,
-            dark: GeekTheme.isDark, items: Self.copyChoices(for: text), minWidth: 128,
+            dark: GeekTheme.isDark, items: bar.copyChoices, minWidth: 128,
             animates: false, compactAnchor: bar.convert(rect, to: anchor), onDidClose: close
         ) { [weak self, weak bar] _, item in
-            guard let self, let bar, let panel = self.panel, bar.window === panel else { return }
-            self.hideBubble()
-            self.copySelection(text, mode: item.id == "append" ? .append : .merge)
+            guard let self, let bar, let panel = self.panel, bar.window === panel,
+                  let mode = SelectionCopyMode(rawValue: item.id) else { return }
+            self.executeAction(.standard(.copy), copyMode: mode)
         }
         if !picker.isActive { close() }
     }

@@ -467,6 +467,8 @@ final class MSnipGlassCompanion {
 /// 带外围投影留白的独立悬浮卡容器（供 ToastHUD / 速览卡在保持面板坐标系不变的前提下承载真毛玻璃背板与柔和投影）
 @MainActor
 final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
+    /// 异形提示自绘完整轮廓时，隐藏后面的矩形玻璃和投影。
+    var usesCustomBackdrop = false
     private let shadowHolder = NSView()
     private var backdrop: MSnipGlassBackdropView!
     private let cardRectProvider: () -> CGRect
@@ -531,7 +533,7 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
     }
 
     func refreshSurfaceAppearance() {
-        let glass = GeekTheme.usesGlassSurface
+        let glass = !usesCustomBackdrop && GeekTheme.usesGlassSurface
         shadowHolder.isHidden = !glass
         guard glass else { return }
         syncCardGeometry()

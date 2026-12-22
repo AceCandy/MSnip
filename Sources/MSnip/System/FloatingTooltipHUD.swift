@@ -7,17 +7,20 @@ import QuartzCore
 /// 解决 macOS 原生 `NSView.toolTip` 响应慢、高层级窗口被遮挡及样式不统一的问题，并支持「标题 + 多行要点」的更新摘要卡片。
 @MainActor
 enum FloatingTooltipHUD {
+    /// 普通悬停、带指向的快捷操作、向下展开并靠左对齐的版本说明。
+    enum Style { case standard, callout, version }
+
     private static var panel: NSPanel?
     private static var bubbleView: GeekCustomDrawView?
-    private static var bubbleText: String = ""
     private static var bubbleMaxWidth: CGFloat = 560
-    private static var bubbleHostedOverGlass = false
+    private static var bubbleTip: CGPoint?
     private static weak var ownerView: NSView?
     private static var pendingWork: DispatchWorkItem?
     private static var lastVisibleAt: TimeInterval = 0
     private static var currentText: String = ""
     private static var currentAnchor: NSRect = .zero
     private static var currentAnchorInView: CGRect = .zero
+    private static var currentStyle: Style = .standard
     private static var localEventMonitor: Any?
     private static var dismissObservers: [NSObjectProtocol] = []
     private static var watchdogTimer: Timer?
@@ -26,9 +29,7 @@ enum FloatingTooltipHUD {
         _ text: String?,
         anchorRectInView: CGRect,
         of view: NSView,
-        preferBelow: Bool = false,
-        alignLeading: Bool = false,
-        maxCardWidth: CGFloat? = nil
+        style: Style = .standard
     ) {
         guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
               let win = view.window, win.isVisible, !view.isHiddenOrHasHiddenAncestor else {
@@ -46,13 +47,14 @@ enum FloatingTooltipHUD {
             return
         }
         let screenAnchor = win.convertToScreen(view.convert(anchorRectInView, to: nil))
-        if ownerView === view, currentText == raw,
+        if ownerView === view, currentText == raw, currentStyle == style,
            (panel?.isVisible == true || pendingWork != nil),
            abs(currentAnchor.midX - screenAnchor.midX) < 1, abs(currentAnchor.midY - screenAnchor.midY) < 1 {
             return
         }
         ownerView = view
         currentText = raw
+        currentStyle = style
         currentAnchor = screenAnchor
         currentAnchorInView = anchorRectInView
         pendingWork?.cancel()
@@ -62,10 +64,7 @@ enum FloatingTooltipHUD {
         let now = CACurrentMediaTime()
         let isWarm = (panel?.isVisible == true) || (now - lastVisibleAt < 0.28)
         if isWarm {
-            present(
-                text: raw, anchorScreenRect: screenAnchor, animated: panel?.isVisible != true,
-                preferBelow: preferBelow, alignLeading: alignLeading, maxCardWidth: maxCardWidth
-            )
+            present(animated: panel?.isVisible != true)
         } else {
             let work = DispatchWorkItem { [weak view] in
                 MainActor.assumeIsolated {
@@ -74,10 +73,7 @@ enum FloatingTooltipHUD {
                         hideAll()
                         return
                     }
-                    present(
-                        text: raw, anchorScreenRect: screenAnchor, animated: true,
-                        preferBelow: preferBelow, alignLeading: alignLeading, maxCardWidth: maxCardWidth
-                    )
+                    present(animated: true)
                 }
             }
             pendingWork = work
@@ -98,6 +94,8 @@ enum FloatingTooltipHUD {
         panel?.orderOut(nil)
         ownerView = nil
         currentText = ""
+        currentStyle = .standard
+        bubbleTip = nil
         currentAnchor = .zero
         currentAnchorInView = .zero
     }
@@ -172,42 +170,45 @@ enum FloatingTooltipHUD {
         }
     }
 
-    private static func present(
-        text: String,
-        anchorScreenRect: NSRect,
-        animated: Bool,
-        preferBelow: Bool,
-        alignLeading: Bool,
-        maxCardWidth: CGFloat?
-    ) {
+    /// 面板按屏幕坐标放置。尖角在翻转后的内容视图中绘制，贴边时仍对准原按钮。
+    static func placement(size: CGSize, anchor: CGRect, visibleFrame: CGRect, style: Style) -> (frame: CGRect, tip: CGPoint?) {
+        let pad = shadowPad
+        let gap: CGFloat = style == .callout ? 9 : 6
+        let cardW = size.width - pad * 2
+        let cardH = size.height - pad * 2
+        let idealCardX = style == .version ? round(anchor.minX - 4) : round(anchor.midX - cardW * 0.5)
+        let maxCardX = max(visibleFrame.minX + 8, visibleFrame.maxX - cardW - 8)
+        let clampedCardX = min(max(visibleFrame.minX + 8, idealCardX), maxCardX)
+        let aboveCardY = round(anchor.maxY + gap)
+        let belowCardY = round(anchor.minY - gap - cardH)
+        let cardY: CGFloat
+        if style == .version {
+            cardY = (belowCardY >= visibleFrame.minY + 6) ? belowCardY : min(visibleFrame.maxY - 6 - cardH, aboveCardY)
+        } else {
+            cardY = (aboveCardY + cardH <= visibleFrame.maxY - 6) ? aboveCardY : max(visibleFrame.minY + 6, belowCardY)
+        }
+        let frame = NSRect(x: clampedCardX - pad, y: cardY - pad, width: size.width, height: size.height)
+        guard style == .callout else { return (frame, nil) }
+        let inset = pad + pointedCorner + 7
+        let x = min(max(inset, anchor.midX - frame.minX), size.width - inset)
+        let y = frame.midY > anchor.midY ? size.height - pad + 5 : pad - 5
+        return (frame, CGPoint(x: x, y: y))
+    }
+
+    private static func present(animated: Bool) {
+        let anchorScreenRect = currentAnchor
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchorScreenRect.midX, y: anchorScreenRect.midY)) })
             ?? NSScreen.main ?? NSScreen.screens.first
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let pad = Self.shadowPad
-        let gap: CGFloat = 6
-
         let bv = bubbleView ?? GeekCustomDrawView(flipped: true) { _, ctx, b in
-            Self.drawBubble(text: bubbleText, maxCardWidth: bubbleMaxWidth, overGlass: bubbleHostedOverGlass, in: ctx, bounds: b)
+            Self.drawBubble(text: currentText, maxCardWidth: bubbleMaxWidth, overGlass: true,
+                            tip: bubbleTip, in: ctx, bounds: b)
         }
         bubbleView = bv
-        bubbleText = text
-        bubbleMaxWidth = min(maxCardWidth ?? 560, max(240, vf.width - 24))
-        let sz = Self.fittingPanelSize(for: bubbleText, maxCardWidth: bubbleMaxWidth, overGlass: bubbleHostedOverGlass)
-
-        let cardW = sz.width - pad * 2
-        let cardH = sz.height - pad * 2
-        let idealCardX = alignLeading ? round(anchorScreenRect.minX - 4) : round(anchorScreenRect.midX - cardW * 0.5)
-        let maxCardX = max(vf.minX + 8, vf.maxX - cardW - 8)
-        let clampedCardX = min(max(vf.minX + 8, idealCardX), maxCardX)
-        let aboveCardY = round(anchorScreenRect.maxY + gap)
-        let belowCardY = round(anchorScreenRect.minY - gap - cardH)
-        let cardY: CGFloat
-        if preferBelow {
-            cardY = (belowCardY >= vf.minY + 6) ? belowCardY : min(vf.maxY - 6 - cardH, aboveCardY)
-        } else {
-            cardY = (aboveCardY + cardH <= vf.maxY - 6) ? aboveCardY : max(vf.minY + 6, belowCardY)
-        }
-        let frame = NSRect(x: clampedCardX - pad, y: cardY - pad, width: sz.width, height: sz.height)
+        bubbleMaxWidth = min(currentStyle == .version ? 380 : 560, max(240, vf.width - 24))
+        let sz = Self.fittingPanelSize(for: currentText, maxCardWidth: bubbleMaxWidth, overGlass: true)
+        let (frame, tip) = placement(size: sz, anchor: anchorScreenRect, visibleFrame: vf, style: currentStyle)
+        bubbleTip = tip
 
         let p: NSPanel
         if let existing = panel {
@@ -234,14 +235,13 @@ enum FloatingTooltipHUD {
             np.hasShadow = false
             np.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             AppAppearanceCoordinator.bindFloatingPanelAppearance(np)
-            bubbleHostedOverGlass = true
             np.contentView = MSnipGlassPanelHostView(
                 frame: NSRect(origin: .zero, size: sz),
                 content: bv,
                 role: .floatingReadable,
                 isInteractiveGlass: false,
                 cardRectProvider: { [weak bv] in (bv?.bounds ?? .zero).insetBy(dx: Self.shadowPad, dy: Self.shadowPad) },
-                radiusProvider: { Self.bubbleText.contains("\n\n") ? 9.0 : 7.5 }
+                radiusProvider: { Self.currentText.contains("\n\n") ? 9.0 : 7.5 }
             )
             panel = np
             p = np
@@ -250,7 +250,10 @@ enum FloatingTooltipHUD {
         p.setFrame(frame, display: true)
         p.contentView?.frame = NSRect(origin: .zero, size: frame.size)
         bv.frame = NSRect(origin: .zero, size: frame.size)
-        (p.contentView as? SurfaceRefreshable)?.refreshSurfaceAppearance()
+        if let host = p.contentView as? MSnipGlassPanelHostView {
+            host.usesCustomBackdrop = tip != nil
+            host.refreshSurfaceAppearance()
+        }
         bv.needsDisplay = true
         if animated && !p.isVisible {
             p.alphaValue = 0.0
@@ -268,15 +271,20 @@ enum FloatingTooltipHUD {
     }
 
     #if DEBUG
-    static func debugMakeBubbleView(text: String, maxCardWidth: CGFloat = 560) -> NSView {
+    static func debugMakeBubbleView(text: String, maxCardWidth: CGFloat = 560, style: Style = .standard,
+                                    below: Bool = false) -> NSView {
         let sz = fittingPanelSize(for: text, maxCardWidth: maxCardWidth, overGlass: false)
+        let anchor = CGRect(x: 480, y: below ? 972 : 480, width: 40, height: 28)
+        let tip = placement(size: sz, anchor: anchor, visibleFrame: CGRect(x: 0, y: 0, width: 1000, height: 1000),
+                            style: style).tip
         return GeekCustomDrawView(frame: NSRect(origin: .zero, size: sz), flipped: true) { _, ctx, b in
-            Self.drawBubble(text: text, maxCardWidth: maxCardWidth, overGlass: false, in: ctx, bounds: b)
+            Self.drawBubble(text: text, maxCardWidth: maxCardWidth, overGlass: tip != nil, tip: tip, in: ctx, bounds: b)
         }
     }
     #endif
 
     private static let shadowPad: CGFloat = 8
+    private static let pointedCorner: CGFloat = 9
     private static let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
     private static let titleFont = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
     private static let bodyFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
@@ -358,11 +366,43 @@ enum FloatingTooltipHUD {
         return NSSize(width: c.width + shadowPad * 2, height: c.height + shadowPad * 2)
     }
 
-    private static func drawBubble(text: String, maxCardWidth: CGFloat, overGlass: Bool, in ctx: CGContext, bounds: CGRect) {
+    /// 两段曲线和四个圆角共用一条轮廓，描边与投影不会横穿尖角。
+    private static func drawCallout(_ r: CGRect, tip: CGPoint, in ctx: CGContext) {
+        let y = tip.y < r.midY ? r.minY : r.maxY
+        let farY = r.minY + r.maxY - y
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: tip.x - 7, y: y))
+        path.addCurve(to: tip, control1: CGPoint(x: tip.x - 4, y: y), control2: CGPoint(x: tip.x - 2, y: tip.y))
+        path.addCurve(to: CGPoint(x: tip.x + 7, y: y), control1: CGPoint(x: tip.x + 2, y: tip.y),
+                      control2: CGPoint(x: tip.x + 4, y: y))
+        let a = CGPoint(x: r.maxX, y: y), b = CGPoint(x: r.maxX, y: farY)
+        let c = CGPoint(x: r.minX, y: farY), d = CGPoint(x: r.minX, y: y)
+        path.addArc(tangent1End: a, tangent2End: b, radius: pointedCorner)
+        path.addArc(tangent1End: b, tangent2End: c, radius: pointedCorner)
+        path.addArc(tangent1End: c, tangent2End: d, radius: pointedCorner)
+        path.addArc(tangent1End: d, tangent2End: a, radius: pointedCorner)
+        path.closeSubpath()
+
+        let light = GeekTheme.usesGlassSurface && !GeekTheme.isDark
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 5, color: MSnipUITheme.rgba(0x00000038).cgColor)
+        ctx.setFillColor(MSnipUITheme.rgba(light ? 0xFDFDFFF7 : 0x1A1F29F7).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
+        ctx.setLineWidth(0.75)
+        ctx.setStrokeColor(MSnipUITheme.rgba(light ? 0x141F3324 : 0xFFFFFF29).cgColor)
+        ctx.addPath(path)
+        ctx.strokePath()
+    }
+
+    private static func drawBubble(text: String, maxCardWidth: CGFloat, overGlass: Bool, tip: CGPoint?, in ctx: CGContext, bounds: CGRect) {
         guard !text.isEmpty else { return }
         let r = bounds.insetBy(dx: shadowPad, dy: shadowPad)
         let corner: CGFloat = text.contains("\n\n") ? 9.0 : 7.5
-        if !(overGlass && GeekTheme.usesGlassSurface) {
+        if let tip {
+            drawCallout(r, tip: tip, in: ctx)
+        } else if !(overGlass && GeekTheme.usesGlassSurface) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: MSnipUITheme.rgba(0x00000047).cgColor)
             ctx.fillRoundedRect(r, radius: corner, color: MSnipUITheme.rgba(0x1A1F29F2).cgColor)

@@ -13,7 +13,7 @@ enum GeekTheme {
     nonisolated(unsafe) static var _effectiveSurfaceStyle: AppSurfaceStyle = .classic
     static var _effectiveGlassActive: Bool { _effectiveSurfaceStyle != .classic }
 
-    @MainActor static var effectiveSurfaceStyle: AppSurfaceStyle {
+    @MainActor @inline(never) static var effectiveSurfaceStyle: AppSurfaceStyle {
         NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? .classic : currentSurfaceStyle
     }
     @MainActor static var usesGlassSurface: Bool { effectiveSurfaceStyle != .classic }
@@ -350,19 +350,22 @@ final class GeekHotKeyPill: NSView {
 
 /// 设置中心像素级光学居中排版与 Retina 矢量图标渲染引擎
 extension GeekTheme {
-    struct SymbolMaskEntry {
+    final class SymbolMaskEntry {
         let cg: CGImage
         let pointSize: CGSize
-    }
+        /// 相对绘制中心的左右墨迹宽度。光学排版忽略抗锯齿的浅边，绘图仍用完整遮罩。
+        let ink: (left: CGFloat, right: CGFloat)
 
-    private final class SymbolMaskBox {
-        let entry: SymbolMaskEntry
-        init(_ entry: SymbolMaskEntry) { self.entry = entry }
+        init(cg: CGImage, pointSize: CGSize, inkLeft: CGFloat, inkRight: CGFloat) {
+            self.cg = cg
+            self.pointSize = pointSize
+            self.ink = (inkLeft, inkRight)
+        }
     }
 
     /// 有界可自动回收的 SF Symbol 遮罩缓存（内存紧张或重窗口关闭时由系统与 `trimSymbolCache` 释放，杜绝永久常驻数十张 CGImage）
-    @MainActor private static let symbolCache: NSCache<NSString, SymbolMaskBox> = {
-        let c = NSCache<NSString, SymbolMaskBox>()
+    @MainActor private static let symbolCache: NSCache<NSString, SymbolMaskEntry> = {
+        let c = NSCache<NSString, SymbolMaskEntry>()
         c.countLimit = 64
         c.totalCostLimit = 256 * 1024
         return c
@@ -372,7 +375,8 @@ extension GeekTheme {
         symbolCache.removeAllObjects()
     }
 
-    /// 按 @2x Retina 半点（1 物理像素）对齐坐标，消除 `round()` 带来的 2px 跳变
+    /// 对齐物理像素，默认使用 Retina 的半点。各控件共用一份取整代码。
+    @inline(never)
     static func snap(_ value: CGFloat, scale: CGFloat = 2.0) -> CGFloat {
         (value * scale).rounded() / scale
     }
@@ -462,7 +466,7 @@ extension GeekTheme {
             return max(1.0, min(3.0, screenScale.rounded()))
         }()
         let key = "\(name)@\(pointSize)-\(weight.rawValue)@\(Int(scale))x" as NSString
-        if let hit = symbolCache.object(forKey: key) { return hit.entry }
+        if let hit = symbolCache.object(forKey: key) { return hit }
         guard let base = MSnipUITheme.systemSymbol(name, pointSize: pointSize) else { return nil }
         let cfg = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
         let img = base.withSymbolConfiguration(cfg) ?? base
@@ -487,11 +491,16 @@ extension GeekTheme {
         guard let ptr = rep.bitmapData else { return nil }
         let srcStride = rep.bytesPerRow
         var minX = pw, maxX = -1, minY = ph, maxY = -1
+        var inkMin = pw, inkMax = -1
         for y in 0..<ph {
             let row = y * srcStride
             for x in 0..<pw where ptr[row + x * 4 + 3] > 2 {
                 if x < minX { minX = x }; if x > maxX { maxX = x }
                 if y < minY { minY = y }; if y > maxY { maxY = y }
+                if ptr[row + x * 4 + 3] >= 96 {
+                    inkMin = min(inkMin, x)
+                    inkMax = max(inkMax, x)
+                }
             }
         }
         guard maxX >= minX, maxY >= minY else { return nil }
@@ -511,8 +520,12 @@ extension GeekTheme {
             }
         }
         guard let cropped = maskCtx.makeImage() else { return nil }
-        let entry = SymbolMaskEntry(cg: cropped, pointSize: CGSize(width: CGFloat(cw) / scale, height: CGFloat(ch) / scale))
-        symbolCache.setObject(SymbolMaskBox(entry), forKey: key, cost: cw * ch)
+        if inkMax < inkMin { inkMin = minX; inkMax = maxX }
+        // 与 drawSymbol 将左边缘吸附到整像素的方式一致，奇数像素的多余一列在右侧。
+        let center = minX + cw / 2
+        let entry = SymbolMaskEntry(cg: cropped, pointSize: CGSize(width: CGFloat(cw) / scale, height: CGFloat(ch) / scale),
+                                    inkLeft: CGFloat(center - inkMin) / scale, inkRight: CGFloat(inkMax + 1 - center) / scale)
+        symbolCache.setObject(entry, forKey: key, cost: cw * ch)
         return entry
     }
 
@@ -650,7 +663,7 @@ final class GeekBrandTitleView: NSView {
     private func refreshToolTip() {
         removeAllToolTips()
         if versionHovered {
-            FloatingTooltipHUD.show(currentHoverTip, anchorRectInView: interactiveRect, of: self, preferBelow: true, alignLeading: true, maxCardWidth: 380)
+            FloatingTooltipHUD.show(currentHoverTip, anchorRectInView: interactiveRect, of: self, style: .version)
         }
     }
 
@@ -665,7 +678,7 @@ final class GeekBrandTitleView: NSView {
     }
     override func mouseEntered(with event: NSEvent) {
         versionHovered = true
-        FloatingTooltipHUD.show(currentHoverTip, anchorRectInView: interactiveRect, of: self, preferBelow: true, alignLeading: true, maxCardWidth: 380)
+        FloatingTooltipHUD.show(currentHoverTip, anchorRectInView: interactiveRect, of: self, style: .version)
     }
     override func mouseExited(with event: NSEvent) {
         versionHovered = false

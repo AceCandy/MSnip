@@ -124,7 +124,8 @@ if [[ ! "$SOURCE_SECTION" =~ ^(0x[0-9a-fA-F]+)[[:space:]]+([0-9]+)$ ]] ||
     exit 1
 fi
 # 防止 LTO/死代码裁剪误删 Objective-C 类注册表，导致运行时 NSWindow/NSView KVO 触发 _objc_fatal
-if ! otool -l "$MACOS_DIR/$APP_NAME" | grep -q "sectname __objc_classlist"; then
+# 读完 otool 的输出，避免 grep -q 提前关闭管道，让 pipefail 把 SIGPIPE 误报为缺段。
+if ! otool -l "$MACOS_DIR/$APP_NAME" | awk '$1 == "sectname" && $2 == "__objc_classlist" { found = 1 } END { exit !found }'; then
     echo "  ❌ 主程序缺失 __objc_classlist 段（ObjC 类未被注册，运行时将崩溃）" >&2
     exit 1
 fi

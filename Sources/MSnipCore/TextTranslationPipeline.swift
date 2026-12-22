@@ -621,16 +621,12 @@ public enum SelectionGestureFilter {
         return value.substring(with: range)
     }
 
-    /// 过滤不值得弹出划词栏的选区（纯空白、无意义数字/符号、超过 4000 字的大段文本；保留 `#123456` 等合法色值）
+    /// 数字也可复制、搜索和暂存。按完整字符判断，避免把符号附带的变体选择符算成文字。
     public static func isValidBubbleSelection(_ raw: String?) -> Bool {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty, trimmed.count <= 4000 else { return false }
-        if trimmed.hasPrefix("#"), SelectionActionResolver.detectColor(in: trimmed) != nil { return true }
         if trimmed.hasPrefix("~/") && trimmed.count >= 3 { return true }
-        for sc in trimmed.unicodeScalars {
-            if CharacterSet.letters.contains(sc) { return true }
-        }
-        return false
+        return trimmed.contains { $0.isLetter || $0.isNumber }
     }
 }
 

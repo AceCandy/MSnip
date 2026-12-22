@@ -11,9 +11,10 @@ import MSnipCore
 enum GeekAccessibility {
     // MARK: 键盘
 
-    /// 空格、回车、小键盘回车（不带 ⌘ / ⌃ / ⌥）
-    static func isActivationKey(_ event: NSEvent) -> Bool {
-        event.modifierFlags.intersection([.command, .control, .option]).isEmpty && [49, 36, 76].contains(event.keyCode)
+    /// 空格、回车、小键盘回车。只有提供 ⌥ 操作的按钮才允许带此修饰键。
+    static func isActivationKey(_ event: NSEvent, allowOption: Bool = false) -> Bool {
+        let blocked: NSEvent.ModifierFlags = allowOption ? [.command, .control] : [.command, .control, .option]
+        return event.modifierFlags.intersection(blocked).isEmpty && [49, 36, 76].contains(event.keyCode)
     }
 
     /// 方向键：← ↑ 为 -1，→ ↓ 为 +1（单选组顺序）；不带 ⌘ / ⌃ / ⌥

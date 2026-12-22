@@ -4,8 +4,8 @@ import Foundation
 import MSnipCore
 
 /// 高密度实用型暂存卡片（`106 × 84pt`）：
-/// - 静态底图与文字层独立缓存于 GPU 图层，鼠标快速滑过时零缩略图重采样、零 CoreText 重排；
-/// - 动态高亮边框与右上角微操作胶囊（贴图 / 识字 / 删除）由轻量 `ShelfCardOverlayView` 独立瞬时绘制。
+/// - 静态底图与正文独立缓存，鼠标滑过时不重采样缩略图、不重新排版正文；
+/// - 字数、选中序号、边框和操作按钮在覆盖层绘制。
 final class ShelfCardView: NSView, NSDraggingSource {
     static let cardSize = NSSize(width: 106, height: 84)
 
@@ -43,7 +43,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
         self.item = item; self.thumbnail = thumbnail
         self.thumbCG = thumbnail?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         self.titleText = title; self.subtitleText = subtitle; self.symbolName = symbol
-        self.textSnippet = textSnippet; self.canOCR = canOCR; self.isFileNonImage = isFileNonImage
+        // 五行预览只排版开头一小段。字数、复制、贴图和拖出仍使用完整原文。
+        self.textSnippet = textSnippet.map { String($0.prefix(256)) }
+        self.canOCR = canOCR; self.isFileNonImage = isFileNonImage
         super.init(frame: NSRect(origin: .zero, size: Self.cardSize))
         self.wantsLayer = true; self.layerContentsRedrawPolicy = .onSetNeedsDisplay
         overlayView.wantsLayer = true; overlayView.layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -157,14 +159,17 @@ final class ShelfCardView: NSView, NSDraggingSource {
                             stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF1C) : MSnipUITheme.rgba(0x0000001A)).cgColor, lineWidth: 0.8)
         ctx.restoreGState()
 
+        if let textSnippet {
+            drawTextCard(textSnippet, in: ctx, dark: isDark)
+            return
+        }
+
         let mediaR = CGRect(x: 3.5, y: 3.5, width: bounds.width - 7, height: 61)
         let mediaClip = CGPath(roundedRect: mediaR, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
         ctx.saveGState()
         ctx.addPath(mediaClip); ctx.clip()
-        if textSnippet == nil {
-            ctx.setFillColor((isDark ? NSColor(white: 0.10, alpha: 1) : NSColor(white: 0.91, alpha: 1)).cgColor)
-            ctx.fill(mediaR)
-        }
+        ctx.setFillColor((isDark ? NSColor(white: 0.10, alpha: 1) : NSColor(white: 0.91, alpha: 1)).cgColor)
+        ctx.fill(mediaR)
         if let cg = thumbCG {
             let iw = max(1, CGFloat(cg.width)), ih = max(1, CGFloat(cg.height))
             let sc = max(mediaR.width / iw, mediaR.height / ih)
@@ -174,30 +179,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
             ctx.translateBy(x: 0, y: dst.minY + dst.maxY); ctx.scaleBy(x: 1, y: -1)
             ctx.interpolationQuality = .medium; ctx.draw(cg, in: dst)
             ctx.restoreGState()
-        } else if let snippet = textSnippet {
-            let accentTint = isDark ? MSnipUITheme.rgba(0xF0B24866) : MSnipUITheme.rgba(0xD98B1C6E)
-            ctx.setFillColor(accentTint.cgColor)
-            ctx.fill(CGRect(x: mediaR.minX, y: mediaR.minY, width: mediaR.width, height: 2.0))
-            let badgeInk = isDark ? MSnipUITheme.rgba(0xE8C27AE0) : MSnipUITheme.rgba(0x9A6616D9)
-            GeekTheme.drawSymbol("doc.text", pointSize: 8.5, weight: .semibold, in: CGRect(x: mediaR.minX + 4, y: mediaR.minY + 4.5, width: 10, height: 10), alpha: 0.9, tint: badgeInk)
-            GeekTheme.drawText(L("文本"), in: CGRect(x: mediaR.minX + 16, y: mediaR.minY + 4, width: mediaR.width - 20, height: 11),
-                               font: .systemFont(ofSize: 8.5, weight: .semibold), color: badgeInk)
-            let bodyR = CGRect(x: mediaR.minX + 5, y: mediaR.minY + 17, width: mediaR.width - 10, height: mediaR.height - 20)
-            let isShortSingle = snippet.count <= 16 && !snippet.contains("\n") && !snippet.contains("\r")
-            let para = NSMutableParagraphStyle()
-            para.lineBreakMode = .byTruncatingTail
-            para.alignment = isShortSingle ? .center : .left
-            let bodyFont = isShortSingle
-                ? NSFont.systemFont(ofSize: 12.0, weight: .semibold)
-                : NSFont.systemFont(ofSize: 9.2, weight: .regular)
-            let drawRect = isShortSingle
-                ? CGRect(x: bodyR.minX, y: round(bodyR.midY - 8.5), width: bodyR.width, height: 18)
-                : bodyR
-            (snippet as NSString).draw(in: drawRect, withAttributes: [
-                .font: bodyFont,
-                .foregroundColor: isDark ? NSColor(white: 0.92, alpha: 1) : NSColor(white: 0.16, alpha: 1),
-                .paragraphStyle: para
-            ])
         } else if let sym = symbolName {
             GeekTheme.drawSymbol(sym, pointSize: 20, weight: .regular, in: mediaR, alpha: 0.82, tint: GeekTheme.inkSecondary)
         }
@@ -215,6 +196,32 @@ final class ShelfCardView: NSView, NSDraggingSource {
         GeekTheme.drawText(titleText, in: CGRect(x: 5.5, y: footY - 0.5, width: titleW, height: 13), font: .systemFont(ofSize: 9.8, weight: .medium), color: GeekTheme.inkPrimary)
         GeekTheme.drawText(subtitleText, in: CGRect(x: bounds.width - 5.5 - metaW, y: footY, width: metaW, height: 12), font: metaFont, color: GeekTheme.inkMuted, align: .right)
     }
+
+    private func drawTextCard(_ snippet: String, in ctx: CGContext, dark: Bool) {
+        let tint = MSnipUITheme.rgba(dark ? 0xE8C27AE0 : 0x986315EF)
+        GeekTheme.drawSymbol("doc.text", pointSize: 8.5, weight: .semibold,
+                             in: CGRect(x: 7.5, y: 6.5, width: 10, height: 10), alpha: 0.98, tint: tint)
+        GeekTheme.drawText(L("文本"), in: CGRect(x: 22, y: 5, width: 24, height: 13),
+                           font: .systemFont(ofSize: 8.7, weight: .semibold), color: tint)
+        let lineHeight: CGFloat = 11.5
+        let body = CGRect(x: 8, y: 22, width: bounds.width - 16, height: ceil(5 * lineHeight))
+        ctx.setFillColor(MSnipUITheme.rgba(dark ? 0xE8C27A40 : 0xBE914846).cgColor)
+        ctx.fill(CGRect(x: body.minX, y: 19, width: body.width, height: 0.5))
+
+        let ink = MSnipUITheme.rgba(dark ? 0xF2EFE6FF : 0x2E2B26FF)
+        let large = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        if !snippet.contains(where: \.isNewline), GeekTheme.measureTextWidth(snippet, font: large) <= body.width {
+            GeekTheme.drawText(snippet, in: body.offsetBy(dx: 0, dy: -2), font: large, color: ink, align: .center)
+            return
+        }
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = lineHeight
+        style.maximumLineHeight = lineHeight
+        style.lineBreakMode = .byWordWrapping
+        (snippet as NSString).draw(with: body, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                   attributes: [.font: NSFont.systemFont(ofSize: 9.2), .foregroundColor: ink, .paragraphStyle: style])
+    }
+
     private func actionSlots() -> (pill: CGRect, slots: [(tag: Int, rect: CGRect, sym: String, danger: Bool)]) {
         var defs: [(Int, String, Bool)] = []
         if canOCR { defs.append((3, "pencil", false)) }
@@ -223,7 +230,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         defs.append((2, "xmark", true))
         let slotW: CGFloat = 18, slotH: CGFloat = 18, padX: CGFloat = 2
         let pillW = CGFloat(defs.count) * slotW + padX * 2
-        let pill = CGRect(x: bounds.width - 4 - pillW, y: 5, width: pillW, height: slotH + 2)
+        let pill = CGRect(x: bounds.width - 4 - pillW, y: textSnippet == nil ? 5 : 2, width: pillW, height: slotH + 2)
         var slots: [(Int, CGRect, String, Bool)] = []
         var x = pill.minX + padX
         for (tag, sym, danger) in defs {
@@ -234,6 +241,13 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     private func drawOverlay(in ctx: CGContext, bounds: CGRect) {
+        // 悬停时用操作按钮替换字数，正文保持不动。
+        if textSnippet != nil && !isCardHovered {
+            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            GeekTheme.drawText(subtitleText, in: CGRect(x: 46, y: 5, width: bounds.width - 54, height: 13),
+                               font: .monospacedDigitSystemFont(ofSize: 8.5, weight: .regular),
+                               color: MSnipUITheme.rgba(dark ? 0xC8BEA9FF : 0x837B6AFF), align: .right)
+        }
         guard isCardHovered || selectionOrder != nil else { return }
         let cardR = bounds.insetBy(dx: 0.7, dy: 0.7)
         ctx.saveGState()
@@ -246,7 +260,8 @@ final class ShelfCardView: NSView, NSDraggingSource {
         ctx.restoreGState()
 
         if let order = selectionOrder {
-            let badge = CGRect(x: 5, y: 5, width: 17, height: 17)
+            let badge = textSnippet == nil ? CGRect(x: 5, y: 5, width: 17, height: 17)
+                                           : CGRect(x: 4.5, y: 3.5, width: 16, height: 16)
             ctx.saveGState()
             ctx.setFillColor(GeekTheme.accent.cgColor); ctx.fillEllipse(in: badge)
             GeekTheme.drawText("\(order)", in: badge, font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .bold), color: .white, align: .center)
