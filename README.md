@@ -406,7 +406,7 @@ bash scripts/bundle.sh --arch x86_64 # cross-compile Intel build (~4–5 MB unpa
 
 ## Support MSnip
 
-If you find MSnip helpful, you can contribute any amount via [Ko-fi](https://ko-fi.com/xyworks) (cards &amp; PayPal), [PayPal.Me](https://paypal.me/xyworks), WeChat Pay, or Alipay. Thank you for your support!
+If you find MSnip helpful, you can contribute any amount via [Ko-fi](https://ko-fi.com/xyworks) (cards &amp; PayPal), WeChat Pay, or Alipay. Thank you for your support!
 
 Contributions help cover the $99 annual Apple Developer Program fee. This lets me sign MSnip with a Developer ID and have Apple notarize it, making installation and updates easier.
 
@@ -414,13 +414,17 @@ Contributions are entirely optional. All features are available whether you cont
 
 <p align="center">
   <a href="https://ko-fi.com/xyworks"><img src="https://img.shields.io/badge/Support_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
-  <a href="https://paypal.me/xyworks"><img src="https://img.shields.io/badge/PayPal.Me-xyworks-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Support via PayPal.Me"></a>
 </p>
+
+<details>
+<summary>WeChat Pay / Alipay</summary>
 
 <p align="center">
   <img src="docs/wechat-pay.jpg" width="280" alt="WeChat Pay QR code to support MSnip">
   <img src="docs/alipay.jpg" width="254" alt="Alipay QR code to support MSnip">
 </p>
+
+</details>
 
 ## Star History
 

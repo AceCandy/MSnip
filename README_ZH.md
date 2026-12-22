@@ -406,16 +406,11 @@ bash scripts/bundle.sh --arch x86_64 # 交叉编译 Intel 版（解压约 4–5 
 
 ## 支持 MSnip
 
-如果 MSnip 帮到了你，欢迎通过微信、支付宝，或海外渠道 [Ko-fi](https://ko-fi.com/xyworks)（支持银行卡与 PayPal）/ [PayPal.Me](https://paypal.me/xyworks) 赞助任意金额。感谢你的支持！
+如果 MSnip 帮到了你，欢迎通过微信、支付宝或 [Ko-fi](https://ko-fi.com/xyworks)（支持海外银行卡与 PayPal）赞助任意金额。感谢你的支持！
 
 赞助将用于支付 Apple 开发者年费（99 美元/年），以便为 MSnip 提供 Developer ID 签名和 Apple 公证，让安装和更新更方便。
 
 赞助完全自愿，不影响任何功能的使用。
-
-<p align="center">
-  <a href="https://ko-fi.com/xyworks"><img src="https://img.shields.io/badge/Ko--fi-海外银行卡_/_PayPal-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="通过 Ko-fi 支持 MSnip"></a>
-  <a href="https://paypal.me/xyworks"><img src="https://img.shields.io/badge/PayPal.Me-xyworks-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="通过 PayPal.Me 支持 MSnip"></a>
-</p>
 
 <p align="center">
   <img src="docs/wechat-pay.jpg" width="280" alt="通过微信支付赞助 MSnip 的收款码">
