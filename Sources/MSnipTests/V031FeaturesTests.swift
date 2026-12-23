@@ -116,6 +116,19 @@ func testV031Features() {
     let resizedTL = ImageTransform.resizedPinFrame(edge: .topLeft, initialFrame: initFrame, baseSize: CGSize(width: 400, height: 200), delta: CGPoint(x: -200, y: 100))
     check(abs(resizedTL.zoom - 1.5) < 0.01 && abs(resizedTL.frame.maxX - initFrame.maxX) < 1 && abs(resizedTL.frame.minY - initFrame.minY) < 1, "拖拽左上角放大 1.5× 时右下角锚点必须纹丝不动: \(resizedTL)")
 
+    // 6.1 贴图方向键微移（1pt / 10pt、像素对齐、屏幕边保底不丢窗、多屏跨屏）
+    let nudged1 = ImageTransform.nudgedPinOrigin(origin: CGPoint(x: 100, y: 200), size: CGSize(width: 200, height: 120), delta: CGPoint(x: 1, y: -1), visibleBounds: [screenVF], scale: 2.0)
+    check(nudged1 == CGPoint(x: 101, y: 199), "贴图 1pt 方向键微移应精确落点且不被磁吸拉回: \(nudged1)")
+    let nudged10 = ImageTransform.nudgedPinOrigin(origin: CGPoint(x: 100.5, y: 200), size: CGSize(width: 200, height: 120), delta: CGPoint(x: -10, y: 10), visibleBounds: [screenVF], scale: 2.0)
+    check(nudged10 == CGPoint(x: 90.5, y: 210), "Shift 10pt 微移应保留 2x 物理像素对齐: \(nudged10)")
+    let clampedTop = ImageTransform.nudgedPinOrigin(origin: CGPoint(x: 100, y: 748), size: CGSize(width: 200, height: 120), delta: CGPoint(x: 0, y: 10), visibleBounds: [screenVF], scale: 2.0)
+    check(clampedTop.y == screenVF.maxY - 120, "贴图向上微移不得超出可视区顶部: \(clampedTop)")
+    let clampedLeft = ImageTransform.nudgedPinOrigin(origin: CGPoint(x: -150, y: 200), size: CGSize(width: 200, height: 120), delta: CGPoint(x: -20, y: 0), visibleBounds: [screenVF], scale: 2.0)
+    check(clampedLeft.x == screenVF.minX - 200 + 48, "贴图向左微移至少保留 48pt 可拖回边缘: \(clampedLeft)")
+    let secondVF = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+    let acrossScreen = ImageTransform.nudgedPinOrigin(origin: CGPoint(x: 1435, y: 200), size: CGSize(width: 200, height: 120), delta: CGPoint(x: 10, y: 0), visibleBounds: [screenVF, secondVF], scale: 2.0)
+    check(acrossScreen == CGPoint(x: 1445, y: 200), "双屏排列时方向键微移应允许平滑跨过主副屏边界: \(acrossScreen)")
+
     // 7) 历史环拼图标记过滤：拼图入库后不得被再次当作原图递归套娃拼接
     let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("msnip-collage-hist-\(UUID().uuidString)", isDirectory: true)
     let ring = CaptureHistoryRing(directoryURL: tmpDir, maxCount: 6)
