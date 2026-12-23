@@ -391,7 +391,7 @@ enum OverlayCursorKind: Equatable {
         case .topLeft, .bottomRight:      return .resizeDiagonalNWSE
         case .topRight, .bottomLeft:      return .resizeDiagonalNESW
         case .stepRadius:                 return .resizeDiagonalNWSE
-        case .startPoint, .endPoint, .curveAnchor, .curveInsert, .stepTail: return .pointingHand
+        case .startPoint, .endPoint, .curveAnchor, .curveInsert, .stepTail, .textTail: return .pointingHand
         }
     }
 

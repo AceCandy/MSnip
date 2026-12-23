@@ -148,6 +148,31 @@ public struct AnnotationDocument: Sendable {
         return target
     }
 
+    /// 批量写入离线识别到的隐私敏感框（合并为单步 Undo 事务，供截图、贴图与拼图编辑器共用）
+    public mutating func appendRedactionBoxes(
+        _ normBoxes: [CGRect],
+        in area: CGRect,
+        useBlur: Bool,
+        style: AnnotationStyle
+    ) {
+        guard !normBoxes.isEmpty else { return }
+        beginTransaction()
+        var next = objects
+        for nb in normBoxes {
+            let r = CGRect(
+                x: area.minX + nb.minX * area.width,
+                y: area.minY + (1.0 - nb.maxY) * area.height,
+                width: nb.width * area.width,
+                height: nb.height * area.height
+            ).insetBy(dx: -3, dy: -2).intersection(area)
+            if r.width >= 4, r.height >= 4 {
+                next.append(Annotation(payload: useBlur ? .gaussianBlur(r) : .mosaic(r), style: style))
+            }
+        }
+        replaceObjectsWithoutHistory(next)
+        commitTransaction(changed: true)
+    }
+
     /// 从上层到下层（逆序）查找命中点 `p` 的标注下标
     public func hitIndex(at point: CGPoint, tolerance: CGFloat = 6.0) -> Int? {
         for idx in objects.indices.reversed() where objects[idx].hitTest(point, tolerance: tolerance) {

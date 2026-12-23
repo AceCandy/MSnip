@@ -11,19 +11,20 @@ public enum AnnotationRenderer {
     }
 
     /// 测量文本在给定字号与样式（纯字/胶囊底色块）下的排版尺寸（供命中框与布局缓存）
-    public static func measureText(_ text: String, fontSize: CGFloat, capsule: Bool = false) -> CGSize {
+    public static func measureText(_ text: String, fontSize: CGFloat, capsule: Bool = false, maxWidth: CGFloat = 2000) -> CGSize {
         let attrs = textAttributes(color: RGBAColor(255, 255, 255), fontSize: fontSize)
+        let padX: CGFloat = capsule ? max(9.0, round(fontSize * 0.52)) : 2.0
+        let padY: CGFloat = capsule ? max(5.0, round(fontSize * 0.28)) : 1.0
+        let innerMaxW = max(20.0, maxWidth - padX * 2)
         let size = (text as NSString).boundingRect(
-            with: CGSize(width: 2000, height: 2000),
+            with: CGSize(width: innerMaxW, height: 2000),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: attrs
         ).size
         if capsule {
-            let padX = max(9.0, round(fontSize * 0.52))
-            let padY = max(5.0, round(fontSize * 0.28))
             return CGSize(width: ceil(max(24, size.width + padX * 2)), height: ceil(max(fontSize * 1.5, size.height + padY * 2)))
         }
-        return CGSize(width: ceil(max(12, size.width + 4)), height: ceil(max(fontSize * 1.25, size.height + 2)))
+        return CGSize(width: ceil(max(12, size.width + padX * 2)), height: ceil(max(fontSize * 1.25, size.height + padY * 2)))
     }
 
     /// 在已翻转为「左上角原点」的 `CGContext` 上绘制全部标注与草稿
@@ -143,8 +144,23 @@ public enum AnnotationRenderer {
             ctx.setLineWidth(1.5)
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)); ctx.strokePath()
 
-        case .text(let origin, let content, let measured):
-            if item.style.textCapsule {
+        case .text(let origin, let content, let measured, let tail):
+            let box = CGRect(origin: origin, size: CGSize(width: max(20, measured.width), height: max(20, measured.height)))
+            if let tail {
+                AnnotationCurve.drawTextCalloutLeader(box: box, tail: tail, style: item.style, in: ctx)
+            }
+            if content.isEmpty {
+                guard tail != nil else { break }
+                // 拖拽拉出引导线草稿时的轻柔虚线文本框占位预览
+                ctx.saveGState()
+                ctx.setFillColor(item.style.color.cgColor.copy(alpha: item.style.textCapsule ? 0.28 : 0.10) ?? item.style.color.cgColor)
+                let p = CGPath(roundedRect: box, cornerWidth: 7, cornerHeight: 7, transform: nil)
+                ctx.addPath(p); ctx.fillPath()
+                ctx.setStrokeColor(item.style.color.cgColor)
+                ctx.setLineWidth(1.25); ctx.setLineDash(phase: 0, lengths: [4, 3])
+                ctx.addPath(p); ctx.strokePath()
+                ctx.restoreGState()
+            } else if item.style.textCapsule {
                 AnnotationEffectsRenderer.drawCapsuleText(content, at: origin, measuredSize: measured, style: item.style, in: ctx)
             } else {
                 drawText(content, at: origin, style: item.style, in: ctx)

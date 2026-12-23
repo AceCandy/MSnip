@@ -1396,6 +1396,7 @@
 /* Overlay/OverlayInteraction.swift */
 "输入胶囊标签（⇧↩ 换行 · ⌘B 切纯字）" = "Label text (⇧↩ new line · ⌘B plain)";
 "输入文字（⇧↩ 换行 · ⌘B 切胶囊底）" = "Type text (⇧↩ new line · ⌘B label)";
+"输入备注" = "Add note";
 
 /* Overlay/OverlayKeyboardAndExport.swift */
 "已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）" = "Copied the shape · ⌘V to paste (⌘D to duplicate)";
@@ -1448,7 +1449,7 @@
 "形状：矩形 (%@) / 椭圆 (⇧%@) / 聚光灯高亮" = "Shapes: rectangle (%@) / ellipse (⇧%@) / spotlight";
 "画笔 (%@) / 荧光笔 (⇧%@) / 直线 (4)" = "Pen (%@) / highlighter (⇧%@) / line (4)";
 "箭头指示 (%@)" = "Arrow (%@)";
-"文字标注 (%@ · 按 %@ 切胶囊底色)" = "Text (%@ · %@ toggles the label background)";
+"文字标注 (%@ · 拖拽可拉出引导线 · %@ 切胶囊底)" = "Text (%@ · drag for a callout leader · %@ label)";
 "步骤序号 ①②③ (%@ · 拖拽可拉出箭头)" = "Step numbers ①②③ (%@ · drag to add an arrow)";
 "马赛克 (%@) / 高斯毛玻璃 (⇧%@)" = "Mosaic (%@) / blur (⇧%@)";
 "橡皮擦：点击或涂抹擦除标注 (%@)" = "Eraser: click or brush over annotations (%@)";
@@ -1553,8 +1554,6 @@
 "将标注后的成品贴到桌面" = "Pin the result to the desktop";
 "保存标注后的高清图片 (⌘S)" = "Save the result (⌘S)";
 "应用当前修改并返回 (↩)" = "Apply changes and go back (↩)";
-"未检测到敏感信息" = "No sensitive info found";
-"✓ 已自动遮盖 %@ 处隐私信息" = "✓ Redacted %@ item(s)";
 "拼图参数已调整，原合成标注已暂存" = "Layout changed · Your collage annotations are set aside";
 "恢复标注 ›" = "Restore Annotations ›";
 "已标注" = "Edited";

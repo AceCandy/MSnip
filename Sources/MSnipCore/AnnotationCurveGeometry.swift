@@ -343,6 +343,58 @@ public enum AnnotationCurve {
         ctx.restoreGState()
     }
 
+    private static func strokeTrimmedShaft(
+        segments: [CubicSegment],
+        trimStart: CGFloat,
+        trimEnd: CGFloat,
+        cap: CGLineCap,
+        dash: [CGFloat],
+        in ctx: CGContext
+    ) {
+        guard let shaft = trimmedBezierPath(segments: segments, trimStart: trimStart, trimEnd: trimEnd) else { return }
+        ctx.saveGState()
+        ctx.setLineCap(cap)
+        if !dash.isEmpty { ctx.setLineDash(phase: 0, lengths: dash) }
+        ctx.addPath(shaft)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private static func fillArrowHead(tip: CGPoint, anchorBack: CGPoint, headLen: CGFloat, swallowtail: Bool, in ctx: CGContext) {
+        let dx = tip.x - anchorBack.x, dy = tip.y - anchorBack.y
+        let d = hypot(dx, dy)
+        guard d > 1e-4 else { return }
+        let ux = dx / d, uy = dy / d
+        let px = -uy, py = ux
+        let halfWing = headLen * (swallowtail ? 0.44 : 0.46)
+        let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
+        ctx.beginPath()
+        ctx.move(to: tip)
+        ctx.addLine(to: CGPoint(x: base.x + px * halfWing, y: base.y + py * halfWing))
+        if swallowtail { ctx.addLine(to: CGPoint(x: tip.x - ux * headLen * 0.72, y: tip.y - uy * headLen * 0.72)) }
+        ctx.addLine(to: CGPoint(x: base.x - px * halfWing, y: base.y - py * halfWing))
+        ctx.closePath()
+        ctx.fillPath()
+    }
+
+    private static func strokeOpenVHead(tip: CGPoint, anchorBack: CGPoint, headLen: CGFloat, in ctx: CGContext) {
+        let dx = tip.x - anchorBack.x, dy = tip.y - anchorBack.y
+        let d = hypot(dx, dy)
+        guard d > 1e-4 else { return }
+        let ux = dx / d, uy = dy / d
+        let px = -uy, py = ux
+        let halfWing = headLen * 0.56
+        let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
+        ctx.saveGState()
+        ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.move(to: CGPoint(x: base.x + px * halfWing, y: base.y + py * halfWing))
+        ctx.addLine(to: tip)
+        ctx.addLine(to: CGPoint(x: base.x - px * halfWing, y: base.y - py * halfWing))
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
     public static func drawArrow(from: CGPoint, to: CGPoint, anchors: [CGPoint], style: AnnotationStyle, in ctx: CGContext) {
         let segs = segments(from: from, to: to, anchors: anchors)
         let poly = anchors.isEmpty ? [from, to] : sample(segments: segs, stepsPerSegment: 16)
@@ -352,95 +404,128 @@ public enum AnnotationCurve {
         ctx.saveGState()
         applyAnnotationShadow(in: ctx)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        defer {
-            ctx.endTransparencyLayer()
-            ctx.restoreGState()
-        }
+        defer { ctx.endTransparencyLayer(); ctx.restoreGState() }
 
         let lw = style.lineWidth
         let dash = style.dashed ? dashLengths(for: lw) : []
 
-        func strokeShaft(trimStart: CGFloat, trimEnd: CGFloat, cap: CGLineCap) {
-            guard let shaft = trimmedBezierPath(segments: segs, trimStart: trimStart, trimEnd: trimEnd) else { return }
-            ctx.saveGState()
-            ctx.setLineCap(cap)
-            if !dash.isEmpty { ctx.setLineDash(phase: 0, lengths: dash) }
-            ctx.addPath(shaft)
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-
-        func fillHead(tip: CGPoint, anchorBack: CGPoint, headLen: CGFloat, swallowtail: Bool) {
-            let dx = tip.x - anchorBack.x, dy = tip.y - anchorBack.y
-            let d = hypot(dx, dy)
-            guard d > 1e-4 else { return }
-            let ux = dx / d, uy = dy / d
-            let px = -uy, py = ux
-            let halfWing = headLen * (swallowtail ? 0.44 : 0.46)
-            let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
-            let leftWing = CGPoint(x: base.x + px * halfWing, y: base.y + py * halfWing)
-            let rightWing = CGPoint(x: base.x - px * halfWing, y: base.y - py * halfWing)
-            ctx.beginPath()
-            ctx.move(to: tip)
-            ctx.addLine(to: leftWing)
-            if swallowtail {
-                ctx.addLine(to: CGPoint(x: tip.x - ux * headLen * 0.72, y: tip.y - uy * headLen * 0.72))
-            }
-            ctx.addLine(to: rightWing)
-            ctx.closePath()
-            ctx.fillPath()
-        }
-
-        func strokeOpenVHead(tip: CGPoint, anchorBack: CGPoint, headLen: CGFloat) {
-            let dx = tip.x - anchorBack.x, dy = tip.y - anchorBack.y
-            let d = hypot(dx, dy)
-            guard d > 1e-4 else { return }
-            let ux = dx / d, uy = dy / d
-            let px = -uy, py = ux
-            let halfWing = headLen * 0.56
-            let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
-            let leftWing = CGPoint(x: base.x + px * halfWing, y: base.y + py * halfWing)
-            let rightWing = CGPoint(x: base.x - px * halfWing, y: base.y - py * halfWing)
-            ctx.saveGState()
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            ctx.setLineDash(phase: 0, lengths: [])
-            ctx.move(to: leftWing)
-            ctx.addLine(to: tip)
-            ctx.addLine(to: rightWing)
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-
         switch style.arrowStyle {
         case .tapered:
             if !style.dashed, let path = taperedArrowPath(polyline: poly, lineWidth: lw) {
-                ctx.addPath(path)
-                ctx.fillPath()
+                ctx.addPath(path); ctx.fillPath()
             } else {
                 let headLen = min(totalLen * 0.88, max(13.0, lw * 4.4))
-                strokeShaft(trimStart: 0, trimEnd: headLen * 0.65, cap: .round)
-                fillHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: true)
+                strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: headLen * 0.65, cap: .round, dash: dash, in: ctx)
+                fillArrowHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: true, in: ctx)
             }
-
         case .classic:
             let headLen = min(totalLen, max(12.0, lw * 4.2))
             let depth = min(headLen * 0.5, max(1.0, lw * 0.4))
-            strokeShaft(trimStart: 0, trimEnd: max(0, headLen - depth), cap: .butt)
-            fillHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: false)
-
+            strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: max(0, headLen - depth), cap: .butt, dash: dash, in: ctx)
+            fillArrowHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: false, in: ctx)
         case .openV:
             let headLen = min(totalLen * 0.85, max(11.0, lw * 3.8))
-            strokeShaft(trimStart: 0, trimEnd: min(totalLen * 0.25, lw * 0.35), cap: .round)
-            strokeOpenVHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen)
-
+            strokeTrimmedShaft(segments: segs, trimStart: 0, trimEnd: min(totalLen * 0.25, lw * 0.35), cap: .round, dash: dash, in: ctx)
+            strokeOpenVHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, in: ctx)
         case .double:
             let headLen = min(totalLen * 0.44, max(12.0, lw * 4.0))
             let depth = min(headLen * 0.5, max(1.0, lw * 0.4))
             let trim = max(0, headLen - depth)
-            strokeShaft(trimStart: trim, trimEnd: trim, cap: .butt)
-            fillHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: false)
-            fillHead(tip: from, anchorBack: pointFromStart(headLen, along: poly), headLen: headLen, swallowtail: false)
+            strokeTrimmedShaft(segments: segs, trimStart: trim, trimEnd: trim, cap: .butt, dash: dash, in: ctx)
+            fillArrowHead(tip: to, anchorBack: pointFromEnd(headLen, along: poly), headLen: headLen, swallowtail: false, in: ctx)
+            fillArrowHead(tip: from, anchorBack: pointFromStart(headLen, along: poly), headLen: headLen, swallowtail: false, in: ctx)
         }
+    }
+
+    // MARK: - 引导线文本备注（1Capture 风格 Callout）几何与渲染
+
+    /// 根据拖拽指向点与落点方向自动安放文本框原点，保证引导线自然连向文本框外缘不穿字
+    public static func calloutBoxOrigin(target: CGPoint, dragEnd: CGPoint, boxSize: CGSize, within limit: CGRect? = nil) -> CGPoint {
+        let dx = dragEnd.x - target.x
+        let dy = dragEnd.y - target.y
+        var ox: CGFloat
+        var oy: CGFloat
+        if dx >= 8 {
+            ox = dragEnd.x
+            oy = dragEnd.y - boxSize.height * 0.5
+        } else if dx <= -8 {
+            ox = dragEnd.x - boxSize.width
+            oy = dragEnd.y - boxSize.height * 0.5
+        } else {
+            ox = dragEnd.x - boxSize.width * 0.5
+            oy = dy < 0 ? (dragEnd.y - boxSize.height) : dragEnd.y
+        }
+        if let lim = limit, lim.width >= 20, lim.height >= 20 {
+            let maxX = max(lim.minX, lim.maxX - min(boxSize.width, lim.width))
+            let maxY = max(lim.minY, lim.maxY - min(boxSize.height, lim.height))
+            ox = min(max(lim.minX, ox), maxX)
+            oy = min(max(lim.minY, oy), maxY)
+        }
+        return CGPoint(x: round(ox), y: round(oy))
+    }
+
+    /// 计算文本框外缘到目标指向点的引导折线点列（左右侧自动加 10pt 水平平出短段，窄侧带直连侧边防切角，上下方直连）
+    public static func calloutLeaderPoints(box: CGRect, tail: CGPoint) -> [CGPoint]? {
+        guard !box.insetBy(dx: -4, dy: -4).contains(tail) else { return nil }
+        let sideYBand = tail.y >= box.minY - 4 && tail.y <= box.maxY + 4
+        if tail.x < box.minX - 12 {
+            let anchor = CGPoint(x: box.minX, y: box.midY)
+            if abs(tail.y - box.midY) > 6 && (box.minX - tail.x) > 18 {
+                return [anchor, CGPoint(x: max(tail.x + 6, box.minX - 10), y: box.midY), tail]
+            }
+            return [anchor, tail]
+        }
+        if tail.x > box.maxX + 12 {
+            let anchor = CGPoint(x: box.maxX, y: box.midY)
+            if abs(tail.y - box.midY) > 6 && (tail.x - box.maxX) > 18 {
+                return [anchor, CGPoint(x: min(tail.x - 6, box.maxX + 10), y: box.midY), tail]
+            }
+            return [anchor, tail]
+        }
+        if sideYBand && (tail.x < box.minX - 4 || tail.x > box.maxX + 4) {
+            let ax = tail.x < box.minX ? box.minX : box.maxX
+            let ay = min(max(box.minY + min(4, box.height * 0.25), tail.y), box.maxY - min(4, box.height * 0.25))
+            return [CGPoint(x: ax, y: ay), tail]
+        }
+        let pad = min(10.0, box.width * 0.3)
+        let ax = min(max(box.minX + pad, tail.x), box.maxX - pad)
+        let ay = tail.y < box.midY ? box.minY : box.maxY
+        return [CGPoint(x: ax, y: ay), tail]
+    }
+
+    public static func hitTestCalloutLeader(point p: CGPoint, box: CGRect, tail: CGPoint, tolerance: CGFloat) -> Bool {
+        if hypot(p.x - tail.x, p.y - tail.y) <= max(8.0, tolerance + 3.0) { return true }
+        guard let pts = calloutLeaderPoints(box: box, tail: tail) else { return false }
+        return Geometry.distanceToPolyline(point: p, points: pts) <= tolerance
+    }
+
+    /// 绘制 1Capture 风格文本引导线 + 白色外环目标锚点（文字主体与引导线共用同一投影层）
+    public static func drawTextCalloutLeader(box: CGRect, tail: CGPoint, style: AnnotationStyle, in ctx: CGContext) {
+        let lw = max(1.8, min(3.2, style.fontSize * 0.12))
+        let dotR = max(3.6, lw * 1.45)
+        ctx.saveGState()
+        applyAnnotationShadow(in: ctx)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { ctx.endTransparencyLayer(); ctx.restoreGState() }
+
+        if let pts = calloutLeaderPoints(box: box, tail: tail), pts.count >= 2 {
+            ctx.setStrokeColor(style.color.cgColor)
+            ctx.setLineWidth(lw)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: pts[0])
+            for pt in pts.dropFirst() { ctx.addLine(to: pt) }
+            ctx.strokePath()
+        }
+        let dotRect = CGRect(x: tail.x - dotR, y: tail.y - dotR, width: dotR * 2, height: dotR * 2)
+        ctx.setFillColor(style.color.cgColor)
+        ctx.fillEllipse(in: dotRect)
+        let luma = 0.299 * Double(style.color.r) + 0.587 * Double(style.color.g) + 0.114 * Double(style.color.b)
+        let ring = luma > 200.0
+            ? CGColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 0.45)
+            : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.94)
+        ctx.setStrokeColor(ring)
+        ctx.setLineWidth(1.5)
+        ctx.strokeEllipse(in: dotRect.insetBy(dx: 0.25, dy: 0.25))
     }
 }

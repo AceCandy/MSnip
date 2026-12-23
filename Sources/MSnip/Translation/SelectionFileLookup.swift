@@ -3,9 +3,11 @@ import MSnipCore
 
 /// 点击后才尝试本机索引查询。只查文件名，结束、超时或换选区时立即停止。
 @MainActor
-final class SelectionFileLookup {
+enum SelectionFileLookup {
     private typealias Choice = (window: AXUIElement, root: String)
-    private var previous: Choice?
+    private static var previous: Choice?
+
+    static func reset() { previous = nil }
 
     /// AX 与文件检查放在非主执行器上，只有需要运行循环的 Spotlight 查询回到主线程。
     private nonisolated static func find(_ input: SelectionRelativePath, pid: pid_t, scope: String, previous: Choice?) async
@@ -24,8 +26,8 @@ final class SelectionFileLookup {
         return (context.window, hits, found.partial, direct)
     }
 
-    func resolve(_ input: SelectionRelativePath, source: NSRunningApplication, anchor: NSView, reveal: Bool,
-                 onDismiss: @escaping () -> Void, onPick: @escaping (SelectionLocalPath) -> Void) async {
+    static func resolve(_ input: SelectionRelativePath, source: NSRunningApplication, anchor: NSView, reveal: Bool,
+                        onDismiss: @escaping () -> Void, onPick: @escaping (SelectionLocalPath) -> Void) async {
         guard !Task.isCancelled else { return }
         guard source.isActive else { return onDismiss() }
         let result = await Self.find(input, pid: source.processIdentifier, scope: NSHomeDirectory(), previous: previous)
@@ -63,9 +65,9 @@ final class SelectionFileLookup {
             anchoredTo: anchor, dark: GeekTheme.isDark, headerTitle: title,
             headerSubtitle: overflow ? L("同名文件过多，请多选几级目录") : nil,
             items: Self.choices(hits), minWidth: 218, maxWidth: 440, animates: false, onDidClose: onDismiss
-        ) { [weak self] index, _ in
+        ) { index, _ in
             let selected = hits[index]
-            if let window { self?.previous = (window, String(selected.url.path.dropLast(input.suffix.count))) }
+            if let window { previous = (window, String(selected.url.path.dropLast(input.suffix.count))) }
             onPick(selected)
         }
         if !picker.isActive { onDismiss() }

@@ -545,19 +545,11 @@ final class RecordingDrawOverlayView: NSView, NSTextFieldDelegate {
 /// 录屏开启标注模式后弹出的独立悬浮工具条（8 工具 + 渐隐激光开关 + 3 档线宽 + 6 色板 + 撤销/重做/清屏）
 final class RecordingAnnotationBarView: NSView {
     enum Action {
-        case selectTool(RecordingAnnotationTool)
-        case toggleAutoFade
-        case selectStrokeWidth(CGFloat)
-        case selectColor(Int)
-        case undo
-        case redo
-        case clearAll
+        case selectTool(RecordingAnnotationTool), toggleAutoFade, selectStrokeWidth(CGFloat), selectColor(Int), undo, redo, clearAll
     }
 
-    static let barHeight: CGFloat = 40
-    static let shadowPad: CGFloat = 12
-    private static let outerPad: CGFloat = 6
-    private static let btnH: CGFloat = 28
+    static let barHeight: CGFloat = 40; static let shadowPad: CGFloat = 12
+    private static let outerPad: CGFloat = 6; private static let btnH: CGFloat = 28
 
     var onAction: ((Action) -> Void)?
     var activeTool: RecordingAnnotationTool = .pen { didSet { if oldValue != activeTool { refreshLayout() } } }
@@ -570,12 +562,12 @@ final class RecordingAnnotationBarView: NSView {
     var canClear: Bool = false { didSet { if oldValue != canClear { refreshLayout() } } }
     var isHostedOverGlassBackdrop: Bool = false
 
+    private enum SlotVisual {
+        case tool(String, Bool), fadePill(String, CGFloat, CGFloat, Bool), strokeDot(CGFloat, Bool), swatch(RGBAColor, Bool), op(String, NSColor)
+    }
+
     private struct HitSlot {
-        let rect: CGRect
-        let tip: String
-        let enabled: Bool
-        let action: Action
-        let draw: (CGContext, CGRect, Bool) -> Void
+        let rect: CGRect; let tip: String; let enabled: Bool; let action: Action; let visual: SlotVisual
     }
 
     private var slots: [HitSlot] = []
@@ -657,10 +649,7 @@ final class RecordingAnnotationBarView: NSView {
             }()
             let rect = CGRect(x: x, y: y, width: 28, height: h)
             x += 30
-            list.append(HitSlot(rect: rect, tip: tooltip(for: tool), enabled: true, action: .selectTool(tool)) { ctx, r, hov in
-                ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: active, hovered: hov)
-                GeekTheme.drawSymbol(sym, pointSize: 11.8, weight: .medium, in: r, alpha: 0.95, tint: active ? MSnipUITheme.accent : MSnipUITheme.inkPrimary)
-            })
+            list.append(HitSlot(rect: rect, tip: tooltip(for: tool), enabled: true, action: .selectTool(tool), visual: .tool(sym, active)))
         }
 
         addSep()
@@ -677,13 +666,7 @@ final class RecordingAnnotationBarView: NSView {
         let fadeTip = fadeOn
             ? L("渐隐模式已开启：新画的标记 2.6 秒后自动淡出（按 F 切换常驻）")
             : L("常驻模式：新画的标记持续保留，直到撤销或清屏（按 F 开启激光渐隐）")
-        list.append(HitSlot(rect: fadeRect, tip: fadeTip, enabled: true, action: .toggleAutoFade) { ctx, r, hov in
-            ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: fadeOn, hovered: hov)
-            let fg: NSColor = fadeOn ? MSnipUITheme.accent : MSnipUITheme.inkSecondary
-            let sx = GeekTheme.snap(r.midX - (fadeSymW + 4.5 + fadeTextW) * 0.5)
-            GeekTheme.drawSymbol("sparkles", pointSize: 11.5, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: fadeSymW, height: r.height), alpha: 0.96, tint: fg)
-            GeekTheme.drawText(fadeLabel, in: CGRect(x: sx + fadeSymW + 4.5, y: r.minY, width: fadeTextW + 2, height: r.height), font: fadeFont, color: fg)
-        })
+        list.append(HitSlot(rect: fadeRect, tip: fadeTip, enabled: true, action: .toggleAutoFade, visual: .fadePill(fadeLabel, fadeSymW, fadeTextW, fadeOn)))
 
         addSep()
 
@@ -697,12 +680,7 @@ final class RecordingAnnotationBarView: NSView {
             let rect = CGRect(x: x, y: y, width: 20, height: h)
             x += 20
             let sel = abs(lineWidth - preset) < 0.8
-            list.append(HitSlot(rect: rect, tip: tip, enabled: true, action: .selectStrokeWidth(preset)) { ctx, r, hov in
-                ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: sel, hovered: hov)
-                let col = sel ? MSnipUITheme.accent : MSnipUITheme.inkPrimary.withAlphaComponent(0.65)
-                ctx.setFillColor(col.cgColor)
-                ctx.fillEllipse(in: CGRect(x: r.midX - dotR, y: r.midY - dotR, width: dotR * 2, height: dotR * 2))
-            })
+            list.append(HitSlot(rect: rect, tip: tip, enabled: true, action: .selectStrokeWidth(preset), visual: .strokeDot(dotR, sel)))
         }
 
         addSep()
@@ -712,16 +690,7 @@ final class RecordingAnnotationBarView: NSView {
             let rect = CGRect(x: x, y: y, width: 20, height: h)
             x += 20
             let sel = (idx == colorIndex)
-            list.append(HitSlot(rect: rect, tip: L("切换标注颜色"), enabled: true, action: .selectColor(idx)) { ctx, r, hov in
-                let side: CGFloat = sel ? 13.5 : (hov ? 12.5 : 11.2)
-                let sw = CGRect(x: r.midX - side * 0.5, y: r.midY - side * 0.5, width: side, height: side)
-                ctx.setFillColor(color.cgColor); ctx.fillEllipse(in: sw)
-                ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor); ctx.setLineWidth(1.0); ctx.strokeEllipse(in: sw)
-                if sel {
-                    ctx.setStrokeColor(MSnipUITheme.accent.cgColor); ctx.setLineWidth(1.8)
-                    ctx.strokeEllipse(in: sw.insetBy(dx: -2.1, dy: -2.1))
-                }
-            })
+            list.append(HitSlot(rect: rect, tip: L("切换标注颜色"), enabled: true, action: .selectColor(idx), visual: .swatch(color, sel)))
         }
 
         addSep()
@@ -735,10 +704,7 @@ final class RecordingAnnotationBarView: NSView {
         for (sym, tip, enabled, tint, act) in ops {
             let rect = CGRect(x: x, y: y, width: 28, height: h)
             x += 30
-            list.append(HitSlot(rect: rect, tip: tip, enabled: enabled, action: act) { ctx, r, hov in
-                ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: false, hovered: hov && enabled)
-                GeekTheme.drawSymbol(sym, pointSize: 11.8, weight: .medium, in: r, alpha: enabled ? 0.94 : 0.28, tint: tint)
-            })
+            list.append(HitSlot(rect: rect, tip: tip, enabled: enabled, action: act, visual: .op(sym, tint)))
         }
 
         slots = list
@@ -785,7 +751,39 @@ final class RecordingAnnotationBarView: NSView {
         ctx.restoreGState()
 
         for (i, s) in slots.enumerated() {
-            s.draw(ctx, s.rect, hoveredIdx == i)
+            drawSlot(s, hovered: hoveredIdx == i, in: ctx)
+        }
+    }
+
+    private func drawSlot(_ s: HitSlot, hovered hov: Bool, in ctx: CGContext) {
+        let r = s.rect
+        switch s.visual {
+        case .tool(let sym, let active):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: active, hovered: hov)
+            GeekTheme.drawSymbol(sym, pointSize: 11.8, weight: .medium, in: r, alpha: 0.95, tint: active ? MSnipUITheme.accent : MSnipUITheme.inkPrimary)
+        case .fadePill(let label, let symW, let textW, let fadeOn):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: fadeOn, hovered: hov)
+            let fg: NSColor = fadeOn ? MSnipUITheme.accent : MSnipUITheme.inkSecondary
+            let sx = GeekTheme.snap(r.midX - (symW + 4.5 + textW) * 0.5)
+            GeekTheme.drawSymbol("sparkles", pointSize: 11.5, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.96, tint: fg)
+            GeekTheme.drawText(label, in: CGRect(x: sx + symW + 4.5, y: r.minY, width: textW + 2, height: r.height), font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), color: fg)
+        case .strokeDot(let dotR, let sel):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: sel, hovered: hov)
+            let col = sel ? MSnipUITheme.accent : MSnipUITheme.inkPrimary.withAlphaComponent(0.65)
+            ctx.setFillColor(col.cgColor)
+            ctx.fillEllipse(in: CGRect(x: r.midX - dotR, y: r.midY - dotR, width: dotR * 2, height: dotR * 2))
+        case .swatch(let color, let sel):
+            let side: CGFloat = sel ? 13.5 : (hov ? 12.5 : 11.2)
+            let sw = CGRect(x: r.midX - side * 0.5, y: r.midY - side * 0.5, width: side, height: side)
+            ctx.setFillColor(color.cgColor); ctx.fillEllipse(in: sw)
+            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor); ctx.setLineWidth(1.0); ctx.strokeEllipse(in: sw)
+            if sel {
+                ctx.setStrokeColor(MSnipUITheme.accent.cgColor); ctx.setLineWidth(1.8)
+                ctx.strokeEllipse(in: sw.insetBy(dx: -2.1, dy: -2.1))
+            }
+        case .op(let sym, let tint):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: r, active: false, hovered: hov && s.enabled)
+            GeekTheme.drawSymbol(sym, pointSize: 11.8, weight: .medium, in: r, alpha: s.enabled ? 0.94 : 0.28, tint: tint)
         }
     }
 }

@@ -47,7 +47,7 @@ func testV030Features() {
         to: CGPoint(x: 210, y: 116),
         measureText: { _, font, _ in CGSize(width: font * 4.0, height: font * 1.4) }
     )
-    if case .text(let origin, _, let sz) = grownText.payload {
+    if case .text(let origin, _, let sz, _) = grownText.payload {
         check(abs(grownText.style.fontSize - 40.0) < 0.5, "右下角拉大 2 倍后字号应约升至 40pt，实际: \(grownText.style.fontSize)")
         check(abs(origin.x - 50) < 0.01 && abs(origin.y - 60) < 0.01 && sz.width > 150, "拉右下角缩放文字时左上角锚点应保持不动")
     } else {
@@ -59,7 +59,7 @@ func testV030Features() {
         to: CGPoint(x: 10, y: 46),
         measureText: { _, font, _ in CGSize(width: font * 4.0, height: font * 1.4) }
     )
-    if case .text(let origin, _, let sz) = tlText.payload {
+    if case .text(let origin, _, let sz, _) = tlText.payload {
         check(tlText.style.fontSize > 20 && abs((origin.x + sz.width) - 130) < 0.5 && abs((origin.y + sz.height) - 88) < 0.5, "拉左上角缩放文字时右下角锚点应保持不动")
     }
 

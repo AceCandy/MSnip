@@ -175,7 +175,7 @@ public enum AnnotationPayload: Equatable, Sendable {
     case mosaic(CGRect)
     case gaussianBlur(CGRect)
     case spotlight(CGRect)
-    case text(origin: CGPoint, content: String, measuredSize: CGSize)
+    case text(origin: CGPoint, content: String, measuredSize: CGSize, tail: CGPoint? = nil)
 }
 
 /// 单个圈记/标注对象（纯值类型，自动享受 Swift Copy-on-Write）
@@ -215,9 +215,13 @@ public struct Annotation: Equatable, Identifiable, Sendable {
                 box = box.union(tailBox)
             }
             return box
-        case .text(let origin, _, let size):
-            return CGRect(origin: origin, size: CGSize(width: max(20, size.width), height: max(20, size.height)))
+        case .text(let origin, _, let size, let tail):
+            var box = CGRect(origin: origin, size: CGSize(width: max(20, size.width), height: max(20, size.height)))
                 .insetBy(dx: -4, dy: -2)
+            if let tail {
+                box = box.union(CGRect(x: tail.x - 12, y: tail.y - 12, width: 24, height: 24))
+            }
+            return box
         }
     }
 
@@ -244,7 +248,7 @@ public struct Annotation: Equatable, Identifiable, Sendable {
             return pts.count < 2
         case .step:
             return false
-        case .text(_, let s, _):
+        case .text(_, let s, _, _):
             return s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -280,8 +284,13 @@ public struct Annotation: Equatable, Identifiable, Sendable {
                 return true
             }
             return false
-        case .text:
-            return bounds.contains(p)
+        case .text(let origin, _, let size, let tail):
+            let textBox = CGRect(origin: origin, size: CGSize(width: max(20, size.width), height: max(20, size.height)))
+            if textBox.insetBy(dx: -4, dy: -2).contains(p) { return true }
+            if let tail {
+                return AnnotationCurve.hitTestCalloutLeader(point: p, box: textBox, tail: tail, tolerance: max(6.0, tolerance))
+            }
+            return false
         }
     }
 
@@ -318,8 +327,13 @@ public struct Annotation: Equatable, Identifiable, Sendable {
             let newCenter = CGPoint(x: center.x + dx, y: center.y + dy)
             let newTail = tail.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
             payload = .step(center: newCenter, tail: newTail, number: num)
-        case .text(let o, let s, let sz):
-            payload = .text(origin: CGPoint(x: o.x + dx, y: o.y + dy), content: s, measuredSize: sz)
+        case .text(let o, let s, let sz, let tail):
+            payload = .text(
+                origin: CGPoint(x: o.x + dx, y: o.y + dy),
+                content: s,
+                measuredSize: sz,
+                tail: tail.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            )
         }
     }
 }

@@ -75,7 +75,7 @@ extension ToolbarView {
             symbol: "character",
             hasChevron: true,
             active: textActive,
-            tip: L("文字标注 (%@ · 按 %@ 切胶囊底色)", keyUpper(.text), keyUpper(.textCapsule)),
+            tip: L("文字标注 (%@ · 拖拽可拉出引导线 · %@ 切胶囊底)", keyUpper(.text), keyUpper(.textCapsule)),
             targetTool: textActive ? nil : .text
         ))
 
@@ -176,10 +176,7 @@ extension ToolbarView {
                 rect: saveIconRect,
                 tooltip: L("一键保存到默认目录 (%@ · ⌘S 另存为)", keyUpper(.quickSave)),
                 enabled: true,
-                draw: { ctx, r, hov in
-                    Self.drawButtonBg(ctx: ctx, rect: r, active: false, hovered: hov)
-                    Self.drawToolbarIcon("square.and.arrow.down", in: r, alpha: 0.96, tint: Self.inkDark)
-                },
+                visual: .icon(symbol: "square.and.arrow.down", active: false, tint: Self.inkDark, hoverTint: nil),
                 action: .quickSave
             ))
             let saveMenuRect = CGRect(x: x, y: y, width: 13, height: h)
@@ -188,10 +185,7 @@ extension ToolbarView {
                 rect: saveMenuRect,
                 tooltip: L("选择其他保存目录 / 另存为 (⌘S)"),
                 enabled: true,
-                draw: { ctx, r, hov in
-                    Self.drawButtonBg(ctx: ctx, rect: r, active: false, hovered: hov)
-                    Self.drawSmallChevron(ctx: ctx, x: r.midX - 1.0, centerY: r.midY + 0.5, active: hov)
-                },
+                visual: .saveChevron,
                 action: .save
             ))
             list.append(iconAction(x: &x, y: y, h: h, symbol: "xmark", tip: L("直接退出截图 (%@)", keyUpper(.cancel)), enabled: true, tint: MSnipUITheme.inkSecondary, action: .cancel))
@@ -222,31 +216,14 @@ extension ToolbarView {
             rect: rect,
             tooltip: tip,
             enabled: true,
-            draw: { ctx, r, hov in
-                Self.drawButtonBg(ctx: ctx, rect: r, active: active, hovered: hov)
-                let iconRect = hasChevron ? CGRect(x: r.minX + 4, y: r.minY, width: 19, height: r.height) : r
-                let tint = active ? Self.accentBlue : Self.inkDark
-                Self.drawToolbarIcon(symbol, in: iconRect, alpha: 0.96, tint: tint)
-                if hasChevron {
-                    Self.drawSmallChevron(ctx: ctx, x: r.maxX - 8.0, centerY: r.midY + 0.5, active: active)
-                }
-            },
+            visual: .groupedTool(symbol: symbol, hasChevron: hasChevron, active: active),
             action: .selectTool(targetTool)
         )
     }
 
     func appendDivider(at x: CGFloat, into list: inout [HitItem]) -> CGFloat {
         let divRect = CGRect(x: x + 2, y: 7, width: 1, height: Self.barHeight - 14)
-        list.append(HitItem(
-            rect: divRect,
-            tooltip: "",
-            enabled: false,
-            draw: { ctx, r, _ in
-                ctx.setFillColor(MSnipUITheme.borderHairline.cgColor)
-                ctx.fill(r)
-            },
-            action: .cancel
-        ))
+        list.append(HitItem(rect: divRect, tooltip: "", enabled: false, visual: .divider, action: .cancel))
         return x + 7
     }
 
@@ -270,10 +247,7 @@ extension ToolbarView {
             rect: rect,
             tooltip: tip,
             enabled: enabled,
-            draw: { ctx, r, hov in
-                Self.drawButtonBg(ctx: ctx, rect: r, active: active || prominent, hovered: hov && enabled)
-                Self.drawToolbarIcon(symbol, in: r, alpha: enabled ? 0.96 : 0.30, tint: hov && enabled ? (hoverTint ?? tint) : tint)
-            },
+            visual: .icon(symbol: symbol, active: active || prominent, tint: tint, hoverTint: hoverTint),
             action: action
         )
     }
@@ -288,24 +262,14 @@ extension ToolbarView {
         let font = NSFont.systemFont(ofSize: 12.0, weight: .medium)
         let symW = GeekTheme.symbolEntry("checkmark", pointSize: 10.5, weight: .semibold)?.pointSize.width ?? 10
         let textW = GeekTheme.measureTextWidth(label, font: font)
-        let gap: CGFloat = 4.5
-        let w: CGFloat = max(62, ceil(symW + gap + textW + 20))
-        let btnH = h - 1.0
-        let rect = CGRect(x: x + 2, y: y + 0.5, width: w, height: btnH)
+        let w: CGFloat = max(62, ceil(symW + 4.5 + textW + 20))
+        let rect = CGRect(x: x + 2, y: y + 0.5, width: w, height: h - 1.0)
         x += 2 + w
         return HitItem(
             rect: rect,
             tooltip: tip,
             enabled: true,
-            draw: { ctx, r, hov in
-                MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: r, radius: 5.8, hovered: hov)
-                let sx = GeekTheme.snap(r.midX - (symW + gap + textW) * 0.5)
-                ctx.saveGState()
-                ctx.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 0.8, color: MSnipUITheme.rgba(0x00000024).cgColor)
-                GeekTheme.drawSymbol("checkmark", pointSize: 10.5, weight: .semibold, in: CGRect(x: sx, y: r.minY, width: symW, height: r.height), alpha: 0.98, tint: .white)
-                GeekTheme.drawText(label, in: CGRect(x: sx + symW + gap, y: r.minY, width: textW + 2, height: r.height), font: font, color: .white)
-                ctx.restoreGState()
-            },
+            visual: .primaryConfirm(label: label, symW: symW, textW: textW),
             action: .confirmCopy
         )
     }
@@ -338,11 +302,23 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
     static let maxStroke: CGFloat = 18.0
     static let subHeight: CGFloat = 32
 
+    private enum SlotVisual {
+        case toolSymbol(String, Bool)
+        case shapeStyle(ShapeStyle, Bool, Bool)
+        case arrowStyle(ArrowStyle, Bool)
+        case dashed(Bool)
+        case capsule(String, Bool)
+        case sizeDot(CGFloat, CGFloat)
+        case badge(String, String, NSColor, CGFloat, CGFloat)
+        case swatch(RGBAColor, Bool)
+        case eyedropper(Bool, RGBAColor?)
+    }
+
     private struct Slot {
         let rect: CGRect
         let tip: String
         let action: ToolbarView.Action
-        let draw: (CGContext, CGRect, Bool) -> Void
+        let visual: SlotVisual
     }
 
     private var slots: [Slot] = []
@@ -516,13 +492,8 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
             }()
 
             for (vTool, sym, tip) in variants {
-                let sel = (tool == vTool)
-                let r = CGRect(x: x, y: y, width: 25, height: h)
-                x += 26
-                list.append(Slot(rect: r, tip: tip, action: .selectTool(vTool)) { ctx, rect, hov in
-                    ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
-                    ToolbarView.drawToolbarIcon(sym, in: rect, baseSize: 13.0, alpha: 0.96, tint: sel ? ToolbarView.accentBlue : ToolbarView.inkDark)
-                })
+                let r = CGRect(x: x, y: y, width: 25, height: h); x += 26
+                list.append(Slot(rect: r, tip: tip, action: .selectTool(vTool), visual: .toolSymbol(sym, tool == vTool)))
             }
 
             var hasLeadingVariant = !variants.isEmpty
@@ -530,19 +501,10 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
             if tool == .rect || tool == .ellipse {
                 x = addSeparator(at: x)
                 let isEll = (tool == .ellipse)
-                let modes: [(ShapeStyle, String)] = [
-                    (.stroke, L("实线空心框")),
-                    (.dashed, L("虚线框")),
-                    (.filled, L("半透明填充"))
-                ]
+                let modes: [(ShapeStyle, String)] = [(.stroke, L("实线空心框")), (.dashed, L("虚线框")), (.filled, L("半透明填充"))]
                 for (mode, tip) in modes {
-                    let sel = (shapeStyle == mode)
-                    let r = CGRect(x: x, y: y, width: 23, height: h)
-                    x += 24
-                    list.append(Slot(rect: r, tip: tip, action: .selectShapeStyle(mode)) { ctx, rect, hov in
-                        ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
-                        ToolbarView.drawShapeStyleGlyph(mode, isEllipse: isEll, in: rect, tint: sel ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
-                    })
+                    let r = CGRect(x: x, y: y, width: 23, height: h); x += 24
+                    list.append(Slot(rect: r, tip: tip, action: .selectShapeStyle(mode), visual: .shapeStyle(mode, isEll, shapeStyle == mode)))
                 }
                 hasLeadingVariant = true
             } else if tool == .arrow {
@@ -553,48 +515,21 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
                     (.double, L("双向箭头（选中后拖中点可弯成曲线）"))
                 ]
                 for (st, tip) in styles {
-                    let sel = (arrowStyle == st)
-                    let r = CGRect(x: x, y: y, width: 24, height: h)
-                    x += 25
-                    list.append(Slot(rect: r, tip: tip, action: .selectArrowStyle(st)) { ctx, rect, hov in
-                        ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
-                        ToolbarView.drawArrowStyleGlyph(st, in: rect, tint: sel ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
-                    })
+                    let r = CGRect(x: x, y: y, width: 24, height: h); x += 25
+                    list.append(Slot(rect: r, tip: tip, action: .selectArrowStyle(st), visual: .arrowStyle(st, arrowStyle == st)))
                 }
-                let dashOn = dashed
-                let dr = CGRect(x: x, y: y, width: 22, height: h)
-                x += 23
-                list.append(Slot(rect: dr, tip: L("切换实线 / 虚线箭杆"), action: .toggleDashed) { ctx, rect, hov in
-                    ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: dashOn, hovered: hov)
-                    ToolbarView.drawDashGlyph(in: rect, tint: dashOn ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
-                })
+                let dr = CGRect(x: x, y: y, width: 22, height: h); x += 23
+                list.append(Slot(rect: dr, tip: L("切换实线 / 虚线箭杆"), action: .toggleDashed, visual: .dashed(dashed)))
                 hasLeadingVariant = true
             } else if tool == .line {
-                let dashOn = dashed
-                let dr = CGRect(x: x, y: y, width: 22, height: h)
-                x += 23
-                list.append(Slot(rect: dr, tip: L("切换实线 / 虚线（选中后拖中点可弯成曲线）"), action: .toggleDashed) { ctx, rect, hov in
-                    ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: dashOn, hovered: hov)
-                    ToolbarView.drawDashGlyph(in: rect, tint: dashOn ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
-                })
+                let dr = CGRect(x: x, y: y, width: 22, height: h); x += 23
+                list.append(Slot(rect: dr, tip: L("切换实线 / 虚线（选中后拖中点可弯成曲线）"), action: .toggleDashed, visual: .dashed(dashed)))
                 hasLeadingVariant = true
             } else if tool == .text {
-                let capOn = textCapsule
                 let capLabel = L("胶囊底")
-                let capFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-                let capW = max(54, ceil(GeekTheme.measureTextWidth(capLabel, font: capFont) + 14))
-                let r = CGRect(x: x, y: y, width: capW, height: h)
-                x += capW + 2
-                list.append(Slot(rect: r, tip: L("切换圆角胶囊底色标签 (K / ⌘B)"), action: .toggleTextCapsule) { ctx, rect, hov in
-                    ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: capOn, hovered: hov)
-                    GeekTheme.drawText(
-                        capLabel,
-                        in: rect.insetBy(dx: 4, dy: 0),
-                        font: capFont,
-                        color: capOn ? ToolbarView.accentBlue : ToolbarView.inkDark,
-                        align: .center
-                    )
-                })
+                let capW = max(54, ceil(GeekTheme.measureTextWidth(capLabel, font: .systemFont(ofSize: 11, weight: .semibold)) + 14))
+                let r = CGRect(x: x, y: y, width: capW, height: h); x += capW + 2
+                list.append(Slot(rect: r, tip: L("切换圆角胶囊底色标签 (K / ⌘B)"), action: .toggleTextCapsule, visual: .capsule(capLabel, textCapsule)))
                 hasLeadingVariant = true
             }
 
@@ -607,16 +542,8 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
         if !isEmbedded {
             let quickSizes: [(CGFloat, CGFloat, String)] = [(2.0, 2.3, L("小号 (2)")), (5.0, 3.8, L("中号 (5)")), (10.0, 5.4, L("大号 (10)"))]
             for (presetW, dotR, tip) in quickSizes {
-                let r = CGRect(x: x, y: y, width: 18, height: h)
-                x += 18
-                list.append(Slot(rect: r, tip: tip, action: .selectStroke(presetW)) { [weak self] ctx, rect, hov in
-                    let curW = self?.lineWidth ?? 3.0
-                    let sel = abs(curW - presetW) < 0.6
-                    ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
-                    let col = sel ? ToolbarView.accentBlue : ToolbarView.inkDark.withAlphaComponent(0.65)
-                    ctx.setFillColor(col.cgColor)
-                    ctx.fillEllipse(in: CGRect(x: rect.midX - dotR, y: rect.midY - dotR, width: dotR * 2, height: dotR * 2))
-                })
+                let r = CGRect(x: x, y: y, width: 18, height: h); x += 18
+                list.append(Slot(rect: r, tip: tip, action: .selectStroke(presetW), visual: .sizeDot(presetW, dotR)))
             }
             x += 2
         }
@@ -631,52 +558,39 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
         let usesColor = (activeTool != .mosaic && activeTool != .gaussianBlur && activeTool != .eraser && activeTool != .spotlight)
         if activeTool == .mosaic || activeTool == .gaussianBlur {
             x = addSeparator(at: x)
-            let redFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
             let redLabel = L("一键隐码")
-            let redSymW = GeekTheme.symbolEntry("eye.slash", pointSize: 13.0, weight: .medium)?.pointSize.width ?? 15
-            let redTextW = GeekTheme.measureTextWidth(redLabel, font: redFont)
-            let redW = max(78, ceil(redSymW + 5 + redTextW + 14))
+            let symW = GeekTheme.symbolEntry("eye.slash", pointSize: 13.0, weight: .medium)?.pointSize.width ?? 15
+            let textW = GeekTheme.measureTextWidth(redLabel, font: .systemFont(ofSize: 11.5, weight: .semibold))
+            let redW = max(78, ceil(symW + 5 + textW + 14))
             let redRect = CGRect(x: x, y: y, width: redW, height: h); x += redW
-            list.append(Slot(rect: redRect, tip: L("一键智能隐私打码：自动识别并遮盖 API Key、邮箱、手机号、身份证与 IP"), action: .autoRedact) { ctx, rect, hov in
-                ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: false, hovered: hov)
-                let sx = GeekTheme.snap(rect.midX - (redSymW + 5 + redTextW) * 0.5)
-                GeekTheme.drawSymbol("eye.slash", pointSize: 13.0, weight: .medium, in: CGRect(x: sx, y: rect.minY, width: redSymW, height: rect.height), alpha: 0.94, tint: ToolbarView.accentBlue)
-                GeekTheme.drawText(redLabel, in: CGRect(x: sx + redSymW + 5, y: rect.minY, width: redTextW + 2, height: rect.height), font: redFont, color: ToolbarView.accentBlue)
-            })
+            list.append(Slot(
+                rect: redRect,
+                tip: L("一键智能隐私打码：自动识别并遮盖 API Key、邮箱、手机号、身份证与 IP"),
+                action: .autoRedact,
+                visual: .badge("eye.slash", redLabel, ToolbarView.accentBlue, symW, textW)
+            ))
         } else if activeTool == .eraser {
             x = addSeparator(at: x)
-            let clrFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
             let clrLabel = L("清空")
-            let clrSymW = GeekTheme.symbolEntry("trash", pointSize: 13.0, weight: .medium)?.pointSize.width ?? 14
-            let clrTextW = GeekTheme.measureTextWidth(clrLabel, font: clrFont)
-            let clrW = max(64, ceil(clrSymW + 5 + clrTextW + 14))
-            let clrRect = CGRect(x: x, y: y, width: clrW, height: h)
-            x += clrW
-            list.append(Slot(rect: clrRect, tip: L("清空当前全部标注（可用 ⌘Z 撤销）"), action: .clearAnnotations) { ctx, rect, hov in
-                ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: false, hovered: hov)
-                let sx = GeekTheme.snap(rect.midX - (clrSymW + 5 + clrTextW) * 0.5)
-                GeekTheme.drawSymbol("trash", pointSize: 13.0, weight: .medium, in: CGRect(x: sx, y: rect.minY, width: clrSymW, height: rect.height), alpha: 0.94, tint: MSnipUITheme.danger)
-                GeekTheme.drawText(clrLabel, in: CGRect(x: sx + clrSymW + 5, y: rect.minY, width: clrTextW + 2, height: rect.height), font: clrFont, color: MSnipUITheme.danger)
-            })
+            let symW = GeekTheme.symbolEntry("trash", pointSize: 13.0, weight: .medium)?.pointSize.width ?? 14
+            let textW = GeekTheme.measureTextWidth(clrLabel, font: .systemFont(ofSize: 11.5, weight: .semibold))
+            let clrW = max(64, ceil(symW + 5 + textW + 14))
+            let clrRect = CGRect(x: x, y: y, width: clrW, height: h); x += clrW
+            list.append(Slot(
+                rect: clrRect,
+                tip: L("清空当前全部标注（可用 ⌘Z 撤销）"),
+                action: .clearAnnotations,
+                visual: .badge("trash", clrLabel, MSnipUITheme.danger, symW, textW)
+            ))
         } else if usesColor {
             x = addSeparator(at: x)
             for (idx, color) in RGBAColor.presets.enumerated() {
-                let sel = (customColor == nil && colorIndex == idx)
                 let r = CGRect(x: x, y: y, width: 19, height: h); x += 19
-                list.append(Slot(rect: r, tip: L("切换标注颜色"), action: .selectColor(idx)) { ctx, rect, hov in
-                    let side: CGFloat = sel ? 14 : (hov ? 13 : 11.5)
-                    let sw = CGRect(x: rect.midX - side * 0.5, y: rect.midY - side * 0.5, width: side, height: side)
-                    ctx.setFillColor(color.cgColor); ctx.fillEllipse(in: sw)
-                    ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor); ctx.setLineWidth(1.0); ctx.strokeEllipse(in: sw)
-                    if sel { ctx.setStrokeColor(ToolbarView.accentBlue.cgColor); ctx.setLineWidth(1.8); ctx.strokeEllipse(in: sw.insetBy(dx: -2.2, dy: -2.2)) }
-                })
+                list.append(Slot(rect: r, tip: L("切换标注颜色"), action: .selectColor(idx), visual: .swatch(color, customColor == nil && colorIndex == idx)))
             }
             if !isPinEditorMode {
                 let pr = CGRect(x: x + 2, y: y, width: 27, height: h); x += 29
-                let pickerOn = eyedropperActive; let picked = customColor
-                list.append(Slot(rect: pr, tip: L("屏幕取色吸管 (I / ⌥+点击)"), action: .toggleEyedropper) { ctx, rect, hov in
-                    ToolbarView.drawEyedropperItem(ctx: ctx, rect: rect, active: pickerOn, customColor: picked, hovered: hov)
-                })
+                list.append(Slot(rect: pr, tip: L("屏幕取色吸管 (I / ⌥+点击)"), action: .toggleEyedropper, visual: .eyedropper(eyedropperActive, customColor)))
             }
         }
         slots = list; setFrameSize(NSSize(width: x + 4, height: Self.subHeight)); needsDisplay = true
@@ -705,9 +619,49 @@ final class ToolbarSubbarView: NSView, SurfaceRefreshable {
         ctx.restoreGState()
 
         for (i, s) in slots.enumerated() {
-            s.draw(ctx, s.rect, hoveredIndex == i)
+            drawSlot(s, hovered: hoveredIndex == i, in: ctx)
         }
         drawSizeSlider(in: ctx)
+    }
+
+    @inline(never)
+    private func drawSlot(_ s: Slot, hovered hov: Bool, in ctx: CGContext) {
+        let rect = s.rect
+        switch s.visual {
+        case .toolSymbol(let sym, let sel):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
+            ToolbarView.drawToolbarIcon(sym, in: rect, baseSize: 13.0, alpha: 0.96, tint: sel ? ToolbarView.accentBlue : ToolbarView.inkDark)
+        case .shapeStyle(let mode, let isEll, let sel):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
+            ToolbarView.drawShapeStyleGlyph(mode, isEllipse: isEll, in: rect, tint: sel ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
+        case .arrowStyle(let st, let sel):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
+            ToolbarView.drawArrowStyleGlyph(st, in: rect, tint: sel ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
+        case .dashed(let on):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: on, hovered: hov)
+            ToolbarView.drawDashGlyph(in: rect, tint: on ? ToolbarView.accentBlue : ToolbarView.inkDark, ctx: ctx)
+        case .capsule(let label, let on):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: on, hovered: hov)
+            GeekTheme.drawText(label, in: rect.insetBy(dx: 4, dy: 0), font: .systemFont(ofSize: 11, weight: .semibold), color: on ? ToolbarView.accentBlue : ToolbarView.inkDark, align: .center)
+        case .sizeDot(let presetW, let dotR):
+            let sel = abs(lineWidth - presetW) < 0.6
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: sel, hovered: hov)
+            ctx.setFillColor((sel ? ToolbarView.accentBlue : ToolbarView.inkDark.withAlphaComponent(0.65)).cgColor)
+            ctx.fillEllipse(in: CGRect(x: rect.midX - dotR, y: rect.midY - dotR, width: dotR * 2, height: dotR * 2))
+        case .badge(let sym, let label, let tint, let symW, let textW):
+            ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: false, hovered: hov)
+            let sx = GeekTheme.snap(rect.midX - (symW + 5 + textW) * 0.5)
+            GeekTheme.drawSymbol(sym, pointSize: 13.0, weight: .medium, in: CGRect(x: sx, y: rect.minY, width: symW, height: rect.height), alpha: 0.94, tint: tint)
+            GeekTheme.drawText(label, in: CGRect(x: sx + symW + 5, y: rect.minY, width: textW + 2, height: rect.height), font: .systemFont(ofSize: 11.5, weight: .semibold), color: tint)
+        case .swatch(let color, let sel):
+            let side: CGFloat = sel ? 14 : (hov ? 13 : 11.5)
+            let sw = CGRect(x: rect.midX - side * 0.5, y: rect.midY - side * 0.5, width: side, height: side)
+            ctx.setFillColor(color.cgColor); ctx.fillEllipse(in: sw)
+            ctx.setStrokeColor(MSnipUITheme.borderStrong.cgColor); ctx.setLineWidth(1.0); ctx.strokeEllipse(in: sw)
+            if sel { ctx.setStrokeColor(ToolbarView.accentBlue.cgColor); ctx.setLineWidth(1.8); ctx.strokeEllipse(in: sw.insetBy(dx: -2.2, dy: -2.2)) }
+        case .eyedropper(let on, let picked):
+            ToolbarView.drawEyedropperItem(ctx: ctx, rect: rect, active: on, customColor: picked, hovered: hov)
+        }
     }
 
     private func drawSizeSlider(in ctx: CGContext) {

@@ -314,4 +314,68 @@ func testAnnotationEditingUpgrades() {
     let spotClamp = spot1.clampedTranslationDelta(dx: -500, dy: 500, within: CGRect(x: 0, y: 0, width: 200, height: 150))
     var movedSpot = spot1; movedSpot.translate(dx: spotClamp.x, dy: spotClamp.y)
     check(movedSpot.bounds.minX == 0 && movedSpot.bounds.maxY == 150, "聚光灯平移至边界时应严格贴合选区内侧不越界: \(movedSpot.bounds)")
+
+    // 15) 1Capture 风格引导线文本备注：方向放置、折线锚点、尾针拖拽/移除、整体平移与像素渲染
+    let calloutOriginR = AnnotationCurve.calloutBoxOrigin(
+        target: CGPoint(x: 40, y: 80), dragEnd: CGPoint(x: 110, y: 60),
+        boxSize: CGSize(width: 80, height: 28), within: CGRect(x: 0, y: 0, width: 220, height: 160)
+    )
+    check(calloutOriginR.x == 110 && abs(calloutOriginR.y - 46) <= 1, "向右拖拽引导线应将文本框左缘贴近落点: \(calloutOriginR)")
+    let calloutOriginL = AnnotationCurve.calloutBoxOrigin(
+        target: CGPoint(x: 160, y: 80), dragEnd: CGPoint(x: 100, y: 80),
+        boxSize: CGSize(width: 80, height: 28), within: CGRect(x: 0, y: 0, width: 220, height: 160)
+    )
+    check(calloutOriginL.x == 20, "向左拖拽引导线应将文本框右缘贴近落点: \(calloutOriginL)")
+
+    let calloutStyle = AnnotationStyle(color: RGBAColor(0, 122, 255), lineWidth: 3.0, fontSize: 16, textCapsule: true)
+    let calloutSz = AnnotationRenderer.measureText("备注", fontSize: 16, capsule: true)
+    var callout = Annotation(
+        payload: .text(origin: CGPoint(x: 110, y: 50), content: "备注", measuredSize: calloutSz, tail: CGPoint(x: 35, y: 110)),
+        style: calloutStyle
+    )
+    check(callout.editableHandles().contains(where: { $0.handle == .textTail }), "带引导线文本应暴露 .textTail 控制柄")
+    check(callout.hitEditableHandle(at: CGPoint(x: 35, y: 110), radius: 10.0) == .textTail, "点击目标锚点应命中 .textTail")
+    check(callout.hitTest(CGPoint(x: 35, y: 110)), "点击引导线锚点应命中备注对象")
+    let retargeted = Annotation.resizedAnnotation(from: callout, handle: .textTail, to: CGPoint(x: 25, y: 125))
+    if case .text(let ro, _, _, let rt) = retargeted.payload {
+        check(ro == CGPoint(x: 110, y: 50) && rt == CGPoint(x: 25, y: 125), "拖动 .textTail 应仅移动指向端点，保持文本框原位")
+    } else { check(false, "拖动引导线端点后应仍为 .text") }
+    callout.translate(dx: 8, dy: 4)
+    if case .text(let to, _, _, let tt) = callout.payload {
+        check(to == CGPoint(x: 118, y: 54) && tt == CGPoint(x: 43, y: 114), "整体平移引导线备注应同步移动文本框与指向点")
+    }
+    if let detached = callout.removingTextTail(), case .text(_, _, _, let dt) = detached.payload {
+        check(dt == nil, "双击移除引导线端点后应退回普通文字标注")
+    } else { check(false, "removingTextTail 应移除 tail") }
+    if let bakedCallout = AnnotationRenderer.bakeExportImage(
+        sampler: whiteSampler, selection: CGRect(x: 0, y: 0, width: cw, height: ch),
+        imageScale: 1.0, annotations: [retargeted]
+    ) {
+        let out = PixelSampler(cgImage: bakedCallout)
+        let dotPx = out.sampleRGB(px: 25, py: 125)
+        check(dotPx.2 > 180 && dotPx.0 < 80, "引导线目标锚点应渲染蓝色圆点: \(dotPx)")
+    } else { check(false, "引导线备注烘焙失败") }
+
+    // 16) 审阅回归：.textTail 落入文本框内仍可命中拖出、侧边 4–12pt 窄带不切角、10pt 水平拖拽保留引线、限宽测高随换行增长
+    let trappedCallout = Annotation(
+        payload: .text(origin: CGPoint(x: 100, y: 100), content: "很长的备注内容", measuredSize: CGSize(width: 140, height: 34), tail: CGPoint(x: 165, y: 117)),
+        style: calloutStyle
+    )
+    check(trappedCallout.hitEditableHandle(at: CGPoint(x: 165, y: 117), radius: 10.0) == .textTail,
+          ".textTail 落入文本框内侧保留区时仍应优先命中控制柄避免锁死")
+    let narrowBandPts = AnnotationCurve.calloutLeaderPoints(
+        box: CGRect(x: 100, y: 100, width: 100, height: 30), tail: CGPoint(x: 88, y: 115)
+    )
+    check(narrowBandPts?.first?.x == 100, "左右 4–12pt 窄带引导线应连到侧边而不斜穿文本框角: \(String(describing: narrowBandPts))")
+    let shortHorizOrigin = AnnotationCurve.calloutBoxOrigin(
+        target: CGPoint(x: 50, y: 80), dragEnd: CGPoint(x: 60, y: 80),
+        boxSize: CGSize(width: 96, height: 28), within: CGRect(x: 0, y: 0, width: 300, height: 200)
+    )
+    let shortHorizPts = AnnotationCurve.calloutLeaderPoints(
+        box: CGRect(origin: shortHorizOrigin, size: CGSize(width: 96, height: 28)), tail: CGPoint(x: 50, y: 80)
+    )
+    check(shortHorizOrigin.x == 60 && shortHorizPts != nil, "10pt 水平拖拽应将文本框置于右侧并保留有效引导线")
+    let unwrappedSz = AnnotationRenderer.measureText("这是一段足够长的自动换行测试文本内容", fontSize: 18, capsule: false)
+    let wrappedSz = AnnotationRenderer.measureText("这是一段足够长的自动换行测试文本内容", fontSize: 18, capsule: false, maxWidth: 96)
+    check(wrappedSz.height > unwrappedSz.height * 1.6, "受 maxWidth 约束时 measureText 应返回折行后的多行高度: \(unwrappedSz) vs \(wrappedSz)")
 }

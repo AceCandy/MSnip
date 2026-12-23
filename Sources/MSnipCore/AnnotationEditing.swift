@@ -11,6 +11,7 @@ public enum AnnotationHandle: Equatable, Sendable {
     case curveInsert(Int)
     case stepTail
     case stepRadius
+    case textTail
 
     public var isGhostHandle: Bool {
         if case .curveInsert = self { return true }
@@ -69,7 +70,7 @@ public extension Annotation {
         switch payload {
         case .rect(let r), .ellipse(let r), .mosaic(let r), .gaussianBlur(let r), .spotlight(let r):
             return r
-        case .text(let origin, _, let size):
+        case .text(let origin, _, let size, _):
             return CGRect(origin: origin, size: CGSize(width: max(20, size.width), height: max(20, size.height)))
         case .pen(let pts), .highlighter(let pts):
             guard let first = pts.first else { return nil }
@@ -162,7 +163,19 @@ public extension Annotation {
             }
             list.append(AnnotationHandlePoint(handle: .stepRadius, point: stepRadiusHandlePoint(center: center, tail: tail)))
             return list
-        case .text, .pen, .highlighter:
+        case .text(_, _, _, let tail):
+            guard let r = handleBox else { return [] }
+            var list: [AnnotationHandlePoint] = [
+                AnnotationHandlePoint(handle: .topLeft, point: CGPoint(x: r.minX, y: r.minY)),
+                AnnotationHandlePoint(handle: .topRight, point: CGPoint(x: r.maxX, y: r.minY)),
+                AnnotationHandlePoint(handle: .bottomLeft, point: CGPoint(x: r.minX, y: r.maxY)),
+                AnnotationHandlePoint(handle: .bottomRight, point: CGPoint(x: r.maxX, y: r.maxY))
+            ]
+            if let tail {
+                list.insert(AnnotationHandlePoint(handle: .textTail, point: tail), at: 0)
+            }
+            return list
+        case .pen, .highlighter:
             guard let r = handleBox else { return [] }
             return [
                 AnnotationHandlePoint(handle: .topLeft, point: CGPoint(x: r.minX, y: r.minY)),
@@ -177,6 +190,10 @@ public extension Annotation {
     /// - 对小框在中心保留明确移动区，避免 4 个角柄重叠压死导致无法拖动；
     /// - 对矩形/椭圆/打码/聚光灯支持直接拖选中框四条边本身（不必只瞄准中间圆点）。
     func hitEditableHandle(at point: CGPoint, radius: CGFloat = 9.0) -> AnnotationHandle? {
+        if case .text(_, _, _, let tail?) = payload,
+           hypot(point.x - tail.x, point.y - tail.y) <= radius {
+            return .textTail
+        }
         if let r = handleBox {
             // 极小标注保留中心 ~44% 区域专门用于移动，从外侧/角点仍享有完整半径便于抓柄
             let innerReserve = r.insetBy(dx: min(radius, r.width * 0.28), dy: min(radius, r.height * 0.28))
@@ -254,7 +271,12 @@ public extension Annotation {
         switch payload {
         case .rect(let r), .ellipse(let r), .mosaic(let r), .gaussianBlur(let r), .spotlight(let r):
             return "\(Int(r.width.rounded())) × \(Int(r.height.rounded()))"
-        case .text:
+        case .text(let origin, _, let size, let tail):
+            if handle == .textTail, let tail {
+                let box = CGRect(origin: origin, size: CGSize(width: max(20, size.width), height: max(20, size.height)))
+                let len = Int(hypot(tail.x - box.midX, tail.y - box.midY).rounded())
+                return "\(len) px"
+            }
             return "\(Int(style.fontSize.rounded())) pt"
         case .step(let center, let tail, _):
             if handle == .stepTail, let tail {
@@ -288,11 +310,16 @@ public extension Annotation {
         measureText: ((String, CGFloat, Bool) -> CGSize)? = nil
     ) -> Annotation {
         var out = initial
-        if case .text(let origin, let content, let measuredSize) = initial.payload {
+        if case .text(let origin, let content, let measuredSize, let tail) = initial.payload {
             let initBox = CGRect(
                 origin: origin,
                 size: CGSize(width: max(20, measuredSize.width), height: max(20, measuredSize.height))
             )
+            if handle == .textTail {
+                let snapped = shift ? Geometry.angleSnappedEnd(from: CGPoint(x: initBox.midX, y: initBox.midY), to: target) : target
+                out.payload = .text(origin: origin, content: content, measuredSize: measuredSize, tail: snapped)
+                return out
+            }
             let anchor: CGPoint
             let sxSign: CGFloat
             let sySign: CGFloat
@@ -319,7 +346,7 @@ public extension Annotation {
             let newX = (handle == .topLeft || handle == .bottomLeft) ? (anchor.x - nextSize.width) : anchor.x
             let newY = (handle == .topLeft || handle == .topRight) ? (anchor.y - nextSize.height) : anchor.y
             out.style.fontSize = nextFont
-            out.payload = .text(origin: CGPoint(x: newX, y: newY), content: content, measuredSize: nextSize)
+            out.payload = .text(origin: CGPoint(x: newX, y: newY), content: content, measuredSize: nextSize, tail: tail)
             return out
         }
         if case .step(let center, _, _) = initial.payload, handle == .stepRadius {
@@ -329,6 +356,57 @@ public extension Annotation {
             return out
         }
         out.payload = resizedPayload(from: initial.payload, handle: handle, to: target, shift: shift, minBoxSize: minBoxSize)
+        return out
+    }
+
+    /// 构造拖拽绘制期的草稿标注（供截图覆盖层、贴图画布与拼图内嵌编辑器统一共用）
+    static func makeDraft(
+        tool: ToolKind,
+        from a: CGPoint,
+        to b: CGPoint,
+        shift: Bool,
+        style: AnnotationStyle,
+        limit: CGRect,
+        nextStepNumber: Int,
+        existingStepNumber: Int? = nil,
+        calloutThreshold: CGFloat = 10.0
+    ) -> Annotation {
+        let boxEnd = shift ? Geometry.squareConstrainedEnd(from: a, to: b) : b
+        let lineEnd = shift ? Geometry.angleSnappedEnd(from: a, to: b) : b
+        let payload: AnnotationPayload
+        switch tool {
+        case .rect:         payload = .rect(Geometry.normalizedRect(from: a, to: boxEnd))
+        case .ellipse:      payload = .ellipse(Geometry.normalizedRect(from: a, to: boxEnd))
+        case .mosaic:       payload = .mosaic(Geometry.normalizedRect(from: a, to: b))
+        case .gaussianBlur: payload = .gaussianBlur(Geometry.normalizedRect(from: a, to: b))
+        case .spotlight:    payload = .spotlight(Geometry.normalizedRect(from: a, to: boxEnd))
+        case .arrow:        payload = .arrow(from: a, to: lineEnd)
+        case .line:         payload = .line(from: a, to: lineEnd)
+        case .pen:          payload = .pen(points: [a, b])
+        case .highlighter:  payload = .highlighter(points: [a, lineEnd])
+        case .step:
+            let num = existingStepNumber ?? nextStepNumber
+            let tail = hypot(lineEnd.x - a.x, lineEnd.y - a.y) >= (style.stepBadgeRadius + 6.0) ? lineEnd : nil
+            payload = .step(center: a, tail: tail, number: num)
+        case .text:
+            if hypot(lineEnd.x - a.x, lineEnd.y - a.y) >= calloutThreshold {
+                let sz = CGSize(width: 96, height: max(26, ceil(style.fontSize * (style.textCapsule ? 1.55 : 1.35))))
+                let origin = AnnotationCurve.calloutBoxOrigin(target: a, dragEnd: lineEnd, boxSize: sz, within: limit)
+                payload = .text(origin: origin, content: "", measuredSize: sz, tail: a)
+            } else {
+                payload = .text(origin: a, content: "", measuredSize: .zero, tail: nil)
+            }
+        case .eraser:
+            payload = .text(origin: a, content: "", measuredSize: .zero, tail: nil)
+        }
+        return Annotation(payload: payload, style: style)
+    }
+
+    /// 移除文字标注的引导线指针（双击指针端点时退回普通文字标注）
+    func removingTextTail() -> Annotation? {
+        guard case .text(let o, let c, let sz, let tail) = payload, tail != nil else { return nil }
+        var out = self
+        out.payload = .text(origin: o, content: c, measuredSize: sz, tail: nil)
         return out
     }
 

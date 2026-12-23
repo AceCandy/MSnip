@@ -53,7 +53,7 @@ final class SelectionBubbleController: NSObject {
     private var mouseDown: MouseDown?
     private var downProbe: Task<SelectionAXReader.Probe, Never>?
     private var inspectTask: Task<Void, Never>?
-    private var fileLookup: SelectionFileLookup?
+    private var fileLookupEpoch: UInt64 = 0
 
     private var panel: RecordingDrawPanel?
     private var lastControlRelease: TimeInterval?
@@ -102,7 +102,8 @@ final class SelectionBubbleController: NSObject {
 
     private func teardownAll() {
         dismissImmediate()
-        fileLookup = nil
+        fileLookupEpoch &+= 1
+        SelectionFileLookup.reset()
         stopSpeech()
         if let m = dragMonitor { NSEvent.removeMonitor(m); dragMonitor = nil }
     }
@@ -420,16 +421,15 @@ final class SelectionBubbleController: NSObject {
         let editable = pendingIsEditable
         let reveal = NSEvent.modifierFlags.contains(.option)
         if case .openRelativePath(let input) = action, let app, let view = panel?.contentView {
-            let lookup = fileLookup ?? SelectionFileLookup()
-            fileLookup = lookup
+            let epoch = fileLookupEpoch
             // 弹窗需要一个在屏幕上的锚点，先移除划词监听，避免按键与列表点击被当成外部点击。
             hideBubble(keepingPanel: true)
             inspectTask = Task { [weak self, view] in
-                await lookup.resolve(input, source: app, anchor: view, reveal: reveal) { [weak self, weak view] in
+                await SelectionFileLookup.resolve(input, source: app, anchor: view, reveal: reveal) { [weak self, weak view] in
                     guard let self, let view, self.panel?.contentView === view else { return }
                     self.hideBubble()
                 } onPick: { [weak self] file in
-                    guard let self, self.fileLookup === lookup else { return }
+                    guard let self, self.fileLookupEpoch == epoch else { return }
                     self.openLocal(file, action: action, reveal: reveal, near: anchor)
                 }
             }
