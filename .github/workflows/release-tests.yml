@@ -11,7 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [xcode-27, macos-26, macos-15]
+        # GitHub 托管 xcode-27 队列持续超时，待官方恢复后再加回。
+        os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:

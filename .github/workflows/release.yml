@@ -25,7 +25,7 @@ jobs:
   release:
     if: vars.MSNIP_RELEASE_SIGNING == 'true'
     needs: release-tests
-    runs-on: xcode-27  # 与 CI 的双架构打包任务保持一致
+    runs-on: macos-26  # 与 CI 保持一致（xcode-27 队列恢复后再切回）
     environment: release
     timeout-minutes: 60
     permissions:
