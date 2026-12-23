@@ -13,7 +13,7 @@ extension TranslationSettingsWindow {
         let segW: CGFloat = 276, segX = cardW - insetX - segW
 
         // 1) 翻译（默认引擎 / 目标语言 / 截图与窗口展示）
-        let (trHdr, trCard) = addDynamicSectionCard(title: L("翻译"), rows: 5, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        let (trHdr, trCard) = addDynamicSectionCard(title: L("翻译"), rows: 6, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
         ocrLatex.transHeaderLabel = trHdr; ocrLatex.transCard = trCard
 
         ocrLatex.transEnginePill = addCustomDropdownRow(
@@ -49,6 +49,14 @@ extension TranslationSettingsWindow {
             let all = TextTranslateWindowPlacement.allCases
             guard all.indices.contains(idx) else { return }
             self?.onAppConfigMutated? { $0.textTranslatePlacement = all[idx] }
+        }
+
+        let key = InPlaceTranslationOverlayView.useSelectedOCRKey
+        _ = addSwitchRow(
+            L("原位翻译使用所选 OCR（可能上传截图）"), row: 5, isOn: UserDefaults.standard.bool(forKey: key),
+            tip: L("开启后，选区图片会发送给所选识字服务。Apple Vision 同时定位文字，识别失败或无法对齐时使用本地结果。"), in: trCard
+        ) { on in
+            UserDefaults.standard.set(on, forKey: key)
         }
 
         // 2) 划词（划词工具条、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
@@ -362,7 +370,7 @@ extension TranslationSettingsWindow {
             GeekTheme.placeCentered(hdr, x: trCard.frame.minX + 16, width: 180, centerY: startY + 8.0)
         }
         trCard.frame.origin.y = startY + 24
-        trCard.frame.size.height = 44 * 5
+        trCard.frame.size.height = 44 * 6
 
         let selHeaderY = trCard.frame.maxY + 20
         if let hdr = ocrLatex.selectionHeaderLabel {

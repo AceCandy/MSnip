@@ -6,6 +6,8 @@ import MSnipCore
 
 /// 截图选区内原位译文覆盖视图（纯画面无遮挡展示段落级译文 + 按住对比原图 + 右键即时切换目标语言重译）
 final class InPlaceTranslationOverlayView: NSView {
+    static let useSelectedOCRKey = "MSnip.inPlaceTranslation.useSelectedOCR"
+
     var baseImage: CGImage? { didSet { needsDisplay = true } }
     var translatedImage: CGImage? { didSet { needsDisplay = true; onStateChanged?() } }
     /// 流式翻译中的预览，只用于屏幕显示；复制、保存、贴图只认整段译完的 `translatedImage`，中途导出仍是原图
@@ -178,7 +180,23 @@ extension OverlayView {
         overlay.activeTask?.cancel()
         overlay.activeTask = Task { @MainActor [weak self, weak overlay] in
             guard let self, let overlay, !Task.isCancelled, self.toolbar.inPlaceTranslateActive else { return }
-            let blocks = await VisionTextExtractor.recognizeParagraphsOffMain(cgImage: baked)
+            let translationBanner = overlay.statusBanner
+            let blocks: [OCRParagraphBlock]
+            if UserDefaults.standard.bool(forKey: InPlaceTranslationOverlayView.useSelectedOCRKey),
+               case let config = OCRRecognitionConfig.load(), config.engineKind != .appleVision {
+                overlay.statusBanner = L("正在用「%@」识别…", config.engineKind.shortName)
+                async let layout = VisionTextExtractor.recognizeParagraphsOffMain(cgImage: baked)
+                let result = try? await CloudOCRService.recognizeText(
+                    image: baked, engine: config.engineKind, config: config,
+                    activeProfileID: cfg.activeProfileID, profiles: VisionLLMOCRService.availableVisionLLMProfiles()
+                )
+                let local = await layout
+                guard !Task.isCancelled, self.toolbar.inPlaceTranslateActive else { return }
+                blocks = OCRParagraphGrouper.alignRecognizedText(result?.text ?? "", to: local)
+                overlay.statusBanner = translationBanner
+            } else {
+                blocks = await VisionTextExtractor.recognizeParagraphsOffMain(cgImage: baked)
+            }
             guard !Task.isCancelled, self.toolbar.inPlaceTranslateActive else { return }
             guard !blocks.isEmpty else {
                 overlay.isTranslating = false

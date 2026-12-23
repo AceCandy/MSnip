@@ -2064,3 +2064,6 @@
 "↩ 纠错 · ⇧↩ 换行" = "↩ Proofread · ⇧↩ New line";
 "↩ 解释 · ⇧↩ 换行" = "↩ Explain · ⇧↩ New line";
 "%@：%@\n\n点击右上角设置图标可检查大模型 API Key 或切换其他大模型服务。" = "%@: %@\n\nClick the settings icon at the top right to check your LLM API key or switch LLM services.";
+
+"原位翻译使用所选 OCR（可能上传截图）" = "Use selected OCR in place (may upload image)";
+"开启后，选区图片会发送给所选识字服务。Apple Vision 同时定位文字，识别失败或无法对齐时使用本地结果。" = "Send the selected image to the configured OCR service. Apple Vision locates text in parallel and supplies fallback text if recognition or alignment fails.";

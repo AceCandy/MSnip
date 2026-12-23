@@ -338,6 +338,39 @@ public struct OCRParagraphBlock: Equatable, Sendable {
 /// 纯算法段落聚类器：将垂直紧邻、同栏左对齐且字号相近的视觉行合并为自然段落，
 /// 同时把同行大间距（按钮/表格多列）切分为独立单元，大幅提升原位翻译上下文连贯性与排版美观度。
 public enum OCRParagraphGrouper {
+    /// 纯文本服务没有坐标。仅接受行数吻合且文字相近的结果，防止分栏顺序不同导致串位。
+    public static func alignRecognizedText(_ text: String, to blocks: [OCRParagraphBlock]) -> [OCRParagraphBlock] {
+        guard !blocks.isEmpty, !text.isEmpty else { return blocks }
+        let lines = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let counts: [Int]
+        if lines.count == blocks.count {
+            counts = Array(repeating: 1, count: blocks.count)
+        } else if blocks.allSatisfy({ $0.lineCount > 0 }),
+                  lines.count == blocks.reduce(0, { $0 + $1.lineCount }) {
+            counts = blocks.map(\.lineCount)
+        } else {
+            return blocks
+        }
+        var start = 0
+        return zip(blocks, counts).map { block, count in
+            let end = start + count
+            defer { start = end }
+            let candidate = lines[start..<end].joined(separator: " ")
+            let a = block.text.lowercased().filter { !$0.isWhitespace }
+            let b = candidate.lowercased().filter { !$0.isWhitespace }
+            guard !a.isEmpty, !b.isEmpty else { return block }
+            if a != b {
+                // 短标签只允许大小写或空格变化；限制差分输入，避免长文占用主线程。
+                let n = max(a.count, b.count)
+                guard n >= 6, n <= 512, abs(a.count - b.count) <= n / 5,
+                      a.difference(from: b).count <= 2 * (n / 6) else { return block }
+            }
+            return OCRParagraphBlock(box: block.box, text: candidate, lineCount: block.lineCount,
+                                     avgLineHeight: block.avgLineHeight)
+        }
+    }
+
     public static func group(_ observations: [OCRLineObservation]) -> [OCRParagraphBlock] {
         let visualRows = OCRTextFormatter.groupIntoVisualRows(observations)
         guard !visualRows.isEmpty else { return [] }

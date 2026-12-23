@@ -160,6 +160,15 @@ func testV030Features() {
         OCRLineObservation(box: CGRect(x: 0.65, y: 0.80, width: 0.15, height: 0.04), text: "Cancel")
     ])
     check(splitCols.count == 2, "同行大间距独立按钮应拆分为 2 个独立翻译块")
+    let aligned = OCRParagraphGrouper.alignRecognizedText("SAVE\nCancel", to: splitCols)
+    check(aligned.first?.text == "SAVE" && aligned.map(\.box) == splitCols.map(\.box), "替换文字须保留原位坐标")
+    for raw in ["", "Save", "Cancel\nSave", "A\nB\nC"] {
+        check(OCRParagraphGrouper.alignRecognizedText(raw, to: splitCols) == splitCols, "空响应、缺行、乱序或多行应保留本地结果")
+    }
+    let sample = OCRParagraphBlock(box: .zero, text: "Hell0 world", lineCount: 2, avgLineHeight: 12)
+    let corrected = OCRParagraphGrouper.alignRecognizedText("Hello\nworld", to: [sample])
+    check(corrected.first?.text == "Hello world" && corrected.first?.lineCount == 2, "按原行数合并远端识别结果")
+
 
     // 列表编号（4. / #32）与无空格项目符号（•内容）不得误并入上一段，且合并后绝不跨越覆盖中间段落
     let listBlocks = OCRParagraphGrouper.group([
