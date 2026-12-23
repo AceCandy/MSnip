@@ -62,6 +62,15 @@ enum ReleaseOverlayCopyTests {
             try? FileManager.default.removeItem(at: directory)
         }
         let single = SelectionActionBarView(actions: [.standard(.copy)], selection: "one line\n").copyChoices
+        let compactDot = SelectionActionBarView(actions: [.standard(.copy), .standard(.translate)], selection: "one\ntwo", isCompactTrigger: true)
+        check(compactDot.bounds.size == SelectionActionBarView.singleSize && compactDot.actions.count == 1,
+              "小图标收起态应保持 26×26 单圆标且不附带复制下拉箭头")
+        let tipAnchor = CGRect(x: 400, y: 400, width: 40, height: 28)
+        let tipVF = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let tipUp = FloatingTooltipHUD.placement(size: CGSize(width: 120, height: 48), anchor: tipAnchor, visibleFrame: tipVF, style: .callout, preferBelow: false)
+        let tipDown = FloatingTooltipHUD.placement(size: CGSize(width: 120, height: 48), anchor: tipAnchor, visibleFrame: tipVF, style: .callout, preferBelow: true)
+        check(tipUp.frame.minY > tipAnchor.maxY - 10 && tipDown.frame.maxY < tipAnchor.minY + 10,
+              "工具条在下方时悬停提示应优先朝下弹出，避免挡住选中文字")
         let raw = "第一段。\r\n\r\n第二段 👩‍💻"
         let multi = SelectionActionBarView(actions: [.standard(.copy)], selection: raw).copyChoices
         check(single.map(\.id) == ["append"] && multi.map(\.id) == ["append", "merge"], "单行、多行复制选项")

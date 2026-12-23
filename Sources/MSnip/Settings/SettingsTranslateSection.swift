@@ -51,8 +51,8 @@ extension TranslationSettingsWindow {
             self?.onAppConfigMutated? { $0.textTranslatePlacement = all[idx] }
         }
 
-        // 2) 划词（划词工具条、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
-        let (selHdr, selCard) = addDynamicSectionCard(title: L("划词"), rows: 5, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        // 2) 划词（划词工具条、位置、收起小图标、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
+        let (selHdr, selCard) = addDynamicSectionCard(title: L("划词"), rows: 7, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
         ocrLatex.selectionHeaderLabel = selHdr; ocrLatex.selectionCard = selCard
 
         let hkBtn = GeekButton(title: L("绑定快捷键 ›"), style: .ghost)
@@ -90,6 +90,27 @@ extension TranslationSettingsWindow {
         axDot.autoresizingMask = [.width]
         axRow.addSubview(axDot)
         selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
+
+        // 划词工具条默认收起形态与位置（上方 / 下方）
+        (ocrLatex.selectionCompactRow, ocrLatex.selectionCompactSwitch) = addDynSwitchRow(
+            L("折叠为小图标"), cardW: cardW,
+            tip: L("划选后先在光标旁浮出小图标，鼠标移上去再展开全部动作"),
+            in: selCard, onToggle: bindBoolConfig(\.selectionBubbleCompactIcon)
+        )
+
+        let posTip = L("上方：默认显示在上方，多行向下拖选时贴近松手端；下方：优先显示在选区下方，避开 PopClip 与顶部格式栏")
+        let posRow = makeOCRLatexDynRow(L("划词工具条位置"), cardW: cardW, in: selCard, tip: posTip)
+        let posSeg = GeekSegmentControl(items: SelectionBubblePlacementMode.allCases.map(\.title), selectedIndex: 0)
+        posSeg.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
+        posSeg.autoresizingMask = [.minXMargin]
+        posSeg.toolTip = posTip
+        posSeg.onSelect = { [weak self] idx in
+            let all = SelectionBubblePlacementMode.allCases
+            guard all.indices.contains(idx) else { return }
+            self?.onAppConfigMutated? { $0.selectionBubblePlacement = all[idx] }
+        }
+        posRow.addSubview(posSeg)
+        ocrLatex.selectionPlacementRow = posRow; ocrLatex.selectionPlacementSegment = posSeg
 
         // 划词动作自定义（左侧淡灰摘要 + 右侧固定「自定义…」按钮，彻底避免增减项时宽度跳动）
         let actTip = L("勾选划词按钮并拖动排序。选中网址或文件路径时才会显示对应按钮。")
@@ -271,6 +292,10 @@ extension TranslationSettingsWindow {
             : L("%@ 等 %@ 项", preview.prefix(2).map(\.title).joined(separator: " · "), actions.count)
         ocrLatex.selectionActionsSummary?.stringValue = summary
         ocrLatex.selectionActionsBtn?.setAccessibilityValue(summary)
+        if let idx = SelectionBubblePlacementMode.allCases.firstIndex(of: cfg.selectionBubblePlacement) {
+            ocrLatex.selectionPlacementSegment?.selectedIndex = idx
+        }
+        ocrLatex.selectionCompactSwitch?.isOn = cfg.selectionBubbleCompactIcon
         if let idx = SelectionSearchEngine.allCases.firstIndex(of: cfg.selectionSearchEngine) {
             ocrLatex.selectionSearchSegment?.selectedIndex = idx
         }
@@ -380,6 +405,8 @@ extension TranslationSettingsWindow {
         let showSearch = bubbleOn && actions.contains(.search)
         let rows: [(GeekFlippedView?, Bool)] = [
             (ocrLatex.selectionAXHintRow, showAXHint),
+            (ocrLatex.selectionCompactRow, bubbleOn),
+            (ocrLatex.selectionPlacementRow, bubbleOn),
             (ocrLatex.selectionActionsRow, bubbleOn),
             (ocrLatex.selectionSearchRow, showSearch),
             (ocrLatex.textAutoMergeRow, true),

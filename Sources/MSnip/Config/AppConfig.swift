@@ -28,6 +28,8 @@ struct AppConfig: Codable {
     var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
     var translateAutoOpenDualPane: Bool = false
     var selectionBubbleEnabled: Bool = true
+    var selectionBubblePlacement: SelectionBubblePlacementMode = .above
+    var selectionBubbleCompactIcon: Bool = false
     var selectionBubbleActions: [SelectionActionKind] = SelectionActionKind.defaultEnabled
     var selectionBubbleActionOrder: [SelectionActionKind] = SelectionActionKind.fullOrder(SelectionActionKind.defaultEnabled)
     var selectionSearchEngine: SelectionSearchEngine = .bing
@@ -60,7 +62,7 @@ struct AppConfig: Codable {
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
         case colorCopyFormat, showShortcutTips, autoSnapEnabled, autoSnapMode, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
-        case selectionBubbleEnabled, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
+        case selectionBubbleEnabled, selectionBubblePlacement, selectionBubbleCompactIcon, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
         case filenameTemplate, backdropAspectRatio, backdropWatermark, captureWatermark, captureCornerRadiusRatio
         case pinGlowStrength, topShelfHoverEnabled, topShelfTriggerMode, topShelfTriggerZone, autoAddScreenshotsToShelf
@@ -133,6 +135,8 @@ struct AppConfig: Codable {
         ocrAutoPolicy = Self.decodeVal(c, OCRAutoOpenPolicy.self, .ocrAutoPolicy) ?? .defaultPolicy
         translateAutoOpenDualPane = Self.decodeBool(c, .translateAutoOpenDualPane, false)
         selectionBubbleEnabled = Self.decodeBool(c, .selectionBubbleEnabled, true)
+        selectionBubblePlacement = Self.decodeVal(c, SelectionBubblePlacementMode.self, .selectionBubblePlacement) ?? .above
+        selectionBubbleCompactIcon = Self.decodeBool(c, .selectionBubbleCompactIcon, false)
         let bubbleRev = Self.decodeInt(c, .selectionBubbleActionsRevision, 0)
         var decodedBubbleActions = SelectionActionKind.sanitized(
             Self.decodeVal(c, [SelectionActionKind].self, .selectionBubbleActions) ?? SelectionActionKind.defaultEnabled
@@ -208,6 +212,8 @@ struct AppConfig: Codable {
         let orderedKinds = SelectionActionKind.fullOrder(selectionBubbleActionOrder)
         let enabledKinds = SelectionActionKind.sanitized(orderedKinds.filter { selectionBubbleActions.contains($0) })
         try Self.encodeVal(&c, selectionBubbleEnabled, .selectionBubbleEnabled)
+        try Self.encodeVal(&c, selectionBubblePlacement, .selectionBubblePlacement)
+        try Self.encodeVal(&c, selectionBubbleCompactIcon, .selectionBubbleCompactIcon)
         try Self.encodeVal(&c, enabledKinds, .selectionBubbleActions)
         try Self.encodeVal(&c, orderedKinds, .selectionBubbleActionOrder)
         try Self.encodeVal(&c, 2, .selectionBubbleActionsRevision)
@@ -540,7 +546,7 @@ enum AppConfigPortability {
           - Pin Glow: \(Int((config.pinGlowStrength * 100).rounded()))%
           - Export Format: \(config.exportImageFormat.rawValue) (1xScale=\(config.exportAt1xScale))
           - Recording: \(config.preferredRecordingFormat.rawValue), GIF \(ro.clampedGifFPS)fps/\(ro.clampedGifMaxLongSide)px, MP4 \(ro.mp4Resolution.rawValue)/\(ro.mp4FPSMode.rawValue)/audioMode=\(ro.mp4AudioTrackMode.rawValue), cursor=\(ro.showsCursor), audio=\(ro.captureSystemAudio), mic=\(ro.captureMicrophone)
-          - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled), dict=\(config.textTranslateShowDictionary), placement=\(config.textTranslatePlacement.rawValue)
+          - Translation Active Kind: \(transKind), selectionBubble=\(config.selectionBubbleEnabled)(\(config.selectionBubblePlacement.rawValue),compact=\(config.selectionBubbleCompactIcon)), dict=\(config.textTranslateShowDictionary), placement=\(config.textTranslatePlacement.rawValue)
           - Appearance: \(config.appearanceMode.rawValue) (surface=\(config.surfaceStyle.rawValue))
           - Top Shelf: \(config.topShelfTriggerMode.rawValue) (zone=\(config.topShelfTriggerZone.rawValue))
           - Terminal Paste Adapt: \(config.terminalPasteAdaptEnabled)

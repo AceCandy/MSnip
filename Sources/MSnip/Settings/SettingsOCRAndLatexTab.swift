@@ -56,6 +56,8 @@ final class OCRLatexSettingsControls {
     var transEnginePill: GeekDropdownPill?
     var textTransHotKeyBtn: GeekButton?
     var selectionBubbleSwitch: GeekToggleSwitch?; var selectionAXHintRow: GeekFlippedView?
+    var selectionPlacementRow: GeekFlippedView?; var selectionPlacementSegment: GeekSegmentControl?
+    var selectionCompactRow: GeekFlippedView?; var selectionCompactSwitch: GeekToggleSwitch?
     var selectionActionsRow: GeekFlippedView?; var selectionActionsSummary: NSTextField?; var selectionActionsBtn: GeekButton?
     var selectionSearchRow: GeekFlippedView?; var selectionSearchSegment: GeekSegmentControl?
     var textAutoMergeRow: GeekFlippedView?; var textAutoMergeSwitch: GeekToggleSwitch?

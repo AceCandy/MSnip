@@ -342,6 +342,12 @@
 "在其他应用中拖选或双击文字后，光标旁显示划词工具条。连按两次 Control 可用键盘操作，右键可自定义或关闭。需要「辅助功能」权限。" = "Select text in another app to show the action bar. Press Control twice to use the keyboard or right-click to customize or disable the bar. Requires Accessibility access.";
 "自动划词取词与划词工具条需要「辅助功能」权限" = "Selection capture and the action bar need Accessibility access";
 "划词工具条动作" = "Selection bar actions";
+"划词工具条位置" = "Selection bar position";
+"上方" = "Above";
+"下方" = "Below";
+"上方：默认显示在上方，多行向下拖选时贴近松手端；下方：优先显示在选区下方，避开 PopClip 与顶部格式栏" = "Above: default above selections (follows mouse release on downward multi-line drags). Below: prefer below selections to avoid PopClip and top editor toolbars.";
+"折叠为小图标" = "Collapse to compact icon";
+"划选后先在光标旁浮出小图标，鼠标移上去再展开全部动作" = "Show a small icon near the pointer first and expand all actions on hover";
 "勾选划词按钮并拖动排序。选中网址或文件路径时才会显示对应按钮。" = "Choose actions and drag to reorder them. Link and path buttons appear only for matching text.";
 "勾选按钮并拖动或 ⌥↑/↓ 排序（至少留 1 项）" = "Toggle actions and drag or press ⌥↑/↓ to reorder (keep at least 1)";
 "%@ 等 %@ 项" = "%@ +%@ total";

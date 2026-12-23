@@ -16,11 +16,14 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     private static let dividerGap: CGFloat = 7
 
     let actions: [SelectionResolvedAction]
+    let isCompactTrigger: Bool
     var onTrigger: ((SelectionResolvedAction, SelectionCopyMode) -> Void)?
     var onCancel: (() -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
     var onContextMenu: ((NSEvent) -> Void)?
+    var onRequestExpand: (() -> Void)?
     var isHostedOverGlassBackdrop = false
+    var prefersTooltipsBelow = false
     var copyMenuOpen = false {
         didSet {
             if copyMenuOpen { FloatingTooltipHUD.hide(for: self) }
@@ -77,10 +80,13 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2) {
-        var resolved = actions.isEmpty ? [.standard(.translate)] : actions
-        // 复制的副按钮跟随主按钮移动，不作为单独的设置项。
-        copyIndex = resolved.firstIndex(of: .standard(.copy))
+    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2, isCompactTrigger: Bool = false) {
+        self.isCompactTrigger = isCompactTrigger
+        var resolved = isCompactTrigger
+            ? [actions.first ?? .standard(.translate)]
+            : (actions.isEmpty ? [.standard(.translate)] : actions)
+        // 复制的副按钮跟随主按钮移动，不作为单独的设置项（右下小标收起态始终保持 26×26 单圆标）。
+        copyIndex = isCompactTrigger ? nil : resolved.firstIndex(of: .standard(.copy))
         if let copy = copyIndex {
             resolved.insert(.copyMenu, at: copy + 1)
             canMerge = TextTranslationPipeline.hasMultipleLines(selection)
@@ -99,10 +105,14 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
                 x += Self.dividerGap
             }
             let width: CGFloat
-            switch action {
-            case .standard(.copy): width = Self.copyWidth
-            case .copyMenu: width = Self.menuWidth
-            default: width = single ? Self.singleSize.width : Self.slotWidth
+            if single {
+                width = Self.singleSize.width
+            } else {
+                switch action {
+                case .standard(.copy): width = Self.copyWidth
+                case .copyMenu: width = Self.menuWidth
+                default: width = Self.slotWidth
+                }
             }
             slots.append(NSRect(x: x, y: 0, width: width, height: height))
             x += width
@@ -192,12 +202,22 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for ta in trackingAreas { removeTrackingArea(ta) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+        if !isCompactTrigger, let window,
+           bounds.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)) {
+            opts.insert(.assumeInside)
+        }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: opts, owner: self, userInfo: nil))
+    }
+
+    @discardableResult
+    func syncHoverFromCurrentPointer() -> Bool {
+        guard let window else { return false }
+        let pt = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        guard bounds.contains(pt) else { return false }
+        isMouseInside = true
+        hoveredIndex = slotIndex(at: pt)
+        return true
     }
 
     private func slotIndex(at point: NSPoint) -> Int? {
@@ -209,6 +229,10 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        if isCompactTrigger {
+            onRequestExpand?()
+            return
+        }
         isMouseInside = true
         onHoverChanged?(true)
         hoveredIndex = slotIndex(at: convert(event.locationInWindow, from: nil))
@@ -299,7 +323,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     }
 
     private func syncTooltipForHover() {
-        guard !copyMenuOpen, isMouseInside, let idx = hoveredIndex, actions.indices.contains(idx) else {
+        guard !isCompactTrigger, !copyMenuOpen, isMouseInside, let idx = hoveredIndex, actions.indices.contains(idx) else {
             FloatingTooltipHUD.hide(for: self)
             return
         }
@@ -307,12 +331,12 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         switch actions[idx] {
         case .standard(.copy), .copyMenu:
             guard let anchor = copyHintAnchor else { return }
-            return FloatingTooltipHUD.show(copyHint, anchorRectInView: anchor, of: self, style: .callout)
+            return FloatingTooltipHUD.show(copyHint, anchorRectInView: anchor, of: self, style: .callout, preferBelow: prefersTooltipsBelow)
         case .standard(.shelf): title = L("放入顶部暂存架")
         default: title = actions[idx].title
         }
         let text = actions.count == 1 ? L("%@（右键可自定义或关闭）", title) : title
-        FloatingTooltipHUD.show(text, anchorRectInView: slotRects[idx], of: self)
+        FloatingTooltipHUD.show(text, anchorRectInView: slotRects[idx], of: self, preferBelow: prefersTooltipsBelow)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -377,7 +401,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
             var group = rect
             var highlighted = hotIndex == idx
             var pressed = isDown
-            if case .standard(.copy) = action {
+            if idx == copyIndex {
                 rect.size.width = Self.slotWidth
                 group.size.width += Self.menuWidth
                 highlighted = highlighted || hotIndex == idx + 1
