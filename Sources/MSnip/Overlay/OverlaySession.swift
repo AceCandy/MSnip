@@ -523,8 +523,10 @@ final class OverlayAutoSnapState {
 /// 覆盖整个物理屏幕的无边框置顶窗口（禁用系统窗口弹出缩放动画与焦点抢占，实现 0ms 无抖动静默冻结）
 final class OverlayWindow: NSPanel {
     private let imeLevelGuard = ThirdPartyIMELevelCoordinator()
+    private weak var overlayView: OverlayView?
 
     init(screen: NSScreen, contentView: OverlayView, activateForMenu: Bool = false) {
+        self.overlayView = contentView
         super.init(
             contentRect: screen.frame,
             styleMask: activateForMenu ? [.borderless] : [.borderless, .nonactivatingPanel],
@@ -561,6 +563,16 @@ final class OverlayWindow: NSPanel {
         contentView.layer?.isOpaque = false
         host.addSubview(contentView)
         self.contentView = host
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+            overlayView?.noteLeftMouseEvent(event)
+        default:
+            break
+        }
+        super.sendEvent(event)
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }

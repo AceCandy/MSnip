@@ -171,7 +171,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 hoveredBarcodeIndex = nil
                 hideAllQRBanners(clearItems: true)
             }
-            if selection != nil { stopSnapGlide() } else { manualToolbarOrigin = nil; lastSelectionDragEnd = nil }
+            if selection != nil { stopSnapGlide() } else { manualToolbarOrigin = nil }
             updateToolbarLayout()
             invalidateSelectionTransition(from: oldValue, to: selection)
             syncMagnifierView()
@@ -222,8 +222,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
     var dragOp: DragOperation?
     var doubleClickCopyGuard = OverlayDoubleClickCopyGuard()
-    var didDragSelection = false
-    var lastSelectionDragEnd: TimeInterval?
+    var didDragLeftMouse = false
+    var lastDragEnd: TimeInterval?
     let hardwareCommandDown: () -> Bool
     var spacePressed = false
 
@@ -244,7 +244,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         showShortcutTips: Bool,
         lastHistorySelection: CGRect?,
         pinHint: String,
-        hardwareCommandDown: @escaping () -> Bool = { CGEventSource.flagsState(.hidSystemState).contains(.maskCommand) }
+        hardwareCommandDown: @escaping () -> Bool = OverlayView.isHardwareCommandKeyDown
     ) {
         self.snapshot = snapshot
         self.regionDetector = regionDetector
@@ -589,6 +589,8 @@ extension OverlayView {
         saveMenu.isHidden = true
         caliperActive = false
         doubleClickCopyGuard.reset()
+        didDragLeftMouse = false
+        lastDragEnd = nil
         selection = nil
         lastMousePoint = nil
         syncMagnifierView()
