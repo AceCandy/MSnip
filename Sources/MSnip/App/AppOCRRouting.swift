@@ -80,12 +80,12 @@ extension AppController {
                     let lower = qr.lowercased(), parsed = URL(string: qr)
                     let link = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? parsed : nil
                     ToastHUD.show(message: L("✓ 已静默识别二维码并复制"), subtitle: fallbackNote ?? qr,
-                                  actionTitle: link != nil ? L("打开链接 ›") : nil, compact: true, logFailure: false,
+                                  actionTitle: link != nil ? L("打开链接 ›") : nil, logFailure: false,
                                   onAction: link.map { url in { NSWorkspace.shared.open(url) } })
                 } else {
                     let all = output.qrPayloads.joined(separator: "\n")
                     ClipboardAndSave.copyText(all)
-                    ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", output.qrPayloads.count), subtitle: fallbackNote, compact: true)
+                    ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", output.qrPayloads.count), subtitle: fallbackNote)
                 }
                 return
             }

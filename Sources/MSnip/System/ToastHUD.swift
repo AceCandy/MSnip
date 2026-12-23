@@ -59,7 +59,6 @@ enum ToastHUD {
         swatch: RGBAColor? = nil,
         near screenPoint: NSPoint? = nil,
         actionTitle: String? = nil,
-        compact: Bool = false,
         logFailure: Bool? = nil,
         essential: Bool = false,
         onAction: (() -> Void)? = nil
@@ -87,7 +86,6 @@ enum ToastHUD {
             preview: preview,
             swatch: swatch,
             actionTitle: actionTitle,
-            compact: compact,
             onTrigger: {
                 dismissImmediate()
                 DispatchQueue.main.async { onAction?() }
@@ -128,10 +126,10 @@ enum ToastHUD {
         return failures
     }
 
-    static func debugMakeCardView(message: String, subtitle: String?, actionTitle: String?, compact: Bool) -> NSView {
+    static func debugMakeCardView(message: String, subtitle: String?, actionTitle: String?) -> NSView {
         ToastCardView(
             rawMessage: message, subtitle: subtitle, preview: nil, swatch: nil,
-            actionTitle: actionTitle, compact: compact, onTrigger: nil, onClose: nil, onHoverChanged: nil
+            actionTitle: actionTitle, onTrigger: nil, onClose: nil, onHoverChanged: nil
         )
     }
 
@@ -365,7 +363,7 @@ private final class ToastCardView: NSView {
     private let statusSymbol: String
     private let badgeColor: NSColor
     private let actionTitle: String?
-    private let compact: Bool
+    private let naturalContentWidth: CGFloat
     let isProgressMode: Bool
     private var progressFraction: Double?
     private let onTrigger: (() -> Void)?
@@ -386,8 +384,7 @@ private final class ToastCardView: NSView {
     }
 
     func resolvedCardRadius() -> CGFloat {
-        let r = resolvedCardRect()
-        return compact ? r.height * 0.5 : (hasAction ? 15.5 : 12.0)
+        hasAction ? 15.5 : 12.0
     }
     private var actionBtnRect: CGRect = .zero
     private var closeBtnRect: CGRect = .zero
@@ -409,7 +406,6 @@ private final class ToastCardView: NSView {
         preview: CGImage?,
         swatch: RGBAColor?,
         actionTitle: String?,
-        compact: Bool = false,
         progress: Double? = nil,
         onTrigger: (() -> Void)?,
         onClose: (() -> Void)?,
@@ -427,7 +423,6 @@ private final class ToastCardView: NSView {
         self.preview = preview.flatMap { Self.makeCompactThumb($0) }
         self.swatch = swatch
         self.actionTitle = actionTitle
-        self.compact = compact
         self.isProgressMode = (progress != nil)
         self.progressFraction = progress
         self.onTrigger = onTrigger
@@ -440,21 +435,21 @@ private final class ToastCardView: NSView {
 
         let interactive = (actionTitle != nil)
         let hasSub = !(self.subtitle ?? "").isEmpty
-        let titleFont = NSFont.systemFont(ofSize: compact ? 11.5 : (interactive ? 14.0 : 13.5), weight: .semibold)
-        let subFont = NSFont.systemFont(ofSize: compact ? 10.0 : 11.5, weight: .regular)
+        let titleFont = NSFont.systemFont(ofSize: interactive ? 14.0 : 13.5, weight: .semibold)
+        let subFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         let titleW = GeekTheme.measureTextWidth(trimmed, font: titleFont)
         let subW: CGFloat = hasSub ? GeekTheme.measureTextWidth(self.subtitle!, font: subFont) : 0
-        let textW: CGFloat = compact
-            ? ceil(max(min(176, titleW), min(132, subW))) + 3
-            : min(580, ceil(max(titleW, subW)) + 4)
-        let leftW: CGFloat = (preview != nil) ? 77 : ((swatch != nil) ? 47 : (compact ? 37 : (interactive ? 58 : 50)))
+        let textW: CGFloat = min(580, ceil(max(titleW, subW)) + 4)
+        let leftW: CGFloat = (preview != nil) ? 77 : ((swatch != nil) ? 46 : (interactive ? 58 : 48))
         let rightW: CGFloat = actionTitle.map {
-            let f = NSFont.systemFont(ofSize: compact ? 10.5 : 12.5, weight: .semibold)
-            return ceil(GeekTheme.measureTextWidth($0, font: f) + (compact ? 16 : 28)) + (compact ? 35 : 56)
-        } ?? (compact ? 14 : 16)
-        let minCardW: CGFloat = compact ? 168 : (interactive ? 440 : (isProgressMode ? 396 : 216))
-        let cardW = max(minCardW, leftW + textW + rightW)
-        let cardH: CGFloat = compact ? 38 : (interactive ? 64 : (isProgressMode ? 54 : 44))
+            let f = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            return ceil(GeekTheme.measureTextWidth($0, font: f) + 28) + 56
+        } ?? 18
+        let naturalW = leftW + textW + rightW
+        self.naturalContentWidth = naturalW
+        let minCardW: CGFloat = interactive ? 440 : (isProgressMode ? 396 : 136)
+        let cardW = max(minCardW, naturalW)
+        let cardH: CGFloat = interactive ? 64 : (isProgressMode ? 54 : 44)
         self.panelSize = NSSize(
             width: cardW + Self.shadowPadX * 2,
             height: cardH + Self.shadowPadTop + Self.shadowPadBot
@@ -467,8 +462,8 @@ private final class ToastCardView: NSView {
 
     private func setupProgressLayerIfNeeded() {
         guard (hasAction || isProgressMode), let rootLayer = layer else { return }
-        let radius: CGFloat = compact ? cardRect.height * 0.5 : (hasAction ? 15.5 : 12.0)
-        let barH: CGFloat = isProgressMode ? 3.0 : (compact ? 2.0 : 2.5)
+        let radius: CGFloat = hasAction ? 15.5 : 12.0
+        let barH: CGFloat = isProgressMode ? 3.0 : 2.5
         let clip = CALayer()
         clip.frame = cardRect; clip.cornerRadius = radius; clip.cornerCurve = .continuous; clip.masksToBounds = true
         if isProgressMode {
@@ -531,12 +526,12 @@ private final class ToastCardView: NSView {
             height: bounds.height - Self.shadowPadTop - Self.shadowPadBot
         )
         guard let act = actionTitle, cardRect.width > 0 else { return }
-        let actFont = NSFont.systemFont(ofSize: compact ? 10.5 : 12.5, weight: .semibold)
+        let actFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         let actW = GeekTheme.measureTextWidth(act, font: actFont)
-        let btnW = ceil(actW + (compact ? 16 : 28)), btnH: CGFloat = compact ? 22 : 34
-        let closeSz: CGFloat = compact ? 16 : 24
-        let rightPad: CGFloat = compact ? 7 : 10
-        let gap: CGFloat = compact ? 4 : 8
+        let btnW = ceil(actW + 28), btnH: CGFloat = 34
+        let closeSz: CGFloat = 24
+        let rightPad: CGFloat = 10
+        let gap: CGFloat = 8
         closeBtnRect = CGRect(x: cardRect.maxX - rightPad - closeSz, y: round(cardRect.midY - closeSz * 0.5), width: closeSz, height: closeSz)
         actionBtnRect = CGRect(x: closeBtnRect.minX - btnW - gap, y: round(cardRect.midY - btnH * 0.5), width: btnW, height: btnH)
     }
@@ -579,7 +574,7 @@ private final class ToastCardView: NSView {
         recomputeRects()
         guard let ctx = NSGraphicsContext.current?.cgContext, cardRect.width > 10 else { return }
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let radius: CGFloat = compact ? cardRect.height * 0.5 : (hasAction ? 15.5 : 12.0)
+        let radius: CGFloat = hasAction ? 15.5 : 12.0
         let cardFill = isDark ? MSnipUITheme.rgba(0x1E2128F7) : NSColor.white
         let borderColor = isDark ? MSnipUITheme.rgba(0xFFFFFF24) : MSnipUITheme.rgba(0x0F1A2E29)
         let titleColor = isDark ? MSnipUITheme.rgba(0xF0F5FAFF) : MSnipUITheme.inkPrimary
@@ -605,13 +600,16 @@ private final class ToastCardView: NSView {
             ctx.restoreGState()
         }
 
-        // 2) 左侧：真实截图等比填充微缩略图（带状态小圆章）或实心圆角状态章
-        let textX = drawLeadingVisual(in: ctx, cardFill: cardFill, isDark: isDark, useGlassBackdrop: useGlassBackdrop)
+        // 2) 左侧：真实截图等比填充微缩略图（带状态小圆章）或实心圆角状态章（纯文字短通知在最小宽度下整体水平居中）
+        let centerShift: CGFloat = (!hasAction && !isProgressMode && preview == nil && cardRect.width > naturalContentWidth)
+            ? round((cardRect.width - naturalContentWidth) * 0.5)
+            : 0
+        let textX = drawLeadingVisual(in: ctx, cardFill: cardFill, isDark: isDark, useGlassBackdrop: useGlassBackdrop, centerShift: centerShift)
 
         // 3) 中间主副文案
-        let maxTextW = max(40, (hasAction ? actionBtnRect.minX - (compact ? 8 : 14) : cardRect.maxX - (compact ? 12 : 16)) - textX)
+        let maxTextW = max(40, (hasAction ? actionBtnRect.minX - 14 : cardRect.maxX - 18 - centerShift) - textX)
         let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingMiddle
-        let titleFontSize: CGFloat = compact ? 11.5 : (hasAction ? 14.0 : 13.5)
+        let titleFontSize: CGFloat = hasAction ? 14.0 : 13.5
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: titleFontSize, weight: .semibold),
             .foregroundColor: titleColor, .paragraphStyle: para
@@ -619,7 +617,7 @@ private final class ToastCardView: NSView {
         let titleNs = cleanMessage as NSString
         let titleSz = titleNs.size(withAttributes: titleAttrs)
         if let sub = subtitle, !sub.isEmpty {
-            let subSize: CGFloat = compact ? 10.0 : 11.5
+            let subSize: CGFloat = 11.5
             let subAttrs: [NSAttributedString.Key: Any] = [
                 .font: isProgressMode
                     ? NSFont.monospacedDigitSystemFont(ofSize: subSize, weight: .regular)
@@ -628,7 +626,7 @@ private final class ToastCardView: NSView {
             ]
             let subNs = sub as NSString
             let subSz = subNs.size(withAttributes: subAttrs)
-            let lineGap: CGFloat = compact ? 0.5 : 2
+            let lineGap: CGFloat = 2
             let topY = round(cardRect.midY - (titleSz.height + lineGap + subSz.height) * 0.5)
             titleNs.draw(in: CGRect(x: textX, y: topY, width: maxTextW, height: titleSz.height + 2), withAttributes: titleAttrs)
             subNs.draw(in: CGRect(x: textX, y: topY + titleSz.height + lineGap, width: maxTextW, height: subSz.height + 2), withAttributes: subAttrs)
@@ -643,11 +641,11 @@ private final class ToastCardView: NSView {
 
         // 4) 右侧醒目圆角主按钮 + 轻量关闭钮
         if let act = actionTitle {
-            MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: actionBtnRect, radius: compact ? actionBtnRect.height * 0.5 : 8.5, hovered: hoveredAction)
+            MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: actionBtnRect, radius: 8.5, hovered: hoveredAction)
             GeekTheme.drawText(
                 act,
-                in: actionBtnRect.insetBy(dx: compact ? 4 : 6, dy: 0),
-                font: .systemFont(ofSize: compact ? 10.5 : 12.5, weight: .semibold),
+                in: actionBtnRect.insetBy(dx: 6, dy: 0),
+                font: .systemFont(ofSize: 12.5, weight: .semibold),
                 color: .white,
                 align: .center
             )
@@ -655,12 +653,11 @@ private final class ToastCardView: NSView {
                 ctx.setFillColor((isDark ? MSnipUITheme.rgba(0xFFFFFF1F) : MSnipUITheme.hoverFill).cgColor)
                 ctx.fillEllipse(in: closeBtnRect)
             }
-            let xInset: CGFloat = compact ? 4.3 : 6.5
-            ToolbarView.drawSymbol("xmark", in: closeBtnRect.insetBy(dx: xInset, dy: xInset), alpha: hoveredClose ? 0.92 : 0.52, tint: subColor)
+            ToolbarView.drawSymbol("xmark", in: closeBtnRect.insetBy(dx: 6.5, dy: 6.5), alpha: hoveredClose ? 0.92 : 0.52, tint: subColor)
         }
     }
 
-    private func drawLeadingVisual(in ctx: CGContext, cardFill: NSColor, isDark: Bool, useGlassBackdrop: Bool) -> CGFloat {
+    private func drawLeadingVisual(in ctx: CGContext, cardFill: NSColor, isDark: Bool, useGlassBackdrop: Bool, centerShift: CGFloat) -> CGFloat {
         if let cg = preview, cg.width > 0, cg.height > 0 {
             let thumbRect = CGRect(x: cardRect.minX + 13, y: round(cardRect.midY - 20), width: 50, height: 40)
             let thumbPath = CGPath(roundedRect: thumbRect, cornerWidth: 7.0, cornerHeight: 7.0, transform: nil)
@@ -688,17 +685,16 @@ private final class ToastCardView: NSView {
             return thumbRect.maxX + 14
         }
         if let sw = swatch {
-            let swRect = CGRect(x: cardRect.minX + 14, y: round(cardRect.midY - 11), width: 22, height: 22)
+            let swRect = CGRect(x: cardRect.minX + 14 + centerShift, y: round(cardRect.midY - 11), width: 22, height: 22)
             ctx.drawRoundedRect(swRect, radius: 6, fill: sw.cgColor,
                                 stroke: (isDark ? MSnipUITheme.rgba(0xFFFFFF38) : MSnipUITheme.borderStrong).cgColor)
-            return swRect.maxX + 11
+            return swRect.maxX + 10
         }
-        let sz: CGFloat = compact ? 20 : (hasAction ? 32 : 24)
-        let padL: CGFloat = compact ? 9 : 14
-        let bRect = CGRect(x: cardRect.minX + padL, y: round(cardRect.midY - sz * 0.5), width: sz, height: sz)
-        ctx.fillRoundedRect(bRect, radius: compact ? sz * 0.5 : sz * 0.30, color: badgeColor.cgColor)
+        let sz: CGFloat = hasAction ? 32 : 24
+        let bRect = CGRect(x: cardRect.minX + 14 + centerShift, y: round(cardRect.midY - sz * 0.5), width: sz, height: sz)
+        ctx.fillRoundedRect(bRect, radius: sz * 0.30, color: badgeColor.cgColor)
         ToolbarView.drawSymbol(statusSymbol, in: bRect.insetBy(dx: sz * 0.25, dy: sz * 0.25), alpha: 1.0, tint: .white)
-        return bRect.maxX + (compact ? 8 : 12)
+        return bRect.maxX + (hasAction ? 12 : 10)
     }
 
     /// 初始化时一次性降采样为 `100×80 px` 微缩略图，立即释放外部传入的 5K 全屏 `CGImage`（省去 ~60 MB 驻留与 30fps 重缩放开销）

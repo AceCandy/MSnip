@@ -447,8 +447,7 @@ extension OverlayView {
                 ClipboardAndSave.copyText(parsed.primaryCopyValue)
                 ToastHUD.show(
                     message: parsed.copiedToastMessage,
-                    subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed),
-                    compact: true
+                    subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed)
                 )
             }
             banner.onOpen = { [weak self] parsed, url in

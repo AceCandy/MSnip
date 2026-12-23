@@ -364,13 +364,12 @@ enum BarcodeResultPresenter {
                 message: parsed.copiedToastMessage,
                 subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed),
                 actionTitle: "\(openLabel) ↗",
-                compact: true,
                 logFailure: false
             ) {
                 NSWorkspace.shared.open(url)
             }
         } else {
-            ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, compact: true, logFailure: false)
+            ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, logFailure: false)
         }
     }
 
@@ -407,19 +406,19 @@ enum BarcodeResultPresenter {
                 }
                 addProxyItem("    \(parsed.primaryCopyLabel)") {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
-                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed), compact: true, logFailure: false)
+                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed), logFailure: false)
                 }
             } else {
                 addProxyItem("\(prefix)\(parsed.primaryCopyLabel)：\(parsed.shortTitle)", symbol: parsed.symbolName) {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
-                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, compact: true, logFailure: false)
+                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, logFailure: false)
                 }
             }
         }
         menu.addItem(.separator())
         addProxyItem(L("复制全部码值"), symbol: "doc.on.doc") {
             ClipboardAndSave.copyText(parsedList.map(\.rawPayload).joined(separator: "\n"))
-            ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", parsedList.count), compact: true)
+            ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", parsedList.count))
         }
 
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
