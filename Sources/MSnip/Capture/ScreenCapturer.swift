@@ -265,6 +265,9 @@ enum ScreenCapturer {
             cfg.pixelFormat = kCVPixelFormatType_32BGRA
             cfg.showsCursor = false
             cfg.capturesAudio = false
+            // macOS 26/27 上 SCScreenshotManager.captureImage 对整屏 filter 也会误读默认 true 的 ignoreShadowsSingleWindow，导致窗口系统阴影丢失
+            cfg.ignoreShadowsDisplay = false
+            cfg.ignoreShadowsSingleWindow = false
             specs.append(DisplayCaptureSpec(index: idx, displayID: id, filter: filter, cfg: cfg))
         }
         guard !specs.isEmpty else { return nil }
