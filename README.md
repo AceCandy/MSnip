@@ -264,32 +264,7 @@ Run `bash scripts/setup-cert.sh` once to create a persistent local signing certi
 <details>
 <summary><strong>macOS says the app is damaged or from an unidentified developer</strong></summary>
 
-Browser-downloaded builds are not Apple-notarized yet, so macOS adds a quarantine flag. Run `xattr -cr /Applications/MSnip.app` once to open normally. Homebrew installs and builds from source skip this automatically.
-
-</details>
-
-<details>
-<summary><strong>Do I need to re-grant permissions after updating?</strong></summary>
-
-Everyday updates and restarts preserve your permissions. If you rebuild from source often, run `bash scripts/setup-cert.sh` once so `bash scripts/install.sh --rebuild` keeps a stable local certificate.
-
-</details>
-
-<details>
-<summary><strong>How do I choose which screenshots appear on the Shelf?</strong></summary>
-
-In **Settings › General**, turn off **Automatically add screenshots to the Shelf**. After selecting an area, click the bookmark icon between Pin and Save. The capture closes once the image is on the Shelf, without copying it to the clipboard. You can also open a preview in **Recent Screenshots** and choose **More › Add to Shelf**.
-
-Recent Screenshots keeps the last 15 captures by default. You can add up to 24 images to the Shelf manually. They stay there even if you clear or disable history. Removing an image from the Shelf leaves it in Recent Screenshots. Both use the same local cache, so save anything you want to keep long term as a file.
-
-</details>
-
-<details>
-<summary><strong>How long does MSnip keep copied recordings and screenshots?</strong></summary>
-
-When you copy a recording, the clipboard and the Shelf refer to the same temporary GIF or MP4. At launch and when you start a recording, MSnip removes temporary recordings older than 24 hours. It skips files still on the clipboard and originals that failed to autosave. Choose **Save** or **Save As** to keep a recording long term.
-
-Recent Screenshots uses a count limit. Temporary PNGs created for terminal paths or drag and drop are cleaned up after two hours, at launch or when MSnip creates another file of the same kind.
+Browser-downloaded builds are not Apple-notarized yet, so macOS adds a quarantine flag. Run `xattr -cr /Applications/MSnip.app` once to open normally. Homebrew installs and builds from source skip this automatically, and everyday updates preserve your permissions.
 
 </details>
 
@@ -298,49 +273,21 @@ Recent Screenshots uses a count limit. Temporary PNGs created for terminal paths
 <summary><strong>Why doesn’t the selection action bar appear in some apps or webpages?</strong></summary>
 
 1. Enable MSnip in **System Settings › Privacy & Security › Accessibility**, then turn on **Show action bar on text selection** in **Settings › OCR & Translate**.
-2. Drag across text or double-click a word, then release. If you enabled only Open Link or Open Path, the bar appears only for matching selections.
-3. MSnip first tries Accessibility. It can also read text copied automatically by a terminal. In some apps, if the selection is unavailable, MSnip may temporarily copy the text and restore the clipboard. It skips password fields. If you still can't capture the selection, press `⌥X` and paste it into the translation window. For images or scans, use `⌥D`.
-
-While the bar is visible, press Control twice to focus it. Use the arrow keys, Tab, or Shift + Tab to choose an action, Return or Space to run it, and Esc to dismiss the bar.
-
-</details>
-
-<details>
-<summary><strong>How do I save selected text, combine excerpts, or remove PDF line breaks?</strong></summary>
-
-Enable **Add to Shelf** and **Copy** in **Settings › OCR & Translate › Selection › Selection bar actions**.
-
-- Click the bookmark to keep the selection on the Shelf without replacing the clipboard. Saving the same text again moves it to the front.
-- Click **Copy** for the first excerpt. For each additional excerpt, Option-click **Copy** or use the arrow next to it and choose **Append to Clipboard**. Paste once with `⌘V` to get all excerpts on separate lines. Append leaves images and files on the clipboard untouched.
-- For multiline text, Shift-click **Copy** or choose **Copy as One Line** from the arrow menu. This joins all lines, including paragraphs separated by blank lines. A regular click preserves the original text.
-- Hover over **Copy** or open the arrow menu for shortcuts. With keyboard focus on **Copy**, press `⌥↩` to append or `⇧↩` to copy as one line.
-
-</details>
-
-<details>
-<summary><strong>How do I open relative paths?</strong></summary>
-
-Select `Sources/MSnip/main.swift:183`, `./scripts/bundle.sh`, or `README.md` and click **Find Local Path** (the folder with a magnifying glass) on the selection bar. Option-click to reveal a file in Finder. MSnip only reveals scripts, executables, and app bundles.
-
-If the file opens in Cursor, VS Code, or a supported JetBrains IDE by default, MSnip can jump to a line in both absolute and relative paths. `:4:35` goes to line 4, column 35. Both `:4-35` and `#L4-L35` go to line 4. Other apps open the file as usual.
-
-When you click, MSnip checks the document or working directory supplied by the source window and, when applicable, the project root. If the source provides no location or a plain path has no direct match, MSnip looks up the filename in the local Spotlight index for your home folder and checks each selected path component. A single matching folder opens in Finder. For multiple matches, choose a folder with the arrow keys and Return or press Esc to cancel. Screenshot shortcuts remain available. If the index matched only a filename or found a file outside the expected location, confirm the location in the notification. Paths starting with `../` require a known starting directory and must stay inside the project.
-
-No setup is required. MSnip does not scan the disk or upload paths. It keeps the last choice in memory to prioritize matching folders in that window. To disable this action, uncheck **Open Path** in **Settings › OCR & Translate › Selection › Selection bar actions**.
+2. Drag across text or double-click a word, then release (if only **Open Link** or **Open Path** is enabled, the bar appears only for matching selections).
+3. Some apps do not expose selections to Accessibility (password fields are always skipped). Press `⌥X` to open the translation window and paste manually, or `⌥D` for images and scans. While the bar is visible, press `Control` twice for keyboard navigation.
 
 </details>
 
 <details>
 <summary><strong>Does it go online, upload screenshots, or collect data?</strong></summary>
 
-MSnip requires no account and collects no usage analytics. Captures stay on your Mac by default. These actions use the network.
+No account, no analytics, and captures stay on your Mac by default. Network access happens only when you invoke an online feature:
 
-- Online translation (including built-in keyless Google Translate), AI Polish or Explain, cloud OCR, and cloud formula recognition send the text or image needed for the task to the selected service.
-- When you choose **Search** on the selection action bar, MSnip combines the selected text into one line and sends the first 300 characters through your default browser to Bing (default), Google, or Baidu. Selecting text alone never starts a search. To disable it, uncheck **Search** under **Settings › OCR & Translate › Selection › Selection bar actions**. **Open Link** visits the selected URL in your default browser.
-- The math window loads a pinned, integrity-checked version of KaTeX from jsDelivr. Loading the script does not upload the formula. Offline, MSnip uses MathML.
-- Opening Settings or expanding the menu bar can trigger a GitHub version check after a 10-minute cooldown. MSnip reuses the ETag and does not poll while idle.
+- **Online translation, AI polish/explain, cloud OCR, or cloud LaTeX**: sends only the selected text or image to the provider you chose.
+- **Search / Open Link** on the selection bar: opens your chosen search engine or URL in your default browser only when clicked.
+- **Math preview & update check**: loads a pinned, integrity-checked KaTeX script from jsDelivr (falls back to offline MathML), and checks GitHub Releases on demand with ETag reuse (no idle polling).
 
-Local logs in `~/Library/Logs/MSnip` occupy about 1 MB or less and exclude screenshots, selected text, and keys. They are exported only when you click **Copy Diagnostics**.
+Local logs in `~/Library/Logs/MSnip` (~1 MB max) exclude screenshots, text, and keys, and are exported only when you click **Copy Diagnostics**.
 
 </details>
 
@@ -355,13 +302,6 @@ Open **Settings › Shortcuts** to scan for conflicts and let MSnip take priorit
 <summary><strong>How is it only ~3 MB, and why does Activity Monitor show more than 15 MB?</strong></summary>
 
 MSnip uses only built-in macOS frameworks, compiles with `-Osize`, LLVM Outliner, symbol stripping, procedural ~40 KB icon, and ~45 KB LZMA-compressed localization (enforced by CI). It launches at ~15 MB; the first time each window or tool opens, macOS builds font, icon, and color caches (~23 MB after captures, 51–62 MB after using every feature, flat on repeated use, 0 leaks). See the [full memory report](docs/MEMORY.md).
-
-</details>
-
-<details>
-<summary><strong>Can I use it commercially? Why not MIT?</strong></summary>
-
-MSnip uses [PolyForm Noncommercial 1.0.0](LICENSE): source-available and free for personal, research, and noncommercial use. Commercial resale, rebranding, or bundling into paid products requires written permission — contact via [GitHub Issues](https://github.com/xy-tuoren/MSnip/issues).
 
 </details>
 
