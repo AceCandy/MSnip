@@ -3,12 +3,19 @@ import Foundation
 
 // MARK: - 标注控制柄与二次编辑核心几何
 
-/// 选中标注对象的可拖拽控制柄类型（支持八向框体/四边拖拽、箭头/直线双端点、步骤徽章半径与尾针、文字/笔迹四角缩放）
+/// 选中标注对象的可拖拽控制柄类型（支持八向框体/四边拖拽、箭头/直线双端点与曲线锚点、步骤徽章半径与尾针、文字/笔迹四角缩放）
 public enum AnnotationHandle: Equatable, Sendable {
     case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
     case startPoint, endPoint
+    case curveAnchor(Int)
+    case curveInsert(Int)
     case stepTail
     case stepRadius
+
+    public var isGhostHandle: Bool {
+        if case .curveInsert = self { return true }
+        return false
+    }
 }
 
 /// 控制柄类型与其在画布坐标系中的锚点位置
@@ -133,11 +140,21 @@ public extension Annotation {
                 list.append(AnnotationHandlePoint(handle: .right, point: CGPoint(x: r.maxX, y: r.midY)))
             }
             return list
-        case .arrow(let a, let b), .line(let a, let b):
-            return [
+        case .arrow(let a, let b, let anchors), .line(let a, let b, let anchors):
+            var list: [AnnotationHandlePoint] = [
                 AnnotationHandlePoint(handle: .startPoint, point: a),
                 AnnotationHandlePoint(handle: .endPoint, point: b)
             ]
+            for (i, pt) in anchors.enumerated() {
+                list.append(AnnotationHandlePoint(handle: .curveAnchor(i), point: pt))
+            }
+            if anchors.count < AnnotationCurve.maxAnchors {
+                let segs = AnnotationCurve.segments(from: a, to: b, anchors: anchors)
+                for (i, seg) in segs.enumerated() where hypot(seg.p3.x - seg.p0.x, seg.p3.y - seg.p0.y) >= AnnotationCurve.minInsertSegmentLength {
+                    list.append(AnnotationHandlePoint(handle: .curveInsert(i), point: AnnotationCurve.midpoint(of: seg)))
+                }
+            }
+            return list
         case .step(let center, let tail, _):
             var list: [AnnotationHandlePoint] = []
             if let tail {
@@ -172,17 +189,22 @@ public extension Annotation {
                 return nil
             }
         }
-        // 1) 优先命中显式控制柄（选最近的一个，防止小框上两柄交叉时错选）
+        // 1) 优先命中显式控制柄（实体端点/锚点严格优先于幽灵插点，且同类内选最近的一个防交叉错选）
         var bestHandle: AnnotationHandle?
         var bestDist = radius + 0.001
+        var bestGhost: AnnotationHandle?
+        var bestGhostDist = radius + 0.001
         for item in editableHandles() {
             let d = hypot(point.x - item.point.x, point.y - item.point.y)
-            if d <= radius && d < bestDist {
-                bestDist = d
-                bestHandle = item.handle
+            guard d <= radius else { continue }
+            if item.handle.isGhostHandle {
+                if d < bestGhostDist { bestGhostDist = d; bestGhost = item.handle }
+            } else if d < bestDist {
+                bestDist = d; bestHandle = item.handle
             }
         }
         if let bestHandle { return bestHandle }
+        if let bestGhost { return bestGhost }
 
         // 2) 对八向框体支持直接拖动四条边本身缩放
         switch payload {
@@ -203,10 +225,19 @@ public extension Annotation {
         return nil
     }
 
-    /// 钳制平移偏移，避免把标注整件拖出选区外被裁剪消失（允许部分贴边露出，但始终留有可抓回区域）
+    /// 钳制平移偏移，避免把标注整件拖出选区外被裁剪消失（聚光灯在可容纳时严格贴合选区边界，其余标注允许部分贴边但始终留有可抓回区域）
     func clampedTranslationDelta(dx: CGFloat, dy: CGFloat, within limit: CGRect) -> CGPoint {
         guard limit.width >= 8, limit.height >= 8 else { return CGPoint(x: dx, y: dy) }
         let b = bounds
+        if case .spotlight = payload {
+            let minDx = b.width <= limit.width ? (limit.minX - b.minX) : (limit.minX + min(24.0, b.width * 0.5) - b.maxX)
+            let maxDx = b.width <= limit.width ? (limit.maxX - b.maxX) : (limit.maxX - min(24.0, b.width * 0.5) - b.minX)
+            let minDy = b.height <= limit.height ? (limit.minY - b.minY) : (limit.minY + min(24.0, b.height * 0.5) - b.maxY)
+            let maxDy = b.height <= limit.height ? (limit.maxY - b.maxY) : (limit.maxY - min(24.0, b.height * 0.5) - b.minY)
+            let cx = (minDx <= maxDx) ? min(max(dx, minDx), maxDx) : dx
+            let cy = (minDy <= maxDy) ? min(max(dy, minDy), maxDy) : dy
+            return CGPoint(x: cx, y: cy)
+        }
         let keepX = min(24.0, max(8.0, b.width * 0.5))
         let keepY = min(24.0, max(8.0, b.height * 0.5))
         let minDx = (limit.minX + keepX) - b.maxX
@@ -231,12 +262,16 @@ public extension Annotation {
                 return "\(len) px"
             }
             return "\(Int((style.stepBadgeRadius * 2.0).rounded())) px"
-        case .arrow(let a, let b), .line(let a, let b):
-            let dx = b.x - a.x, dy = b.y - a.y
-            let len = Int(hypot(dx, dy).rounded())
-            var deg = Int((atan2(-dy, dx) * 180.0 / .pi).rounded())
-            if deg < 0 { deg += 360 }
-            return "\(len) px · \(deg)°"
+        case .arrow(let a, let b, let anchors), .line(let a, let b, let anchors):
+            if anchors.isEmpty, handle == .startPoint || handle == .endPoint {
+                let dx = b.x - a.x, dy = b.y - a.y
+                let len = Int(hypot(dx, dy).rounded())
+                var deg = Int((atan2(-dy, dx) * 180.0 / .pi).rounded())
+                if deg < 0 { deg += 360 }
+                return "\(len) px · \(deg)°"
+            }
+            let len = Int(AnnotationCurve.arcLength(of: AnnotationCurve.polyline(from: a, to: b, anchors: anchors)).rounded())
+            return "\(len) px"
         case .pen, .highlighter:
             guard let r = handleBox else { return nil }
             return "\(Int(r.width.rounded())) × \(Int(r.height.rounded()))"
@@ -297,7 +332,24 @@ public extension Annotation {
         return out
     }
 
-    /// 根据控制柄拖拽目标点计算新的标注载荷（纯函数，支持八向框体翻转、笔迹按原比例缩放与 `⇧` 约束）
+    /// 删除直线或箭头上的指定曲线锚点（双击锚点时还原为更简洁路径或直线）
+    func removingCurveAnchor(at anchorIndex: Int) -> Annotation? {
+        var out = self
+        switch payload {
+        case .arrow(let a, let b, var anchors) where anchors.indices.contains(anchorIndex):
+            anchors.remove(at: anchorIndex)
+            out.payload = .arrow(from: a, to: b, anchors: anchors)
+            return out
+        case .line(let a, let b, var anchors) where anchors.indices.contains(anchorIndex):
+            anchors.remove(at: anchorIndex)
+            out.payload = .line(from: a, to: b, anchors: anchors)
+            return out
+        default:
+            return nil
+        }
+    }
+
+    /// 根据控制柄拖拽目标点计算新的标注载荷（纯函数，支持八向框体翻转、曲线锚点插删与拖拽、笔迹按原比例缩放与 `⇧` 约束）
     static func resizedPayload(
         from initial: AnnotationPayload,
         handle: AnnotationHandle,
@@ -316,22 +368,12 @@ public extension Annotation {
             return .gaussianBlur(resizeBox(r, handle: handle, to: target, shift: shift, minSize: minBoxSize))
         case .spotlight(let r):
             return .spotlight(resizeBox(r, handle: handle, to: target, shift: shift, minSize: minBoxSize))
-        case .arrow(let a, let b):
-            if handle == .startPoint {
-                let p = shift ? Geometry.angleSnappedEnd(from: b, to: target) : target
-                return .arrow(from: p, to: b)
-            } else {
-                let p = shift ? Geometry.angleSnappedEnd(from: a, to: target) : target
-                return .arrow(from: a, to: p)
-            }
-        case .line(let a, let b):
-            if handle == .startPoint {
-                let p = shift ? Geometry.angleSnappedEnd(from: b, to: target) : target
-                return .line(from: p, to: b)
-            } else {
-                let p = shift ? Geometry.angleSnappedEnd(from: a, to: target) : target
-                return .line(from: a, to: p)
-            }
+        case .arrow(let a, let b, let anchors):
+            let updated = editCurve(from: a, to: b, anchors: anchors, handle: handle, to: target, shift: shift)
+            return .arrow(from: updated.from, to: updated.to, anchors: updated.anchors)
+        case .line(let a, let b, let anchors):
+            let updated = editCurve(from: a, to: b, anchors: anchors, handle: handle, to: target, shift: shift)
+            return .line(from: updated.from, to: updated.to, anchors: updated.anchors)
         case .step(let center, let tail, let num):
             guard handle == .stepTail, tail != nil else { return initial }
             let p = shift ? Geometry.angleSnappedEnd(from: center, to: target) : target
@@ -342,6 +384,34 @@ public extension Annotation {
             return .highlighter(points: scalePolyline(pts, handle: handle, to: target, keepAspect: shift, minSize: max(8.0, minBoxSize)))
         case .text:
             return initial
+        }
+    }
+
+    private static func editCurve(
+        from a: CGPoint,
+        to b: CGPoint,
+        anchors: [CGPoint],
+        handle: AnnotationHandle,
+        to target: CGPoint,
+        shift: Bool
+    ) -> (from: CGPoint, to: CGPoint, anchors: [CGPoint]) {
+        var nextAnchors = anchors
+        switch handle {
+        case .startPoint:
+            let ref = anchors.first ?? b
+            return (shift ? Geometry.angleSnappedEnd(from: ref, to: target) : target, b, nextAnchors)
+        case .endPoint:
+            let ref = anchors.last ?? a
+            return (a, shift ? Geometry.angleSnappedEnd(from: ref, to: target) : target, nextAnchors)
+        case .curveAnchor(let idx) where nextAnchors.indices.contains(idx):
+            nextAnchors[idx] = target
+            return (a, b, nextAnchors)
+        case .curveInsert(let segIdx) where nextAnchors.count < AnnotationCurve.maxAnchors:
+            let pos = min(max(0, segIdx), nextAnchors.count)
+            nextAnchors.insert(target, at: pos)
+            return (a, b, nextAnchors)
+        default:
+            return (a, b, nextAnchors)
         }
     }
 

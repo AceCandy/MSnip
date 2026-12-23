@@ -560,6 +560,9 @@ extension ImageInlineEditorView {
         switch act {
         case .selectTool(let t): canvas.activeTool = t; syncToolbarFromCanvas(); layoutEditor()
         case .toggleTextCapsule: canvas.togglePinTextCapsule()
+        case .selectArrowStyle(let s): canvas.applyArrowStyle(s)
+        case .toggleDashed: canvas.toggleDashed()
+        case .selectShapeStyle(let s): canvas.applyShapeStyle(s)
         case .selectColor(let c): canvas.applyStyleColor(c); syncToolbarFromCanvas()
         case .selectStroke(let w): canvas.applyStrokeWidth(w); syncToolbarFromCanvas()
         case .undo: canvas.selectedIndex = nil; _ = canvas.doc.undo(); canvas.needsDisplay = true; syncToolbarFromCanvas()
@@ -599,6 +602,7 @@ extension ImageInlineEditorView {
         let wasHidden = subbarView.isHidden
         subbarView.activeTool = subTool; subbarView.lineWidth = c.style.lineWidth
         subbarView.colorIndex = c.colorIndex; subbarView.textCapsule = c.style.textCapsule
+        subbarView.arrowStyle = c.style.arrowStyle; subbarView.dashed = c.style.dashed; subbarView.shapeStyle = c.style.shapeStyle
         subbarView.isHidden = (subTool == nil); subbarView.refresh()
         if wasHidden != subbarView.isHidden || toolbarView.frame.width != oldBarW || subbarView.frame.width != oldSubW { layoutEditor() }
         configureHeaderButtons()

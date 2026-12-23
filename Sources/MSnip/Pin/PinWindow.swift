@@ -525,6 +525,9 @@ extension PinWindow {
             panel.subbarView.lineWidth = canvas.style.lineWidth
             panel.subbarView.colorIndex = canvas.colorIndex
             panel.subbarView.textCapsule = canvas.style.textCapsule
+            panel.subbarView.arrowStyle = canvas.style.arrowStyle
+            panel.subbarView.dashed = canvas.style.dashed
+            panel.subbarView.shapeStyle = canvas.style.shapeStyle
             self.toolbarPanel?.reposition(anchoringTo: self.imageScreenFrame, on: self.screen)
         }
         let handleBarAct: (ToolbarView.Action) -> Void = { [weak self, weak canvas] act in
@@ -535,6 +538,9 @@ extension PinWindow {
                 canvas.activeTool = t; panel.barView.activeTool = t; panel.subbarView.activeTool = t
                 self.toolbarPanel?.reposition(anchoringTo: self.imageScreenFrame, on: self.screen)
             case .toggleTextCapsule: canvas.togglePinTextCapsule()
+            case .selectArrowStyle(let s): canvas.applyArrowStyle(s)
+            case .toggleDashed: canvas.toggleDashed()
+            case .selectShapeStyle(let s): canvas.applyShapeStyle(s)
             case .selectColor(let c):
                 canvas.applyStyleColor(c); panel.barView.colorIndex = c; panel.subbarView.colorIndex = c
             case .selectStroke(let w):

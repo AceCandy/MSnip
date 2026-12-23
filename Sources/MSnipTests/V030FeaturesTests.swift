@@ -84,9 +84,9 @@ func testV030Features() {
     check(penAnn.canDirectlyGrab(activeTool: nil, isSelected: false, commandHeld: false), "无工具选择态下点击任意笔迹应可直接拖动")
 
     let arrowAnn = Annotation(payload: .arrow(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 110, y: 10)), style: AnnotationStyle())
-    check(arrowAnn.editableHandles().count == 2 && arrowAnn.selectionOutlineRect == nil && arrowAnn.hitEditableHandle(at: CGPoint(x: 10, y: 10)) == .startPoint, "箭头应支持首尾双端点控制柄且不画外接虚线框")
+    check(arrowAnn.editableHandles().filter { !$0.handle.isGhostHandle }.count == 2 && arrowAnn.selectionOutlineRect == nil && arrowAnn.hitEditableHandle(at: CGPoint(x: 10, y: 10)) == .startPoint, "箭头应支持首尾双端点控制柄且不画外接虚线框")
     let movedArrow = Annotation.resizedPayload(from: arrowAnn.payload, handle: .endPoint, to: CGPoint(x: 110, y: 112), shift: true)
-    if case .arrow(let a, let b) = movedArrow {
+    if case .arrow(let a, let b, _) = movedArrow {
         check(a == CGPoint(x: 10, y: 10) && abs((b.x - a.x) - (b.y - a.y)) < 1.5, "按住 Shift 拖拽箭头端点应吸附至 45°")
     }
 

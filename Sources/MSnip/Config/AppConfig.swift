@@ -23,6 +23,7 @@ struct AppConfig: Codable {
     var recordInteractionHUD: Bool = true
     var recordingOptions: RecordingOptions = RecordingOptions()
     var defaultTextCapsule: Bool = false
+    var defaultArrowStyle: ArrowStyle = .classic
     var ocrAutoOpenDualPane: Bool = false
     var ocrPresentation: OCRDefaultPresentation = .auto
     var ocrAutoPolicy: OCRAutoOpenPolicy = .defaultPolicy
@@ -60,7 +61,7 @@ struct AppConfig: Codable {
         case hotKeyPreset, hotKeysEnabled, forcePriorityHotKeys, globalHotKeyOverrides, customCanvasKeys
         case customCaptureCombo, customPinCombo, customOCRCombo
         case defaultColorIndex, defaultLineWidth, lastSaveDirectory, recentSaveDirectories
-        case colorCopyFormat, showShortcutTips, autoSnapEnabled, autoSnapMode, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule
+        case colorCopyFormat, showShortcutTips, autoSnapEnabled, autoSnapMode, showMenuBarIcon, preferredRecordingFormat, recordInteractionHUD, recordingOptions, defaultTextCapsule, defaultArrowStyle
         case ocrAutoOpenDualPane, ocrPresentation, ocrPresentationRevision, ocrAutoPolicy, translateAutoOpenDualPane
         case selectionBubbleEnabled, selectionBubblePlacement, selectionBubbleCompactIcon, selectionBubbleActions, selectionBubbleActionOrder, selectionBubbleActionsRevision, selectionSearchEngine, textTranslateShowDictionary, textTranslatePlacement
         case exportImageFormat, exportAt1xScale, appearanceMode, surfaceStyle, terminalPasteAdaptEnabled
@@ -126,6 +127,7 @@ struct AppConfig: Codable {
         recordInteractionHUD = Self.decodeBool(c, .recordInteractionHUD, true)
         recordingOptions = Self.decodeVal(c, RecordingOptions.self, .recordingOptions) ?? RecordingOptions()
         defaultTextCapsule = Self.decodeBool(c, .defaultTextCapsule, false)
+        defaultArrowStyle = ArrowStyle(rawValue: UInt8(clamping: Self.decodeInt(c, .defaultArrowStyle, 0))) ?? .classic
         let legacyDualOCR = Self.decodeBool(c, .ocrAutoOpenDualPane, false)
         // 已移除的「原位划词」(inPlace) 解码失败，与缺省一样回落到默认的静默直拷
         ocrPresentation = Self.decodeVal(c, OCRDefaultPresentation.self, .ocrPresentation) ?? (legacyDualOCR ? .dualPane : .auto)
@@ -204,6 +206,7 @@ struct AppConfig: Codable {
         try Self.encodeVal(&c, recordInteractionHUD, .recordInteractionHUD)
         try Self.encodeVal(&c, recordingOptions, .recordingOptions)
         try Self.encodeVal(&c, defaultTextCapsule, .defaultTextCapsule)
+        try Self.encodeVal(&c, Int(defaultArrowStyle.rawValue), .defaultArrowStyle)
         try Self.encodeVal(&c, ocrPresentation == .dualPane, .ocrAutoOpenDualPane)
         try Self.encodeVal(&c, ocrPresentation, .ocrPresentation)
         try Self.encodeVal(&c, 2, .ocrPresentationRevision)

@@ -373,6 +373,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             session.onCapsuleUpdated = { [weak self] cap in
                 guard let self else { return }; self.config.defaultTextCapsule = cap; self.config.scheduleSave()
             }
+            session.onArrowStyleUpdated = { [weak self] st in
+                guard let self else { return }; self.config.defaultArrowStyle = st; self.config.scheduleSave()
+            }
             session.onPrefsUpdated = { [weak self] fmt, showTips in
                 guard let self else { return }
                 self.config.colorCopyFormat = fmt; self.config.showShortcutTips = showTips; self.config.scheduleSave()
@@ -416,6 +419,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 colorCopyFormat: self.config.colorCopyFormat,
                 showShortcutTips: self.config.showShortcutTips,
                 textCapsule: self.config.defaultTextCapsule,
+                arrowStyle: self.config.defaultArrowStyle,
                 pinHint: pinCombo?.displayString ?? "",
                 saveFolderOptions: ClipboardAndSave.quickSaveFolders(
                     preferred: self.config.lastSaveDirectory,

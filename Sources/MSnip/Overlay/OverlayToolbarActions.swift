@@ -21,6 +21,36 @@ extension OverlayView {
             updateToolbarLayout()
         case .toggleTextCapsule:
             toggleTextCapsuleMode()
+        case .selectArrowStyle(let arrowStyle):
+            style.arrowStyle = arrowStyle
+            subbar.arrowStyle = arrowStyle
+            if let idx = selectedObjectIndex, doc.objects.indices.contains(idx), case .arrow = doc.objects[idx].payload {
+                doc.modifyWithHistory(at: idx) { $0.style.arrowStyle = arrowStyle }
+            }
+            onArrowStyleChanged?(arrowStyle)
+            updateToolbarLayout(); needsDisplay = true
+        case .toggleDashed:
+            style.dashed.toggle()
+            subbar.dashed = style.dashed
+            if let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
+                switch doc.objects[idx].payload {
+                case .arrow, .line:
+                    doc.modifyWithHistory(at: idx) { $0.style.dashed = style.dashed }
+                default: break
+                }
+            }
+            updateToolbarLayout(); needsDisplay = true
+        case .selectShapeStyle(let shapeStyle):
+            style.shapeStyle = shapeStyle
+            subbar.shapeStyle = shapeStyle
+            if let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
+                switch doc.objects[idx].payload {
+                case .rect, .ellipse:
+                    doc.modifyWithHistory(at: idx) { $0.style.shapeStyle = shapeStyle }
+                default: break
+                }
+            }
+            updateToolbarLayout(); needsDisplay = true
         case .selectColor(let idx):
             eyedropperActive = false
             customPickedColor = nil

@@ -142,7 +142,10 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
         }
         if let idx = selectedIndex, doc.objects.indices.contains(idx) {
             let activeHandle: AnnotationHandle? = {
-                if case .resizing(let rIdx, let h, _, _) = dragState, rIdx == idx { return h }
+                if case .resizing(let rIdx, let h, _, let moved) = dragState, rIdx == idx {
+                    if case .curveInsert(let i) = h, moved { return .curveAnchor(i) }
+                    return h
+                }
                 return nil
             }()
             AnnotationEditChrome.drawSelection(
@@ -211,9 +214,19 @@ final class PinAnnotationCanvasView: NSView, NSTextFieldDelegate {
         }
         let z = max(0.05, zoomProvider())
         let p = logicalPoint(for: event)
-        if event.clickCount == 2, let hit = doc.hitIndex(at: p, tolerance: 7.0 / z), case .text = doc.objects[hit].payload {
-            startTextField(at: p, existing: hit)
-            return
+        if event.clickCount == 2 {
+            if let selIdx = selectedIndex, doc.objects.indices.contains(selIdx),
+               case .curveAnchor(let anchorIdx) = doc.objects[selIdx].hitEditableHandle(at: p, radius: 10.0 / z),
+               let updated = doc.objects[selIdx].removingCurveAnchor(at: anchorIdx) {
+                hoveredHandle = nil
+                doc.modifyWithHistory(at: selIdx) { $0 = updated }
+                onDocStateChanged?(); needsDisplay = true
+                return
+            }
+            if let hit = doc.hitIndex(at: p, tolerance: 7.0 / z), case .text = doc.objects[hit].payload {
+                startTextField(at: p, existing: hit)
+                return
+            }
         }
         if let selIdx = selectedIndex, doc.objects.indices.contains(selIdx),
            let handle = doc.objects[selIdx].hitEditableHandle(at: p, radius: 10.0 / z) {
@@ -536,6 +549,11 @@ extension PinAnnotationCanvasView {
             return true
         }
         if chars == "b" { togglePinTextCapsule(); return true }
+        if event.keyCode == 33 || event.keyCode == 30 || chars == "[" || chars == "]" {
+            guard let idx = selectedIndex,
+                  let nextIdx = doc.reorder(at: idx, forward: event.keyCode == 30 || chars == "]", toExtreme: shift) else { return false }
+            selectedIndex = nextIdx; onDocStateChanged?(); needsDisplay = true; return true
+        }
         return false
     }
 
@@ -545,34 +563,24 @@ extension PinAnnotationCanvasView {
         let shift = event.modifierFlags.contains(.shift)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-        if event.keyCode == 53 { // Esc
+        if event.keyCode == 53 {
             if selectedIndex != nil { selectedIndex = nil } else { onCancel?() }
             return
         }
-        if event.keyCode == 36 || event.keyCode == 76 { // Return
-            commitTextField()
-            onCommit?(doc)
-            return
-        }
+        if event.keyCode == 36 || event.keyCode == 76 { commitTextField(); onCommit?(doc); return }
         if cmd, handlePinCommandShortcut(event, shift: shift) { return }
         if event.keyCode == 51 || event.keyCode == 117, let idx = selectedIndex {
-            doc.remove(at: idx)
-            selectedIndex = nil
-            onDocStateChanged?()
-            needsDisplay = true
-            return
+            doc.remove(at: idx); selectedIndex = nil; onDocStateChanged?(); needsDisplay = true; return
         }
         if let idx = selectedIndex, doc.objects.indices.contains(idx) {
             let step: CGFloat = shift ? 5.0 : 1.0
-            let raw: CGPoint? = {
-                switch event.keyCode {
-                case 123: return CGPoint(x: -step, y: 0)
-                case 124: return CGPoint(x: step, y: 0)
-                case 125: return CGPoint(x: 0, y: step)
-                case 126: return CGPoint(x: 0, y: -step)
-                default: return nil
-                }
-            }()
+            let raw: CGPoint? = switch event.keyCode {
+            case 123: CGPoint(x: -step, y: 0)
+            case 124: CGPoint(x: step, y: 0)
+            case 125: CGPoint(x: 0, y: step)
+            case 126: CGPoint(x: 0, y: -step)
+            default: nil
+            }
             if let raw {
                 let d = doc.objects[idx].clampedTranslationDelta(dx: raw.x, dy: raw.y, within: CGRect(origin: .zero, size: baseSize))
                 doc.modifyWithHistory(at: idx) { $0.translate(dx: d.x, dy: d.y) }
@@ -581,30 +589,12 @@ extension PinAnnotationCanvasView {
         }
         if activeTool != nil, selectedIndex == nil {
             let step: CGFloat = shift ? 3.0 : 1.0
-            if event.keyCode == 126 || event.keyCode == 124 { // ↑ / → 调大
-                applyStrokeWidth(style.lineWidth + step); onDocStateChanged?(); return
-            }
-            if event.keyCode == 125 || event.keyCode == 123 { // ↓ / ← 缩小
-                applyStrokeWidth(style.lineWidth - step); onDocStateChanged?(); return
-            }
+            if event.keyCode == 126 || event.keyCode == 124 { applyStrokeWidth(style.lineWidth + step); onDocStateChanged?(); return }
+            if event.keyCode == 125 || event.keyCode == 123 { applyStrokeWidth(style.lineWidth - step); onDocStateChanged?(); return }
         }
-        if !cmd, chars == "k" || (cmd && chars == "b") {
-            togglePinTextCapsule()
-            return
-        }
-        if cmd, chars == "b" {
-            togglePinTextCapsule()
-            return
-        }
-        if !cmd, chars == "e" {
-            activeTool = (activeTool == .eraser) ? nil : .eraser
-            onDocStateChanged?()
-            return
-        }
-        if !cmd, let n = Int(chars), let tool = ToolKind(rawValue: n) {
-            activeTool = (activeTool == tool) ? nil : tool
-            onDocStateChanged?()
-        }
+        if !cmd, chars == "k" { togglePinTextCapsule(); return }
+        if !cmd, chars == "e" { activeTool = (activeTool == .eraser) ? nil : .eraser; onDocStateChanged?(); return }
+        if !cmd, let n = Int(chars), let tool = ToolKind(rawValue: n) { activeTool = (activeTool == tool) ? nil : tool; onDocStateChanged?() }
     }
 
     func togglePinTextCapsule() {
@@ -620,6 +610,36 @@ extension PinAnnotationCanvasView {
         }
         onDocStateChanged?()
         needsDisplay = true
+    }
+
+    func applyArrowStyle(_ arrowStyle: ArrowStyle) {
+        style.arrowStyle = arrowStyle
+        if let idx = selectedIndex, doc.objects.indices.contains(idx), case .arrow = doc.objects[idx].payload {
+            doc.modifyWithHistory(at: idx) { $0.style.arrowStyle = arrowStyle }
+        }
+        onDocStateChanged?(); needsDisplay = true
+    }
+
+    func toggleDashed() {
+        style.dashed.toggle()
+        if let idx = selectedIndex, doc.objects.indices.contains(idx) {
+            switch doc.objects[idx].payload {
+            case .arrow, .line: doc.modifyWithHistory(at: idx) { $0.style.dashed = style.dashed }
+            default: break
+            }
+        }
+        onDocStateChanged?(); needsDisplay = true
+    }
+
+    func applyShapeStyle(_ shapeStyle: ShapeStyle) {
+        style.shapeStyle = shapeStyle
+        if let idx = selectedIndex, doc.objects.indices.contains(idx) {
+            switch doc.objects[idx].payload {
+            case .rect, .ellipse: doc.modifyWithHistory(at: idx) { $0.style.shapeStyle = shapeStyle }
+            default: break
+            }
+        }
+        onDocStateChanged?(); needsDisplay = true
     }
 
     func buildDraft(tool: ToolKind, from a: CGPoint, to b: CGPoint, shift: Bool) -> Annotation {
@@ -660,6 +680,8 @@ extension PinAnnotationCanvasView {
         editingOrigin = origin
         let tf = NSTextField(frame: NSRect(x: origin.x * z, y: origin.y * z, width: max(120, bounds.width - origin.x * z - 6), height: max(26, style.fontSize * z * 1.4)))
         tf.stringValue = text
+        tf.usesSingleLineMode = false; tf.lineBreakMode = .byWordWrapping
+        tf.cell?.wraps = true; tf.cell?.isScrollable = false
         tf.isBordered = true; tf.drawsBackground = true
         tf.backgroundColor = MSnipUITheme.rgba(0x000000A6)
         tf.textColor = .white
@@ -668,8 +690,23 @@ extension PinAnnotationCanvasView {
         addSubview(tf)
         window?.makeFirstResponder(tf)
         textField = tf
+        resizePinTextField()
         needsDisplay = true
     }
+
+    private func resizePinTextField() {
+        guard let tf = textField, let origin = editingOrigin else { return }
+        let z = max(0.05, zoomProvider())
+        let sample = tf.stringValue.isEmpty ? " " : (tf.stringValue.hasSuffix("\n") ? tf.stringValue + " " : tf.stringValue)
+        let measured = AnnotationRenderer.measureText(sample, fontSize: style.fontSize, capsule: style.textCapsule)
+        let maxW = max(120.0, bounds.width - origin.x * z - 6.0)
+        let maxH = max(32.0, bounds.height - origin.y * z - 6.0)
+        let w = min(maxW, max(140.0, measured.width * z + 20.0))
+        let h = min(maxH, max(max(26.0, style.fontSize * z * 1.5), measured.height * z + 10.0))
+        tf.frame = NSRect(x: origin.x * z, y: origin.y * z, width: ceil(w), height: ceil(h))
+    }
+
+    func controlTextDidChange(_ obj: Notification) { resizePinTextField() }
 
     func commitTextField() {
         guard let tf = textField, let origin = editingOrigin else { return }
@@ -714,7 +751,13 @@ extension PinAnnotationCanvasView {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+            textView.insertNewlineIgnoringFieldEditor(nil); resizePinTextField(); return true
+        }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            if let flags = NSApp.currentEvent?.modifierFlags, !flags.intersection([.shift, .option]).isEmpty {
+                textView.insertNewlineIgnoringFieldEditor(nil); resizePinTextField(); return true
+            }
             commitTextField()
             window?.makeFirstResponder(self)
             return true

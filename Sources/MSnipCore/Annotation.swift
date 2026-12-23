@@ -82,26 +82,54 @@ public struct RGBAColor: Equatable, Codable, Sendable {
     ]
 }
 
-/// 标注样式（颜色、线宽、字号、马赛克/毛玻璃强度、胶囊底色文字开关）
+/// 箭头形态（精选 4 种高频样式，仅在二级样式栏呈现，不增加主工具栏图标）
+public enum ArrowStyle: UInt8, CaseIterable, Sendable {
+    case classic = 0  // 经典实心箭头
+    case tapered = 1  // 渐宽燕尾实心箭头
+    case openV   = 2  // 纤细 V 形开放箭头
+    case double  = 3  // 双向箭头 ↔
+}
+
+/// 矩形 / 椭圆填充与线型样式
+public enum ShapeStyle: UInt8, CaseIterable, Sendable {
+    case stroke = 0   // 实线空心框
+    case dashed = 1   // 虚线空心框
+    case filled = 2   // 半透明柔和填充 + 边框
+}
+
+/// 标注样式（颜色、线宽、字号、马赛克/毛玻璃强度、胶囊底色、箭头形态、形状样式与虚线开关）
 public struct AnnotationStyle: Equatable, Codable, Sendable {
     public var color: RGBAColor
     public var lineWidth: CGFloat
     public var fontSize: CGFloat
     public var mosaicBlockSize: CGFloat
     public var textCapsule: Bool
+    public var arrowStyle: ArrowStyle
+    public var shapeStyle: ShapeStyle
+    public var dashed: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case color, lineWidth, fontSize, mosaicBlockSize, textCapsule, arrowStyle, shapeStyle, dashed
+    }
 
     public init(
         color: RGBAColor = RGBAColor.presets[0],
         lineWidth: CGFloat = 3.0,
         fontSize: CGFloat = 18.0,
         mosaicBlockSize: CGFloat = 10.0,
-        textCapsule: Bool = false
+        textCapsule: Bool = false,
+        arrowStyle: ArrowStyle = .classic,
+        shapeStyle: ShapeStyle = .stroke,
+        dashed: Bool = false
     ) {
         self.color = color
         self.lineWidth = lineWidth
         self.fontSize = fontSize
         self.mosaicBlockSize = mosaicBlockSize
         self.textCapsule = textCapsule
+        self.arrowStyle = arrowStyle
+        self.shapeStyle = shapeStyle
+        self.dashed = dashed
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +139,21 @@ public struct AnnotationStyle: Equatable, Codable, Sendable {
         fontSize = try c.decode(CGFloat.self, forKey: .fontSize)
         mosaicBlockSize = try c.decode(CGFloat.self, forKey: .mosaicBlockSize)
         textCapsule = try c.decodeIfPresent(Bool.self, forKey: .textCapsule) ?? false
+        arrowStyle = ArrowStyle(rawValue: try c.decodeIfPresent(UInt8.self, forKey: .arrowStyle) ?? 0) ?? .classic
+        shapeStyle = ShapeStyle(rawValue: try c.decodeIfPresent(UInt8.self, forKey: .shapeStyle) ?? 0) ?? .stroke
+        dashed = try c.decodeIfPresent(Bool.self, forKey: .dashed) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(color, forKey: .color)
+        try c.encode(lineWidth, forKey: .lineWidth)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encode(mosaicBlockSize, forKey: .mosaicBlockSize)
+        try c.encode(textCapsule, forKey: .textCapsule)
+        try c.encode(arrowStyle.rawValue, forKey: .arrowStyle)
+        try c.encode(shapeStyle.rawValue, forKey: .shapeStyle)
+        try c.encode(dashed, forKey: .dashed)
     }
 
     public var highlighterWidth: CGFloat { max(14.0, lineWidth * 4.2) }
@@ -124,8 +167,8 @@ public struct AnnotationStyle: Equatable, Codable, Sendable {
 public enum AnnotationPayload: Equatable, Sendable {
     case rect(CGRect)
     case ellipse(CGRect)
-    case arrow(from: CGPoint, to: CGPoint)
-    case line(from: CGPoint, to: CGPoint)
+    case arrow(from: CGPoint, to: CGPoint, anchors: [CGPoint] = [])
+    case line(from: CGPoint, to: CGPoint, anchors: [CGPoint] = [])
     case pen(points: [CGPoint])
     case highlighter(points: [CGPoint])
     case step(center: CGPoint, tail: CGPoint?, number: Int)
@@ -155,11 +198,11 @@ public struct Annotation: Equatable, Identifiable, Sendable {
             return r.insetBy(dx: -pad, dy: -pad)
         case .mosaic(let r), .gaussianBlur(let r), .spotlight(let r):
             return r
-        case .line(let a, let b):
-            return Geometry.normalizedRect(from: a, to: b).insetBy(dx: -pad, dy: -pad)
-        case .arrow(let a, let b):
-            let extra = max(pad, max(12.0, style.lineWidth * 4.2) * 0.5)
-            return Geometry.normalizedRect(from: a, to: b).insetBy(dx: -extra, dy: -extra)
+        case .line(let a, let b, let anchors):
+            return Self.polylineBounds(AnnotationCurve.polyline(from: a, to: b, anchors: anchors), pad: pad)
+        case .arrow(let a, let b, let anchors):
+            let extra = max(pad, max(14.0, style.lineWidth * 4.4) * 0.55)
+            return Self.polylineBounds(AnnotationCurve.polyline(from: a, to: b, anchors: anchors), pad: extra)
         case .pen(let pts):
             return Self.polylineBounds(pts, pad: pad)
         case .highlighter(let pts):
@@ -195,8 +238,8 @@ public struct Annotation: Equatable, Identifiable, Sendable {
         switch payload {
         case .rect(let r), .ellipse(let r), .mosaic(let r), .gaussianBlur(let r), .spotlight(let r):
             return r.width < 3 || r.height < 3
-        case .arrow(let a, let b), .line(let a, let b):
-            return hypot(b.x - a.x, b.y - a.y) < 4
+        case .arrow(let a, let b, let anchors), .line(let a, let b, let anchors):
+            return anchors.isEmpty && hypot(b.x - a.x, b.y - a.y) < 4
         case .pen(let pts), .highlighter(let pts):
             return pts.count < 2
         case .step:
@@ -212,17 +255,19 @@ public struct Annotation: Equatable, Identifiable, Sendable {
         switch payload {
         case .rect(let r):
             let outer = r.insetBy(dx: -halfW, dy: -halfW)
+            if style.shapeStyle == .filled { return outer.contains(p) }
             let inner = r.insetBy(dx: halfW, dy: halfW)
             if inner.width <= 0 || inner.height <= 0 {
                 return outer.contains(p)
             }
             return outer.contains(p) && !inner.contains(p)
         case .ellipse(let r):
-            return Geometry.hitEllipse(point: p, in: r, filled: false, tolerance: halfW)
+            return Geometry.hitEllipse(point: p, in: r, filled: style.shapeStyle == .filled, tolerance: halfW)
         case .mosaic(let r), .gaussianBlur(let r), .spotlight(let r):
             return r.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
-        case .line(let a, let b), .arrow(let a, let b):
-            return Geometry.distanceToSegment(point: p, a: a, b: b) <= halfW
+        case .line(let a, let b, let anchors), .arrow(let a, let b, let anchors):
+            if anchors.isEmpty { return Geometry.distanceToSegment(point: p, a: a, b: b) <= halfW }
+            return Geometry.distanceToPolyline(point: p, points: AnnotationCurve.polyline(from: a, to: b, anchors: anchors, stepsPerSegment: 12)) <= halfW
         case .pen(let pts):
             return Geometry.distanceToPolyline(point: p, points: pts) <= halfW
         case .highlighter(let pts):
@@ -253,10 +298,18 @@ public struct Annotation: Equatable, Identifiable, Sendable {
             payload = .gaussianBlur(r.offsetBy(dx: dx, dy: dy))
         case .spotlight(let r):
             payload = .spotlight(r.offsetBy(dx: dx, dy: dy))
-        case .arrow(let a, let b):
-            payload = .arrow(from: CGPoint(x: a.x + dx, y: a.y + dy), to: CGPoint(x: b.x + dx, y: b.y + dy))
-        case .line(let a, let b):
-            payload = .line(from: CGPoint(x: a.x + dx, y: a.y + dy), to: CGPoint(x: b.x + dx, y: b.y + dy))
+        case .arrow(let a, let b, let anchors):
+            payload = .arrow(
+                from: CGPoint(x: a.x + dx, y: a.y + dy),
+                to: CGPoint(x: b.x + dx, y: b.y + dy),
+                anchors: anchors.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            )
+        case .line(let a, let b, let anchors):
+            payload = .line(
+                from: CGPoint(x: a.x + dx, y: a.y + dy),
+                to: CGPoint(x: b.x + dx, y: b.y + dy),
+                anchors: anchors.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            )
         case .pen(let pts):
             payload = .pen(points: pts.map { CGPoint(x: $0.x + dx, y: $0.y + dy) })
         case .highlighter(let pts):

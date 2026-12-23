@@ -1394,8 +1394,8 @@
 "配置翻译接口 ›" = "Set Up Translation ›";
 
 /* Overlay/OverlayInteraction.swift */
-"输入胶囊标签文字（⌘B 切换纯字）" = "Label text (⌘B for plain text)";
-"输入文字（⌘B 切胶囊底色）" = "Type text (⌘B for a label background)";
+"输入胶囊标签（⇧↩ 换行 · ⌘B 切纯字）" = "Label text (⇧↩ new line · ⌘B plain)";
+"输入文字（⇧↩ 换行 · ⌘B 切胶囊底）" = "Type text (⇧↩ new line · ⌘B label)";
 
 /* Overlay/OverlayKeyboardAndExport.swift */
 "已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）" = "Copied the shape · ⌘V to paste (⌘D to duplicate)";
@@ -1477,6 +1477,15 @@
 "直线 (4)" = "Line (4)";
 "像素马赛克 (M)" = "Mosaic (M)";
 "高斯毛玻璃 (⇧M)" = "Blur (⇧M)";
+"实线空心框" = "Solid outline";
+"虚线框" = "Dashed outline";
+"半透明填充" = "Tinted fill";
+"经典实心箭头（选中后拖中点可弯成曲线）" = "Classic arrow (drag midpoint to curve)";
+"渐宽实心箭头（选中后拖中点可弯成曲线）" = "Tapered arrow (drag midpoint to curve)";
+"纤细开放箭头（选中后拖中点可弯成曲线）" = "Open V arrow (drag midpoint to curve)";
+"双向箭头（选中后拖中点可弯成曲线）" = "Double-headed arrow (drag midpoint to curve)";
+"切换实线 / 虚线箭杆" = "Toggle solid / dashed shaft";
+"切换实线 / 虚线（选中后拖中点可弯成曲线）" = "Toggle solid / dashed (drag midpoint to curve)";
 "切换圆角胶囊底色标签 (K / ⌘B)" = "Toggle the rounded label background (K / ⌘B)";
 "胶囊底" = "Pill";
 "小号 (2)" = "Small (2)";

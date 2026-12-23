@@ -8,6 +8,9 @@ final class ToolbarView: NSView, SurfaceRefreshable {
     enum Action {
         case selectTool(ToolKind?)
         case toggleTextCapsule
+        case selectArrowStyle(ArrowStyle)
+        case toggleDashed
+        case selectShapeStyle(ShapeStyle)
         case selectColor(Int)
         case toggleEyedropper
         case selectStroke(CGFloat)
@@ -501,5 +504,78 @@ extension ToolbarView {
             MSnipUITheme.drawStatusDot(ctx: ctx, center: CGPoint(x: sx + 3.5, y: r.midY), color: .white, halo: false)
             GeekTheme.drawText(label, in: CGRect(x: sx + 13, y: r.minY, width: tw + 2, height: r.height), font: font, color: .white)
         }, action: .confirmBeginRecording))
+    }
+
+    static func drawArrowStyleGlyph(_ kind: ArrowStyle, in rect: CGRect, tint: NSColor, ctx: CGContext) {
+        let a = CGPoint(x: rect.midX - 5.2, y: rect.midY + 5.0)
+        let b = CGPoint(x: rect.midX + 5.2, y: rect.midY - 5.0)
+        ctx.saveGState()
+        ctx.setStrokeColor(tint.cgColor); ctx.setFillColor(tint.cgColor)
+        ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        switch kind {
+        case .tapered:
+            let ta = CGPoint(x: rect.midX - 5.6, y: rect.midY + 5.4)
+            let tb = CGPoint(x: rect.midX + 5.6, y: rect.midY - 5.4)
+            let dx = tb.x - ta.x, dy = tb.y - ta.y, len = max(1, hypot(dx, dy))
+            let ux = dx / len, uy = dy / len, px = -uy, py = ux
+            let wingBase = CGPoint(x: tb.x - ux * 6.0, y: tb.y - uy * 6.0)
+            let neck = CGPoint(x: tb.x - ux * 4.3, y: tb.y - uy * 4.3)
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: ta.x + px * 0.35, y: ta.y + py * 0.35))
+            ctx.addLine(to: CGPoint(x: neck.x + px * 1.35, y: neck.y + py * 1.35))
+            ctx.addLine(to: CGPoint(x: wingBase.x + px * 3.1, y: wingBase.y + py * 3.1))
+            ctx.addLine(to: tb)
+            ctx.addLine(to: CGPoint(x: wingBase.x - px * 3.1, y: wingBase.y - py * 3.1))
+            ctx.addLine(to: CGPoint(x: neck.x - px * 1.35, y: neck.y - py * 1.35))
+            ctx.addLine(to: CGPoint(x: ta.x - px * 0.35, y: ta.y - py * 0.35))
+            ctx.closePath(); ctx.fillPath()
+        case .classic:
+            ctx.setLineWidth(1.55)
+            ctx.move(to: a); ctx.addLine(to: CGPoint(x: b.x - 2.6, y: b.y + 2.6)); ctx.strokePath()
+            ctx.move(to: b); ctx.addLine(to: CGPoint(x: b.x - 5.6, y: b.y + 0.8)); ctx.addLine(to: CGPoint(x: b.x - 0.8, y: b.y + 5.6))
+            ctx.closePath(); ctx.fillPath()
+        case .openV:
+            ctx.setLineWidth(1.55)
+            ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
+            ctx.move(to: CGPoint(x: b.x - 5.2, y: b.y + 0.5)); ctx.addLine(to: b); ctx.addLine(to: CGPoint(x: b.x - 0.5, y: b.y + 5.2))
+            ctx.strokePath()
+        case .double:
+            ctx.setLineWidth(1.45)
+            ctx.move(to: CGPoint(x: a.x + 2.5, y: a.y - 2.5)); ctx.addLine(to: CGPoint(x: b.x - 2.5, y: b.y + 2.5)); ctx.strokePath()
+            ctx.move(to: b); ctx.addLine(to: CGPoint(x: b.x - 4.8, y: b.y + 0.6)); ctx.addLine(to: CGPoint(x: b.x - 0.6, y: b.y + 4.8))
+            ctx.closePath(); ctx.fillPath()
+            ctx.move(to: a); ctx.addLine(to: CGPoint(x: a.x + 4.8, y: a.y - 0.6)); ctx.addLine(to: CGPoint(x: a.x + 0.6, y: a.y - 4.8))
+            ctx.closePath(); ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+
+    static func drawDashGlyph(in rect: CGRect, tint: NSColor, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setStrokeColor(tint.cgColor)
+        ctx.setLineWidth(1.75); ctx.setLineCap(.round)
+        ctx.setLineDash(phase: 0, lengths: [2.8, 2.6])
+        ctx.move(to: CGPoint(x: rect.midX - 6.0, y: rect.midY))
+        ctx.addLine(to: CGPoint(x: rect.midX + 6.0, y: rect.midY))
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    static func drawShapeStyleGlyph(_ kind: ShapeStyle, isEllipse: Bool, in rect: CGRect, tint: NSColor, ctx: CGContext) {
+        let box = isEllipse
+            ? CGRect(x: rect.midX - 5.2, y: rect.midY - 5.2, width: 10.4, height: 10.4)
+            : CGRect(x: rect.midX - 5.8, y: rect.midY - 4.4, width: 11.6, height: 8.8)
+        let path = isEllipse
+            ? CGPath(ellipseIn: box, transform: nil)
+            : CGPath(roundedRect: box, cornerWidth: 2.0, cornerHeight: 2.0, transform: nil)
+        ctx.saveGState()
+        if kind == .filled {
+            ctx.setFillColor(tint.withAlphaComponent(0.32).cgColor)
+            ctx.addPath(path); ctx.fillPath()
+        }
+        ctx.setStrokeColor(tint.cgColor); ctx.setLineWidth(1.4)
+        if kind == .dashed { ctx.setLineDash(phase: 0, lengths: [2.6, 2.1]) }
+        ctx.addPath(path); ctx.strokePath()
+        ctx.restoreGState()
     }
 }

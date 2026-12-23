@@ -185,12 +185,22 @@ extension OverlayView {
             return
         }
 
-        // 双击已有文字标注直接重编辑（非破坏性）；空白处双击复制延后至 mouseUp 由 doubleClickCopyGuard 校验，避免远程控制/触控板双击拖拽或刚选完区误关面板
-        if event.clickCount == 2, !isRecordingMode, let sel = selection, sel.contains(p),
-           let hitIdx = doc.hitIndex(at: p), case .text = doc.objects[hitIdx].payload {
-            doubleClickCopyGuard.reset()
-            beginTextEditing(at: p, existingIndex: hitIdx)
-            return
+        // 双击曲线中间锚点直接移除该锚点；双击已有文字标注直接重编辑（非破坏性）；空白处双击复制延后至 mouseUp 由 doubleClickCopyGuard 校验
+        if event.clickCount == 2, !isRecordingMode, let sel = selection, sel.contains(p) {
+            if let selIdx = selectedObjectIndex, doc.objects.indices.contains(selIdx),
+               case .curveAnchor(let anchorIdx) = doc.objects[selIdx].hitEditableHandle(at: p, radius: 10.0),
+               let updated = doc.objects[selIdx].removingCurveAnchor(at: anchorIdx) {
+                doubleClickCopyGuard.reset()
+                hoveredAnnotationHandle = nil
+                doc.modifyWithHistory(at: selIdx) { $0 = updated }
+                updateToolbarLayout(); needsDisplay = true
+                return
+            }
+            if let hitIdx = doc.hitIndex(at: p), case .text = doc.objects[hitIdx].payload {
+                doubleClickCopyGuard.reset()
+                beginTextEditing(at: p, existingIndex: hitIdx)
+                return
+            }
         }
 
         if selection != nil { onSelectionActivated?(self) }
@@ -378,8 +388,11 @@ extension OverlayView {
             nextObj.translate(dx: clamped.x, dy: clamped.y)
             doc.updateWithoutHistory(at: index) { $0 = nextObj }
             dragOp = .movingAnnotation(index: index, startPoint: startPoint, initial: initial, moved: true)
-            if isSpot, let sel = selection { setNeedsDisplay(sel.insetBy(dx: -16, dy: -16)) }
-            else { setNeedsDisplay(oldB); setNeedsDisplay(nextObj.bounds.insetBy(dx: -20, dy: -20)) }
+            if isSpot, let sel = selection {
+                setNeedsDisplay(sel.insetBy(dx: -16, dy: -16).union(oldB).union(nextObj.bounds.insetBy(dx: -20, dy: -20)))
+            } else {
+                setNeedsDisplay(oldB); setNeedsDisplay(nextObj.bounds.insetBy(dx: -20, dy: -20))
+            }
             invalidateMagnifierMove(from: prevPt, to: p)
 
         case .resizingAnnotation(let index, let handle, let initial, _):
@@ -399,8 +412,11 @@ extension OverlayView {
             if case .text = resized.payload { syncStyleFromSelectedObject() }
             else if case .step = resized.payload, handle == .stepRadius { syncStyleFromSelectedObject() }
             dragOp = .resizingAnnotation(index: index, handle: handle, initial: initial, moved: true)
-            if isSpot, let sel = selection { setNeedsDisplay(sel.insetBy(dx: -110, dy: -48)) }
-            else { setNeedsDisplay(oldB); setNeedsDisplay(resized.bounds.insetBy(dx: -110, dy: -48)) }
+            if isSpot, let sel = selection {
+                setNeedsDisplay(sel.insetBy(dx: -110, dy: -48).union(oldB).union(resized.bounds.insetBy(dx: -110, dy: -48)))
+            } else {
+                setNeedsDisplay(oldB); setNeedsDisplay(resized.bounds.insetBy(dx: -110, dy: -48))
+            }
             invalidateMagnifierMove(from: prevPt, to: p)
         }
     }
@@ -565,7 +581,11 @@ extension OverlayView {
             )
         )
         field.stringValue = initialText
-        field.placeholderString = style.textCapsule ? L("输入胶囊标签文字（⌘B 切换纯字）") : L("输入文字（⌘B 切胶囊底色）")
+        field.placeholderString = style.textCapsule ? L("输入胶囊标签（⇧↩ 换行 · ⌘B 切纯字）") : L("输入文字（⇧↩ 换行 · ⌘B 切胶囊底）")
+        field.usesSingleLineMode = false
+        field.lineBreakMode = .byWordWrapping
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
         field.drawsBackground = true
         field.isBordered = true
         field.focusRingType = .exterior
@@ -577,6 +597,7 @@ extension OverlayView {
         }
         textField = field
         applyTextFieldVisualStyle()
+        resizeTextFieldToFit()
         addSubview(field)
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
@@ -601,6 +622,23 @@ extension OverlayView {
             field.textColor = NSColor(cgColor: style.color.cgColor) ?? .systemRed
             field.layer?.cornerRadius = 4
         }
+        resizeTextFieldToFit()
+    }
+
+    func resizeTextFieldToFit() {
+        guard let field = textField, let origin = editingTextOrigin else { return }
+        let sample = field.stringValue.isEmpty ? " " : (field.stringValue.hasSuffix("\n") ? field.stringValue + " " : field.stringValue)
+        let measured = AnnotationRenderer.measureText(sample, fontSize: style.fontSize, capsule: style.textCapsule)
+        let limit = selection ?? bounds
+        let maxW = max(140.0, limit.maxX - origin.x + 2.0)
+        let maxH = max(44.0, limit.maxY - origin.y + 2.0)
+        let w = min(maxW, max(240.0, measured.width + 24.0))
+        let h = min(maxH, max(max(30.0, style.fontSize * 1.65), measured.height + 12.0))
+        field.frame = NSRect(x: origin.x - 2, y: origin.y - 2, width: ceil(w), height: ceil(h))
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        resizeTextFieldToFit()
     }
 
     func commitTextEditing() {
@@ -655,7 +693,17 @@ extension OverlayView {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            resizeTextFieldToFit()
+            return true
+        }
         if commandSelector == #selector(insertNewline(_:)) {
+            if let flags = NSApp.currentEvent?.modifierFlags, !flags.intersection([.shift, .option]).isEmpty {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+                resizeTextFieldToFit()
+                return true
+            }
             commitTextEditing()
             return true
         }

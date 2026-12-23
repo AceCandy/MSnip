@@ -37,6 +37,12 @@ extension OverlayView {
         case "a": selection = bounds; return true
         case "o": runOCR(optionHeld: false); return true
         case "z", "y": performUndoRedo(isRedo: (letter == "y") || shift); return true
+        case "[", "]":
+            guard let idx = selectedObjectIndex,
+                  let nextIdx = doc.reorder(at: idx, forward: letter == "]", toExtreme: shift) else { return false }
+            selectedObjectIndex = nextIdx
+            updateToolbarLayout(); needsDisplay = true
+            return true
         default: return false
         }
     }
