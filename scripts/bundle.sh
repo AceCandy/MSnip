@@ -70,16 +70,19 @@ prepare_release_package "$PACK_DIR" "$TARGET_ARCH-apple-macosx$MIN_MACOS"
 check_release_reflection "$PACK_DIR" "$TARGET_ARCH-apple-macosx$MIN_MACOS"
 echo "  ✓ 已核对 Release 反射依赖"
 
-# 原文压缩后直接放进只读段，省去 Base64 编码开销。主程序和宿主机验证包使用同一份数据。
+# 原文与公式预览模板压缩后直接放进只读段，省去 Base64 编码开销。主程序和宿主机验证包使用同一份数据。
 L10N_LINK_FLAGS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __msnip_l10n -Xlinker "$PACK_DIR/Source.lzma")
+LATEX_LINK_FLAGS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __msnip_latex -Xlinker "$PACK_DIR/Latex.lzma")
 # 通过单 LLVM 单元合并、跨模块优化和仅导出 _main 缩小体积。
 release_flags "$TARGET_ARCH"
 BUILD_FLAGS=(
     "${L10N_LINK_FLAGS[@]}"
+    "${LATEX_LINK_FLAGS[@]}"
     --package-path "$PACK_DIR"
     -c release --product "$APP_NAME"
     -Xswiftc -I -Xswiftc "$PACK_DIR/Imports"
     -Xswiftc -DMSNIP_INDEXED_LOCALIZATION
+    -Xswiftc -DMSNIP_COMPRESSED_LATEX_HTML
     "${RELEASE_LINK_FLAGS[@]}"
 )
 for flag in "${RELEASE_SWIFT_FLAGS[@]}"; do BUILD_FLAGS+=(-Xswiftc "$flag"); done
@@ -121,6 +124,17 @@ SOURCE_SECTION="$(otool -l "$MACOS_DIR/$APP_NAME" | awk '
 if [[ ! "$SOURCE_SECTION" =~ ^(0x[0-9a-fA-F]+)[[:space:]]+([0-9]+)$ ]] ||
    ! dd if="$MACOS_DIR/$APP_NAME" bs=1 skip="${BASH_REMATCH[2]}" count="$((BASH_REMATCH[1]))" 2>/dev/null | cmp -s - "$PACK_DIR/Source.lzma"; then
     echo "  ❌ 主程序未完整嵌入简中文案" >&2
+    exit 1
+fi
+LATEX_SECTION="$(otool -l "$MACOS_DIR/$APP_NAME" | awk '
+    $1 == "sectname" { found = ($2 == "__msnip_latex") }
+    found && $1 == "segname" { found = ($2 == "__TEXT") }
+    found && $1 == "size" { bytes = $2 }
+    found && $1 == "offset" { print bytes, $2; found = 0 }
+')"
+if [[ ! "$LATEX_SECTION" =~ ^(0x[0-9a-fA-F]+)[[:space:]]+([0-9]+)$ ]] ||
+   ! dd if="$MACOS_DIR/$APP_NAME" bs=1 skip="${BASH_REMATCH[2]}" count="$((BASH_REMATCH[1]))" 2>/dev/null | cmp -s - "$PACK_DIR/Latex.lzma"; then
+    echo "  ❌ 主程序未完整嵌入 LaTeX 预览模板" >&2
     exit 1
 fi
 # 防止 LTO/死代码裁剪误删 Objective-C 类注册表，导致运行时 NSWindow/NSView KVO 触发 _objc_fatal

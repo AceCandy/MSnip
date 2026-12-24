@@ -67,8 +67,8 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var saveDirPathLabel: NSTextField!
     var screenPermRow: GeekCustomDrawView!; var axPermRow: GeekCustomDrawView!
     var screenPermBtn: GeekButton!; var axPermBtn: GeekButton!
-    var modeControls = GeneralModeControls()
-    var ocrLatex = OCRLatexSettingsControls()
+    let modeControls = GeneralModeControls()
+    let ocrLatex = OCRLatexSettingsControls()
     var inlineFieldBindings: [ObjectIdentifier: InlineFieldBinding] = [:]
 
     // 快捷键页控件（双子模式：全局热键 + 截图内按键）
@@ -88,7 +88,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate, NSTableViewDa
     var canvasKeyHintLabel: NSTextField!
     var hotKeyPills: [GlobalHotKeyAction: GeekHotKeyPill] = [:]
     var canvasKeyPills: [CanvasAction: GeekHotKeyPill] = [:]
-    var shortcutAudit = ShortcutConflictUIState()
+    let shortcutAudit = ShortcutConflictUIState()
 
     // 翻译页状态与控件
     var persistence = SettingsPersistence()

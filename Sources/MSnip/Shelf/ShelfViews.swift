@@ -285,11 +285,18 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 }
 
-/// 支持「普通鼠标上下滚轮直接左右滚动 + 触控板双指横向轻扫 + 一键平滑翻页」的横向滚动容器
+/// 支持「普通鼠标上下滚轮直接左右滚动 + 触控板双指横向轻扫 + 一键平滑翻页」或滚轮透传的滚动容器
 final class ShelfHorizontalScrollView: NSScrollView {
     var onScrollOffsetChanged: (() -> Void)?
+    var convertsVerticalWheelToHorizontal = true
+    var forwardsScrollWheelToParent = false
 
     override func scrollWheel(with event: NSEvent) {
+        if forwardsScrollWheelToParent {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        guard convertsVerticalWheelToHorizontal else { super.scrollWheel(with: event); return }
         guard let doc = documentView else { super.scrollWheel(with: event); return }
         let maxX = max(0, doc.frame.width - contentView.bounds.width)
         guard maxX > 0.5 else { return }

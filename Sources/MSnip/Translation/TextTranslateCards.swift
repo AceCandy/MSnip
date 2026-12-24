@@ -8,18 +8,8 @@ final class PassThroughLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// 可选透传滚轮事件的滚动容器：多引擎并行卡片启用透传后不拦截滚轮/触控板手势，全部交由外层单一主滚动条顺滑滚动
-final class PassThroughScrollView: NSScrollView {
-    var forwardsScrollWheelToParent = false
-
-    override func scrollWheel(with event: NSEvent) {
-        if forwardsScrollWheelToParent {
-            nextResponder?.scrollWheel(with: event)
-            return
-        }
-        super.scrollWheel(with: event)
-    }
-}
+/// 可选透传滚轮事件的滚动容器（复用 `ShelfHorizontalScrollView`，减少独立 NSScrollView 子类元数据）
+typealias PassThroughScrollView = ShelfHorizontalScrollView
 
 /// 译文卡片内嵌文本视图：点击聚焦时同步选中当前引擎卡，手动编辑行数变化时通知外层重算卡片高度
 final class ResultCardTextView: NSTextView {
@@ -366,6 +356,7 @@ final class TranslationResultCardView: NSView, NSViewToolTipOwner {
         retranslateBtn = OCRPillButton(title: "", symbol: "arrow.clockwise", height: 18)
 
         let scroll = PassThroughScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 80))
+        scroll.convertsVerticalWheelToHorizontal = false
         scroll.configureOverlayScroll(vertical: !isParallel)
         scroll.verticalScrollElasticity = isParallel ? .none : .automatic
         scroll.forwardsScrollWheelToParent = isParallel

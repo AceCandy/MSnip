@@ -662,6 +662,15 @@ enum AnnotationTextEditorChrome {
         }
     }
 
+    private static func measureFieldLogical(_ sample: String, font: NSFont, zoom z: CGFloat, padX: CGFloat, padY: CGFloat, maxInnerLogical: CGFloat) -> CGSize {
+        let b = (sample as NSString).boundingRect(
+            with: CGSize(width: max(16.0, maxInnerLogical * z - 6.0), height: 2000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        ).size
+        return CGSize(width: ceil((b.width + 8.0) / z) + padX * 2, height: ceil((b.height + 4.0) / z) + padY * 2)
+    }
+
     static func layoutFrames(
         text: String,
         origin: CGPoint,
@@ -676,17 +685,8 @@ enum AnnotationTextEditorChrome {
         let padY: CGFloat = style.textCapsule ? max(4.0, round(style.fontSize * 0.28) - 1.0) : 0
         // 按 NSTextField 实际渲染字号（fontSize * z）测量：避开 SF Pro 20pt 以下光学校正变宽，并补足 NSTextFieldCell 固定水平内边距
         let fieldFont = NSFont.systemFont(ofSize: style.fontSize * z, weight: .semibold)
-        func measureFieldLogical(maxInnerLogical: CGFloat) -> CGSize {
-            let innerScreenW = max(16.0, maxInnerLogical * z - 6.0)
-            let b = (sample as NSString).boundingRect(
-                with: CGSize(width: innerScreenW, height: 2000),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: fieldFont]
-            ).size
-            return CGSize(width: ceil((b.width + 8.0) / z) + padX * 2, height: ceil((b.height + 4.0) / z) + padY * 2)
-        }
         let logicalRaw = AnnotationRenderer.measureText(sample, fontSize: style.fontSize, capsule: style.textCapsule)
-        let fieldRaw = measureFieldLogical(maxInnerLogical: 2000)
+        let fieldRaw = measureFieldLogical(sample, font: fieldFont, zoom: z, padX: padX, padY: padY, maxInnerLogical: 2000)
         let raw = CGSize(width: max(logicalRaw.width, fieldRaw.width), height: max(logicalRaw.height, fieldRaw.height))
         var desiredW: CGFloat = text.isEmpty ? max(96.0, raw.width + 8.0) : max(44.0, raw.width + 8.0)
         if text.isEmpty, let tail, tail.x > origin.x + 80.0 {
@@ -695,7 +695,7 @@ enum AnnotationTextEditorChrome {
         let maxW = max(80.0, limit.maxX - origin.x)
         let outW = ceil(min(maxW, desiredW))
         let measured: CGSize = (raw.width > outW)
-            ? measureFieldLogical(maxInnerLogical: max(20.0, outW - padX * 2))
+            ? measureFieldLogical(sample, font: fieldFont, zoom: z, padX: padX, padY: padY, maxInnerLogical: max(20.0, outW - padX * 2))
             : raw
         let minLineH = ceil(style.fontSize * (style.textCapsule ? 1.55 : 1.35))
         let maxH = max(minLineH, limit.maxY - origin.y)

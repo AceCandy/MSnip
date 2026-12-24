@@ -38,6 +38,10 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
         return anchor
     }
     private let copyIndex: Int?
+    let primaryIndex: Int
+    var primaryAnchorX: CGFloat {
+        slotRects.indices.contains(primaryIndex) ? slotRects[primaryIndex].midX : bounds.width * 0.5
+    }
     private let canMerge: Bool
     private let iconRects: [NSRect]
     let slotRects: [NSRect]
@@ -80,17 +84,20 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
-    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2, isCompactTrigger: Bool = false) {
+    init(actions: [SelectionResolvedAction], selection: String = "", scale: CGFloat = 2, isCompactTrigger: Bool = false, primaryIndex: Int = 0) {
         self.isCompactTrigger = isCompactTrigger
         var resolved = isCompactTrigger
             ? [actions.first ?? .standard(.translate)]
             : (actions.isEmpty ? [.standard(.translate)] : actions)
+        var resolvedPrimary = isCompactTrigger ? 0 : min(max(0, primaryIndex), max(0, resolved.count - 1))
         // 复制的副按钮跟随主按钮移动，不作为单独的设置项（右下小标收起态始终保持 26×26 单圆标）。
         copyIndex = isCompactTrigger ? nil : resolved.firstIndex(of: .standard(.copy))
         if let copy = copyIndex {
             resolved.insert(.copyMenu, at: copy + 1)
+            if copy < resolvedPrimary { resolvedPrimary += 1 }
             canMerge = TextTranslationPipeline.hasMultipleLines(selection)
         } else { canMerge = false }
+        self.primaryIndex = resolvedPrimary
         // 保持工具条总宽和分隔线位置，在每个分组内单独平衡留白。
         let single = resolved.count == 1
         let height = single ? Self.singleSize.height : Self.barHeight
@@ -179,7 +186,7 @@ final class SelectionActionBarView: NSView, GeekAXItemOwner {
     override var acceptsFirstResponder: Bool { window?.canBecomeKey == true }
     override func becomeFirstResponder() -> Bool {
         guard acceptsFirstResponder, super.becomeFirstResponder() else { return false }
-        keyboardIndex = 0
+        keyboardIndex = primaryIndex
         return true
     }
     override func resignFirstResponder() -> Bool {

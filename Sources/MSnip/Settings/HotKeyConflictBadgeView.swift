@@ -197,11 +197,7 @@ final class ShortcutConflictUIState {
 
     func flushPendingSingleIfNeeded() {
         guard let commit = pendingSingleCommit else { return }
-        pendingSingleWork?.cancel()
-        pendingSingleWork = nil
-        pendingSingleCommit = nil
-        recordingPreviewText = nil
-        recordingDetector.cancelPending()
+        clearRecordingPending()
         commit()
     }
 }

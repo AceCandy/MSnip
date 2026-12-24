@@ -1,6 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
+#if MSNIP_COMPRESSED_LATEX_HTML
+import MachO
+#endif
 import MSnipCore
 import WebKit
 
@@ -533,6 +536,16 @@ extension LatexResultController {
 
     // 离线本地壳 0ms 直出原生 MathML，再后台异步按需注入 KaTeX（SRI 取自 npm 官方 katex-0.16.11.tgz）；
     // 样式表、脚本与公式用到的字体全部就绪后才切换为 KaTeX，防止字体下载期间公式整块隐形。
+    #if MSNIP_COMPRESSED_LATEX_HTML
+    private static let shellTemplate: String = {
+        let header = #dsohandle.assumingMemoryBound(to: mach_header_64.self)
+        var size: UInt = 0
+        guard let raw = getsectiondata(header, "__TEXT", "__msnip_latex", &size), size > 0,
+              let plain = try? (Data(bytes: raw, count: Int(size)) as NSData).decompressed(using: .lzma) as Data,
+              let html = String(data: plain, encoding: .utf8) else { return "" }
+        return html
+    }()
+    #else
     private static let shellTemplate = #"""
 <!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;background:transparent;font-family:-apple-system,BlinkMacSystemFont,sans-serif;overflow:auto}#wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:12px 16px;color:#141923}.katex-display{margin:0!important}.katex,math{font-size:1.36em}.empty{font-size:12px;color:#798395}html[data-theme="dark"] #wrap{color:#eef2f7}html[data-theme="dark"] .empty{color:#8b95a5}#stage{position:absolute;left:-9999px;top:0;visibility:hidden}</style></head><body><div id="wrap"><span class="empty">公式渲染预览</span></div><div id="stage" aria-hidden="true"></div><script>(function(){
 function rerender(){if(window.katex&&window._katexCSS&&window._last!==undefined)window.renderMSnipLatex(window._last);}
@@ -613,4 +626,5 @@ Promise.all(fonts.map(function(f){return document.fonts.load(f,used[f]);})).then
 };
 })();</script></body></html>
 """#
+    #endif
 }

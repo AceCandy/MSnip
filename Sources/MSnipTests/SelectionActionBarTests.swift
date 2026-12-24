@@ -400,13 +400,34 @@ private func testSelectionTrigger() {
     check(abs(multiUpDot.maxY - 410) < 40 && multiUpDot.maxY < 410, "多行从下往上划选时小图标应紧贴松手光标，不得跳去段落底端")
     let rightDot = SelectionBubblePlacement.frame(near: CGPoint(x: -10, y: 370), screenVisibleFrame: vf, bubbleSize: dotSize, selection: nil, mode: .below, compact: true)
     check(rightDot.maxX < -10 && vf.contains(rightDot), "小图标靠屏幕右边时自动翻到光标左侧")
-    let expandedRight = SelectionBubblePlacement.expandedFrame(fromDot: dotBelow, barSize: bar, screenVisibleFrame: vf)
-    check(expandedRight.minX == dotBelow.minX && expandedRight.contains(dotBelow) && vf.contains(expandedRight),
-          "小图标展开为动作条时默认向右展开并覆盖原小标以防脱焦")
+    let expandedCenter = SelectionBubblePlacement.expandedFrame(fromDot: dotBelow, barSize: bar, anchorOffsetX: 78, screenVisibleFrame: vf)
+    check(abs((expandedCenter.minX + 78) - dotBelow.midX) <= 0.5 && expandedCenter.minX < dotBelow.minX
+          && expandedCenter.maxX > dotBelow.maxX && expandedCenter.contains(dotBelow) && vf.contains(expandedCenter),
+          "小图标展开时应将主图标中心锚定在原小标正中并向左右两边展开")
+    let rawOrder: [SelectionResolvedAction] = [
+        .openURL(URL(string: "https://example.com")!), .standard(.translate), .standard(.copy), .standard(.search), .standard(.pin)
+    ]
+    let centered = SelectionBubblePlacement.centeredExpansionOrder(for: rawOrder)
+    check(centered.actions[centered.primaryIndex] == rawOrder[0] && centered.primaryIndex == 2
+          && centered.actions == [rawOrder[4], rawOrder[2], rawOrder[0], rawOrder[1], rawOrder[3]],
+          "收起态首图标（最匹配上下文动作）展开后应居中，其余动作按优先级交替铺向两侧: \(centered)")
+    let twoCtxOrder: [SelectionResolvedAction] = [
+        .openFile(URL(fileURLWithPath: "/tmp/a.png"), isDirectory: false),
+        .pinImageFile(URL(fileURLWithPath: "/tmp/a.png")),
+        .standard(.translate), .standard(.copy)
+    ]
+    let centeredCtx = SelectionBubblePlacement.centeredExpansionOrder(for: twoCtxOrder)
+    check(centeredCtx.actions[centeredCtx.primaryIndex] == twoCtxOrder[0]
+          && centeredCtx.actions[centeredCtx.primaryIndex + 1] == twoCtxOrder[1],
+          "多个上下文动作展开后应保持紧邻在中央，避免拆散分隔线")
     let nearRightDot = CGRect(x: -34, y: 320, width: 26, height: 26)
-    let expandedLeft = SelectionBubblePlacement.expandedFrame(fromDot: nearRightDot, barSize: bar, screenVisibleFrame: vf)
-    check(expandedLeft.maxX == nearRightDot.maxX && expandedLeft.contains(nearRightDot) && vf.contains(expandedLeft),
-          "靠右边缘展开空间不足时向左展开且仍覆盖原小标")
+    let expandedRightEdge = SelectionBubblePlacement.expandedFrame(fromDot: nearRightDot, barSize: bar, anchorOffsetX: 78, screenVisibleFrame: vf)
+    check(expandedRightEdge.contains(nearRightDot) && vf.contains(expandedRightEdge),
+          "靠右边缘居中展开空间不足时自动内收且仍覆盖原小标")
+    let nearLeftDot = CGRect(x: vf.minX + 8, y: 320, width: 26, height: 26)
+    let expandedLeftEdge = SelectionBubblePlacement.expandedFrame(fromDot: nearLeftDot, barSize: bar, anchorOffsetX: 78, screenVisibleFrame: vf)
+    check(expandedLeftEdge.contains(nearLeftDot) && vf.contains(expandedLeftEdge),
+          "靠左边缘居中展开空间不足时自动内收且仍覆盖原小标")
 }
 
 private func testRelativePathActions() {
