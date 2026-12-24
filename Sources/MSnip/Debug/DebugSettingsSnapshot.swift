@@ -337,8 +337,7 @@ enum DebugSettingsSnapshot {
             let qrToast = ToastHUD.debugMakeCardView(
                 message: L("✓ 已复制二维码链接"),
                 subtitle: "github.com/op7418/humanizer-zh",
-                actionTitle: "\(L("打开")) ↗",
-                compact: true
+                actionTitle: "\(L("打开")) ↗"
             )
             qrToast.appearance = app
             writePNG(qrToast, named: "\(suffix)-bar-qr-toast\(modeSuffix)", to: dir, background: bg)
@@ -360,8 +359,7 @@ enum DebugSettingsSnapshot {
             let unreadyToast = ToastHUD.debugMakeCardView(
                 message: L("默认服务「%@」%@", "Bilibili 翻译", L("缺少 API Key")),
                 subtitle: L("请在翻译设置中补全配置或启用其他服务"),
-                actionTitle: L("配置翻译接口 ›"),
-                compact: false
+                actionTitle: L("配置翻译接口 ›")
             )
             unreadyToast.appearance = app
             writePNG(unreadyToast, named: "\(suffix)-toast-trans-unready\(modeSuffix)", to: dir, background: bg)
@@ -369,8 +367,7 @@ enum DebugSettingsSnapshot {
             let skippedToast = ToastHUD.debugMakeCardView(
                 message: L("✓ 已译为%@", TranslationTargetLang.zhHans.displayName),
                 subtitle: L("默认服务「%@」%@，本次改用「%@」", "Bilibili 翻译", L("缺少 API Key"), "OpenAI"),
-                actionTitle: L("双栏流式对照 ›"),
-                compact: false
+                actionTitle: L("双栏流式对照 ›")
             )
             skippedToast.appearance = app
             writePNG(skippedToast, named: "\(suffix)-toast-trans-skipped\(modeSuffix)", to: dir, background: bg)

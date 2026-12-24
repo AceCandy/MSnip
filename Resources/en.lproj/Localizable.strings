@@ -342,6 +342,12 @@
 "在其他应用中拖选或双击文字后，光标旁显示划词工具条。连按两次 Control 可用键盘操作，右键可自定义或关闭。需要「辅助功能」权限。" = "Select text in another app to show the action bar. Press Control twice to use the keyboard or right-click to customize or disable the bar. Requires Accessibility access.";
 "自动划词取词与划词工具条需要「辅助功能」权限" = "Selection capture and the action bar need Accessibility access";
 "划词工具条动作" = "Selection bar actions";
+"划词工具条位置" = "Selection bar position";
+"上方" = "Above";
+"下方" = "Below";
+"上方：默认显示在上方，多行向下拖选时贴近松手端；下方：优先显示在选区下方，避开 PopClip 与顶部格式栏" = "Above: default above selections (follows mouse release on downward multi-line drags). Below: prefer below selections to avoid PopClip and top editor toolbars.";
+"工具条折叠为小图标" = "Collapse bar to compact icon";
+"划选后先在光标旁浮出小图标，鼠标移上去再展开全部动作" = "Show a small icon near the pointer first and expand all actions on hover";
 "勾选划词按钮并拖动排序。选中网址或文件路径时才会显示对应按钮。" = "Choose actions and drag to reorder them. Link and path buttons appear only for matching text.";
 "勾选按钮并拖动或 ⌥↑/↓ 排序（至少留 1 项）" = "Toggle actions and drag or press ⌥↑/↓ to reorder (keep at least 1)";
 "%@ 等 %@ 项" = "%@ +%@ total";
@@ -1388,8 +1394,9 @@
 "配置翻译接口 ›" = "Set Up Translation ›";
 
 /* Overlay/OverlayInteraction.swift */
-"输入胶囊标签文字（⌘B 切换纯字）" = "Label text (⌘B for plain text)";
-"输入文字（⌘B 切胶囊底色）" = "Type text (⌘B for a label background)";
+"输入胶囊标签（⇧↩ 换行 · ⌘B 切纯字）" = "Label text (⇧↩ new line · ⌘B plain)";
+"输入文字（⇧↩ 换行 · ⌘B 切胶囊底）" = "Type text (⇧↩ new line · ⌘B label)";
+"输入备注" = "Add note";
 
 /* Overlay/OverlayKeyboardAndExport.swift */
 "已复制标注图形 · 按 ⌘V 粘贴（⌘D 直接克隆）" = "Copied the shape · ⌘V to paste (⌘D to duplicate)";
@@ -1442,7 +1449,7 @@
 "形状：矩形 (%@) / 椭圆 (⇧%@) / 聚光灯高亮" = "Shapes: rectangle (%@) / ellipse (⇧%@) / spotlight";
 "画笔 (%@) / 荧光笔 (⇧%@) / 直线 (4)" = "Pen (%@) / highlighter (⇧%@) / line (4)";
 "箭头指示 (%@)" = "Arrow (%@)";
-"文字标注 (%@ · 按 %@ 切胶囊底色)" = "Text (%@ · %@ toggles the label background)";
+"文字标注 (%@ · 拖拽可拉出引导线 · %@ 切胶囊底)" = "Text (%@ · drag for a callout leader · %@ label)";
 "步骤序号 ①②③ (%@ · 拖拽可拉出箭头)" = "Step numbers ①②③ (%@ · drag to add an arrow)";
 "马赛克 (%@) / 高斯毛玻璃 (⇧%@)" = "Mosaic (%@) / blur (⇧%@)";
 "橡皮擦：点击或涂抹擦除标注 (%@)" = "Eraser: click or brush over annotations (%@)";
@@ -1471,6 +1478,15 @@
 "直线 (4)" = "Line (4)";
 "像素马赛克 (M)" = "Mosaic (M)";
 "高斯毛玻璃 (⇧M)" = "Blur (⇧M)";
+"实线空心框" = "Solid outline";
+"虚线框" = "Dashed outline";
+"半透明填充" = "Tinted fill";
+"经典实心箭头（选中后拖中点可弯成曲线）" = "Classic arrow (drag midpoint to curve)";
+"渐宽实心箭头（选中后拖中点可弯成曲线）" = "Tapered arrow (drag midpoint to curve)";
+"纤细开放箭头（选中后拖中点可弯成曲线）" = "Open V arrow (drag midpoint to curve)";
+"双向箭头（选中后拖中点可弯成曲线）" = "Double-headed arrow (drag midpoint to curve)";
+"切换实线 / 虚线箭杆" = "Toggle solid / dashed shaft";
+"切换实线 / 虚线（选中后拖中点可弯成曲线）" = "Toggle solid / dashed (drag midpoint to curve)";
 "切换圆角胶囊底色标签 (K / ⌘B)" = "Toggle the rounded label background (K / ⌘B)";
 "胶囊底" = "Pill";
 "小号 (2)" = "Small (2)";
@@ -1538,8 +1554,6 @@
 "将标注后的成品贴到桌面" = "Pin the result to the desktop";
 "保存标注后的高清图片 (⌘S)" = "Save the result (⌘S)";
 "应用当前修改并返回 (↩)" = "Apply changes and go back (↩)";
-"未检测到敏感信息" = "No sensitive info found";
-"✓ 已自动遮盖 %@ 处隐私信息" = "✓ Redacted %@ item(s)";
 "拼图参数已调整，原合成标注已暂存" = "Layout changed · Your collage annotations are set aside";
 "恢复标注 ›" = "Restore Annotations ›";
 "已标注" = "Edited";

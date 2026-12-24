@@ -73,7 +73,28 @@ struct PackLocalizations {
         try Data(constants.utf8).write(to: generated, options: .withoutOverwriting)
         try source.write(to: output.appendingPathComponent("Source.lzma"), options: .atomic)
         try translated.write(to: output.appendingPathComponent("Localizable.values.lzma"), options: .atomic)
+        try packLatexShellIfPresent(from: root, to: output)
         print("  ✓ 已校验 \(keys.count) 条简中与英文文案，转换临时副本中的 \(calls) 处 L() 调用")
+    }
+
+    /// 提取并 LZMA 压缩 LaTeX 预览 HTML 模板，写入只读段 `__TEXT,__msnip_latex` 以节省约 5.5 KB。
+    private static func packLatexShellIfPresent(from root: URL, to output: URL) throws {
+        let srcURL = root.appendingPathComponent("Sources/MSnip/OCR/LatexResultController.swift")
+        guard FileManager.default.fileExists(atPath: srcURL.path) else { return }
+        let content = try String(contentsOf: srcURL, encoding: .utf8)
+        let startMark = "private static let shellTemplate = #\"\"\"\n"
+        let endMark = "\n\"\"\"#"
+        guard let startRange = content.range(of: startMark),
+              let endRange = content.range(of: endMark, range: startRange.upperBound..<content.endIndex) else {
+            fail("无法从 LatexResultController.swift 提取公式预览模板")
+        }
+        let plain = Data(content[startRange.upperBound..<endRange.lowerBound].utf8)
+        let compressed = try (plain as NSData).compressed(using: .lzma) as Data
+        guard let decoded = try? (compressed as NSData).decompressed(using: .lzma) as Data,
+              decoded == plain else {
+            fail("LaTeX 预览模板 LZMA 压缩后无法逐字节还原")
+        }
+        try compressed.write(to: output.appendingPathComponent("Latex.lzma"), options: .atomic)
     }
 
     private static func compress(_ strings: [String]) throws -> Data {

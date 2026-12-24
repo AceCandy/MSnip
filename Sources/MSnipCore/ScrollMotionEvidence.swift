@@ -3,18 +3,12 @@ import CoreGraphics
 /// 条带写入前核对实际画布边缘的彩色笔画。两处内容滚了不同的距离时，
 /// 点数多的一处可能只是密集的动画或重排的段落。各处同意的位移才用来纠正，冲突则留在原边缘。
 package struct ScrollMotionEvidence {
-    private final class Conflict {
+    private struct Conflict {
         weak var edge: PixelSampler?
         let cells: UInt64
         /// 另一片比候选走得少、方向相同时，记下两者相对争议端的位移。
         /// 后来页面多滚了一段，那片却仍停在原位移，说明它滚到位就吸住了（侧栏、顶栏）。
         let stuck: (step: Int, rival: Int)?
-
-        init(edge: PixelSampler, cells: UInt64, stuck: (step: Int, rival: Int)?) {
-            self.edge = edge
-            self.cells = cells
-            self.stuck = stuck
-        }
     }
     // 当前边缘和即将交给画布的新边缘各最多一项。后者即使没写成，也不会清除当前的争议位置。
     private var upperConflicts: [Conflict] = [], lowerConflicts: [Conflict] = []

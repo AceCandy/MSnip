@@ -21,6 +21,10 @@ final class SelectionBubbleController: NSObject {
     var isSuppressed: (() -> Bool)?
     var configuredActionsProvider: (() -> [SelectionActionKind])?
     var searchEngineProvider: (() -> SelectionSearchEngine)?
+    var placementModeProvider: (() -> SelectionBubblePlacementMode)?
+    var compactIconProvider: (() -> Bool)?
+    var onChangePlacementMode: ((SelectionBubblePlacementMode) -> Void)?
+    var onToggleCompactIcon: ((Bool) -> Void)?
     var onOpenTranslateWindow: ((String, NSRunningApplication?, NSPoint, TranslationTaskMode, Bool) -> Void)?
     var onPinText: ((String, NSPoint) -> Void)?
     var onShelveText: ((String) -> Void)?
@@ -49,7 +53,7 @@ final class SelectionBubbleController: NSObject {
     private var mouseDown: MouseDown?
     private var downProbe: Task<SelectionAXReader.Probe, Never>?
     private var inspectTask: Task<Void, Never>?
-    private var fileLookup: SelectionFileLookup?
+    private var fileLookupEpoch: UInt64 = 0
 
     private var panel: RecordingDrawPanel?
     private var lastControlRelease: TimeInterval?
@@ -58,8 +62,10 @@ final class SelectionBubbleController: NSObject {
     private var pendingLocalPath: SelectionLocalPath?
     private var pendingApp: NSRunningApplication?
     private var pendingAnchor: NSPoint = .zero
+    private var pendingScreen: NSScreen?
     private var pendingIsEditable = false
     private var pendingActions: [SelectionResolvedAction] = []
+    private var isCompactCollapsed = false
     private var isContextMenuOpen = false
     private var quickSpeech: (text: String, speaker: SpeechPronouncer)?
     private var speechToast: ToastHUD.PendingToast?
@@ -96,7 +102,8 @@ final class SelectionBubbleController: NSObject {
 
     private func teardownAll() {
         dismissImmediate()
-        fileLookup = nil
+        fileLookupEpoch &+= 1
+        SelectionFileLookup.reset()
         stopSpeech()
         if let m = dragMonitor { NSEvent.removeMonitor(m); dragMonitor = nil }
     }
@@ -130,8 +137,11 @@ final class SelectionBubbleController: NSObject {
                 clickCount: event.clickCount, pasteboardCount: NSPasteboard.general.changeCount,
                 dragCount: NSPasteboard(name: .drag).changeCount
             )
+            let trimTerminalSpaces = ClipboardTerminalAdapter.isTerminalBundleID(bundleID)
             downProbe = Task {
-                var result = await SelectionAXReader.read(pid: pid, at: point, preflight: true)
+                var result = await SelectionAXReader.read(
+                    pid: pid, at: point, preflight: true, trimTrailingLineSpaces: trimTerminalSpaces
+                )
                 // 已经拖开或松手时，读到的可能就是这次新选的文字，不能拿来当作旧选区过滤。
                 if case .text = result.rawSelection {
                     let now = flipY(NSEvent.mouseLocation)
@@ -174,7 +184,10 @@ final class SelectionBubbleController: NSObject {
                     do { try await Task.sleep(until: released + .milliseconds(delay), clock: .continuous) }
                     catch { return }
                     guard sourceApp(for: start.pid, allowOptionHeld: allowOpt) != nil else { return }
-                    let current = await SelectionAXReader.read(pid: start.pid, at: point)
+                    let current = await SelectionAXReader.read(
+                        pid: start.pid, at: point,
+                        trimTrailingLineSpaces: ClipboardTerminalAdapter.isTerminalBundleID(start.bundleID)
+                    )
                     guard current.sameWindow(as: prior), !Task.isCancelled else { return }
                     let reading: SelectionReading
                     let isEditable: Bool
@@ -273,6 +286,9 @@ final class SelectionBubbleController: NSObject {
         showBubble(text: raw, localPath: localPath, sourceApp: sourceApp, near: anchor, selection: selection, isEditable: isEditable)
     }
 
+    /// 面板外圈透明安全留白：给 macOS 26/27 `NSGlassEffectView` 曲面高光边与光学投影留足空间，避免 26×26 小圆标被窗口四边裁平。
+    static let glassPad: CGFloat = 16
+
     static func makePanel(frame: NSRect) -> RecordingDrawPanel {
         let panel = RecordingDrawPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                        backing: .buffered, defer: false)
@@ -282,37 +298,21 @@ final class SelectionBubbleController: NSObject {
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = !GeekTheme.usesGlassSurface
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         AppAppearanceCoordinator.bindFloatingPanelAppearance(panel)
         return panel
     }
 
-    // 路径探测有同步、异步两个出口，避免在每条路径内联一份工具条和面板的构造代码。
-    @inline(never)
-    private func showBubble(text: String, localPath: SelectionLocalPath?, sourceApp: NSRunningApplication,
-                            near cursor: NSPoint, selection: CGRect?, isEditable: Bool) {
-        let configured = configuredActionsProvider?() ?? SelectionActionKind.defaultEnabled
-        let resolved = SelectionActionResolver.resolvedActions(for: text, configured: configured, localPath: localPath)
-        guard !resolved.isEmpty else { return }
-        pendingRawText = text
-        pendingLocalPath = localPath
-        pendingApp = sourceApp
-        pendingAnchor = cursor
-        pendingIsEditable = isEditable
-        pendingActions = resolved
-
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
-        let barView = SelectionActionBarView(actions: resolved, selection: text, scale: screen?.backingScaleFactor ?? 2)
+    private func installBarView(_ barView: SelectionActionBarView, in panel: RecordingDrawPanel) -> MSnipGlassPanelHostView {
         let barSize = barView.bounds.size
-        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let bubbleFrame = SelectionBubblePlacement.frame(near: cursor, screenVisibleFrame: vf, bubbleSize: barSize, selection: selection)
-
-        let p = Self.makePanel(frame: bubbleFrame)
-
+        let pad = Self.glassPad
+        let panelSize = NSSize(width: barSize.width + pad * 2, height: barSize.height + pad * 2)
+        let cardRect = CGRect(origin: NSPoint(x: pad, y: pad), size: barSize)
         barView.isHostedOverGlassBackdrop = true
         barView.onTrigger = { [weak self] action, mode in self?.executeAction(action, copyMode: mode) }
         barView.onCancel = { [weak self] in self?.hideBubble() }
+        barView.onRequestExpand = { [weak self] in self?.expandCompactBubble(focusKeyboard: false) }
         barView.onHoverChanged = { [weak self] hovering in
             guard let self else { return }
             if hovering {
@@ -326,14 +326,51 @@ final class SelectionBubbleController: NSObject {
             self.presentContextMenu(for: view, event: event)
         }
         let host = MSnipGlassPanelHostView(
-            frame: NSRect(origin: .zero, size: barSize),
+            frame: NSRect(origin: .zero, size: panelSize),
             content: barView,
-            cardRectProvider: { [weak barView] in barView?.bounds ?? .zero },
+            insetContentToCard: true,
+            cardRectProvider: { cardRect },
             radiusProvider: { barSize.height * 0.5 }
         )
-        p.contentView = host
-        p.initialFirstResponder = barView
+        panel.hasShadow = !GeekTheme.usesGlassSurface
+        panel.contentView = host
+        panel.initialFirstResponder = barView
         host.wantsLayer = true
+        return host
+    }
+
+    // 路径探测有同步、异步两个出口，避免在每条路径内联一份工具条和面板的构造代码。
+    @inline(never)
+    private func showBubble(text: String, localPath: SelectionLocalPath?, sourceApp: NSRunningApplication,
+                            near cursor: NSPoint, selection: CGRect?, isEditable: Bool) {
+        let configured = configuredActionsProvider?() ?? SelectionActionKind.defaultEnabled
+        let resolved = SelectionActionResolver.resolvedActions(for: text, configured: configured, localPath: localPath)
+        guard !resolved.isEmpty else { return }
+        let mode = placementModeProvider?() ?? .above
+        let compact = compactIconProvider?() ?? false
+        let canCollapse = compact && (resolved.count > 1 || resolved.contains(.standard(.copy)))
+        pendingRawText = text
+        pendingLocalPath = localPath
+        pendingApp = sourceApp
+        pendingAnchor = cursor
+        pendingIsEditable = isEditable
+        pendingActions = resolved
+        isCompactCollapsed = canCollapse
+
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? NSScreen.screens.first
+        pendingScreen = screen
+        let barView = SelectionActionBarView(
+            actions: resolved, selection: text, scale: screen?.backingScaleFactor ?? 2, isCompactTrigger: canCollapse
+        )
+        let barSize = barView.bounds.size
+        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let bubbleFrame = SelectionBubblePlacement.frame(
+            near: cursor, screenVisibleFrame: vf, bubbleSize: barSize, selection: selection, mode: mode, compact: compact
+        )
+        barView.prefersTooltipsBelow = bubbleFrame.midY < cursor.y
+
+        let p = Self.makePanel(frame: bubbleFrame.insetBy(dx: -Self.glassPad, dy: -Self.glassPad))
+        let host = installBarView(barView, in: p)
         p.alphaValue = 0
         p.orderFrontRegardless()
         let duration = 0.085
@@ -357,6 +394,43 @@ final class SelectionBubbleController: NSObject {
         scheduleAutoHide(after: NSWorkspace.shared.isVoiceOverEnabled ? 15 : 4.5)
     }
 
+    private func expandCompactBubble(focusKeyboard: Bool) {
+        guard isCompactCollapsed, let p = panel, let raw = pendingRawText, !pendingActions.isEmpty else { return }
+        isCompactCollapsed = false
+        autoHideWorkItem?.cancel(); autoHideWorkItem = nil
+        let screen = pendingScreen ?? NSScreen.main ?? NSScreen.screens.first
+        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let dotFrame = p.frame.insetBy(dx: Self.glassPad, dy: Self.glassPad)
+        let ordered = SelectionBubblePlacement.centeredExpansionOrder(for: pendingActions)
+        let barView = SelectionActionBarView(
+            actions: ordered.actions, selection: raw, scale: screen?.backingScaleFactor ?? 2,
+            isCompactTrigger: false, primaryIndex: ordered.primaryIndex
+        )
+        let expanded = SelectionBubblePlacement.expandedFrame(
+            fromDot: dotFrame, barSize: barView.bounds.size, anchorOffsetX: barView.primaryAnchorX, screenVisibleFrame: vf
+        )
+        let expandedPanel = expanded.insetBy(dx: -Self.glassPad, dy: -Self.glassPad)
+        barView.prefersTooltipsBelow = expanded.midY < pendingAnchor.y
+        let host = installBarView(barView, in: p)
+        p.setFrame(expandedPanel, display: true)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = host.layer {
+            let ax = max(0, min(host.bounds.width, dotFrame.midX - expandedPanel.minX))
+            let ay = host.bounds.midY
+            var startT = CATransform3DMakeTranslation(ax, ay, 0)
+            startT = CATransform3DScale(startT, 0.76, 0.94, 1.0)
+            startT = CATransform3DTranslate(startT, -ax, -ay, 0)
+            let anim = CABasicAnimation(keyPath: "transform")
+            anim.fromValue = NSValue(caTransform3D: startT)
+            anim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            anim.duration = 0.105
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(anim, forKey: "bubbleExpand")
+        }
+        if !focusKeyboard && !barView.syncHoverFromCurrentPointer() {
+            scheduleAutoHide(after: 1.8)
+        }
+    }
+
     private func executeAction(_ action: SelectionResolvedAction, copyMode: SelectionCopyMode = .plain) {
         guard let raw = pendingRawText else { return dismissImmediate() }
         if case .copyMenu = action { return presentCopyMenu() }
@@ -365,17 +439,17 @@ final class SelectionBubbleController: NSObject {
         let anchor = pendingAnchor
         let editable = pendingIsEditable
         let reveal = NSEvent.modifierFlags.contains(.option)
-        if case .openRelativePath(let input) = action, let app, let view = panel?.contentView {
-            let lookup = fileLookup ?? SelectionFileLookup()
-            fileLookup = lookup
+        if case .openRelativePath(let input) = action, let app,
+           let view = panel?.initialFirstResponder ?? panel?.contentView {
+            let epoch = fileLookupEpoch
             // 弹窗需要一个在屏幕上的锚点，先移除划词监听，避免按键与列表点击被当成外部点击。
             hideBubble(keepingPanel: true)
             inspectTask = Task { [weak self, view] in
-                await lookup.resolve(input, source: app, anchor: view, reveal: reveal) { [weak self, weak view] in
-                    guard let self, let view, self.panel?.contentView === view else { return }
+                await SelectionFileLookup.resolve(input, source: app, anchor: view, reveal: reveal) { [weak self, weak view] in
+                    guard let self, let view, view.window === self.panel else { return }
                     self.hideBubble()
                 } onPick: { [weak self] file in
-                    guard let self, self.fileLookup === lookup else { return }
+                    guard let self, self.fileLookupEpoch == epoch else { return }
                     self.openLocal(file, action: action, reveal: reveal, near: anchor)
                 }
             }
@@ -425,7 +499,7 @@ final class SelectionBubbleController: NSObject {
         case .append: message = L("已追加到剪贴板")
         case .merge: message = L("已复制为一行")
         }
-        ToastHUD.show(message: message, compact: true)
+        ToastHUD.show(message: message)
     }
 
     private func presentCopyMenu() {
@@ -530,6 +604,22 @@ final class SelectionBubbleController: NSObject {
         }
         menu.addActionItem(L("复制选中文字"), target: self, action: #selector(menuCopyClicked))
         menu.addItem(.separator())
+        let compactItem = NSMenuItem(title: L("工具条折叠为小图标"), action: #selector(menuCompactIconClicked), keyEquivalent: "")
+        compactItem.target = self
+        compactItem.state = (compactIconProvider?() == true) ? .on : .off
+        menu.addItem(compactItem)
+        let posMenu = NSMenu()
+        let currentMode = placementModeProvider?() ?? .above
+        for mode in SelectionBubblePlacementMode.allCases {
+            let item = NSMenuItem(title: mode.title, action: #selector(menuPlacementClicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = (mode == currentMode) ? .on : .off
+            posMenu.addItem(item)
+        }
+        let posParent = NSMenuItem(title: L("划词工具条位置"), action: nil, keyEquivalent: "")
+        posParent.submenu = posMenu
+        menu.addItem(posParent)
         menu.addActionItem(L("自定义动作条…"), target: self, action: #selector(menuSettingsClicked))
         menu.addActionItem(L("关闭划词工具条"), target: self, action: #selector(menuDisableClicked))
 
@@ -543,6 +633,15 @@ final class SelectionBubbleController: NSObject {
         executeAction(first)
     }
     @objc private func menuCopyClicked() { executeAction(.standard(.copy)) }
+    @objc private func menuPlacementClicked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = SelectionBubblePlacementMode(rawValue: raw) else { return }
+        onChangePlacementMode?(mode)
+        hideBubble()
+    }
+    @objc private func menuCompactIconClicked() {
+        onToggleCompactIcon?(!(compactIconProvider?() ?? false))
+        hideBubble()
+    }
     @objc private func menuSettingsClicked() { hideBubble(); onOpenSettings?() }
     @objc private func menuDisableClicked() { hideBubble(); onDisableBubble?() }
 
@@ -560,6 +659,7 @@ final class SelectionBubbleController: NSObject {
             return
         }
         lastControlRelease = nil
+        if isCompactCollapsed { expandCompactBubble(focusKeyboard: true) }
         panel.allowKey = true
         panel.makeKey()
         guard panel.isKeyWindow, panel.makeFirstResponder(panel.initialFirstResponder) else {
@@ -612,6 +712,7 @@ final class SelectionBubbleController: NSObject {
             runOnMain { [weak self] in
                 guard let p = self?.panel else { return }
                 p.appearance = GeekTheme.windowAppearance
+                p.hasShadow = !GeekTheme.usesGlassSurface
                 if let root = p.contentView { ResultWindowChrome.invalidateSubtree(root) }
             }
         }
@@ -641,17 +742,20 @@ final class SelectionBubbleController: NSObject {
             }
             if !keepingPanel {
                 panel = nil
-                if let anchor = p.contentView, pendingRawText == nil || isContextMenuOpen {
-                    MSnipOptionPopover.shared.closeIfAnchored(to: anchor)
+                if pendingRawText == nil || isContextMenuOpen {
+                    if let anchor = p.contentView { MSnipOptionPopover.shared.closeIfAnchored(to: anchor) }
+                    if let bar = p.initialFirstResponder { MSnipOptionPopover.shared.closeIfAnchored(to: bar) }
                 }
                 p.orderOut(nil)
                 p.contentView = nil
             }
         }
         isContextMenuOpen = false
+        isCompactCollapsed = false
         pendingRawText = nil
         pendingLocalPath = nil
         pendingApp = nil
+        pendingScreen = nil
         pendingActions = []
     }
 }

@@ -21,6 +21,7 @@ enum FloatingTooltipHUD {
     private static var currentAnchor: NSRect = .zero
     private static var currentAnchorInView: CGRect = .zero
     private static var currentStyle: Style = .standard
+    private static var currentPreferBelow = false
     private static var localEventMonitor: Any?
     private static var dismissObservers: [NSObjectProtocol] = []
     private static var watchdogTimer: Timer?
@@ -29,7 +30,8 @@ enum FloatingTooltipHUD {
         _ text: String?,
         anchorRectInView: CGRect,
         of view: NSView,
-        style: Style = .standard
+        style: Style = .standard,
+        preferBelow: Bool = false
     ) {
         guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
               let win = view.window, win.isVisible, !view.isHiddenOrHasHiddenAncestor else {
@@ -47,7 +49,7 @@ enum FloatingTooltipHUD {
             return
         }
         let screenAnchor = win.convertToScreen(view.convert(anchorRectInView, to: nil))
-        if ownerView === view, currentText == raw, currentStyle == style,
+        if ownerView === view, currentText == raw, currentStyle == style, currentPreferBelow == preferBelow,
            (panel?.isVisible == true || pendingWork != nil),
            abs(currentAnchor.midX - screenAnchor.midX) < 1, abs(currentAnchor.midY - screenAnchor.midY) < 1 {
             return
@@ -55,6 +57,7 @@ enum FloatingTooltipHUD {
         ownerView = view
         currentText = raw
         currentStyle = style
+        currentPreferBelow = preferBelow
         currentAnchor = screenAnchor
         currentAnchorInView = anchorRectInView
         pendingWork?.cancel()
@@ -95,6 +98,7 @@ enum FloatingTooltipHUD {
         ownerView = nil
         currentText = ""
         currentStyle = .standard
+        currentPreferBelow = false
         bubbleTip = nil
         currentAnchor = .zero
         currentAnchorInView = .zero
@@ -171,7 +175,7 @@ enum FloatingTooltipHUD {
     }
 
     /// 面板按屏幕坐标放置。尖角在翻转后的内容视图中绘制，贴边时仍对准原按钮。
-    static func placement(size: CGSize, anchor: CGRect, visibleFrame: CGRect, style: Style) -> (frame: CGRect, tip: CGPoint?) {
+    static func placement(size: CGSize, anchor: CGRect, visibleFrame: CGRect, style: Style, preferBelow: Bool = false) -> (frame: CGRect, tip: CGPoint?) {
         let pad = shadowPad
         let gap: CGFloat = style == .callout ? 9 : 6
         let cardW = size.width - pad * 2
@@ -182,7 +186,7 @@ enum FloatingTooltipHUD {
         let aboveCardY = round(anchor.maxY + gap)
         let belowCardY = round(anchor.minY - gap - cardH)
         let cardY: CGFloat
-        if style == .version {
+        if style == .version || preferBelow {
             cardY = (belowCardY >= visibleFrame.minY + 6) ? belowCardY : min(visibleFrame.maxY - 6 - cardH, aboveCardY)
         } else {
             cardY = (aboveCardY + cardH <= visibleFrame.maxY - 6) ? aboveCardY : max(visibleFrame.minY + 6, belowCardY)
@@ -207,7 +211,7 @@ enum FloatingTooltipHUD {
         bubbleView = bv
         bubbleMaxWidth = min(currentStyle == .version ? 380 : 560, max(240, vf.width - 24))
         let sz = Self.fittingPanelSize(for: currentText, maxCardWidth: bubbleMaxWidth, overGlass: true)
-        let (frame, tip) = placement(size: sz, anchor: anchorScreenRect, visibleFrame: vf, style: currentStyle)
+        let (frame, tip) = placement(size: sz, anchor: anchorScreenRect, visibleFrame: vf, style: currentStyle, preferBelow: currentPreferBelow)
         bubbleTip = tip
 
         let p: NSPanel
@@ -241,7 +245,7 @@ enum FloatingTooltipHUD {
                 role: .floatingReadable,
                 isInteractiveGlass: false,
                 cardRectProvider: { [weak bv] in (bv?.bounds ?? .zero).insetBy(dx: Self.shadowPad, dy: Self.shadowPad) },
-                radiusProvider: { Self.currentText.contains("\n\n") ? 9.0 : 7.5 }
+                radiusProvider: { Self.currentStyle == .callout ? Self.pointedCorner : (Self.currentText.contains("\n\n") ? 9.0 : 7.5) }
             )
             panel = np
             p = np
@@ -251,7 +255,7 @@ enum FloatingTooltipHUD {
         p.contentView?.frame = NSRect(origin: .zero, size: frame.size)
         bv.frame = NSRect(origin: .zero, size: frame.size)
         if let host = p.contentView as? MSnipGlassPanelHostView {
-            host.usesCustomBackdrop = tip != nil
+            host.usesCustomBackdrop = (tip != nil) && !GeekTheme.usesGlassSurface
             host.refreshSurfaceAppearance()
         }
         bv.needsDisplay = true
@@ -292,11 +296,13 @@ enum FloatingTooltipHUD {
     private static let bodyColor = MSnipUITheme.rgba(0xD9E0F0FF)
 
     private static func activePrimaryColor(overGlass: Bool) -> NSColor {
-        (overGlass && GeekTheme.usesGlassSurface && !GeekTheme.isDark) ? MSnipUITheme.inkPrimary : textColor
+        let lightCard = !GeekTheme.isDark && (currentStyle == .callout || (overGlass && GeekTheme.usesGlassSurface))
+        return lightCard ? MSnipUITheme.inkPrimary : textColor
     }
 
     private static func activeBodyColor(overGlass: Bool) -> NSColor {
-        (overGlass && GeekTheme.usesGlassSurface && !GeekTheme.isDark) ? MSnipUITheme.inkSecondary : bodyColor
+        let lightCard = !GeekTheme.isDark && (currentStyle == .callout || (overGlass && GeekTheme.usesGlassSurface))
+        return lightCard ? MSnipUITheme.inkSecondary : bodyColor
     }
 
     private static func buildRichAttributedString(for text: String, overGlass: Bool) -> NSAttributedString {
@@ -383,7 +389,7 @@ enum FloatingTooltipHUD {
         path.addArc(tangent1End: d, tangent2End: a, radius: pointedCorner)
         path.closeSubpath()
 
-        let light = GeekTheme.usesGlassSurface && !GeekTheme.isDark
+        let light = !GeekTheme.isDark
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 5, color: MSnipUITheme.rgba(0x00000038).cgColor)
         ctx.setFillColor(MSnipUITheme.rgba(light ? 0xFDFDFFF7 : 0x1A1F29F7).cgColor)
@@ -400,7 +406,7 @@ enum FloatingTooltipHUD {
         guard !text.isEmpty else { return }
         let r = bounds.insetBy(dx: shadowPad, dy: shadowPad)
         let corner: CGFloat = text.contains("\n\n") ? 9.0 : 7.5
-        if let tip {
+        if let tip, !(overGlass && GeekTheme.usesGlassSurface) {
             drawCallout(r, tip: tip, in: ctx)
         } else if !(overGlass && GeekTheme.usesGlassSurface) {
             ctx.saveGState()

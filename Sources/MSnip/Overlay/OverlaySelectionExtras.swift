@@ -355,7 +355,7 @@ extension OverlayView {
 /// 贴图右键扫码与独立扫码结果的统一语义展示（单码即拷即提，多码弹出原生菜单供点选）
 @MainActor
 enum BarcodeResultPresenter {
-    private static var activeMenuProxy: BarcodeMenuActionProxy?
+    fileprivate static var menuHandlersByMenu: [ObjectIdentifier: [() -> Void]] = [:]
 
     static func presentSingle(_ parsed: ParsedBarcodePayload) {
         ClipboardAndSave.copyText(parsed.primaryCopyValue)
@@ -364,13 +364,12 @@ enum BarcodeResultPresenter {
                 message: parsed.copiedToastMessage,
                 subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed),
                 actionTitle: "\(openLabel) ↗",
-                compact: true,
                 logFailure: false
             ) {
                 NSWorkspace.shared.open(url)
             }
         } else {
-            ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, compact: true, logFailure: false)
+            ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, logFailure: false)
         }
     }
 
@@ -386,8 +385,8 @@ enum BarcodeResultPresenter {
         let parsedList = items.map { ParsedBarcodePayload.parse($0.payload) }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let proxy = BarcodeMenuActionProxy()
-        activeMenuProxy = proxy
+        let menuKey = ObjectIdentifier(menu)
+        var handlers: [() -> Void] = []
 
         let header = NSMenuItem(title: L("检测到 %@ 个二维码 / 条形码", parsedList.count), action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -395,7 +394,9 @@ enum BarcodeResultPresenter {
         menu.addItem(.separator())
 
         func addProxyItem(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
-            menu.addActionItem(title, symbol: symbol, target: proxy, action: #selector(BarcodeMenuActionProxy.invoke(_:)), tag: proxy.register(action))
+            let idx = handlers.count
+            handlers.append(action)
+            menu.addActionItem(title, symbol: symbol, target: menu, action: #selector(NSMenu.msnipInvokeBarcodeMenu(_:)), tag: idx)
         }
 
         for (i, parsed) in parsedList.enumerated() {
@@ -407,38 +408,31 @@ enum BarcodeResultPresenter {
                 }
                 addProxyItem("    \(parsed.primaryCopyLabel)") {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
-                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed), compact: true, logFailure: false)
+                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: OverlayQRBannerView.compactDisplayTitle(for: parsed), logFailure: false)
                 }
             } else {
                 addProxyItem("\(prefix)\(parsed.primaryCopyLabel)：\(parsed.shortTitle)", symbol: parsed.symbolName) {
                     ClipboardAndSave.copyText(parsed.primaryCopyValue)
-                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, compact: true, logFailure: false)
+                    ToastHUD.show(message: parsed.copiedToastMessage, subtitle: parsed.detailText, logFailure: false)
                 }
             }
         }
         menu.addItem(.separator())
         addProxyItem(L("复制全部码值"), symbol: "doc.on.doc") {
             ClipboardAndSave.copyText(parsedList.map(\.rawPayload).joined(separator: "\n"))
-            ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", parsedList.count), compact: true)
+            ToastHUD.show(message: L("✓ 已复制全部 %@ 项二维码内容", parsedList.count))
         }
 
+        menuHandlersByMenu[menuKey] = handlers
+        defer { menuHandlersByMenu.removeValue(forKey: menuKey) }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        activeMenuProxy = nil
     }
 }
 
-@MainActor
-private final class BarcodeMenuActionProxy: NSObject {
-    private var handlers: [() -> Void] = []
-
-    func register(_ block: @escaping () -> Void) -> Int {
-        let idx = handlers.count
-        handlers.append(block)
-        return idx
-    }
-
-    @objc func invoke(_ sender: NSMenuItem) {
-        guard handlers.indices.contains(sender.tag) else { return }
+private extension NSMenu {
+    @MainActor @objc func msnipInvokeBarcodeMenu(_ sender: NSMenuItem) {
+        guard let handlers = BarcodeResultPresenter.menuHandlersByMenu[ObjectIdentifier(self)],
+              handlers.indices.contains(sender.tag) else { return }
         handlers[sender.tag]()
     }
 }

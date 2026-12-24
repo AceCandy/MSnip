@@ -165,26 +165,34 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     }
 
     @inline(never)
+    private func weakCall(_ body: @escaping (RecordingTrimWindowController) -> Void) -> () -> Void {
+        { [weak self] in if let self { body(self) } }
+    }
+
+    @inline(never)
     private func addTrimBtn(
         _ title: String, symbol: String? = nil, style: GeekButton.Style = .ghost,
-        a11y: String? = nil, tip: String? = nil, in root: NSView, onClick: @escaping () -> Void
+        a11y: String? = nil, tip: String? = nil, in root: NSView,
+        onClick: @escaping (RecordingTrimWindowController) -> Void
     ) -> GeekButton {
         let b = GeekButton(title: title, symbol: symbol, style: style)
         b.usesCompactSpacing = true
         if let a11y { b.setAccessibilityLabel(a11y) }
         if let tip { b.toolTip = tip }
-        b.onClick = onClick; root.addSubview(b); return b
+        b.onClick = weakCall(onClick); root.addSubview(b); return b
     }
 
     @inline(never)
     private func addTrimSeg(
         _ items: [String], sel: Int, mono: Bool = false, a11y: String, tip: String, in root: NSView,
-        onSelect: @escaping (Int) -> Void
+        onSelect: @escaping (RecordingTrimWindowController, Int) -> Void
     ) -> GeekSegmentControl {
         let s = GeekSegmentControl(items: items, selectedIndex: sel, mono: mono)
         s.fontSize = 11
         s.isBorderless = true
-        s.setAccessibilityLabel(a11y); s.toolTip = tip; s.onSelect = onSelect; root.addSubview(s); return s
+        s.setAccessibilityLabel(a11y); s.toolTip = tip
+        s.onSelect = { [weak self] idx in if let self { onSelect(self, idx) } }
+        root.addSubview(s); return s
     }
 
     private func buildEditorWindow(mp4Asset: AVURLAsset?, on screen: NSScreen?) {
@@ -202,12 +210,12 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         win.level = .floating
         win.delegate = self
         win.onEscapePressed = { [weak self] in self?.handleEscapePriority() ?? false }
-        win.onSpacePressed = { [weak self] in self?.togglePlay() }
-        win.onSplitPressed = { [weak self] in self?.splitAtPlayhead() }
-        win.onDeletePressed = { [weak self] in self?.deleteSelectedClip() }
-        win.onUndoPressed = { [weak self] in self?.performUndo() }
-        win.onRedoPressed = { [weak self] in self?.performRedo() }
-        win.onReturnPressed = { [weak self] in self?.handleReturnKey() }
+        win.onSpacePressed = weakCall { $0.togglePlay() }
+        win.onSplitPressed = weakCall { $0.splitAtPlayhead() }
+        win.onDeletePressed = weakCall { $0.deleteSelectedClip() }
+        win.onUndoPressed = weakCall { $0.performUndo() }
+        win.onRedoPressed = weakCall { $0.performRedo() }
+        win.onReturnPressed = weakCall { $0.handleReturnKey() }
         win.onStepFrame = { [weak self] dir, large in self?.stepPlayhead(direction: dir, largeStep: large) }
 
         let root = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -226,7 +234,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         let stage = GeekCustomDrawView(frame: stageFrame, flipped: false, allowWindowDrag: false)
         stage.styleRoundedLayer(radius: 10, fill: MSnipUITheme.rgba(0x0E1116FF).cgColor, border: MSnipUITheme.rgba(0xFFFFFF14).cgColor)
         stage.layer?.masksToBounds = true
-        stage.onMouseDown = { [weak self] in self?.togglePlay() }
+        stage.onMouseDown = weakCall { $0.togglePlay() }
         root.addSubview(stage)
         self.stageView = stage
 
@@ -265,30 +273,30 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         self.cropOverlay = cropView
 
         // 2) 剪映式时间轴顶部操作条（紧贴时间轴上方 y = 138）
-        let undo = addTrimBtn("", symbol: "arrow.uturn.backward", style: .ghost, a11y: L("撤销"), tip: L("撤销上一步编辑 (⌘Z)"), in: root) { [weak self] in self?.performUndo() }
-        let redo = addTrimBtn("", symbol: "arrow.uturn.forward", style: .ghost, a11y: L("重做"), tip: L("重做上一步撤销 (⇧⌘Z)"), in: root) { [weak self] in self?.performRedo() }
-        let split = addTrimBtn(L("分割"), symbol: "scissors", tip: L("在当前指针处将片段切开，随后可点选任意块按 ⌫ 删除 (⌘B / S)"), in: root) { [weak self] in self?.splitAtPlayhead() }
-        let del = addTrimBtn("", symbol: "trash", a11y: L("删除片段"), tip: L("删除当前选中的片段，前后片段自动磁吸拼接 (⌫)"), in: root) { [weak self] in self?.deleteSelectedClip() }
-        let crop = addTrimBtn(L("裁剪画面"), symbol: "crop", tip: L("裁切画面多余边缘，支持比例锁定与裁后所见即所得预览"), in: root) { [weak self] in self?.enterCropMode() }
-        let snap = addTrimBtn(L("截当前帧"), symbol: "camera", tip: L("复制当前画面为 PNG 静图（按住 ⌥ 点击直接贴图到桌面）"), in: root) { [weak self] in self?.captureCurrentFrameSnapshot() }
+        let undo = addTrimBtn("", symbol: "arrow.uturn.backward", style: .ghost, a11y: L("撤销"), tip: L("撤销上一步编辑 (⌘Z)"), in: root) { $0.performUndo() }
+        let redo = addTrimBtn("", symbol: "arrow.uturn.forward", style: .ghost, a11y: L("重做"), tip: L("重做上一步撤销 (⇧⌘Z)"), in: root) { $0.performRedo() }
+        let split = addTrimBtn(L("分割"), symbol: "scissors", tip: L("在当前指针处将片段切开，随后可点选任意块按 ⌫ 删除 (⌘B / S)"), in: root) { $0.splitAtPlayhead() }
+        let del = addTrimBtn("", symbol: "trash", a11y: L("删除片段"), tip: L("删除当前选中的片段，前后片段自动磁吸拼接 (⌫)"), in: root) { $0.deleteSelectedClip() }
+        let crop = addTrimBtn(L("裁剪画面"), symbol: "crop", tip: L("裁切画面多余边缘，支持比例锁定与裁后所见即所得预览"), in: root) { $0.enterCropMode() }
+        let snap = addTrimBtn(L("截当前帧"), symbol: "camera", tip: L("复制当前画面为 PNG 静图（按住 ⌥ 点击直接贴图到桌面）"), in: root) { $0.captureCurrentFrameSnapshot() }
 
-        let speed = addTrimSeg(MediaEditSpeed.allCases.map(\.label), sel: 1, mono: true, a11y: L("播放倍速"), tip: L("调整预览与导出倍速"), in: root) { [weak self] idx in self?.handleSpeedSelected(index: idx) }
+        let speed = addTrimSeg(MediaEditSpeed.allCases.map(\.label), sel: 1, mono: true, a11y: L("播放倍速"), tip: L("调整预览与导出倍速"), in: root) { $0.handleSpeedSelected(index: $1) }
         let qIdx = GIFExportQuality.allCases.firstIndex(of: plan.gifQuality) ?? 1
-        let gifQ = addTrimSeg(GIFExportQuality.allCases.map(\.title), sel: qIdx, a11y: L("GIF 清晰度"), tip: L("控制导出 GIF 的尺寸与帧率（轻巧 ≤640px · 标准 ≤960px · 清晰 ≤1280px）"), in: root) { [weak self] idx in self?.handleGIFQualitySelected(index: idx) }
+        let gifQ = addTrimSeg(GIFExportQuality.allCases.map(\.title), sel: qIdx, a11y: L("GIF 清晰度"), tip: L("控制导出 GIF 的尺寸与帧率（轻巧 ≤640px · 标准 ≤960px · 清晰 ≤1280px）"), in: root) { $0.handleGIFQualitySelected(index: $1) }
 
         var mute: GeekButton?
         var fmtSeg: GeekSegmentControl?
         if sourceFormat == .mp4 {
-            mute = addTrimBtn(L("静音"), symbol: "speaker.wave.2", in: root) { [weak self] in self?.toggleMute() }
-            fmtSeg = addTrimSeg(["MP4", "GIF"], sel: 0, mono: true, a11y: L("导出格式"), tip: L("切换导出格式：保留 MP4 或直接转换为动图 GIF"), in: root) { [weak self] idx in self?.handleOutputFormatSelected(index: idx) }
+            mute = addTrimBtn(L("静音"), symbol: "speaker.wave.2", in: root) { $0.toggleMute() }
+            fmtSeg = addTrimSeg(["MP4", "GIF"], sel: 0, mono: true, a11y: L("导出格式"), tip: L("切换导出格式：保留 MP4 或直接转换为动图 GIF"), in: root) { $0.handleOutputFormatSelected(index: $1) }
         }
 
         // 裁剪模式专属条（进入裁剪模式时替换常规编辑条）
-        let ratioSeg = addTrimSeg(CropAspectPreset.allCases.map(\.title), sel: 0, a11y: L("裁剪比例"), tip: L("切换自由裁剪或常用画面比例"), in: root) { [weak self] idx in self?.handleCropAspectSelected(index: idx) }
+        let ratioSeg = addTrimSeg(CropAspectPreset.allCases.map(\.title), sel: 0, a11y: L("裁剪比例"), tip: L("切换自由裁剪或常用画面比例"), in: root) { $0.handleCropAspectSelected(index: $1) }
         ratioSeg.fontSize = 11.5
-        let resetCrop = addTrimBtn(L("还原全画面"), symbol: "arrow.counterclockwise", in: root) { [weak self] in self?.resetDraftCrop() }
-        let cancelCrop = addTrimBtn(L("取消"), tip: L("放弃本次画面裁切修改 (Esc)"), in: root) { [weak self] in self?.exitCropMode(commit: false) }
-        let confirmCrop = addTrimBtn(L("确定裁剪"), symbol: "checkmark", style: .primary, tip: L("确认裁剪并直接预览裁后画面 (↩)"), in: root) { [weak self] in self?.exitCropMode(commit: true) }
+        let resetCrop = addTrimBtn(L("还原全画面"), symbol: "arrow.counterclockwise", in: root) { $0.resetDraftCrop() }
+        let cancelCrop = addTrimBtn(L("取消"), tip: L("放弃本次画面裁切修改 (Esc)"), in: root) { $0.exitCropMode(commit: false) }
+        let confirmCrop = addTrimBtn(L("确定裁剪"), symbol: "checkmark", style: .primary, tip: L("确认裁剪并直接预览裁后画面 (↩)"), in: root) { $0.exitCropMode(commit: true) }
 
         confirmCrop.shortcutHint = "↩"
 
@@ -320,9 +328,9 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         self.timelineView = bar
 
         // 4) 底部播放、逐帧微调、重置与导出行（y = 16, h = 30）
-        let play = addTrimBtn(L("暂停"), symbol: "pause.fill", tip: L("播放 / 暂停 (Space)"), in: root) { [weak self] in self?.togglePlay() }
-        let back = addTrimBtn("", symbol: "chevron.left", style: .ghost, a11y: L("后退一帧"), tip: L("后退一帧 / 0.1s（← 键，按住 ⇧ 步进 1s）"), in: root) { [weak self] in self?.stepPlayhead(direction: -1, largeStep: NSEvent.modifierFlags.contains(.shift)) }
-        let fwd = addTrimBtn("", symbol: "chevron.right", style: .ghost, a11y: L("前进一帧"), tip: L("前进一帧 / 0.1s（→ 键，按住 ⇧ 步进 1s）"), in: root) { [weak self] in self?.stepPlayhead(direction: 1, largeStep: NSEvent.modifierFlags.contains(.shift)) }
+        let play = addTrimBtn(L("暂停"), symbol: "pause.fill", tip: L("播放 / 暂停 (Space)"), in: root) { $0.togglePlay() }
+        let back = addTrimBtn("", symbol: "chevron.left", style: .ghost, a11y: L("后退一帧"), tip: L("后退一帧 / 0.1s（← 键，按住 ⇧ 步进 1s）"), in: root) { $0.stepPlayhead(direction: -1, largeStep: NSEvent.modifierFlags.contains(.shift)) }
+        let fwd = addTrimBtn("", symbol: "chevron.right", style: .ghost, a11y: L("前进一帧"), tip: L("前进一帧 / 0.1s（→ 键，按住 ⇧ 步进 1s）"), in: root) { $0.stepPlayhead(direction: 1, largeStep: NSEvent.modifierFlags.contains(.shift)) }
 
         let lbl = NSTextField(labelWithString: "")
         lbl.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
@@ -330,9 +338,9 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         lbl.lineBreakMode = .byTruncatingTail
         root.addSubview(lbl)
 
-        let resetAll = addTrimBtn(L("重置"), style: .ghost, tip: L("恢复为原始未剪辑状态（可 ⌘Z 撤回）"), in: root) { [weak self] in self?.performResetAll() }
-        let save = addTrimBtn(L("保存"), style: .subtle, tip: L("保存成品到默认目录（按住 ⌥ 点击另存为）"), in: root) { [weak self] in self?.exportSave() }
-        let copy = addTrimBtn(L("复制成品"), symbol: "doc.on.doc", style: .primary, tip: L("导出并复制到剪贴板 (↩)"), in: root) { [weak self] in self?.exportCopy() }
+        let resetAll = addTrimBtn(L("重置"), style: .ghost, tip: L("恢复为原始未剪辑状态（可 ⌘Z 撤回）"), in: root) { $0.performResetAll() }
+        let save = addTrimBtn(L("保存"), style: .subtle, tip: L("保存成品到默认目录（按住 ⌥ 点击另存为）"), in: root) { $0.exportSave() }
+        let copy = addTrimBtn(L("复制成品"), symbol: "doc.on.doc", style: .primary, tip: L("导出并复制到剪贴板 (↩)"), in: root) { $0.exportCopy() }
 
         self.undoBtn = undo; self.redoBtn = redo; self.splitBtn = split; self.deleteClipBtn = del
         self.cropBtn = crop; self.snapshotBtn = snap

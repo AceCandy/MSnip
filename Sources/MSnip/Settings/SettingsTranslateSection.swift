@@ -10,7 +10,7 @@ extension TranslationSettingsWindow {
         cardX: CGFloat, cardW: CGFloat, headerX: CGFloat
     ) {
         let insetX: CGFloat = 16, rowH: CGFloat = 44, ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
-        let segW: CGFloat = 276, segX = cardW - insetX - segW
+        let segW: CGFloat = 276
 
         // 1) 翻译（默认引擎 / 目标语言 / 截图与窗口展示）
         let (trHdr, trCard) = addDynamicSectionCard(title: L("翻译"), rows: 6, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
@@ -35,21 +35,19 @@ extension TranslationSettingsWindow {
         ocrLatex.transModeSegment = addSegmentRow(
             L("截图翻译展示方式"), row: 3, width: segW, items: [L("原位译文"), L("双栏面板")],
             tip: L("原位译文：在截图选区内直接悬浮替换译文；双栏面板：打开双栏流式翻译对照窗（按住 ⌥ 点击可临时切换）。只对截图时生效，翻译贴图和长截图总是打开双栏面板"),
-            in: trCard
-        ) { [weak self] idx in
-            self?.onAppConfigMutated? { $0.translateAutoOpenDualPane = (idx == 1) }
-        }
+            in: trCard, onSelect: bindIndexedConfig { $0.translateAutoOpenDualPane = ($1 == 1); return true }
+        )
 
         // 划词与文本翻译偏好（并入翻译卡片，保持「翻译 / OCR / LaTeX」三卡片对齐）
         ocrLatex.textPlacementSegment = addSegmentRow(
             L("翻译窗口显示位置"), row: 4, width: segW, items: TextTranslateWindowPlacement.allCases.map(\.title),
             tip: L("跟随鼠标：在划词或光标附近弹出；固定位置：默认在屏幕中央显示，拖动或调宽后自动记忆位置，跨屏时自动居中到当前屏"),
-            in: trCard
-        ) { [weak self] idx in
-            let all = TextTranslateWindowPlacement.allCases
-            guard all.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.textTranslatePlacement = all[idx] }
-        }
+            in: trCard, onSelect: bindIndexedConfig { cfg, idx in
+                let all = TextTranslateWindowPlacement.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.textTranslatePlacement = all[idx]; return true
+            }
+        )
 
         let key = InPlaceTranslationOverlayView.useSelectedOCRKey
         _ = addSwitchRow(
@@ -59,8 +57,8 @@ extension TranslationSettingsWindow {
             UserDefaults.standard.set(on, forKey: key)
         }
 
-        // 2) 划词（划词工具条、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
-        let (selHdr, selCard) = addDynamicSectionCard(title: L("划词"), rows: 5, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
+        // 2) 划词（划词工具条、位置、收起小图标、动作条自定义、搜索引擎、断行合并与系统词典，顶栏右侧直达划词快捷键）
+        let (selHdr, selCard) = addDynamicSectionCard(title: L("划词"), rows: 7, cardX: cardX, cardW: cardW, headerX: headerX, in: content)
         ocrLatex.selectionHeaderLabel = selHdr; ocrLatex.selectionCard = selCard
 
         let hkBtn = GeekButton(title: L("绑定快捷键 ›"), style: .ghost)
@@ -72,11 +70,8 @@ extension TranslationSettingsWindow {
         ocrLatex.selectionBubbleSwitch = addSwitchRow(
             L("选中文字后显示划词工具条"), row: 0, isOn: true,
             tip: L("在其他应用中拖选或双击文字后，光标旁显示划词工具条。连按两次 Control 可用键盘操作，右键可自定义或关闭。需要「辅助功能」权限。"),
-            in: selCard
-        ) { [weak self] on in
-            self?.onAppConfigMutated? { $0.selectionBubbleEnabled = on }
-            self?.relayoutOCRLatexCards()
-        }
+            in: selCard, onToggle: bindBoolConfig(\.selectionBubbleEnabled) { $0.relayoutOCRLatexCards() }
+        )
 
         // 动态权限轻提醒（仅开启划词工具条且未授「辅助功能」权限时展开）
         let axRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 40))
@@ -98,6 +93,23 @@ extension TranslationSettingsWindow {
         axDot.autoresizingMask = [.width]
         axRow.addSubview(axDot)
         selCard.addSubview(axRow); ocrLatex.selectionAXHintRow = axRow
+
+        // 划词工具条默认收起形态与位置（上方 / 下方）
+        (ocrLatex.selectionCompactRow, ocrLatex.selectionCompactSwitch) = addDynSwitchRow(
+            L("工具条折叠为小图标"), cardW: cardW,
+            tip: L("划选后先在光标旁浮出小图标，鼠标移上去再展开全部动作"),
+            in: selCard, onToggle: bindBoolConfig(\.selectionBubbleCompactIcon)
+        )
+
+        let posTip = L("上方：默认显示在上方，多行向下拖选时贴近松手端；下方：优先显示在选区下方，避开 PopClip 与顶部格式栏")
+        (ocrLatex.selectionPlacementRow, ocrLatex.selectionPlacementSegment) = addDynSegmentRow(
+            L("划词工具条位置"), cardW: cardW, width: segW, items: SelectionBubblePlacementMode.allCases.map(\.title),
+            tip: posTip, in: selCard, onSelect: bindIndexedConfig { cfg, idx in
+                let all = SelectionBubblePlacementMode.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.selectionBubblePlacement = all[idx]; return true
+            }
+        )
 
         // 划词动作自定义（左侧淡灰摘要 + 右侧固定「自定义…」按钮，彻底避免增减项时宽度跳动）
         let actTip = L("勾选划词按钮并拖动排序。选中网址或文件路径时才会显示对应按钮。")
@@ -124,18 +136,14 @@ extension TranslationSettingsWindow {
 
         // 划词搜索引擎（仅启用「搜索」动作时显示）
         let searchTip = L("点击「搜索」时，MSnip 将选中文字合并成一行，取前 300 个字符，通过默认浏览器发送给所选搜索引擎。")
-        let searchRow = makeOCRLatexDynRow(L("划词搜索引擎"), cardW: cardW, in: selCard, tip: searchTip)
-        let searchSeg = GeekSegmentControl(items: SelectionSearchEngine.allCases.map(\.title), selectedIndex: 0)
-        searchSeg.frame = NSRect(x: segX, y: ctrlY, width: segW, height: ctrlH)
-        searchSeg.autoresizingMask = [.minXMargin]
-        searchSeg.toolTip = searchTip
-        searchSeg.onSelect = { [weak self] idx in
-            let all = SelectionSearchEngine.allCases
-            guard all.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.selectionSearchEngine = all[idx] }
-        }
-        searchRow.addSubview(searchSeg)
-        ocrLatex.selectionSearchRow = searchRow; ocrLatex.selectionSearchSegment = searchSeg
+        (ocrLatex.selectionSearchRow, ocrLatex.selectionSearchSegment) = addDynSegmentRow(
+            L("划词搜索引擎"), cardW: cardW, width: segW, items: SelectionSearchEngine.allCases.map(\.title),
+            tip: searchTip, in: selCard, onSelect: bindIndexedConfig { cfg, idx in
+                let all = SelectionSearchEngine.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.selectionSearchEngine = all[idx]; return true
+            }
+        )
 
         (ocrLatex.textAutoMergeRow, ocrLatex.textAutoMergeSwitch) = addDynSwitchRow(
             L("划词时自动合并断行"), cardW: cardW, isOn: draft.autoMergeLineBreaks,
@@ -279,6 +287,10 @@ extension TranslationSettingsWindow {
             : L("%@ 等 %@ 项", preview.prefix(2).map(\.title).joined(separator: " · "), actions.count)
         ocrLatex.selectionActionsSummary?.stringValue = summary
         ocrLatex.selectionActionsBtn?.setAccessibilityValue(summary)
+        if let idx = SelectionBubblePlacementMode.allCases.firstIndex(of: cfg.selectionBubblePlacement) {
+            ocrLatex.selectionPlacementSegment?.selectedIndex = idx
+        }
+        ocrLatex.selectionCompactSwitch?.isOn = cfg.selectionBubbleCompactIcon
         if let idx = SelectionSearchEngine.allCases.firstIndex(of: cfg.selectionSearchEngine) {
             ocrLatex.selectionSearchSegment?.selectedIndex = idx
         }
@@ -388,6 +400,8 @@ extension TranslationSettingsWindow {
         let showSearch = bubbleOn && actions.contains(.search)
         let rows: [(GeekFlippedView?, Bool)] = [
             (ocrLatex.selectionAXHintRow, showAXHint),
+            (ocrLatex.selectionCompactRow, bubbleOn),
+            (ocrLatex.selectionPlacementRow, bubbleOn),
             (ocrLatex.selectionActionsRow, bubbleOn),
             (ocrLatex.selectionSearchRow, showSearch),
             (ocrLatex.textAutoMergeRow, true),

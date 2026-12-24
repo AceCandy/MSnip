@@ -46,25 +46,25 @@ public struct ScrollAutoPilot: Sendable {
 
     /// 交还控制权时，已发出的滚轮事件仍可能晚几帧才出现在画面里。
     /// 这段时间有用户滚轮就按它的方向，否则看净位移。停稳后每次折返都可以改变方向。
-    package final class Direction {
+    package struct Direction {
         package private(set) var towardEnd: Bool
         private var settleUntil = -Double.infinity
         private var netPx: Int?
 
         package init(towardEnd: Bool = true) { self.towardEnd = towardEnd }
 
-        package func stopped(at now: Double) {
+        package mutating func stopped(at now: Double) {
             settleUntil = now + ScrollAutoPilot.minSettle
             netPx = 0
         }
 
-        package func wheel(towardEnd: Bool, at now: Double) {
+        package mutating func wheel(towardEnd: Bool, at now: Double) {
             guard now < settleUntil else { return }
             self.towardEnd = towardEnd
             netPx = nil
         }
 
-        package func moved(_ delta: Int, at now: Double) {
+        package mutating func moved(_ delta: Int, at now: Double) {
             guard delta != 0 else { return }
             if now >= settleUntil {
                 towardEnd = delta > 0

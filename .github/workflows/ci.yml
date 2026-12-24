@@ -32,8 +32,8 @@ jobs:
       contents: read
 
   build-and-test:
-    # 与本地发布包使用同一代工具链，按实际分发的两个架构检查体积。
-    runs-on: xcode-27
+    # GitHub 托管 xcode-27 运行机池当前持续排队超时，临时切回 macos-26 保持双架构 CI 畅通。
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 

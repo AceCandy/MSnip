@@ -75,11 +75,11 @@ extension TranslationSettingsWindow {
             L("截图时自动识别"), row: 2, width: 276, items: [L("关闭"), L("仅窗口"), L("窗口与控件")],
             selectedIndex: AutoSnapMode.windowAndControls.rawValue,
             tip: L("「仅窗口」忽略窗口内的按钮和面板。三种模式都能拖拽框选。截图时按「开 / 关自动识别」（默认 U）可临时切换。"),
-            in: baseCard
-        ) { [weak self] index in
-            guard let self, let mode = AutoSnapMode(rawValue: index), self.appConfigProvider?().autoSnapMode != mode else { return }
-            self.onAppConfigMutated? { $0.autoSnapMode = mode }
-        }
+            in: baseCard, onSelect: bindIndexedConfig { cfg, idx in
+                guard let mode = AutoSnapMode(rawValue: idx), cfg.autoSnapMode != mode else { return false }
+                cfg.autoSnapMode = mode; return true
+            }
+        )
         modeControls.languagePill = addDropdownRow(
             L("界面语言"), row: 3, width: 160, symbol: "globe", items: MSnipInterfaceLanguage.allCases.map(\.nativeName),
             tip: L("切换 MSnip 的界面语言（重启后生效）；「跟随系统」时按 macOS 首选语言自动选择"), in: baseCard
@@ -133,12 +133,13 @@ extension TranslationSettingsWindow {
         let supportedFmts = CaptureExportFormat.supportedFormats
         modeControls.exportFmtPill = addDropdownRow(
             L("截图保存格式"), row: 0, width: 276, symbol: "photo", items: supportedFmts.map(\.menuTitle),
-            tip: L("快存与另存为的默认图片格式（按当前 macOS 原生硬件编码能力自动列出支持格式，低版本系统安全兼容）"), in: fmtCard
-        ) { [weak self] idx in
-            guard let self, supportedFmts.indices.contains(idx) else { return }
-            self.onAppConfigMutated? { $0.exportImageFormat = supportedFmts[idx] }
-            self.updateFilenamePreview()
-        }
+            tip: L("快存与另存为的默认图片格式（按当前 macOS 原生硬件编码能力自动列出支持格式，低版本系统安全兼容）"), in: fmtCard,
+            onSelect: bindIndexedConfig({ cfg, idx in
+                let list = CaptureExportFormat.supportedFormats
+                guard list.indices.contains(idx) else { return false }
+                cfg.exportImageFormat = list[idx]; return true
+            }, after: { $0.updateFilenamePreview() })
+        )
 
         modeControls.export1xSwitch = addBoolSwitchRow(
             L("高分屏保存缩为标准尺寸"), row: 1,
@@ -273,8 +274,43 @@ extension TranslationSettingsWindow {
     }
 
     @inline(never)
-    func bindBoolConfig(_ keyPath: WritableKeyPath<AppConfig, Bool>) -> (Bool) -> Void {
-        { [weak self] on in self?.onAppConfigMutated? { $0[keyPath: keyPath] = on } }
+    func bindBoolConfig(
+        _ keyPath: WritableKeyPath<AppConfig, Bool>,
+        after: (@MainActor (TranslationSettingsWindow) -> Void)? = nil
+    ) -> (Bool) -> Void {
+        { [weak self] on in
+            guard let self else { return }
+            self.onAppConfigMutated? { $0[keyPath: keyPath] = on }
+            after?(self)
+        }
+    }
+
+    @inline(never)
+    func bindIndexedConfig(
+        _ apply: @escaping (inout AppConfig, Int) -> Bool,
+        after: (@MainActor (TranslationSettingsWindow) -> Void)? = nil
+    ) -> (Int) -> Void {
+        { [weak self] idx in
+            guard let self else { return }
+            if var probe = self.appConfigProvider?(), !apply(&probe, idx) { return }
+            self.onAppConfigMutated? { _ = apply(&$0, idx) }
+            after?(self)
+        }
+    }
+
+    @inline(never)
+    func addDynSegmentRow(
+        _ title: String, cardW: CGFloat, width: CGFloat = 276, items: [String], tip: String? = nil,
+        in card: GeekCardView, onSelect: @escaping (Int) -> Void
+    ) -> (GeekFlippedView, GeekSegmentControl) {
+        let row = makeOCRLatexDynRow(title, cardW: cardW, in: card, tip: tip)
+        let seg = GeekSegmentControl(items: items, selectedIndex: 0)
+        seg.frame = NSRect(x: cardW - 16 - width, y: 8, width: width, height: 28)
+        seg.autoresizingMask = [.minXMargin]
+        seg.toolTip = tip
+        seg.onSelect = onSelect
+        row.addSubview(seg)
+        return (row, seg)
     }
 
     @inline(never)
@@ -388,42 +424,44 @@ extension TranslationSettingsWindow {
         modeControls.gifPresetSegment = addSegmentRow(
             L("GIF 清晰度与帧率"), row: 0, width: 276,
             items: [L("轻巧·720px"), L("标准·960px"), L("高清·1280px")], selectedIndex: 1, mono: true,
-            tip: L("轻巧：10fps · 最长边 ≤720px｜标准：12fps · 最长边 ≤960px（默认）｜高清：15fps · 最长边 ≤1280px"), in: recCard
-        ) { [weak self] idx in
-            let presets: [(Int, Int)] = [(10, 720), (12, 960), (15, 1280)]
-            guard presets.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.recordingOptions.gifFPS = presets[idx].0; $0.recordingOptions.gifMaxLongSide = presets[idx].1 }
-        }
+            tip: L("轻巧：10fps · 最长边 ≤720px｜标准：12fps · 最长边 ≤960px（默认）｜高清：15fps · 最长边 ≤1280px"), in: recCard,
+            onSelect: bindIndexedConfig { cfg, idx in
+                let presets: [(Int, Int)] = [(10, 720), (12, 960), (15, 1280)]
+                guard presets.indices.contains(idx) else { return false }
+                cfg.recordingOptions.gifFPS = presets[idx].0
+                cfg.recordingOptions.gifMaxLongSide = presets[idx].1
+                return true
+            }
+        )
         modeControls.mp4ResSegment = addSegmentRow(
             L("MP4 清晰度"), row: 1, width: 276, items: MP4ResolutionPreset.allCases.map(\.title), selectedIndex: 1,
-            tip: L("标准：最长边 ≤1280px（适合聊天秒发）｜高清：最长边 ≤1920px（默认推荐）｜原画：Retina 1:1 原生像素"), in: recCard
-        ) { [weak self] idx in
-            let list = MP4ResolutionPreset.allCases
-            guard list.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.recordingOptions.mp4Resolution = list[idx] }
-        }
+            tip: L("标准：最长边 ≤1280px（适合聊天秒发）｜高清：最长边 ≤1920px（默认推荐）｜原画：Retina 1:1 原生像素"), in: recCard,
+            onSelect: bindIndexedConfig { cfg, idx in
+                let list = MP4ResolutionPreset.allCases
+                guard list.indices.contains(idx) else { return false }
+                cfg.recordingOptions.mp4Resolution = list[idx]; return true
+            }
+        )
         let maxScreenHz = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         let nativeBadge = min(120, max(60, maxScreenHz))
         modeControls.mp4FpsSegment = addSegmentRow(
             L("MP4 录制帧率"), row: 2, width: 276, items: ["30 fps", "60 fps", L("原刷(%@)", nativeBadge)], mono: true,
-            tip: L("「原刷」自动读取当前显示器刷新率（当前屏最高 %@fps；原画超 2560px 时自动稳帧 60fps 防硬件掉帧），码率随帧率自适应拉升", nativeBadge), in: recCard
-        ) { [weak self] idx in
-            let modes = MP4FrameRateMode.allCases
-            guard modes.indices.contains(idx) else { return }
-            let picked = modes[idx]
-            self?.onAppConfigMutated? {
-                $0.recordingOptions.mp4FPSMode = picked
-                $0.recordingOptions.mp4FPS = (picked == .fps30) ? 30 : (picked == .fps60 ? 60 : nativeBadge)
+            tip: L("「原刷」自动读取当前显示器刷新率（当前屏最高 %@fps；原画超 2560px 时自动稳帧 60fps 防硬件掉帧），码率随帧率自适应拉升", nativeBadge), in: recCard,
+            onSelect: bindIndexedConfig { cfg, idx in
+                let modes = MP4FrameRateMode.allCases
+                guard modes.indices.contains(idx) else { return false }
+                let picked = modes[idx]
+                cfg.recordingOptions.mp4FPSMode = picked
+                cfg.recordingOptions.mp4FPS = (picked == .fps30) ? 30 : (picked == .fps60 ? 60 : nativeBadge)
+                return true
             }
-        }
+        )
         modeControls.recordCursorSwitch = addBoolSwitchRow(L("录屏显示鼠标光标"), row: 3, isOn: true, in: recCard, \.recordingOptions.showsCursor)
         modeControls.recordAudioSwitch = addSwitchRow(
             L("MP4 录制系统音频"), row: 4,
-            tip: L("仅对 MP4 生效（ScreenCaptureKit 原生内录系统声音，自动排除 MSnip 自身提示音）"), in: recCard
-        ) { [weak self] on in
-            self?.onAppConfigMutated? { $0.recordingOptions.captureSystemAudio = on }
-            self?.syncDualAudioModeControlAlpha()
-        }
+            tip: L("仅对 MP4 生效（ScreenCaptureKit 原生内录系统声音，自动排除 MSnip 自身提示音）"), in: recCard,
+            onToggle: bindBoolConfig(\.recordingOptions.captureSystemAudio) { $0.syncDualAudioModeControlAlpha() }
+        )
         modeControls.recordMicSwitch = addSwitchRow(
             L("MP4 录制麦克风旁白"), row: 5,
             tip: L("仅对 MP4 生效（开启时按需申请系统麦克风权限，可与系统内录同时录制，录完自动释放设备）"), in: recCard
@@ -473,21 +511,16 @@ extension TranslationSettingsWindow {
                 }
             }
         }
-        let dualRow = GeekFlippedView(frame: NSRect(x: 0, y: rowH * 6, width: cardW, height: rowH))
-        dualRow.autoresizingMask = [.width]
-        let dualDiv = GeekSurfaceView(frame: NSRect(x: insetX, y: 0, width: cardW - insetX * 2, height: 1), fill: GeekTheme.divider)
-        dualDiv.autoresizingMask = [.width]; dualRow.addSubview(dualDiv)
         let dualTip = L("仅同时开启系统音频与麦克风时生效。混音单轨（推荐）：录完自动将两路合为一条立体声轨，微信、IINA 与网页播放器均可同时听见双路声音（建议佩戴耳机避免外放回声）；独立双轨：保留原分轨便于剪映、Final Cut Pro 等后期分别调音")
-        addRowLabel(L("MP4 双路音频"), y: 0, height: rowH, in: dualRow, toolTip: dualTip)
-        let dualSeg = GeekSegmentControl(items: MP4AudioTrackMode.allCases.map(\.title), selectedIndex: 0)
-        dualSeg.toolTip = dualTip; dualSeg.frame = NSRect(x: cardW - insetX - 276, y: segY, width: 276, height: segH)
-        dualSeg.autoresizingMask = [.minXMargin]
-        dualSeg.onSelect = { [weak self] idx in
-            let modes = MP4AudioTrackMode.allCases
-            guard modes.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.recordingOptions.mp4AudioTrackMode = modes[idx] }
-        }
-        dualRow.addSubview(dualSeg); recCard.addSubview(dualRow)
+        let (dualRow, dualSeg) = addDynSegmentRow(
+            L("MP4 双路音频"), cardW: cardW, items: MP4AudioTrackMode.allCases.map(\.title), tip: dualTip, in: recCard,
+            onSelect: bindIndexedConfig { cfg, idx in
+                let modes = MP4AudioTrackMode.allCases
+                guard modes.indices.contains(idx) else { return false }
+                cfg.recordingOptions.mp4AudioTrackMode = modes[idx]; return true
+            }
+        )
+        dualRow.frame.origin.y = rowH * 6
         modeControls.mp4AudioModeRow = dualRow; modeControls.mp4AudioModeSegment = dualSeg
 
         // 2) 命名、贴图与反馈（装入容器随「MP4 双路音频」展开/收起平滑联动）
@@ -544,31 +577,36 @@ extension TranslationSettingsWindow {
 
         modeControls.extra.shelfTriggerSeg = addSegmentRow(
             L("顶部暂存架显示方式"), row: 3, width: rightColW, items: TopShelfTriggerMode.allCases.map(\.title),
-            tip: L("悬停展开：鼠标在屏幕顶边停留 0.55 秒，或将文件拖到顶边。也可用快捷键切换，或让暂存架常驻顶部。"), in: extCard
-        ) { [weak self] idx in
-            let all = TopShelfTriggerMode.allCases
-            guard all.indices.contains(idx) else { return }
-            self?.modeControls.extra.shelfTriggerZoneSeg?.alphaValue = (all[idx] == .topEdgeHover) ? 1.0 : 0.55
-            self?.onAppConfigMutated? { $0.topShelfTriggerMode = all[idx]; $0.topShelfHoverEnabled = (all[idx] != .manualOnly) }
-        }
+            tip: L("悬停展开：鼠标在屏幕顶边停留 0.55 秒，或将文件拖到顶边。也可用快捷键切换，或让暂存架常驻顶部。"), in: extCard,
+            onSelect: bindIndexedConfig({ cfg, idx in
+                let all = TopShelfTriggerMode.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.topShelfTriggerMode = all[idx]; cfg.topShelfHoverEnabled = (all[idx] != .manualOnly); return true
+            }, after: { w in
+                let hover = (w.appConfigProvider?().topShelfTriggerMode ?? .topEdgeHover) == .topEdgeHover
+                w.modeControls.extra.shelfTriggerZoneSeg?.alphaValue = hover ? 1.0 : 0.55
+            })
+        )
 
         modeControls.extra.shelfTriggerZoneSeg = addSegmentRow(
             L("顶部暂存架悬停热区"), row: 4, width: rightColW, items: TopShelfTriggerZone.allCases.map(\.title),
-            tip: L("自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发"), in: extCard
-        ) { [weak self] idx in
-            let all = TopShelfTriggerZone.allCases
-            guard all.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.topShelfTriggerZone = all[idx] }
-        }
+            tip: L("自动避让（推荐）：检测到灵动岛类 App 时自动改为顶边左右双翼触发，互不遮挡；顶边中央：仅顶边正中触发；避开灵动岛：始终在刘海/顶边两侧触发"), in: extCard,
+            onSelect: bindIndexedConfig { cfg, idx in
+                let all = TopShelfTriggerZone.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.topShelfTriggerZone = all[idx]; return true
+            }
+        )
 
         modeControls.extra.quickAccessModeSeg = addSegmentRow(
             L("右下角预览速览卡"), row: 5, width: rightColW, items: QuickAccessDisplayMode.allCases.map(\.title), selectedIndex: 1,
-            tip: L("关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡"), in: extCard
-        ) { [weak self] idx in
-            let all = QuickAccessDisplayMode.allCases
-            guard all.indices.contains(idx) else { return }
-            self?.onAppConfigMutated? { $0.quickAccessMode = all[idx]; $0.showQuickAccessOverlay = (all[idx] != .off) }
-        }
+            tip: L("关闭：不弹预览卡；保存与录屏（推荐）：保存文件、录屏完成或一键全屏/重截后在屏幕右下角显示 3.5 秒速览卡，普通框选复制静默无打扰；全部截图：连普通框选与长图复制也弹出速览卡"), in: extCard,
+            onSelect: bindIndexedConfig { cfg, idx in
+                let all = QuickAccessDisplayMode.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.quickAccessMode = all[idx]; cfg.showQuickAccessOverlay = (all[idx] != .off); return true
+            }
+        )
 
         // 一体化步进输入框（− | 数值 单位 | +），两行同宽且右边与全卡控件列严格对齐
         let stepperW: CGFloat = MSnipL10n.usesEnglish ? 156 : 138

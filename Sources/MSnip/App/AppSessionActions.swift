@@ -72,6 +72,18 @@ extension AppController {
         }
         selectionBubbleController.configuredActionsProvider = { [weak self] in self?.config.selectionBubbleActions ?? SelectionActionKind.defaultEnabled }
         selectionBubbleController.searchEngineProvider = { [weak self] in self?.config.selectionSearchEngine ?? .bing }
+        selectionBubbleController.placementModeProvider = { [weak self] in self?.config.selectionBubblePlacement ?? .above }
+        selectionBubbleController.compactIconProvider = { [weak self] in self?.config.selectionBubbleCompactIcon ?? false }
+        selectionBubbleController.onChangePlacementMode = { [weak self] mode in
+            guard let self else { return }
+            self.config.selectionBubblePlacement = mode; self.config.save()
+            self.settingsSlot.loaded?.refreshOCRAndLatexUI()
+        }
+        selectionBubbleController.onToggleCompactIcon = { [weak self] on in
+            guard let self else { return }
+            self.config.selectionBubbleCompactIcon = on; self.config.save()
+            self.settingsSlot.loaded?.refreshOCRAndLatexUI()
+        }
         selectionBubbleController.onOpenTranslateWindow = { [weak self] text, app, anchor, mode, editable in
             guard let self, !self.isTakingScreenshot else { return }
             self.textTranslateController.present(
@@ -635,7 +647,8 @@ extension AppController {
             guard let winImg = await ScreenCapturer.captureIsolatedWindow(
                 windowID: windowID,
                 scaleFactor: scale,
-                backdropStyle: backdrop
+                backdropStyle: backdrop,
+                screen: screen
             ) else {
                 ToastHUD.show(message: L("抓取独立窗口失败，请确认屏幕录制权限已开启"))
                 return

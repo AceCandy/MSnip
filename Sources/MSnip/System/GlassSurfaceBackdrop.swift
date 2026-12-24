@@ -473,6 +473,7 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
     private var backdrop: MSnipGlassBackdropView!
     private let cardRectProvider: () -> CGRect
     private let radiusProvider: () -> CGFloat
+    private let insetContentToCard: Bool
 
     override var isFlipped: Bool { true }
 
@@ -481,13 +482,23 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         content: NSView,
         role: MSnipGlassRole = .floatingPanel,
         isInteractiveGlass: Bool? = nil,
+        insetContentToCard: Bool = false,
         cardRectProvider: @escaping () -> CGRect,
         radiusProvider: @escaping () -> CGFloat
     ) {
         self.cardRectProvider = cardRectProvider
         self.radiusProvider = radiusProvider
+        self.insetContentToCard = insetContentToCard
         super.init(frame: frame)
         installHost(content: content, role: role, isInteractiveGlass: isInteractiveGlass)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if insetContentToCard {
+            let local = convert(point, from: superview)
+            guard cardRectProvider().contains(local) else { return nil }
+        }
+        return super.hitTest(point)
     }
 
     /// 独立非内联装配入口：避免 SIL 把 4 处不同卡片闭包传播进 `init` 并复制四份构造代码
@@ -508,8 +519,8 @@ final class MSnipGlassPanelHostView: NSView, SurfaceRefreshable {
         bd.autoresizingMask = [.width, .height]
         shadowHolder.addSubview(bd)
         addSubview(shadowHolder)
-        content.frame = bounds
-        content.autoresizingMask = [.width, .height]
+        content.frame = insetContentToCard ? r : bounds
+        content.autoresizingMask = insetContentToCard ? [] : [.width, .height]
         addSubview(content)
         refreshSurfaceAppearance()
     }

@@ -43,7 +43,7 @@ final class LongShotSession {
     private var localKeyMonitor: Any?
     private var wheelMonitor: Any?
     /// 用户往长图一端外推的这一阵（atEnd：往下）：开头取的标记、开始与最近一次滚动的时间、累计滚动量（点）
-    private final class EdgePush {
+    private struct EdgePush {
         let atEnd: Bool
         var mark: ScrollContextStitcher.EdgeMark
         let since: TimeInterval
@@ -57,7 +57,7 @@ final class LongShotSession {
         private var matches = 0
         var shortStep: Bool { matches >= 2 && (remaining ?? 0) >= 24 }
 
-        func add(_ input: CGFloat, precise: Bool, now: TimeInterval) {
+        mutating func add(_ input: CGFloat, precise: Bool, now: TimeInterval) {
             // 已有画面响应，却没走满就又来了输入，可能是页面变速，不能把几次差额相加。
             if !precise || (afterMovement == 0 && remaining != 0) { remaining = nil }
             remaining? += input
@@ -66,7 +66,7 @@ final class LongShotSession {
             last = now
         }
 
-        func moved(_ pixels: Int, scale: CGFloat) {
+        mutating func moved(_ pixels: Int, scale: CGFloat) {
             afterMovement = atEnd == (pixels > 0) ? 0 : nil
             guard afterMovement != nil, let pending = remaining else { remaining = nil; return }
             let rest = pending - CGFloat(abs(pixels)) / scale
@@ -445,7 +445,7 @@ final class LongShotSession {
         guard phase == .capturing else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let p = edgePush, !p.mark.visual, p.atEnd == atEnd, now - p.last < 0.6 {
-            p.add(amount, precise: precise, now: now)
+            edgePush?.add(amount, precise: precise, now: now)
             return
         }
         edgePush = nil
@@ -471,7 +471,7 @@ final class LongShotSession {
     /// 回弹的画面要等它弹回原处，最多等到最后一次滚动后 1.5 秒
     private func checkEdgePush(at now: TimeInterval) {
         guard phase == .capturing else { return }
-        guard let p = edgePush else { exportIfDeferred(); return }
+        guard var p = edgePush else { exportIfDeferred(); return }
         if now >= min(exportAfterEdge?.deadline ?? .infinity, p.last + 1.5) { edgePush = nil; exportIfDeferred(); return }
         guard p.sufficient else {
             if now - p.last >= 0.6 { edgePush = nil; exportIfDeferred() } else { scheduleEdgeCheck(after: 0.15) }
@@ -487,6 +487,7 @@ final class LongShotSession {
                 p.mark = mark
                 p.afterMovement = nil
                 p.remaining = nil
+                edgePush = p
             }
         }
         switch stitcher.checkEdge(p.mark) {

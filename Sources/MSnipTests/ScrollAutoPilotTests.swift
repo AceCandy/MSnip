@@ -350,7 +350,7 @@ private func testAutoPilotYieldsOnReversal() {
             pilot.note(.moved, now: 0.6, movementPx: -sign * 130)
             check(pilot.shouldYield, "已确认的反向移动超过回弹范围应交还控制权 \(axis) 末端 \(towardEnd)")
             // 实测 Chrome 向上接管后，已经发出的 4 次小步仍可能各向下走 12 px。
-            let resume = ScrollAutoPilot.Direction(towardEnd: towardEnd)
+            var resume = ScrollAutoPilot.Direction(towardEnd: towardEnd)
             resume.stopped(at: 1)
             resume.moved(-402 * sign, at: 1)
             for tick in 1...4 { resume.moved(12 * sign, at: 1 + Double(tick) / 60) }

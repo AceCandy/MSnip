@@ -26,6 +26,7 @@ enum SelectionAXReader {
         var frame: CGRect?
         var element: Identity?
         var isEditable = false
+        var trimTrailingLineSpaces = false
 
         func sameWindow(as other: Probe) -> Bool {
             if let window, let previous = other.window, window != previous { return false }
@@ -88,11 +89,13 @@ enum SelectionAXReader {
         role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole
     }
 
-    static func read(pid: pid_t, at point: CGPoint? = nil, preflight: Bool = false) async -> Probe {
+    static func read(pid: pid_t, at point: CGPoint? = nil, preflight: Bool = false,
+                     trimTrailingLineSpaces: Bool = false) async -> Probe {
         let blocked = Probe(rawSelection: .blocked)
         guard pid > 0, AXIsProcessTrusted(), !Task.isCancelled else { return blocked }
         let app = application(pid)
         var probe = Probe()
+        probe.trimTrailingLineSpaces = trimTrailingLineSpaces
         if point != nil, let window = focusedWindow(of: app) {
             probe.window = Identity(window)
             probe.frame = windowFrame(window)
@@ -109,7 +112,8 @@ enum SelectionAXReader {
                                   "AXContainsProtectedContent", "AXEditable"] as CFArray
         var restore = !preflight
         var candidates: [(element: AXUIElement, role: String)] = []
-        for leaf in [hit, focused] {
+        var hitChrome = false
+        for (isHitLeaf, leaf) in [(true, hit), (false, focused)] {
             var current = leaf
             for _ in 0..<12 {
                 guard !Task.isCancelled else { return blocked }
@@ -119,10 +123,14 @@ enum SelectionAXReader {
                 let role = attrs[0] as? String ?? ""
                 if role == kAXSecureTextFieldSubrole || attrs[1] as? String == kAXSecureTextFieldSubrole
                     || (attrs[3] as? NSNumber)?.boolValue == true { return blocked }
-                if let hit, CFEqual(node, hit), SelectionGestureFilter.isIgnoredChromeRole(role) { return blocked }
-                // 滑块可能命中内部的图标或文字，排除整条控件链，但不误伤工具栏里的地址框。
-                if point != nil && (role == kAXScrollBarRole || role == kAXSplitterRole || role == kAXSliderRole) {
-                    return blocked
+                let chrome = (isHitLeaf && hit != nil && CFEqual(node, hit!) && SelectionGestureFilter.isIgnoredChromeRole(role))
+                    || (point != nil && (role == kAXScrollBarRole || role == kAXSplitterRole || role == kAXSliderRole))
+                if chrome {
+                    // 按下命中滚动条/标签栏等控件立即拦截；正文起拖松手略微越界时仍检查焦点正文 AX 选区，但禁止剪贴板兜底。
+                    if preflight || !isHitLeaf { return blocked }
+                    candidates.removeAll()
+                    hitChrome = true
+                    break
                 }
                 if role == kAXWindowRole || role == kAXApplicationRole { break }
                 // 富文本输入框下的静态文字也能返回网页 marker，保留编辑器原文。
@@ -135,7 +143,10 @@ enum SelectionAXReader {
         for node in candidates {
             guard !Task.isCancelled else { return blocked }
             var markers: CFTypeRef?
-            let reading = selectedText(of: node.element, role: node.role, needBounds: point != nil, markers: &markers)
+            let reading = selectedText(
+                of: node.element, role: node.role, needBounds: point != nil,
+                trimTrailingLineSpaces: trimTrailingLineSpaces, markers: &markers
+            )
             if case .text(let text, _, _) = reading {
                 probe.rawSelection = reading
                 probe.element = Identity(node.element)
@@ -150,7 +161,7 @@ enum SelectionAXReader {
             if case .empty = reading, let focused, CFEqual(node.element, focused),
                let hit, CFEqual(node.element, hit) { probe.rawSelection = .empty }
         }
-        return probe
+        return hitChrome ? blocked : probe
     }
 
     private static func focusedWindow(of app: AXUIElement) -> AXUIElement? {
@@ -204,7 +215,7 @@ enum SelectionAXReader {
             guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return .blocked }
         }
         // 菜单枚举与等待修饰键松开期间可能切换了同一应用的窗口或焦点。
-        let current = await read(pid: pid, at: point)
+        let current = await read(pid: pid, at: point, trimTrailingLineSpaces: probe.trimTrailingLineSpaces)
         guard current.sameWindow(as: probe), probe.window == nil || current.window != nil else { return .blocked }
         return current.selection
     }
@@ -282,7 +293,11 @@ enum SelectionAXReader {
     }
 
     private static func selectedText(of node: AXUIElement, role: String, needBounds: Bool,
-                                     markers: inout CFTypeRef?) -> SelectionReading {
+                                     trimTrailingLineSpaces: Bool, markers: inout CFTypeRef?) -> SelectionReading {
+        func clean(_ raw: String?) -> String? {
+            guard let raw else { return nil }
+            return nonblank(trimTrailingLineSpaces ? SelectionGestureFilter.trimmingTrailingLineSpaces(in: raw) : raw)
+        }
         // 选中文字、范围和网页 marker 一次读取，减少跨进程往返。部分应用只支持单项查询。
         let selectionAttributes = ["AXSelectedTextMarkerRange", kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute] as CFArray
         let batch = attributes(selectionAttributes, of: node)
@@ -300,7 +315,7 @@ enum SelectionAXReader {
             return .text(text, bounds: rect)
         }
         let selected = read(1, kAXSelectedTextAttribute) as? String
-        var text = nonblank(selected)
+        var text = clean(selected)
         var range = CFRange()
         guard let value = read(2, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID(),
               AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0 else {
@@ -313,11 +328,11 @@ enum SelectionAXReader {
         }
 
         let span = NSRange(location: range.location, length: range.length)
-        if text == nil { text = string(for: value, attribute: kAXStringForRangeParameterizedAttribute, of: node) }
+        if text == nil { text = clean(parameterized(kAXStringForRangeParameterizedAttribute, value, of: node) as? String) }
         // 仅在有非空选区的原生文本框中才允许取全文并按 UTF-16 范围截取。
         if text == nil, SelectionGestureFilter.isTextElementRole(role),
            let full = attribute(kAXValueAttribute, of: node) as? String {
-            text = nonblank(SelectionGestureFilter.selectedSubstring(in: full, range: span))
+            text = clean(SelectionGestureFilter.selectedSubstring(in: full, range: span))
         }
         guard let text else { return .unavailable }
         let rect = needBounds ? bounds(for: value, attribute: kAXBoundsForRangeParameterizedAttribute, of: node) : nil

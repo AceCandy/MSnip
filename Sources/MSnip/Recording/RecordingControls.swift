@@ -47,11 +47,16 @@ final class RecordingControlBarView: NSView {
     }
     var isHostedOverGlassBackdrop: Bool = false
 
+    private enum SlotVisual {
+        case cta(symbol: String, symPt: CGFloat, text: String, color: NSColor?)
+        case icon(symbol: String, tint: NSColor, active: Bool, filledBg: Bool)
+    }
+
     private struct HitSlot {
         let rect: CGRect
         let tip: String
         let action: Action
-        let draw: (CGContext, CGRect, Bool) -> Void
+        let visual: SlotVisual
     }
 
     private var slots: [HitSlot] = []
@@ -167,12 +172,10 @@ final class RecordingControlBarView: NSView {
             let divX = round(pad + 12 + 22 + 8 + lblW + 7 + tagW + 10)
             dividerX = divX
             x = divX + 11
-            let nowW = max(94, ceil(GeekTheme.measureTextWidth(L("立即开始"), font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
+            let nowTitle = L("立即开始")
+            let nowW = max(94, ceil(GeekTheme.measureTextWidth(nowTitle, font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
             let nowRect = CGRect(x: x, y: y, width: nowW, height: h)
-            list.append(HitSlot(rect: nowRect, tip: L("跳过倒计时立即开始录制 (↩)"), action: .startRecording) { ctx, rect, hov in
-                MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: rect, radius: Self.btnRadius, color: MSnipUITheme.danger, hovered: hov)
-                Self.drawIconAndLabel(symbol: "play.fill", symPt: 9.5, text: L("立即开始"), in: rect, color: .white)
-            })
+            list.append(HitSlot(rect: nowRect, tip: L("跳过倒计时立即开始录制 (↩)"), action: .startRecording, visual: .cta(symbol: "play.fill", symPt: 9.5, text: nowTitle, color: MSnipUITheme.danger)))
             x += nowW + 6
             list.append(iconSlot(x: &x, y: y, symbol: "xmark", tip: L("取消录制"), tint: MSnipUITheme.inkSecondary, filledBg: true, action: .cancel))
         } else {
@@ -197,10 +200,7 @@ final class RecordingControlBarView: NSView {
             let copyTitle = L("复制")
             let copyWidth = max(68, ceil(GeekTheme.measureTextWidth(copyTitle, font: NSFont.systemFont(ofSize: 12.0, weight: .semibold)) + 28))
             let copyRect = CGRect(x: x, y: y, width: copyWidth, height: h)
-            list.append(HitSlot(rect: copyRect, tip: L("结束录制并复制到剪贴板 (↩)"), action: .finishCopy) { ctx, rect, hov in
-                MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: rect, radius: Self.btnRadius, hovered: hov)
-                Self.drawIconAndLabel(symbol: "doc.on.doc", symPt: 10.5, text: copyTitle, in: rect, color: .white)
-            })
+            list.append(HitSlot(rect: copyRect, tip: L("结束录制并复制到剪贴板 (↩)"), action: .finishCopy, visual: .cta(symbol: "doc.on.doc", symPt: 10.5, text: copyTitle, color: nil)))
         }
 
         if let idx = hoveredIdx, !list.indices.contains(idx) || slots[idx].rect != list[idx].rect {
@@ -217,14 +217,7 @@ final class RecordingControlBarView: NSView {
     private func iconSlot(x: inout CGFloat, y: CGFloat, symbol: String, tip: String, tint: NSColor, active: Bool = false, filledBg: Bool = false, action: Action) -> HitSlot {
         let r = CGRect(x: x, y: y, width: Self.btnH, height: Self.btnH)
         x += Self.btnH + 4
-        return HitSlot(rect: r, tip: tip, action: action) { ctx, rect, hov in
-            if filledBg && !hov && !active {
-                ctx.fillRoundedRect(rect, radius: Self.btnRadius, color: MSnipUITheme.subtleFill.cgColor)
-            } else {
-                ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: active, hovered: hov)
-            }
-            ToolbarView.drawSymbol(symbol, in: rect, alpha: 0.95, tint: tint)
-        }
+        return HitSlot(rect: r, tip: tip, action: action, visual: .icon(symbol: symbol, tint: tint, active: active, filledBg: filledBg))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -276,7 +269,24 @@ final class RecordingControlBarView: NSView {
         }
 
         for (i, s) in slots.enumerated() {
-            s.draw(ctx, s.rect, hoveredIdx == i)
+            drawSlot(s, hovered: hoveredIdx == i, in: ctx)
+        }
+    }
+
+    private func drawSlot(_ s: HitSlot, hovered hov: Bool, in ctx: CGContext) {
+        let rect = s.rect
+        switch s.visual {
+        case .cta(let sym, let symPt, let text, let color):
+            if let color { MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: rect, radius: Self.btnRadius, color: color, hovered: hov) }
+            else { MSnipUITheme.drawPrimaryCTA(ctx: ctx, rect: rect, radius: Self.btnRadius, hovered: hov) }
+            Self.drawIconAndLabel(symbol: sym, symPt: symPt, text: text, in: rect, color: .white)
+        case .icon(let sym, let tint, let active, let filledBg):
+            if filledBg && !hov && !active {
+                ctx.fillRoundedRect(rect, radius: Self.btnRadius, color: MSnipUITheme.subtleFill.cgColor)
+            } else {
+                ToolbarView.drawButtonBg(ctx: ctx, rect: rect, active: active, hovered: hov)
+            }
+            ToolbarView.drawSymbol(sym, in: rect, alpha: 0.95, tint: tint)
         }
     }
 

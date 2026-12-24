@@ -254,7 +254,7 @@ enum AppleNativeTranslator {
                 box.bind(cont)
             }
         } onCancel: {
-            Task { @MainActor in
+            runOnMain {
                 box.finish(.failure(CancellationError()))
             }
         }

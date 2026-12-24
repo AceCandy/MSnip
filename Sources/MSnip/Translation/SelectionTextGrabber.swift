@@ -84,7 +84,10 @@ enum SelectionTextGrabber {
 
         // 第 1 层：直接通过 AX 读取选中文本（不触碰剪贴板）
         guard let frontApp else { return GrabResult(text: freshCopied, sourceApp: nil, needsAccessibilityHint: false) }
-        let probe = await SelectionAXReader.read(pid: frontApp.processIdentifier)
+        let probe = await SelectionAXReader.read(
+            pid: frontApp.processIdentifier,
+            trimTrailingLineSpaces: ClipboardTerminalAdapter.isTerminalBundleID(frontApp.bundleIdentifier)
+        )
         switch probe.selection {
         case .blocked:
             return GrabResult(text: nil, sourceApp: frontApp, needsAccessibilityHint: false)

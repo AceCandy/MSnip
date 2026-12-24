@@ -51,6 +51,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     var onCancel: (() -> Void)?
     var onStyleChanged: ((Int, CGFloat) -> Void)?
     var onCapsuleChanged: ((Bool) -> Void)?
+    var onArrowStyleChanged: ((ArrowStyle) -> Void)?
     var onPrefsChanged: ((ColorCopyFormat, Bool) -> Void)?
     /// 截图中按键临时开关自动识别后通知其他屏幕同步（不写入设置）
     var onAutoSnapToggled: ((Bool) -> Void)?
@@ -87,7 +88,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         onFinishIsolatedWindow = nil; onFinishCopyColor = nil; onFinishCopyText = nil
         onFinishExtractText = nil; onFinishSilentOCR = nil; onFinishRecognizeLatex = nil
         onFinishTranslateWindow = nil; onFinishOpenBarcodeURL = nil; onOpenTranslationSettings = nil; onStartLongShot = nil
-        onStartRecording = nil; onCancel = nil; onStyleChanged = nil; onCapsuleChanged = nil
+        onStartRecording = nil; onCancel = nil; onStyleChanged = nil; onCapsuleChanged = nil; onArrowStyleChanged = nil
         onPrefsChanged = nil; onRecordingPrefsChanged = nil; onRecordingModeChanged = nil
         onRecordingMicrophoneRequest = nil
         onWatermarkConfigChanged = nil; onCornerRadiusChanged = nil; onAutoSnapToggled = nil
@@ -98,7 +99,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
 
     // 自动矩阵识别内聚状态
-    var autoSnap = OverlayAutoSnapState()
+    let autoSnap = OverlayAutoSnapState()
     var hoveredAutoRect: CGRect? { autoSnap.hoveredRect(hasSelection: selection != nil) }
 
     // 取色放大镜、快捷键提示与选区增强状态
@@ -216,6 +217,15 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
     var draftAnnotation: Annotation? {
         didSet {
+            let touchesSpotlight: Bool = {
+                if case .spotlight = oldValue?.payload { return true }
+                if case .spotlight = draftAnnotation?.payload { return true }
+                return false
+            }()
+            if touchesSpotlight, let sel = selection {
+                setNeedsDisplay(sel.insetBy(dx: -16, dy: -16))
+                return
+            }
             if let o = oldValue { setNeedsDisplay(o.bounds.insetBy(dx: -14, dy: -14)) }
             if let n = draftAnnotation { setNeedsDisplay(n.bounds.insetBy(dx: -14, dy: -14)) }
         }
@@ -230,6 +240,8 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     // 文本输入框状态
     var textField: NSTextField?
     var editingTextOrigin: CGPoint?
+    var editingTextTail: CGPoint?
+    var editingTextOuterBox: CGRect = .zero
     var editingExistingIndex: Int?
 
     override var isFlipped: Bool { true }
@@ -306,18 +318,26 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                 skipIndex: editingExistingIndex, sampler: snapshot.sampler,
                 imageScale: snapshot.scaleFactor, clipRect: sel
             )
+            if isEditingText, editingTextOuterBox.width >= 4 {
+                AnnotationTextEditorChrome.drawLiveBackdrop(
+                    outerBox: editingTextOuterBox, tail: editingTextTail, style: style, in: ctx
+                )
+            }
             drawLiveWatermarkIfNeeded(in: ctx, sel: sel, cornerRadius: activeRadius)
             ctx.restoreGState()
         }
         drawSelectionChrome(ctx: ctx, sel: sel, cornerRadius: activeRadius)
         drawDetectedBarcodeHighlights(in: ctx, sel: sel)
         if !isRecordingMode, inPlaceTranslateView == nil, dragOp == nil,
-           let hIdx = hoveredObjectIndex, hIdx != selectedObjectIndex, doc.objects.indices.contains(hIdx) {
+           let hIdx = hoveredObjectIndex, hIdx != selectedObjectIndex, hIdx != editingExistingIndex, doc.objects.indices.contains(hIdx) {
             AnnotationEditChrome.drawHoverPreview(for: doc.objects[hIdx], in: ctx)
         }
-        if !isRecordingMode, inPlaceTranslateView == nil, let idx = selectedObjectIndex, doc.objects.indices.contains(idx) {
+        if !isRecordingMode, inPlaceTranslateView == nil, let idx = selectedObjectIndex, idx != editingExistingIndex, doc.objects.indices.contains(idx) {
             let activeHandle: AnnotationHandle? = {
-                if case .resizingAnnotation(let rIdx, let h, _, _) = dragOp, rIdx == idx { return h }
+                if case .resizingAnnotation(let rIdx, let h, _, let moved) = dragOp, rIdx == idx {
+                    if case .curveInsert(let i) = h, moved { return .curveAnchor(i) }
+                    return h
+                }
                 return nil
             }()
             AnnotationEditChrome.drawSelection(
@@ -478,6 +498,9 @@ extension OverlayView {
         subbar.customColor = customPickedColor
         subbar.eyedropperActive = eyedropperActive
         subbar.textCapsule = style.textCapsule
+        subbar.arrowStyle = style.arrowStyle
+        subbar.dashed = style.dashed
+        subbar.shapeStyle = style.shapeStyle
 
         guard let sel = selection, sel.width >= 6, sel.height >= 6 else {
             toolbar.isHidden = true
@@ -623,6 +646,9 @@ extension OverlayView {
         toolbar.textCapsule = style.textCapsule
         subbar.lineWidth = style.lineWidth
         subbar.textCapsule = style.textCapsule
+        subbar.arrowStyle = style.arrowStyle
+        subbar.dashed = style.dashed
+        subbar.shapeStyle = style.shapeStyle
     }
 
     private func repositionSubbar() {

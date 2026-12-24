@@ -56,6 +56,8 @@ final class OCRLatexSettingsControls {
     var transEnginePill: GeekDropdownPill?
     var textTransHotKeyBtn: GeekButton?
     var selectionBubbleSwitch: GeekToggleSwitch?; var selectionAXHintRow: GeekFlippedView?
+    var selectionPlacementRow: GeekFlippedView?; var selectionPlacementSegment: GeekSegmentControl?
+    var selectionCompactRow: GeekFlippedView?; var selectionCompactSwitch: GeekToggleSwitch?
     var selectionActionsRow: GeekFlippedView?; var selectionActionsSummary: NSTextField?; var selectionActionsBtn: GeekButton?
     var selectionSearchRow: GeekFlippedView?; var selectionSearchSegment: GeekSegmentControl?
     var textAutoMergeRow: GeekFlippedView?; var textAutoMergeSwitch: GeekToggleSwitch?
@@ -74,7 +76,6 @@ final class OCRLatexSettingsControls {
 extension TranslationSettingsWindow {
     func buildOCRAndLatexPage(in page: GeekFlippedView) {
         let cardX: CGFloat = 28, cardW = page.bounds.width - 56, insetX: CGFloat = 16, headerX = cardX + insetX
-        let ctrlH: CGFloat = 28, ctrlY: CGFloat = 8
         let ctrlW: CGFloat = 276, ctrlX = cardW - insetX - ctrlW
 
         let scroll = NSScrollView(frame: page.bounds)
@@ -164,18 +165,17 @@ extension TranslationSettingsWindow {
         )
 
         let ocrTip = L("自动：小块区域直接复制；大区域、长截图或识别出大量文字时打开双栏对照。静默直拷：关闭截图并复制，不打开双栏。双栏面板：总是打开双栏对照窗。截图、长截图、贴图、速览卡与暂存架的识字都按这里执行，按住 ⌥ 点击可换成另一种")
-        let modeRow = makeOCRLatexDynRow(L("默认展示方式"), cardW: cardW, in: ocrCard, tip: ocrTip)
-        let modeSeg = GeekSegmentControl(items: OCRDefaultPresentation.allCases.map(\.title), selectedIndex: 0)
-        modeSeg.toolTip = ocrTip; modeSeg.frame = NSRect(x: ctrlX, y: ctrlY, width: ctrlW, height: ctrlH)
-        modeSeg.autoresizingMask = [.minXMargin]
-        modeSeg.onSelect = { [weak self] idx in
-            let all = OCRDefaultPresentation.allCases
-            guard all.indices.contains(idx) else { return }
-            self?.ocrLatex.currentPresentation = all[idx]
-            self?.onAppConfigMutated? { $0.ocrPresentation = all[idx]; $0.ocrAutoOpenDualPane = (all[idx] == .dualPane) }
-            self?.relayoutOCRLatexCards()
-        }
-        modeRow.addSubview(modeSeg); ocrLatex.ocrModeSegment = modeSeg; ocrLatex.ocrModeRow = modeRow
+        (ocrLatex.ocrModeRow, ocrLatex.ocrModeSegment) = addDynSegmentRow(
+            L("默认展示方式"), cardW: cardW, width: ctrlW, items: OCRDefaultPresentation.allCases.map(\.title),
+            tip: ocrTip, in: ocrCard, onSelect: bindIndexedConfig({ cfg, idx in
+                let all = OCRDefaultPresentation.allCases
+                guard all.indices.contains(idx) else { return false }
+                cfg.ocrPresentation = all[idx]; cfg.ocrAutoOpenDualPane = (all[idx] == .dualPane); return true
+            }, after: { w in
+                if let p = w.appConfigProvider?().ocrPresentation { w.ocrLatex.currentPresentation = p }
+                w.relayoutOCRLatexCards()
+            })
+        )
 
         // 「自动」模式下默认折叠为一行摘要，点击后再展开四项细粒度判定阈值
         let rulesRow = GeekFlippedView(frame: NSRect(x: 0, y: 0, width: cardW, height: 38))
@@ -225,23 +225,20 @@ extension TranslationSettingsWindow {
                 self?.applyOCRAutoChars(OCRAutoOpenPolicy.parseLimit(raw, range: OCRAutoOpenPolicy.charLimitRange, fallback: fb))
             }
         )
+        let syncRules: @MainActor (TranslationSettingsWindow) -> Void = { w in
+            if let p = w.appConfigProvider?().ocrAutoPolicy { w.syncOCRAutoRulesToggle(with: p) }
+        }
         (ocrLatex.ocrAutoTableRow, ocrLatex.ocrAutoTableSwitch) = addDynSwitchRow(
             L("识别出表格时打开双栏"), cardW: cardW,
             tip: L("自动模式下，离线识字检测到表格结构时自动打开双栏对照（支持一键导出 TSV / Markdown）"),
-            in: ocrCard
-        ) { [weak self] on in
-            self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnTable = on }
-            if let p = self?.appConfigProvider?().ocrAutoPolicy { self?.syncOCRAutoRulesToggle(with: p) }
-        }
+            in: ocrCard, onToggle: bindBoolConfig(\.ocrAutoPolicy.openOnTable, after: syncRules)
+        )
 
         (ocrLatex.ocrAutoLargeRegionRow, ocrLatex.ocrAutoLargeRegionSwitch) = addDynSwitchRow(
             L("大区域或长截图直接双栏"), cardW: cardW,
             tip: L("自动模式下，选区高度超过 400 点、面积超过屏幕 1/3 或滚动长截图时，直接打开双栏对照；关闭后先静默识别，再按上方行数/字数规则决定是否打开"),
-            in: ocrCard
-        ) { [weak self] on in
-            self?.onAppConfigMutated? { $0.ocrAutoPolicy.openOnLargeRegion = on }
-            if let p = self?.appConfigProvider?().ocrAutoPolicy { self?.syncOCRAutoRulesToggle(with: p) }
-        }
+            in: ocrCard, onToggle: bindBoolConfig(\.ocrAutoPolicy.openOnLargeRegion, after: syncRules)
+        )
 
         (ocrLatex.ocrTestRow, ocrLatex.ocrTestBtn, ocrLatex.ocrTestStatusLabel) = makeTestDynRow(
             title: L("测试识字"), cardW: cardW, in: ocrCard

@@ -47,6 +47,7 @@ final class OverlaySession {
 
     var onStyleUpdated: ((Int, CGFloat) -> Void)?
     var onCapsuleUpdated: ((Bool) -> Void)?
+    var onArrowStyleUpdated: ((ArrowStyle) -> Void)?
     var onPrefsUpdated: ((ColorCopyFormat, Bool) -> Void)?
     var onRecordingPrefsUpdated: ((ToolbarView.RecordingSetup) -> Void)?
     var onWatermarkConfigUpdated: ((CaptureWatermarkConfig) -> Void)?
@@ -72,6 +73,7 @@ final class OverlaySession {
         colorCopyFormat: ColorCopyFormat,
         showShortcutTips: Bool,
         textCapsule: Bool = false,
+        arrowStyle: ArrowStyle = .classic,
         pinHint: String,
         saveFolderOptions: [QuickSaveFolder] = [],
         recordingSetup: ToolbarView.RecordingSetup = .init(),
@@ -104,6 +106,7 @@ final class OverlaySession {
                 pinHint: pinHint
             )
             view.style.textCapsule = textCapsule
+            view.style.arrowStyle = arrowStyle
             view.toolbar.textCapsule = textCapsule
             view.toolbar.recordingSetup = recordingSetup
             view.toolbar.showsShelfButton = manualShelf != nil
@@ -148,6 +151,7 @@ final class OverlaySession {
             }
             view.onStyleChanged = { [weak self] cIdx, width in self?.onStyleUpdated?(cIdx, width) }
             view.onCapsuleChanged = { [weak self] enabled in self?.onCapsuleUpdated?(enabled) }
+            view.onArrowStyleChanged = { [weak self] style in self?.onArrowStyleUpdated?(style) }
             view.onPrefsChanged = { [weak self, weak view] fmt, showTips in
                 guard let self, let view else { return }
                 self.onPrefsUpdated?(fmt, showTips)
